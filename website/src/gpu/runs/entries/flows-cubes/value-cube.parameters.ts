@@ -3,7 +3,7 @@
 
 import type {GpuSceneParameter} from '../../../types';
 
-// statistic picks which output view (counts, sums, means) is drawn. gridSize fixes cellCount at
+// statistic picks which output view (validCount, sum, mean) is drawn. gridSize fixes cellCount at
 // compile time. mask is the per-frame row mask of GPUValueCube: flashes below the energy are skipped.
 export const parameters: GpuSceneParameter[] = [
   {
@@ -13,7 +13,7 @@ export const parameters: GpuSceneParameter[] = [
     max: 2,
     step: 1,
     default: 0,
-    options: ['counts', 'sums', 'means']
+    options: ['validCount', 'sum', 'mean']
   },
   {
     id: 'gridSize',

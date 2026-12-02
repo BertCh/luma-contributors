@@ -43,7 +43,7 @@ for date in ('before', 'after'):
     source_values = reference.load_array(f'nir_{date}.bin', '<f4', (250, 250))
     mask &= numpy.isfinite(source_values)
     for method in ('nearest', 'bilinear'):
-        for policy in ('strict', 'renormalize'):
+        for policy in ('propagate', 'renormalize'):
             reference_mask = numpy.array([
                 reference.sample_support(mask, *coordinate, method, policy)
                 for coordinate in reference_coordinates

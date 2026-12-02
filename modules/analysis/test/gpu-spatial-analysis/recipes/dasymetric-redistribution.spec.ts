@@ -310,6 +310,70 @@ it('dasymetric polygon-source composition preserves fractional boundaries before
   }
 });
 
+it('dasymetric polygon support sums follow the affine on a second encoding', async () => {
+  const fixture = await createFixture('dasymetric-live-affine');
+  const grid: GPURasterMetadata = {...GRID, width: 1};
+  try {
+    const parameters = fixture.output(
+      'coverage-parameters',
+      'float32',
+      GPU_RASTER_FRACTIONAL_COVERAGE_PARAMETER_LENGTH
+    );
+    const sourceEligibleWeights = fixture.output('source-eligible-weights', 'float32', 1);
+    const targetSupportWeights = fixture.output('target-support-weights', 'float32', 1);
+    addDasymetricRedistributionRecipe(fixture.graph, {
+      grid,
+      source: {
+        kind: 'polygons',
+        tupleCapacity: 1,
+        parameters: parameters.view,
+        zones: {
+          positions: fixture.input(
+            'positions',
+            Float32Array.of(0, 0, 2, 0, 2, 2, 0, 2),
+            'float32x2',
+            4
+          ),
+          featureOffsets: fixture.input('features', Uint32Array.of(0, 1), 'uint32', 2),
+          polygonOffsets: fixture.input('polygons', Uint32Array.of(0, 1), 'uint32', 2),
+          ringOffsets: fixture.input('rings', Uint32Array.of(0, 4), 'uint32', 2)
+        }
+      },
+      sourceTotals: fixture.input('totals', Float32Array.of(7), 'float32', 1),
+      targetZones: fixture.input('targets', Uint32Array.of(0), 'uint32', 1),
+      targetZoneCount: 1,
+      ancillary: {
+        id: 'density',
+        format: 'float32',
+        storage: {
+          kind: 'buffer',
+          values: fixture.input('density', Float32Array.of(3), 'float32', 1)
+        }
+      },
+      pairCapacity: 1,
+      output: {
+        sourceEligibleWeights: sourceEligibleWeights.view,
+        targetSupportWeights: targetSupportWeights.view
+      }
+    });
+
+    for (const cellSize of [1, 2]) {
+      parameters.buffer.write(
+        getGPURasterFractionalCoverageParameterValues({
+          ...grid,
+          affine: [cellSize, 0, 0, 0, cellSize, 0]
+        })
+      );
+      fixture.run();
+      const expectedSupport = 3 * cellSize ** 2;
+      expect(await fixture.readFloat32(sourceEligibleWeights, 1)).toEqual([expectedSupport]);
+      expect(await fixture.readFloat32(targetSupportWeights, 1)).toEqual([expectedSupport]);
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
 it('dasymetric disjoint core partitions normalize together and equal complete-domain support', async () => {
   // Concatenate right core then left core; a source spans both. This also rejects averaging
   // independently normalized tile allocations, which would transfer source 0 twice.

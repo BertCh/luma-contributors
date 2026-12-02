@@ -143,7 +143,7 @@ export function canUseTerrainFlowSpillFill<Parameters>(
  * path that supports a strict-descent increment; both paths are in the graph and the unselected
  * one launches nothing. Status semantics: for the spill path the iteration count is the number of
  * Boruvka rounds executed (including the confirming round) and `converged` is 1 whenever the tree
- * spans the ocean's component; for the relaxation path they are the relaxation's. `maxIterations`
+ * spans the ocean's component; for the relaxation path they are the relaxation's. `maximumIterations`
  * only bounds the relaxation path. Grids too large for one storage binding of `2 * cellCount` words
  * (see {@link canUseTerrainFlowSpillFill}) use the relaxation path alone, exactly as before.
  *
@@ -153,7 +153,7 @@ export function createTerrainFlowSpillFillNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: TerrainFlowGrid & {
     id: string;
-    maxIterations: number;
+    maximumIterations: number;
     elevation: GraphDataView<'float32'>;
     filled: GraphDataView<'float32'>;
     settings: GraphDataView<'float32'>;
@@ -271,7 +271,7 @@ export function createTerrainFlowSpillFillNodes<Parameters>(
     width,
     height,
     cellSizeMode: props.cellSizeMode,
-    maxIterations: props.maxIterations
+    maximumIterations: props.maximumIterations
   };
   const {relaxation, resetNodes} = createRasterTiledRelaxation<Parameters>(
     graph,
@@ -721,7 +721,7 @@ fn loadSpillEdge(slot: u32) {
         gateId: `${id}-spill-${prefix}-jump-gate`,
         operation: OPERATION,
         state: innerState,
-        maxIterations: jumpRounds,
+        maximumIterations: jumpRounds,
         createRound: ({
           nodeId,
           iteration,
@@ -772,7 +772,7 @@ fn loadSpillEdge(slot: u32) {
         id: `${id}-spill-${prefix}-gate`,
         operation: OPERATION,
         state: outerState,
-        maxIterations: rounds
+        maximumIterations: rounds
       })
     );
   }

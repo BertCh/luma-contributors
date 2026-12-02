@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {
@@ -10,6 +10,10 @@ import {
 } from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {getRasterProducerCompletenessNodes} from '../../../src/raster-analysis/raster-zonal-statistics/raster-producer-completeness';
 import {GPURasterZonalStatistics} from '../../../src/raster-analysis/raster-zonal-statistics/gpu-raster-zonal-statistics';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {computeZonalStatistics} from './raster-zonal-statistics-oracle';
 import {
   createNullWebGPUDevice,
@@ -38,7 +42,7 @@ it('CMP-09 ORs each loss source and recognizes a view from another module condit
       'guard',
       sources[0],
       incomplete,
-      {means: foreignMean},
+      {mean: foreignMean},
       sources.slice(1)
     );
     const result = new Float32Array([7]);
@@ -88,7 +92,7 @@ it('CMP-09 requires an incomplete status only when a loss source is supplied', (
       storage: {kind: 'buffer' as const, values: createTransientView(graph, 'values', 'float32', 1)}
     },
     incompleteSources: [createTransientView(graph, 'unfinished-cost-solve', 'uint32', 1)],
-    output: {means: createTransientView(graph, 'means', 'float32', 1)}
+    output: {mean: createTransientView(graph, 'means', 'float32', 1)}
   };
   expect(() => new GPURasterZonalStatistics(props)).toThrow(/incomplete/);
   expect(() => new GPURasterZonalStatistics({...props, incompleteSources: []})).not.toThrow();
@@ -96,8 +100,8 @@ it('CMP-09 requires an incomplete status only when a loss source is supplied', (
 
 it('CMP-10 polygon row zero survives a NO_ZONE background handoff', () => {
   const result = computeZonalStatistics([0, 0xffffffff], [7, 42], {zoneCapacity: 1});
-  expect(result.means).toEqual([7]);
-  expect(result.valueCounts).toEqual([1]);
+  expect(result.mean).toEqual([7]);
+  expect(result.validCount).toEqual([1]);
   expect(result.overflow).toBe(0);
 });
 
@@ -121,38 +125,38 @@ it('URT-03 population variance uses total weight rather than the sample divisor'
         storage: {kind: 'buffer', values: view('values', 'float32', 2)}
       },
       output: {
-        populationVariances: view('population', 'float32'),
-        variances: view('sample', 'float32')
+        populationVariance: view('population', 'float32'),
+        sampleVariance: view('sample', 'float32')
       }
     }).getCommandNodes(graph);
-    const kernel = getGPUCommandNodeKernelSources(nodes).find(source =>
-      source.id.endsWith('-variances')
-    )!;
-    const population = new Uint32Array(1);
-    const sample = new Uint32Array(1);
-    const inputs: Record<string, Uint32Array | Float32Array> = {
-      valueCounts: new Uint32Array([2]),
-      squaredDeviationSums: new Float32Array([0]), // replaced below with literal reference moment
-      linearDeviationSums: new Float32Array([0]),
-      weightSums: new Float32Array([0]),
-      weightSquareSums: new Float32Array([0]),
-      variances: sample,
-      populationVariances: population
+    const getNode = (suffix: string) => {
+      const node = nodes.find(node => node.id.endsWith(suffix));
+      if (node?.type !== 'compute' || !node.kernel) throw new Error(`Missing kernel ${suffix}`);
+      return node;
+    };
+    const memory = createCPUGraphMemory();
+    const variance = getNode('-variances');
+    const denominator = getNode('-weight-denominators');
+    const getBinding = (node: typeof variance, name: string) => {
+      const index = node.kernel!.bindings.findIndex(binding => binding.name === name);
+      return (node.resources![index] as {buffer: GraphDataView}).buffer;
     };
     const weights = [259301354372.38928, 354212237308.39484];
     const total = weights[0] + weights[1];
-    inputs['weightSums'][0] = total;
-    inputs['weightSquareSums'][0] = weights[0] ** 2 + weights[1] ** 2;
-    inputs['squaredDeviationSums'][0] = total * 0.9760677434251697;
-    const bindings: Record<number, Uint32Array | Float32Array> = {};
-    for (const match of kernel.source.matchAll(/@binding\((\d+)\) var<storage, \w+> (\w+):/g))
-      bindings[Number(match[1])] = inputs[match[2]];
-    const source = kernel.source
-      .replace(/override (\w+): u32;/g, 'const $1: u32 = 1u;')
-      .replace(/^\s*_ = .*;$/gm, '');
-    new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups('main', 1, {0: bindings});
-    const populationValue = new Float32Array(population.buffer)[0];
-    const sampleValue = new Float32Array(sample.buffer)[0];
+    memory.write(getBinding(denominator, 'weightSums'), Float32Array.of(total));
+    memory.write(
+      getBinding(denominator, 'weightSquareSums'),
+      Float32Array.of(weights[0] ** 2 + weights[1] ** 2)
+    );
+    memory.write(getBinding(variance, 'valueCounts'), Uint32Array.of(2));
+    memory.write(getBinding(variance, 'linearDeviationSums'), Float32Array.of(0));
+    memory.write(
+      getBinding(variance, 'squaredDeviationSums'),
+      Float32Array.of(total * 0.9760677434251697)
+    );
+    executeCommandNodesOnCPU([getNode('-weight-pair-reset'), denominator, variance], memory);
+    const populationValue = memory.readFloat32(getBinding(variance, 'populationVariances'))[0];
+    const sampleValue = memory.readFloat32(getBinding(variance, 'variances'))[0];
     expect(Number.isFinite(populationValue)).toBe(true);
     expect(populationValue).toBeCloseTo(0.9760677434251697, 6);
     expect(Number.isFinite(sampleValue)).toBe(true);

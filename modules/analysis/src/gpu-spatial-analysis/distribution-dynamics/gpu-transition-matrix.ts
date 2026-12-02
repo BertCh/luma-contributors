@@ -9,6 +9,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {captureWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
@@ -152,7 +153,10 @@ export function validateTransitionMatrixOutput(
       throw new Error(`${id} output.ignored must hold one row`);
     }
   }
-  return output.homogeneity || output.steadyStates || output.stateSparsity || output.status
+  return output.homogeneity ||
+    output.steadyStates ||
+    output.stateSparsity ||
+    output.status?.converged
     ? new GPUTransitionDiagnostics({
         id: `${id}-diagnostics`,
         counts: output.counts,
@@ -245,12 +249,17 @@ export class GPUTransitionMatrix implements GPUCommandNodeProducer {
   /** Rows (locations) per period, `classes.length / periodCount`. */
   readonly rowCount: number;
 
-  constructor(props: GPUTransitionMatrixProps) {
-    props = {
-      ...props,
-      output: {...props.output, status: props.output.status ? {...props.output.status} : undefined}
+  constructor(inputProps: GPUTransitionMatrixProps) {
+    const {output: inputOutput, ...construction} = inputProps;
+    const {status, ...outputFields} = inputOutput;
+    const id = construction.id ?? 'transition-matrix';
+    const props = {
+      ...construction,
+      output: {
+        ...outputFields,
+        status: status ? captureWritableStatusFields(id, status, ['converged']) : undefined
+      }
     };
-    const id = props.id ?? 'transition-matrix';
     this.id = id;
     this.props = props;
     this.periodLag = props.periodLag ?? 1;

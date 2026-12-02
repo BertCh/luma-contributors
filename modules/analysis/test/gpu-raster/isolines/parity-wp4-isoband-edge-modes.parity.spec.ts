@@ -22,6 +22,7 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {makeContourTestGrid} from './isolines-oracle';
 
 for (const scene of ringCases) {
   it(`GPUIsobands direct boundaries against independent Shapely rings: ${scene.name}`, async () => {
@@ -62,11 +63,10 @@ for (const scene of ringCases) {
           getGPUIsobandsParameterValues(
             {
               breakCount: scene.breaks.length,
-              extent: [0, 0, scene.width, scene.height],
               firstBand: scene.firstBand,
               lastBand: scene.lastBand
             },
-            grid
+            makeContourTestGrid(grid, [0, 0, scene.width, scene.height])
           )
         ),
         output: {

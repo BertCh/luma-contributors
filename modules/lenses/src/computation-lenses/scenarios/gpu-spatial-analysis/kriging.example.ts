@@ -39,7 +39,7 @@ export async function runExample(graph: GPUCommandGraph<undefined>, input: Krigi
   const rainfall = createTransientView(graph, 'rainfall', 'float32', width * height, usage);
   const variance = createTransientView(graph, 'variance', 'float32', width * height, usage);
   const invalidCount = createTransientView(graph, 'invalid-count', 'uint32', 1, usage);
-  const uncertainCount = createTransientView(graph, 'uncertain-count', 'uint32', 1, usage);
+  const unresolvedCount = createTransientView(graph, 'uncertain-count', 'uint32', 1, usage);
   const parameters = new GPUParameterBuffer(graph.device, {
     id: 'kriging-parameters',
     format: 'float32',
@@ -67,10 +67,10 @@ export async function runExample(graph: GPUCommandGraph<undefined>, input: Krigi
       indexGridSize: [32, 32],
       indexBounds: extent,
       maximumNeighborCount: 8,
-      output: {values: rainfall, variance, status: {invalidCount, uncertainCount}}
+      output: {values: rainfall, variance, status: {invalidCount, unresolvedCount}}
     })
   );
-  // rainfall in mm; variance in mm²; invalidCount and uncertainCount diagnose nodata
+  // rainfall in mm; variance in mm²; invalidCount and unresolvedCount diagnose nodata
   // #endregion example
-  return {rainfall, variance, invalidCount, uncertainCount, parameters};
+  return {rainfall, variance, invalidCount, unresolvedCount, parameters};
 }

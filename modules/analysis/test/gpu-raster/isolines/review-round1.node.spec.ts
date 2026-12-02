@@ -11,7 +11,10 @@ import {
   decodeGPUIsolinesPolylines
 } from '../../../src/raster-analysis/isolines/gpu-isolines';
 import {computeIsolinesOnCPU} from '../../../src/raster-analysis/isolines/cpu-isolines-operation';
-import {getGPUIsolinesParameterValues} from '../../../src/raster-analysis/isolines/isolines-parameters';
+import {
+  getGPUIsolinesParameterValues,
+  GPU_ISOLINES_PARAMETER_LENGTH
+} from '../../../src/raster-analysis/isolines/isolines-parameters';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
 import {
   createNullWebGPUDevice,
@@ -46,7 +49,12 @@ for (const stitch of [false, true])
         grid: makeGPURasterMetadata({width: 3, height: 2}),
         values: createTransientView(graph, 'values', 'float32', 6),
         levels: createTransientView(graph, 'levels', 'float32', 1),
-        parameters: createTransientView(graph, 'parameters', 'float32', 8),
+        parameters: createTransientView(
+          graph,
+          'parameters',
+          'float32',
+          GPU_ISOLINES_PARAMETER_LENGTH
+        ),
         output
       }).getCommandNodes(graph);
       const publish = getGPUCommandNodeKernelSources(nodes).find(
@@ -167,7 +175,10 @@ it('S6 refuses to certify a CPU result when stitching was not requested', () => 
   const input = {
     values: Float32Array.of(0, 0, 0, 4, 4, 4),
     levels: Float32Array.of(2),
-    parameters: getGPUIsolinesParameterValues({levelCount: 1, extent: [0, 0, 3, 2]}, grid)
+    parameters: getGPUIsolinesParameterValues(
+      {levelCount: 1},
+      makeContourTestGrid(grid, [0, 0, 3, 2])
+    )
   };
   const segmentsOnly = computeIsolinesOnCPU(input, {grid, segmentCapacity: 2});
   expect(segmentsOnly.count[0]).toBe(2);
@@ -221,6 +232,7 @@ import type {
   GPUIsolinesPolylineReadback,
   GPUIsolinesDecodedPolylines
 } from '@luma-contributors/analysis/raster-analysis';
+import {makeContourTestGrid} from './isolines-oracle';
 
 it('B3 copies only live byte prefixes through the shared packed reader', () => {
   const read = vi.spyOn(packedReadback, 'getPackedFloat32Values');

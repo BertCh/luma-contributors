@@ -37,7 +37,7 @@ it('zonal statistics captures the same features that selected the feature-row ro
             };
       },
       positions,
-      output: {counts}
+      output: {pointCount: counts}
     });
 
     expect(reads).toBe(1);

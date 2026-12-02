@@ -101,8 +101,8 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   GPUCellAggregation: {status: BOUNDED_STATUS},
   GPUCellRollup: {status: COMPACT_CANDIDATE_STATUS},
   GPUCellPyramid: {status: COMPACT_CANDIDATE_STATUS},
-  // The optional legacy output.count aliases the exact included population, not emitted rows.
-  GPUEmergingHotSpots: {status: ['count']},
+  // The optional output.includedCount is the exact included population, not emitted rows.
+  GPUEmergingHotSpots: {status: ['includedCount']},
   // Transforms preserve supplied input status views; chunked transforms keep outer and per-chunk
   // status. Packed transpose strips input cardinalities because output columns can be dropped.
   GPUSpatialWeightsTransform: {status: [...FORWARDED_WEIGHTS_STATUS, ...DERIVED_WEIGHTS_STATUS]},
@@ -207,7 +207,7 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   GPUSpatialWeightsValidation: {status: FORWARDED_WEIGHTS_STATUS},
   // Statistics and regression.
   GPUAssuncaoReisStandardization: {status: ['invalidCount']},
-  GPUEmpiricalBayesRates: {status: ['invalidCount']},
+  GPUEmpiricalBayesRates: {status: ['invalidCount', 'includedCount']},
   GPUGeographicallyWeightedRegression: {status: ['approximation']},
   GPUGeographicallyWeightedRegressionNonstationarityTest: {status: ['approximation']},
   GPUGlobalPermutationTest: {status: GLOBAL_PERMUTATION_STATUS},
@@ -222,7 +222,7 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   GPUTransitionMatrix: {status: ['converged']},
   // Points, density and interpolation.
   GPUKernelDensity: {status: ['invalidCount']},
-  GPUKriging: {status: ['uncertainCount', 'invalidCount']},
+  GPUKriging: {status: ['unresolvedCount', 'invalidCount']},
   GPUNeighborhoodSummary: {status: ['overflow']},
   GPUPointDensity: {status: ['overflow']},
   GPUPycnophylacticInterpolation: {status: ['invalidCount', 'converged', 'iterationCount']},
@@ -379,7 +379,7 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
     cardinality: 'source-sized',
     semantics: 'approximate',
     deterministic: true,
-    status: ['invalidCount'],
+    status: ['invalidCount', 'includedCount'],
     evidence: 'partial',
     tests:
       'modules/analysis/test/gpu-spatial-analysis/spatial-regression/geospatial-expansion.spec.ts',
@@ -564,7 +564,7 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
     cardinality: 'mixed',
     semantics: 'approximate',
     deterministic: true,
-    status: ['invalidCount', 'overflow'],
+    status: ['invalidCount', 'unresolvedCount'],
     evidence: 'partial',
     tests: 'modules/analysis/test/gpu-spatial-analysis/recipes/expansion-recipes.spec.ts',
     documentation: 'docs/api/gpu-spatial-analysis/expansion-recipes.md',

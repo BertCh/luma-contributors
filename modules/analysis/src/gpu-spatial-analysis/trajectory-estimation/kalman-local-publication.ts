@@ -8,7 +8,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUTrajectoryKalmanResolvedProps} from './gpu-trajectory-kalman';
+import type {GPUTrajectoryKalmanProps} from './gpu-trajectory-kalman';
 import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {MULTIPLICATION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/multiplication-rounding-error-wgsl';
 
@@ -59,7 +59,7 @@ export type KalmanLocalMetadata<Parameters> = {
 export function createKalmanLocalMetadata<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUTrajectoryKalmanResolvedProps
+  props: GPUTrajectoryKalmanProps
 ): KalmanLocalMetadata<Parameters> {
   const parameterCount = props.covarianceMode === 'full' ? 10 : 4;
   const parameters = createTransientView(
@@ -96,7 +96,7 @@ fn storeSmoothedOrigin(row: u32, origin: vec2<f32>) { let base = parametersOffse
 export function createKalmanAbsolutePublicationNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUTrajectoryKalmanResolvedProps,
+  props: GPUTrajectoryKalmanProps,
   origins: GraphDataView<'float32x4'>
 ): GPUCommandNode<Parameters> {
   const smoothing = Boolean(props.output.smoothedState);

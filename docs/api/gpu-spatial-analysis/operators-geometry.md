@@ -158,7 +158,11 @@ Its `GPUVertexSnapOutput` contains `positions: GraphDataView<'float32x2'>`, one 
 vertex, and optional `referenceRows: GraphDataView<'uint32'>` in that same input-vertex domain.
 The latter indexes `referencePositions`, or is `GPU_VERTEX_SNAP_NO_REFERENCE` (`0xffffffff`)
 when no reference wins. It has no compact status, offsets, count or overflow output.
-It is `O(V * R)`. Segment insertion and snapping onto segments, which GEOS also does, are out of scope.
+The outputs may share a buffer if their aligned storage binding ranges are disjoint.
+The tolerance must be non-negative and round to a finite `float32`. Distance comparisons use
+squared `float32` distances with scaling at extreme magnitudes.
+Pairwise mode and global reference sets of at most 64 vertices use a linear search. Larger global
+reference sets use a BVH. Segment insertion and snapping onto segments, which GEOS also does, are out of scope.
 It matched Shapely on 60 random lines.
 
 #### How it computes
@@ -785,11 +789,11 @@ ray meets at one point the one whose side holds the hole is taken. On 126,382 va
 twelve holes (90,985 on integer lattices and lattice shears with coordinates up to six million, 35,397 of
 them again at projected-metre magnitude, half of those at float32 resolution; four in five with touching
 rings) the Earcut port returned 126,381
-tilings and flagged one, a sliver at float32 resolution. That historical run preceded the exact
-diagonal-midpoint rule described above. The exact historical W2-02 fixture is unavailable:
-the requested 32-vertex, six-hole input is not the committed 23-vertex, three-hole record with the
-same number. Rescue of that specific input by the current default monotone retry remains unverified;
-the touching-hole and default-route controls do not establish that rescue. The `earcut` package (3.2.4) returned a wrong triangulation
+tilings and flagged one, a 32-vertex, six-hole sliver at float32 resolution. The diagonal midpoint
+rounds before the exact parity test. The regression in
+`polygon-triangulation-midpoint-rescue.node.spec.ts` checks a reference tiling in exact arithmetic.
+The default WGSL route retries the projected sliver and reports `valid = 0` and
+`triangleCount = 0`. The `earcut` package (3.2.4) returned a wrong triangulation
 for 641 of them. Before these rules the port flagged 535 and returned 32 wrong triangulations as valid.
 The pinned sample is `gpu-polygon-triangulation-touching-rings.spec.ts` (Shapely validity and area,
 `test/oracles/polygon-triangulation-touching-rings.py`). Delaunay variants
@@ -861,8 +865,8 @@ performs bounded Lawson flips of strictly illegal interior edges; cocircular dia
 The input is the four-level polygon layout, not an unconstrained point cloud. Output indices
 refer to original position rows. `valid`, `triangleCount`, optional `triangleOffsets`, padding
 and counted zero-area rows follow [`GPUPolygonTriangulation`](#gpupolygontriangulation).
-The per-polygon `output.status.converged` is independent of `valid`: exhausting `maximumFlips`
-(default 4096) can leave a valid mesh with `converged = 0`, which is not certified Delaunay.
+The per-polygon `output.status.converged` is independent of `valid`. If illegal edges remain
+after `maximumFlips`, the mesh stays valid and reports `converged = 0`.
 The GPU's `flipMethod: 'auto' | 'serial' | 'parallel'` selects scheduling, not another constraint rule.
 
 `GPUConstrainedDelaunayTriangulationOperation` and `CPUConstrainedDelaunayTriangulationOperation`
@@ -876,11 +880,13 @@ Both graph forms require at least one polygon slot and one index row; empty poly
 allowed. Their pure CPU function also accepts zero-length outputs.
 
 The GPU form lowers to the bounded contributor. The CPU form uses budgeted un-hashed Earcut
-and the selected monotone route for the initial mesh, then flips to completion, ignoring
-`maximumFlips`. It uses arbitrary-precision predicate fallbacks for all finite float32 exponent
-spans, while the GPU's incircle fallback is bounded to span 55. Initial triangulations can differ
-with GPU hashing; successful CPU polygons report convergence 1. Both forms preserve slice allocation
-and hole exclusion. See the [historical raster-expansion route](../gpu-raster/expansion.md#operations-and-contracts)
+and the selected monotone route for the initial mesh. Both forms accept an integer
+`maximumFlips` from 1 to 4,294,967,294 per polygon and check for an illegal edge after the last
+permitted flip. The GPU defaults to 4,096 flips per polygon. The CPU flips to completion when
+the option is omitted. The CPU uses arbitrary-precision predicate fallbacks for all finite
+float32 exponent spans, while the GPU's incircle fallback is bounded to span 55. Initial triangulations
+can differ with GPU hashing. Both forms preserve slice allocation and hole exclusion.
+See the [historical raster-expansion route](../gpu-raster/expansion.md#operations-and-contracts)
 for capability C24; this task destination preserves that page's URL.
 
 ### `GPUDelaunayTessellation` and `GPUVoronoiDiagram`
@@ -1463,6 +1469,13 @@ graph.add(new GPULineLengthPerPolygon({positions, lineOffsets, polygons, output:
 
 ::lens{scenario=gpu-spatial-analysis.line-length-per-polygon rung=graph caption="Candidate segment-polygon pairs, crossing cuts, then per-polygon sums"}
 
+### Group medoids
+
+For a representative point from each planar group, request
+[`GPUGroupGeometry.output.medoidIndices`](./operators-statistics.md#gpugroupgeometry). The medoid
+minimizes the sum of distances to the group's other points. Very small and very large group spreads
+use a shared power-of-two scale to keep squared distances in range.
+
 ### `GPUGridGenerator`
 
 Generates square, hexagon, triangle or point grids from an origin and cell size, flagging cells that touch a polygon.
@@ -1472,11 +1485,16 @@ Generates square, hexagon, triangle or point grids from an origin and cell size,
 Grid geometry (turf `squareGrid`, `hexGrid`, `triangleGrid`, `pointGrid`, QGIS create grid, PostGIS
 `ST_SquareGrid`). Props: `gridType` (`'square'`, `'hex'`, `'triangle'` or `'point'`), `columns`, `rows`,
 `parameters` (`getGPUGridGeneratorParameterValues({minX, minY, cellWidth, cellHeight})`) and
-`output: {positions?, centers?, corners?, cornerIntersects?}`. Size cell outputs with
+`output: {positions?, centers?, corners?, intersects?, cornerIntersects?}`. Size cell outputs with
 `getGPUGridCellCount` and `getGPUGridVerticesPerCell`; size the unique square or hex vertex lattice
 with `getGPUGridCornerCount`. Hexagons are pointy-top by default (`cellWidth` is flat to flat), triangles come in
 alternating strips with half-cell row shifts (not turf's exact layout), and the point grid sits at cell
-centers. The cell counts are compile-time. The lattice is planar: `spatialContext` accepts only a planar
+centers. Construction captures dimensions, orientation, the extent descriptor and view identities.
+The graph reads the current contents of the captured parameter and extent views on every
+submission. Output slices must have disjoint logical byte ranges. Views bound together in one
+pass, including a geometry view read by its mask pass, must also have disjoint aligned binding
+ranges. Separate passes can write disjoint slices of the same buffer.
+The lattice is planar: `spatialContext` accepts only a planar
 context (the default) and throws for longitude/latitude, so project first or use `GPUPointToCell`.
 
 The bounded axes are `columns` and `rows`, not the total number of cells. Construction enforces
@@ -1494,8 +1512,11 @@ these shape/orientation limits so every integer lattice index converted to float
 Triangle columns use half-width lattice steps; hexagons use doubled and tripled indices, with
 the axes swapped for flat hexagons. These are index-precision bounds, not a promise that the
 allocation fits a device. Cell/output counts and storage bindings impose additional limits.
-Coordinate multiplication and addition still round: a large `minX`/`minY` with small cell dimensions
-can merge positions even inside these bounds. Use a local origin and representable cell dimensions.
+Polygon vertices and unique corners share the lattice calculation. Pointy-top and flat-top hex
+centers use that lattice too when a large offset could overflow before canceling against a negative
+origin. Triangle centers use a scaled vertex mean at large magnitudes. Float32 rounding can still
+merge nearby positions when `minX` or `minY` is large relative to the cell dimensions. Use a local
+origin and representable cell dimensions.
 The center-specific admission bound applies to every point grid and to square grids requesting
 `output.centers`: construction rejects either axis above 8,388,608 cells so half-cell indices
 stay exact. Without this bound, even with origin zero and unit width, the center expressions at
@@ -1802,9 +1823,6 @@ Parameter-buffer settings packed by `getGPULonLatPolygonPreparationParameterValu
 
 ### `GPURectangleClip`
 
-Optional polygon output publishes feature, polygon and ring offsets for the clipped rectangles;
-compact counts describe only the emitted geometry.
-
 Clips lines or polygon rings to an axis-aligned rectangle, rejoining the surviving line pieces.
 
 ::lens{scenario=gpu-spatial-analysis.rectangle-clip rung=result caption="Grey: Wicker Park streets · blue: pieces inside the 900 m by 700 m rectangle"}
@@ -1815,18 +1833,32 @@ Props: `geometryType` (`'lines'` with `positions` and `lineOffsets`, or `'polygo
 (`getGPURectangleClipParameterValues({minX, minY, maxX, maxY})`) and `output: GPURectangleClipOutput`
 (`positions`, `lineOffsets`, `status` with `count` (output lines, or rings for polygons), `overflow`, optional `requiredCount` (unclamped lines or rings), `vertexCount` and `requiredVertexCount`, and, for lines,
 `sourceLineIndices`). Lines use Liang-Barsky, and the pieces are re-joined into lines, so a line that leaves and
-re-enters becomes several lines. Polygons use Sutherland-Hodgman in four count, scan and emit stages, with
+re-enters becomes several lines. When the line slots fill, vertex emission, `status.vertexCount`,
+and the terminal line offset stop at the first rejected line's vertex start, or at vertex capacity
+if reached first. Both `requiredCount` and `requiredVertexCount` report the full unclamped totals.
+Polygons use Sutherland-Hodgman in four count, scan and emit stages, with
 one output ring per input ring (possibly empty; `output.lineOffsets` holds the output ring offsets, and the input
-`featureOffsets` and `polygonOffsets` describe them unchanged) and zero-width bridges for concave shapes (the area is
-exact). The output capacity is `output.positions.length`, shared by all stages. Single-vertex lines are
+`featureOffsets` and `polygonOffsets` describe them unchanged) and zero-width bridges for concave shapes (the bridges
+preserve the filled region; areas are subject to float32 rounding of the clip points). The output capacity is `output.positions.length`, shared by all stages. Single-vertex lines are
 dropped, degenerate bridges are not removed, and there is no spherical mode. Polygon clip points have the
 bound itself in the clipped coordinate and are interpolated from the lexicographically smaller endpoint of
-the edge, so two polygons that share an edge get bit-identical clip points. Line clip points are
-`a + (b - a) * t` from the segment's own start and can be one float32 step off the rectangle edge.
+the edge, using float32 interpolation, so two polygons that share an edge get bit-identical clip
+points. Line clip points use float32 `a + (b - a) * t` from the segment's own start and can round
+outside a bound (a few float32 steps). Wide coordinate spans can collapse crossings (a wide
+horizontal crossing can emit no vertices) or lose precision; see the roadmap (`RCLIP-ULP`) for the
+known float32 limits.
+
+Both modes require `output.status.count` and `output.status.overflow`; output `lineOffsets` must
+have a terminal row (zero output lines with one terminal row is valid), and in polygon mode the
+input `featureOffsets` and `polygonOffsets` must each have a terminal row (`ringOffsets` at least
+two rows). With `output.polygonFeatures`, `sourceRows`, `status` and `status.count` are required.
+Omissions raise a named `AnalysisValidationError` at construction.
 
 With `output.polygonFeatures` wired, `getPolygonOutput()` publishes a `GPUGeneratedGeometryPort`.
 Its `sourceFeatureRows` view is `output.polygonFeatures.sourceRows`. It holds the input feature row
-for each retained feature slot, including empty features.
+for each retained feature slot, including empty features. Write feature counts to
+`output.polygonFeatures.status.count` and optionally `output.polygonFeatures.status.requiredCount`.
+The counts under `output.status` describe the rings.
 
 `output.sourceRows`, `output.measures` and `output.status.approximation` are refused and typed as
 optional `never`, including when callers prepare the output in a variable. Clipped

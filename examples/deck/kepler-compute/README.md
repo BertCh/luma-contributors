@@ -329,7 +329,7 @@ The analysis catalog also exposes the existing network, categorical and distribu
 | Spatial entropy / `GPUSpatialEntropy` | Categorical points and distance band; Shannon/co-occurrence entropy and mutual information in nats. |
 | Category pairs / `GPUCategoryPairCounts` | Categorical points and distance band; ordered pair counts and category populations. |
 | Factor detector / `GPUGeographicalDetector` | Categorical strata and finite response; q, F, noncentrality, degrees of freedom and the library's host p-value. |
-| Constrained single linkage / `GPURedcapSingleLinkage` | Distance-band points and one attribute; region labels and convergence status. Cuts the heaviest MST edges; this is not REDCAP's SSD partition. |
+| Constrained single linkage / `GPUConstrainedSingleLinkageRegions` | Distance-band points and one attribute; region labels and convergence status. Cuts the heaviest MST edges. Compose MST with SKATER for the SSD-based REDCAP partition. |
 | HEALPix / `GPUHealpixPointToCell`, `GPUHealpixCellAggregation` | Geographic points; exact nested cell ids or cell polygons with counts and optional sum/min/max. Overflow prevents partial publication. |
 | Datum grid / `GPUDatumGridTransform` | Geographic points and a caller-decoded row-major regular shift grid; high/residual coordinate transforms and row status, including nodata/no coverage/inverse exhaustion. |
 | Sinkhorn / `GPUSinkhornDivergence` | Two mass fields on one explicit row-major planar lattice; divergence, three OT components, marginal error and iteration status. |

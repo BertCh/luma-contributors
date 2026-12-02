@@ -21,27 +21,56 @@ import {
 } from '../spatial-join/spatial-relate-types';
 import type {GPUGeometryPredicatesProps} from './gpu-geometry-predicates';
 
-// The join suppresses empty candidates because its broad phase cannot enumerate them.
-// Aligned pairs do enumerate them: only the exterior cells can be nonempty. Reuse the
-// join's accessors and mod-2 boundary predicate while distinguishing invalid from empty.
-function getAlignedFeatureDimensions(side: SpatialPredicateSide): string {
-  const prefix = side.prefix;
-  return `fn ${prefix}AlignedDimensions(feature: u32) -> vec3u {
-    ${side.partCount === undefined ? '' : `let firstPart=${prefix}FeatureOffsets[${prefix}FeatureOffsetsOffset+feature];let endPart=${prefix}FeatureOffsets[${prefix}FeatureOffsetsOffset+feature+1u];if(firstPart>endPart || endPart>${side.partCount}u){return vec3u(0u);}`}
-    var nonempty=false;
-    var boundary=0u;
-    for(var part=${prefix}RingStart(feature);part<${prefix}RingEnd(feature);part++) {
-      let start=${prefix}RingVertexStart(part);
-      let end=${prefix}RingVertexEnd(part);
-      if(start>end || end>${side.vertexCount}u){return vec3u(0u);}
-      if(start==end){continue;}
-      if(end-start<${getMinimumRingVertices(side.kind)}u){return vec3u(0u);}
-      nonempty=true;
-      ${side.kind === 'lines' ? `if(${prefix}IsBoundary(${prefix}Vertex(start),feature) || ${prefix}IsBoundary(${prefix}Vertex(end-1u),feature)){boundary=1u;}` : ''}
+// Validate the raw offsets before calling the join's accessors, which can clamp a
+// malformed window or turn it into an empty one. Here 0 is invalid, 1 empty, 2 nonempty.
+function getAlignedFeatureLayout(side: SpatialPredicateSide): string {
+  const {prefix, kind, partCount, vertexCount} = side;
+  return `fn ${prefix}AlignedLayout(feature: u32) -> u32 {
+    ${
+      partCount === undefined
+        ? ''
+        : `let firstPart = ${prefix}FeatureOffsets[${prefix}FeatureOffsetsOffset + feature];
+    let endPart = ${prefix}FeatureOffsets[${prefix}FeatureOffsetsOffset + feature + 1u];
+    if (firstPart > endPart || endPart > ${partCount}u) { return 0u; }`
     }
-    if(!nonempty){return vec3u(1u,0u,0u);}
-    if(${prefix}First(feature).z==0.0){return vec3u(0u);}
-    return vec3u(1u,${getSpatialKindDimension(side.kind) + 1}u,${side.kind === 'polygons' ? '2u' : side.kind === 'points' ? '0u' : 'boundary'});
+    let first = ${prefix}RingStart(feature);
+    let last = ${prefix}RingEnd(feature);
+    // Polygon flattening emits a reversed range for an invalid feature.
+    if (first > last) { return 0u; }
+    var nonempty = false;
+    for (var part = first; part < last; part++) {
+      let start = ${prefix}RingVertexStart(part);
+      let end = ${kind === 'points' ? 'part + 1u' : `${prefix}RingOffsets[${prefix}RingOffsetsOffset + part + 1u]`};
+      if (start > end || end > ${vertexCount}u) { return 0u; }
+      if (start == end) { continue; }
+      if (end - start < ${getMinimumRingVertices(kind)}u) { return 0u; }
+      nonempty = true;
+    }
+    return select(1u, 2u, nonempty);
+  }`;
+}
+
+// For a pair with an empty operand, only the exterior cells can be nonempty.
+function getAlignedFeatureDimensions(side: SpatialPredicateSide): string {
+  const {prefix, kind} = side;
+  return `fn ${prefix}AlignedDimensions(feature: u32, featureLayout: u32) -> vec3u {
+    if (featureLayout == 1u) { return vec3u(1u, 0u, 0u); }
+    if (${prefix}First(feature).z == 0.0) { return vec3u(0u); }
+    var boundary = ${kind === 'polygons' ? '2u' : '0u'};
+    ${
+      kind === 'lines'
+        ? `for (var part = ${prefix}RingStart(feature); part < ${prefix}RingEnd(feature); part++) {
+      let start = ${prefix}RingVertexStart(part);
+      let end = ${prefix}RingVertexEnd(part);
+      if (start < end && (${prefix}IsBoundary(${prefix}Vertex(start), feature) ||
+                          ${prefix}IsBoundary(${prefix}Vertex(end - 1u), feature))) {
+        boundary = 1u;
+        break;
+      }
+    }`
+        : ''
+    }
+    return vec3u(1u, ${getSpatialKindDimension(kind) + 1}u, boundary);
   }`;
 }
 /** @internal Aligned pairs use precisely the join's feature-level relate implementation. */
@@ -85,7 +114,23 @@ export function createAlignedRelateNodes<Parameters>(
             {name: 'polygons', view: geometry.polygonOffsets, type: 'u32', access: 'read'},
             {name: 'output', view: featureRings, type: 'u32', access: 'read_write'}
           ],
-          body: 'output[outputOffset+index*2u]=polygons[polygonsOffset+features[featuresOffset+index]];output[outputOffset+index*2u+1u]=polygons[polygonsOffset+features[featuresOffset+index+1u]];'
+          body: `let destination = outputOffset + index * 2u;
+          // Start with an invalid range so even a malformed empty feature is distinguishable.
+          output[destination] = 1u;
+          output[destination + 1u] = 0u;
+          let first = features[featuresOffset + index];
+          let last = features[featuresOffset + index + 1u];
+          if (first > last || last >= ${geometry.polygonOffsets.length}u) { return; }
+          let firstRing = polygons[polygonsOffset + first];
+          if (firstRing >= ${geometry.ringOffsets.length}u) { return; }
+          var previousRing = firstRing;
+          for (var polygon = first; polygon < last; polygon++) {
+            let nextRing = polygons[polygonsOffset + polygon + 1u];
+            if (previousRing > nextRing || nextRing >= ${geometry.ringOffsets.length}u) { return; }
+            previousRing = nextRing;
+          }
+          output[destination] = firstRing;
+          output[destination + 1u] = previousRing;`
         })
       );
       bindings.push(
@@ -124,17 +169,25 @@ export function createAlignedRelateNodes<Parameters>(
       operation: 'GPUGeometryPredicates',
       invocationCount: featureCount,
       bindings: [...bindings, {name: 'output', view: matrix, type: 'u32', access: 'read_write'}],
-      declarations: `${getSpatialRelateWGSL(left, right)}\n${getAlignedFeatureDimensions(left)}\n${getAlignedFeatureDimensions(right)}`,
-      body: `var matrix=pairRelate(index,index);
-      if(matrix==0u){
-        let leftDimensions=leftAlignedDimensions(index);
-        let rightDimensions=rightAlignedDimensions(index);
-        if(leftDimensions.x!=0u && rightDimensions.x!=0u && (leftDimensions.y==0u || rightDimensions.y==0u)) {
+      declarations: `${getSpatialRelateWGSL(left, right)}
+${getAlignedFeatureLayout(left)}
+${getAlignedFeatureLayout(right)}
+${getAlignedFeatureDimensions(left)}
+${getAlignedFeatureDimensions(right)}`,
+      body: `let leftLayout = leftAlignedLayout(index);
+      let rightLayout = rightAlignedLayout(index);
+      var matrix = 0u;
+      if (leftLayout == 2u && rightLayout == 2u) {
+        matrix = pairRelate(index, index);
+      } else if (leftLayout != 0u && rightLayout != 0u) {
+        let leftDimensions = leftAlignedDimensions(index, leftLayout);
+        let rightDimensions = rightAlignedDimensions(index, rightLayout);
+        if (leftDimensions.x != 0u && rightDimensions.x != 0u) {
           // EE has dimension 2. IE/BE and EI/EB inherit the nonempty operand's dimensions.
-          matrix=196608u | (leftDimensions.y<<4u) | (leftDimensions.z<<10u) | (rightDimensions.y<<12u) | (rightDimensions.z<<14u);
+          matrix = 196608u | (leftDimensions.y << 4u) | (leftDimensions.z << 10u) | (rightDimensions.y << 12u) | (rightDimensions.z << 14u);
         }
       }
-      output[outputOffset+index]=matrix;`
+      output[outputOffset + index] = matrix;`
     })
   );
   for (const [name, output] of Object.entries(props.output.topological ?? {}))

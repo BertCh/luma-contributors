@@ -105,7 +105,7 @@ export type {
   GPUCommandGraphDescription,
   DescribeGPUCommandGraphOptions
 } from './describe-command-graph';
-export {createGPUKernelAnnotation, getGPUElementType} from './create-kernel-annotation';
+export {createGPUKernelAnnotation} from './create-kernel-annotation';
 export type {GPUKernelAnnotationProps} from './create-kernel-annotation';
 export {GPUTransferMask} from './gpu-transfer-mask';
 export type {GPUTransferMaskProps, GPUTransferMaskRelation} from './gpu-transfer-mask';

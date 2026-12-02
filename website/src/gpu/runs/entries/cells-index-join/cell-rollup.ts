@@ -109,10 +109,10 @@ export default defineOperationRun({
       const parents = peek(outputs.parents);
       const fineKeys = peek(outputs.fine.cells);
       const fineCount = peek(outputs.fine.count);
-      const fineSums = peek(outputs.fine.sumValues);
+      const fineSums = peek(outputs.fine.sum);
       const coarseKeys = peek(outputs.coarse.cells);
       const coarseCount = peek(outputs.coarse.count);
-      const coarseSums = peek(outputs.coarse.sumValues);
+      const coarseSums = peek(outputs.coarse.sum);
       const fineBoundaries = peek(outputs.fineBoundaries);
       const glyphs: RunGlyph[] = cell.outline ? [cell.outline] : [];
       if (
@@ -154,7 +154,7 @@ export default defineOperationRun({
       positions: outputs.coarseFill.boundaries,
       indices: outputs.coarseFill.indices,
       owners: outputs.coarseFill.owners,
-      values: outputs.coarse.sumValues,
+      values: outputs.coarse.sum,
       triangleCount: outputs.coarseFill.triangleCount,
       range: [0, 120]
     },

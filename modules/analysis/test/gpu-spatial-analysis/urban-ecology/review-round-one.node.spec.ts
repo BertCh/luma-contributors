@@ -111,6 +111,52 @@ function adjacencyProps(graph: GPUCommandGraph) {
   };
 }
 
+it('building adjacency requires structures when a perimeter destination is provided', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = adjacencyProps(graph);
+    const structurePerimeters = createTransientView(graph, 'perimeters', 'float32', 2);
+    const before = inventory(graph);
+    const invalid = {...props, output: {structurePerimeters}};
+    expect(() => {
+      // @ts-expect-error A perimeter destination requires structures in the public type as well.
+      addBuildingAdjacencyRecipe(graph, invalid);
+    }).toThrow(/output\.structurePerimeters requires structures/);
+    expect(inventory(graph)).toEqual(before);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('building adjacency rejects run lengths that overlap orientations read in later stages', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const buffer = graph.createTransientBuffer({
+      id: 'lengths-and-orientations',
+      byteLength: 8,
+      usage: Buffer.STORAGE
+    });
+    const orientations = graph.createDataView(buffer, {format: 'float32', length: 1});
+    const props = {...adjacencyProps(graph), orientations};
+    const before = inventory(graph);
+    const overlapping = graph.createDataView(buffer, {format: 'float32', length: 1});
+    for (const lengths of [orientations, overlapping]) {
+      expect(() => addBuildingAdjacencyRecipe(graph, {...props, output: {lengths}})).toThrow(
+        /output\.lengths.*orientations.*overlap/
+      );
+      expect(inventory(graph)).toEqual(before);
+    }
+    const lengths = graph.createDataView(buffer, {format: 'float32', length: 1, byteOffset: 4});
+    expect(addBuildingAdjacencyRecipe(graph, {...props, output: {lengths}}).outputs.lengths).toBe(
+      lengths
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
 it('B2 adjacency consumes candidate loss and run/vertex requirements without optional overflow', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);

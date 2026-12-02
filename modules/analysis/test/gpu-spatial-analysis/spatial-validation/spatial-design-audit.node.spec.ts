@@ -342,6 +342,68 @@ it('R2 NNDM masks honor the larger explicit buffer on CPU and in generated WGSL'
   }
 });
 
+it('clears NNDM radii when the next submission fails design', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  let nextView = 0;
+  const view = <Format extends 'float32' | 'float32x2' | 'uint32'>(
+    format: Format,
+    length: number
+  ) => createTransientView(graph, `reused-nndm-${nextView++}`, format, length);
+  try {
+    const options = {foldCount: 4, design: {mode: 'nndm' as const, maximumDistance: 0}};
+    const contributor = new GPUSpatialCrossValidation({
+      ...options,
+      positions: view('float32x2', 4),
+      blocks: view('uint32', 4),
+      mask: view('uint32', 4),
+      design: {
+        ...options.design,
+        predictionPositions: view('float32x2', 2),
+        diagnostics: view('float32', 8)
+      },
+      output: {
+        folds: view('uint32', 4),
+        training: view('uint32', 16),
+        testing: view('uint32', 16),
+        counts: view('uint32', 12),
+        status: view('uint32', 4)
+      }
+    });
+    const [kernel] = getGPUCommandNodeKernelSources(
+      contributor.getCommandNodes(graph).filter(node => node.id.endsWith('-design'))
+    );
+    const values = {
+      positions: Float32Array.of(0, 0, 1, 0, 3, 0, 7, 0),
+      prediction: Float32Array.of(20, 0, 25, 0),
+      mask: new Uint32Array(4).fill(1),
+      folds: new Uint32Array(4),
+      state: new Float32Array(8),
+      distances: new Float32Array(16)
+    };
+    executeSpatialAuditKernel(kernel, values);
+    expect(values.state[0]).toBe(0);
+    expect(Array.from(values.state.subarray(4))).toEqual([1, 1, 2, 4]);
+
+    values.mask.fill(0);
+    executeSpatialAuditKernel(kernel, values);
+    const cpu = computeSpatialCrossValidationOnCPU(
+      {
+        positions: values.positions,
+        predictionPositions: values.prediction,
+        blocks: new Uint32Array(4),
+        mask: values.mask
+      },
+      options
+    );
+    expect(Array.from(values.state)).toEqual([1, 0, NaN, NaN, 0, 0, 0, 0]);
+    expect(values.state).toEqual(cpu.diagnostics);
+    expect(values.folds).toEqual(cpu.folds);
+  } finally {
+    device.destroy();
+  }
+});
+
 it('R1 preserves CPU convergence by default while an explicit 100-step budget binds', async () => {
   const rows = 2048;
   const input = {

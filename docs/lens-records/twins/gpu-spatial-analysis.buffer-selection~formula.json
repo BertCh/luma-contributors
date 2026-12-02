@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-spatial-analysis.buffer-selection</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{selected}{s_i}=\\mathbf{1}[0\\le\\min_{\\term{feature}{j}}\\term{distance}{\\lVert\\mathbf{x}_i-\\mathbf{f}_j\\rVert_2}\\le\\term{radius}{r}]</pre><p class=\"lens-ascii\">For finite nonnegative radius r, select a point iff its nearest-library planar distance is &gt;= 0 and &lt;= r; r=300 metres here. Invalid radii select nothing; unmatched output distance is -1.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-mask\" data-value=\"selected\">selection mask · output · maskOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-mask\" data-value=\"feature\">feature · input · featureIds</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-join-distance\" data-value=\"distance\">planar distance · intermediate · distance</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-join-distance\" data-value=\"radius\">buffer radius · parameter · radius</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-spatial-analysis.buffer-selection</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{selected}{s_i}=\\mathbf{1}[0\\le\\min_{\\term{feature}{j}}\\term{distance}{\\lVert\\mathbf{x}_i-\\mathbf{f}_j\\rVert_2}\\le\\term{radius}{r}]</pre><p class=\"lens-ascii\">For finite nonnegative radius r, select a point iff its nearest-library planar distance is &gt;= 0 and &lt;= r; r=300 metres here. Invalid radii select nothing; unmatched output distance is -1.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-mask\" data-value=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-mask\" data-symbol-id=\"selected\">selection mask · output · maskOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-mask\" data-value=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-mask\" data-symbol-id=\"feature\">feature · input · featureIds</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-join-distance\" data-value=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-join-distance\" data-symbol-id=\"distance\">planar distance · intermediate · distance</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-join-distance\" data-value=\"gpu-spatial-analysis-buffer-selection-compiled:buffer-selection-join-distance\" data-symbol-id=\"radius\">buffer radius · parameter · radius</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -82,12 +82,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:21.561Z",
-    "runId": "run-065e24cf",
+    "date": "2026-12-02T09:39:49.623Z",
+    "runId": "run-c15741f5",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-065e24cf",
+    "runId": "run-c15741f5",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

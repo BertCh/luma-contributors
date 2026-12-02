@@ -282,3 +282,200 @@ it('GPUTrajectoryClosestApproach reports entry, hit and pair overflow', async ()
   ).toBe(1);
   device.destroy?.();
 }, 120000);
+
+it('keeps a closed-circle tangency at zero duration', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const options = {
+    distance: 1,
+    cellSize: 32768,
+    timeCellSize: 2 ** 25,
+    entryCapacity: 128,
+    hitCapacity: 32,
+    pairCapacity: 1
+  };
+  const stationary: ClosestApproachTrack = {
+    positions: [
+      [0, 0],
+      [0, 0]
+    ],
+    times: [0, 16384]
+  };
+  const result = await runClosestApproach(
+    device,
+    [
+      stationary,
+      {
+        positions: [
+          [8192, 1],
+          [-8192, 1]
+        ],
+        times: [0, 16384]
+      }
+    ],
+    options
+  );
+  expect(result.count).toBe(1);
+  expect(result.firstTimes).toEqual([8192]);
+  expect(result.durations).toEqual([0]);
+  expect(result.closestTimes).toEqual([8192]);
+  expect(result.minimumDistances).toEqual([1]);
+  expect(result.candidateOverflow).toBe(0);
+});
+
+it('preserves closest approach under a large common spatial translation', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const translation = 2 ** 100;
+  const executeCrossing = async (origin: number) => {
+    const {count, firstTimes, durations, closestTimes, minimumDistances, candidateOverflow} =
+      await runClosestApproach(
+        device,
+        [
+          {
+            positions: [
+              [0, origin],
+              [0, origin]
+            ],
+            times: [0, 2048]
+          },
+          {
+            positions: [
+              [1024, origin],
+              [-1024, origin]
+            ],
+            times: [0, 2048]
+          }
+        ],
+        {
+          distance: 1,
+          cellSize: translation,
+          timeCellSize: 4096,
+          entryCapacity: 32,
+          hitCapacity: 8,
+          pairCapacity: 1
+        }
+      );
+    return {count, firstTimes, durations, closestTimes, minimumDistances, candidateOverflow};
+  };
+  const untranslated = await executeCrossing(0);
+  expect(untranslated).toEqual({
+    count: 1,
+    firstTimes: [1023],
+    durations: [2],
+    closestTimes: [1024],
+    minimumDistances: [0],
+    candidateOverflow: 0
+  });
+  expect(await executeCrossing(translation)).toEqual(untranslated);
+});
+
+it('keeps the full duration of a contained encounter', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const origin = 2 ** 45;
+  for (const span of [1, 2 ** 105]) {
+    const result = await runClosestApproach(
+      device,
+      [
+        {
+          positions: [
+            [0, origin],
+            [2 ** -26, origin]
+          ],
+          times: [0, span]
+        },
+        {
+          positions: [
+            [1, origin],
+            [1, origin]
+          ],
+          times: [0, span]
+        }
+      ],
+      {
+        distance: 2,
+        cellSize: origin,
+        timeCellSize: span,
+        entryCapacity: 32,
+        hitCapacity: 8,
+        pairCapacity: 1
+      }
+    );
+    expect(result.count).toBe(1);
+    expect(result.firstTimes).toEqual([0]);
+    expect(result.durations).toEqual([span]);
+    expect(result.minimumDistances).toEqual([1]);
+    expect(result.candidateOverflow).toBe(0);
+  }
+});
+
+it('rejects a staggered near miss while interpolating between fixes', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const result = await runClosestApproach(
+    device,
+    [
+      {
+        positions: [
+          [0, 0],
+          [0, 0]
+        ],
+        times: [1, 2]
+      },
+      {
+        positions: [
+          [0, 0],
+          [0, 2]
+        ],
+        times: [0, 4]
+      }
+    ],
+    {
+      distance: 0.25,
+      cellSize: 2 ** 24,
+      timeCellSize: 4,
+      entryCapacity: 32,
+      hitCapacity: 8,
+      pairCapacity: 1
+    }
+  );
+  expect(result.count).toBe(0);
+  expect(result.candidateOverflow).toBe(0);
+});
+
+it('flags a clamped segment spanning 2^31 coordinate steps', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const result = await runClosestApproach(
+    device,
+    [
+      {
+        positions: [
+          [-(2 ** 30), 0],
+          [2 ** 30, 0]
+        ],
+        times: [0, 1]
+      },
+      {
+        positions: [
+          [0, 0],
+          [0, 0]
+        ],
+        times: [0, 1]
+      }
+    ],
+    {
+      distance: 1,
+      cellSize: 1,
+      timeCellSize: 4,
+      entryCapacity: 32,
+      hitCapacity: 32,
+      pairCapacity: 1
+    }
+  );
+  expect(result.count).toBe(0);
+  expect(result.entryOverflow).toBe(1);
+  expect(result.candidateOverflow).toBe(1);
+  expect(result.hitOverflow).toBe(0);
+});

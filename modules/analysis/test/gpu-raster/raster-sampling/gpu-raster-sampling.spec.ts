@@ -115,7 +115,7 @@ async function createHarness(scene: Scene, withPointCount: boolean) {
       parameters: parameterBuffer.importToGraph(graph),
       output: {
         values: importGraphBuffer(graph, 'values', buffers.values, 'float32', pointCapacity),
-        outputValidity: importGraphBuffer(
+        validity: importGraphBuffer(
           graph,
           'validity-out',
           buffers.validityOut,

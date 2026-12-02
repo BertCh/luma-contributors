@@ -363,10 +363,15 @@ const compiled = await graph.compileAsync();`,
         type: 'GraphDataView<"uint32x2">',
         description: 'Occupied cell keys, ascending.'
       },
-      {name: 'counts', type: 'GraphDataView<"uint32">', description: 'Rows per cell.'},
-      {name: 'sumValues', type: 'GraphDataView<"float32">', description: 'Sum of values per cell.'},
-      {name: 'minimums', type: 'GraphDataView<"float32">', description: 'Smallest value per cell.'},
-      {name: 'maximums', type: 'GraphDataView<"float32">', description: 'Largest value per cell.'},
+      {name: 'rowCount', type: 'GraphDataView<"uint32">', description: 'Rows per cell.'},
+      {
+        name: 'fixedPointSum',
+        type: 'GraphDataView<"uint32x2">',
+        description: 'Signed 64-bit fixed-point sum per cell.'
+      },
+      {name: 'sum', type: 'GraphDataView<"float32">', description: 'Sum of values per cell.'},
+      {name: 'minimum', type: 'GraphDataView<"float32">', description: 'Smallest value per cell.'},
+      {name: 'maximum', type: 'GraphDataView<"float32">', description: 'Largest value per cell.'},
       {
         name: 'status',
         type: 'GPUCardinalityPort & GPUOverflowStatusPort',
@@ -379,7 +384,7 @@ import {GPUCellAggregation} from '${IMPORT_PATH}';
 const graph = new GPUCommandGraph(device, {id: 'heat-grid'});
 const positions = graph.importGPUData('positions', lonLatData); // GPUData<'float32x2'>
 const values = graph.importGPUData('values', valueData); // GPUData<'float32'>
-const table = importCellTable(graph, 4096); // your helper: cells, counts, sumValues, status views
+const table = importCellTable(graph, 4096); // your helper: cells, rowCount, sum, status views
 
 graph.add(new GPUCellAggregation({
   family: 'quadbin', resolution: 14, positions, values, output: table
@@ -442,7 +447,7 @@ device.submit();`,
     ],
     outputs: [
       {name: 'cells', type: 'GraphDataView<"uint32x2">', description: 'Parent keys, ascending.'},
-      {name: 'counts', type: 'GraphDataView<"uint32">', description: 'Summed child counts.'},
+      {name: 'rowCount', type: 'GraphDataView<"uint32">', description: 'Summed child counts.'},
       {
         name: 'status',
         type: 'GPUCardinalityPort & GPUOverflowStatusPort & GPUCandidateStatusPort',

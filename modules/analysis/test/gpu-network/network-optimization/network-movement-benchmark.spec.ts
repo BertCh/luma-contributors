@@ -263,8 +263,8 @@ async function measure(
       graph.add(
         new GPUTrajectoryKalman({
           positions,
-          times,
-          offsets,
+          timestamps: times,
+          trackOffsets: offsets,
           parameters: input('float32', Float32Array.of(0.2, 0.5, 1, 5)),
           output: {
             filteredState: output('float32x4', size).view,
@@ -279,8 +279,8 @@ async function measure(
       graph.add(
         new GPUTrajectoryRestriction({
           positions,
-          times,
-          offsets,
+          timestamps: times,
+          trackOffsets: offsets,
           parameters: input('float32', Float32Array.of(0, 15, 2, -2, 10, 2, 5)),
           timeBoundary: 'left-closed',
           output: {

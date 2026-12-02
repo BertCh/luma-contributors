@@ -53,7 +53,7 @@ export type CPURasterFractionalZonalStatisticsOptions = Pick<
 >;
 export type CPURasterFractionalZonalStatisticsResult = {
   totals: Float32Array;
-  means: Float32Array;
+  mean: Float32Array;
   coveredArea: Float32Array;
   validArea: Float32Array;
   validity: Uint32Array;
@@ -178,7 +178,7 @@ export function computeRasterFractionalZonalStatisticsOnCPU(
   }
   const result: CPURasterFractionalZonalStatisticsResult = {
     totals: new Float32Array(options.zoneCount).fill(NaN),
-    means: new Float32Array(options.zoneCount).fill(NaN),
+    mean: new Float32Array(options.zoneCount).fill(NaN),
     coveredArea: new Float32Array(options.zoneCount).fill(NaN),
     validArea: new Float32Array(options.zoneCount).fill(NaN),
     validity: new Uint32Array(options.zoneCount)
@@ -206,7 +206,7 @@ export function computeRasterFractionalZonalStatisticsOnCPU(
       if (area > 0) {
         result.validity[zone] = 1;
         result.totals[zone] = totals[zone];
-        result.means[zone] = mean;
+        result.mean[zone] = mean;
       }
     }
   }
@@ -250,7 +250,7 @@ export class CPURasterFractionalZonalStatisticsOperation extends GPUCPUOperation
     ]);
     const output = Object.freeze({
       totals: captured.output.totals,
-      means: captured.output.means,
+      mean: captured.output.mean,
       coveredArea: captured.output.coveredArea,
       validArea: captured.output.validArea,
       validity: captured.output.validity
@@ -339,7 +339,7 @@ export class CPURasterFractionalZonalStatisticsOperation extends GPUCPUOperation
         );
         return {
           [props.output.totals]: result.totals,
-          [props.output.means]: result.means,
+          [props.output.mean]: result.mean,
           [props.output.coveredArea]: result.coveredArea,
           [props.output.validArea]: result.validArea,
           [props.output.validity]: result.validity

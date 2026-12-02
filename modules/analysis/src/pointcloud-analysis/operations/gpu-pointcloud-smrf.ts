@@ -198,9 +198,28 @@ export class GPUPointCloudSMRF implements GPUCommandNodeProducer {
   readonly cutRadius: number;
   readonly estimatedCommandNodeCount: number;
   constructor(inputProps: GPUPointCloudSMRFProps) {
-    this.props = inputProps;
-    const identifier = inputProps.id ?? 'gpu-pointcloud-smrf';
-    validateGraphPorts(identifier, inputProps, {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? 'gpu-pointcloud-smrf';
+    const grid =
+      captured.grid &&
+      captureConstructionFields(captured.grid, [
+        'origin',
+        'cellSize',
+        'width',
+        'height',
+        'rowDirection'
+      ]);
+    const props = Object.freeze({
+      ...captured,
+      ...(grid && {
+        grid: Object.freeze({
+          ...grid,
+          origin: grid.origin && Object.freeze([...grid.origin] as const)
+        })
+      }),
+      output: captured.output && captureConstructionFields(captured.output, OUTPUT_FIELDS)
+    });
+    validateGraphPorts(this.id, props, {
       positions: {required: true, viewType: 'data', formats: ['float32x3']},
       classifications: {required: true, viewType: 'data', formats: ['uint32']},
       mask: {required: false, viewType: 'data', formats: ['uint32']},
@@ -210,18 +229,13 @@ export class GPUPointCloudSMRF implements GPUCommandNodeProducer {
       'output.outputClassifications': {required: true, viewType: 'data', formats: ['uint32']},
       'output.status': {required: true, viewType: 'data', formats: ['uint32']}
     });
-    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
-    this.id = captured.id ?? 'gpu-pointcloud-smrf';
+    this.props = props;
+    validateRequirement(this.id, props.grid != null, 'grid must be given');
     validateRequirement(
       this.id,
-      captured.output !== undefined && captured.output !== null,
-      'output must be given'
+      props.grid.origin != null,
+      'grid.origin must hold exactly two finite float32 coordinates'
     );
-    const props = Object.freeze({
-      ...captured,
-      output: captureConstructionFields(captured.output, OUTPUT_FIELDS)
-    });
-    this.props = props;
     validatePointCloudGrid(props.grid, this.id);
     // One-sided slope differences require at least two rows and columns.
     validateCapacity(this.id, 'grid.width', props.grid.width, 2);

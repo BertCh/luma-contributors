@@ -33,19 +33,19 @@ import {
   createGraphChunkDispatchParameters,
   type GraphChunkDispatchPlan
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import {
-  GPU_SPHERICAL_CONVEX_MAXIMUM_VERTICES,
-  GPU_SPHERICAL_CONVEX_MINIMUM_VERTICES,
   GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT,
   GPU_SPHERICAL_MAXIMUM_TOLERANCE,
   GPU_SPHERICAL_MINIMUM_TOLERANCE,
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT,
   validateAngularTolerance
 } from './spherical-limits';
+import {SPHERICAL_CONVEX_VALIDATION_WGSL} from './spherical-convex-validation-wgsl';
 
 /** Status of one containment row: the value of `output.status`. */
 export const GPU_SPHERICAL_CONVEX_CONTAINS_STATUS_VALID = 0;
@@ -132,20 +132,40 @@ export class GPUSphericalConvexContains<
   private readonly chunkPlan: GraphChunkDispatchPlan;
   /** Validated coordinate space of the unit vectors. */
   readonly spatialContext: GPUSpatialContext;
+  readonly props: GPUSphericalConvexContainsProps<
+    QueryRows,
+    SelectorRows,
+    ContainsRows,
+    StatusRows
+  >;
   constructor(
-    readonly props: GPUSphericalConvexContainsProps<
-      QueryRows,
-      SelectorRows,
-      ContainsRows,
-      StatusRows
-    >
+    input: GPUSphericalConvexContainsProps<QueryRows, SelectorRows, ContainsRows, StatusRows>
   ) {
-    this.id = props.id ?? 'spherical-convex-contains';
+    const fields = captureConstructionFields(input, [
+      'id',
+      'spatialContext',
+      'positions',
+      'offsets',
+      'queries',
+      'polygonIndices',
+      'boundary',
+      'complement',
+      'tolerance',
+      'output'
+    ]);
+    const output = captureConstructionFields(fields.output, ['contains', 'status']);
+    this.id = fields.id ?? 'spherical-convex-contains';
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
-      props.spatialContext ?? GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT,
+      fields.spatialContext ?? GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT,
       GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT
     );
+    const props = Object.freeze({
+      ...fields,
+      ...(fields.spatialContext ? {spatialContext: this.spatialContext} : {}),
+      output
+    });
+    this.props = props;
     validateSinglePackedView(props.positions, ['float32x3'], `${this.id} positions`);
     validateSinglePackedView(props.offsets, ['uint32'], `${this.id} offsets`);
     this.chunkPlan = planGraphChunkDispatch(this.id, {
@@ -355,27 +375,23 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
         {name: 'contains', view: props.output.contains, type: 'u32', access: 'read_write'},
         {name: 'status', view: props.output.status, type: 'u32', access: 'read_write'}
       ],
-      declarations: `const CONTAINS_TOLERANCE: f32 = ${props.tolerance ?? 1e-6};
-fn containsPosition(row: u32) -> vec3f { let offset = positionsOffset + row * 3u; return vec3f(positions[offset], positions[offset + 1u], positions[offset + 2u]); }
-fn containsUnit(point: vec3f) -> bool { let squared = dot(point, point); return (bitcast<u32>(squared) & 0x7f800000u) != 0x7f800000u && abs(squared - 1.0) <= 1e-4; }`,
+      declarations: `const SPHERICAL_TOLERANCE: f32 = ${props.tolerance ?? 1e-6};
+fn spherePosition(_second: bool, row: u32) -> vec3f { let offset = positionsOffset + row * 3u; return vec3f(positions[offset], positions[offset + 1u], positions[offset + 2u]); }
+${SPHERICAL_CONVEX_VALIDATION_WGSL}`,
       body: `let queryOffset = queriesOffset + index * 3u; let point = vec3f(queries[queryOffset], queries[queryOffset + 1u], queries[queryOffset + 2u]);
 let polygon = polygonIndices[polygonIndicesOffset + index]; var failure = 0u; var inside = true; var boundary = false;
-if (!containsUnit(point) || polygon >= ${props.offsets.length - 1}u) { failure = 1u; }
+if (!sphereUnit(point) || polygon >= ${props.offsets.length - 1}u) { failure = 1u; }
 if (failure == 0u) {
   let begin = offsets[offsetsOffset + polygon]; let end = offsets[offsetsOffset + polygon + 1u];
-  if (begin > end || end > ${props.positions.length}u || end - begin < ${GPU_SPHERICAL_CONVEX_MINIMUM_VERTICES}u || end - begin > ${GPU_SPHERICAL_CONVEX_MAXIMUM_VERTICES}u) { failure = 1u; }
-  if (failure == 0u) {
-    var center = vec3f(0.0);
-    for (var vertex = begin; vertex < end; vertex++) { let position = containsPosition(vertex); if (!containsUnit(position)) { failure = 1u; } center += position; }
-    if (length(center) < CONTAINS_TOLERANCE) { failure = 1u; } else { center = normalize(center); }
-    for (var edge = begin; edge < end && failure == 0u; edge++) {
-      let first = containsPosition(edge); let second = containsPosition(select(edge + 1u, begin, edge + 1u == end));
-      let crossing = cross(first, second);
-      if (length(crossing) <= CONTAINS_TOLERANCE || dot(center, first) <= CONTAINS_TOLERANCE) { failure = 1u; break; }
-      let normal = normalize(crossing);
-      if (dot(normal, center) <= CONTAINS_TOLERANCE) { failure = 1u; break; }
-      for (var vertex = begin; vertex < end; vertex++) { if (dot(normal, containsPosition(vertex)) < -CONTAINS_TOLERANCE) { failure = 1u; } }
-      let side = dot(normal, point); inside = inside && side >= -CONTAINS_TOLERANCE; boundary = boundary || abs(side) <= CONTAINS_TOLERANCE;
+  if (!sphereValid(false, begin, end, ${props.positions.length}u)) {
+    failure = 1u;
+  } else {
+    for (var edge = begin; edge < end; edge++) {
+      let next = select(edge + 1u, begin, edge + 1u == end);
+      let normal = normalize(cross(spherePosition(false, edge), spherePosition(false, next)));
+      let side = dot(normal, point);
+      inside = inside && side >= -SPHERICAL_TOLERANCE;
+      boundary = boundary || abs(side) <= SPHERICAL_TOLERANCE;
     }
   }
 }

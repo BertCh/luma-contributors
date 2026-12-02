@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
+import * as likelihoodSearch from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-spatial-error-likelihood-polynomial';
 import {
   computeSpatialLagMaximumLikelihoodOnCPU,
   CPUSpatialLagMaximumLikelihoodOperation
@@ -191,6 +192,92 @@ it("fits e1'e1=0: the reciprocal-pair closed form has rho zero and defined varia
   expect(result.summary[19]).toBe(1);
 });
 
+const STATIONARITY_INPUT = {
+  weights: {
+    offsets: Uint32Array.of(0, 1, 2, 2, 2, 2, 2),
+    neighbors: Uint32Array.of(1, 0),
+    weights: Float32Array.of(1, 1)
+  },
+  predictors: Float32Array.of(0, 0, 1, 1, -1, -1),
+  response: Float32Array.of(0, 0, 1, -1, 1, -1),
+  eigenvalues: Float32Array.of(-1, 0, 0, 0, 0, 1)
+};
+const STATIONARITY_OPTIONS = {
+  predictorCount: 1,
+  maximumPower: 4,
+  logDeterminant: 'exact' as const
+};
+
+function expectUnusableFit(
+  result: ReturnType<typeof computeSpatialLagMaximumLikelihoodOnCPU>,
+  rowCount: number
+) {
+  expect(result.status[0]).toBe(3);
+  expect(result.converged[0]).toBe(0);
+  expect(result.table.every(Number.isNaN)).toBe(true);
+  expect(result.summary[0]).toBe(rowCount);
+  expect(result.summary.subarray(1).every(Number.isNaN)).toBe(true);
+}
+
+it('withholds the fit for a finite candidate that fails the stationarity check', () => {
+  // Wy=0, so the profile is a constant plus log(1-rho²) and rho=0 is its true maximum.
+  const search = vi.spyOn(likelihoodSearch, 'getCPUSpatialErrorLikelihoodCandidates');
+  try {
+    search.mockReturnValueOnce([{parameter: 0.8, atBoundary: false}]);
+    const result = computeSpatialLagMaximumLikelihoodOnCPU(
+      STATIONARITY_INPUT,
+      STATIONARITY_OPTIONS
+    );
+    expect(search).toHaveBeenCalledOnce();
+    expectUnusableFit(result, 6);
+    expectRegressionRowsClose(result.residuals, STATIONARITY_INPUT.response, 0);
+    expect(Array.from(result.powerTraces)).toEqual([0, 2, 0, 2]);
+    expect(Array.from(result.powerSums)).toEqual([2, 2, 2, 2]);
+    expect(Array.from(result.powerTraceStandardErrors)).toEqual([0, 0, 0, 0]);
+    expect(result.infinityNorm[0]).toBe(1);
+  } finally {
+    search.mockRestore();
+  }
+});
+
+it('withholds the fit for a nonfinite response and retains the independent trace diagnostics', () => {
+  const response = STATIONARITY_INPUT.response.slice();
+  response[0] = NaN;
+  const result = computeSpatialLagMaximumLikelihoodOnCPU(
+    {...STATIONARITY_INPUT, response},
+    STATIONARITY_OPTIONS
+  );
+  expectUnusableFit(result, 6);
+  expect(result.residuals.every(Number.isNaN)).toBe(true);
+  expect(Array.from(result.powerTraces)).toEqual([0, 2, 0, 2]);
+  expect(Array.from(result.powerSums)).toEqual([2, 2, 2, 2]);
+  expect(Array.from(result.powerTraceStandardErrors)).toEqual([0, 0, 0, 0]);
+  expect(result.infinityNorm[0]).toBe(1);
+});
+
+it('publishes a constrained boundary optimum with status zero and converged zero', () => {
+  // Two self loops on zero responses keep Wy=0. The profile adds 2 log(1-rho) and decreases.
+  const result = computeSpatialLagMaximumLikelihoodOnCPU(
+    {
+      ...STATIONARITY_INPUT,
+      weights: {...STATIONARITY_INPUT.weights, neighbors: Uint32Array.of(0, 1)},
+      eigenvalues: Float32Array.of(0, 0, 0, 0, 1, 1)
+    },
+    STATIONARITY_OPTIONS
+  );
+  expect(result.status[0]).toBe(0);
+  expect(result.converged[0]).toBe(0);
+  expect(result.summary[15]).toBe(0);
+  expect(result.summary[16]).toBe(1);
+  expect(result.summary[1]).toBe(Math.fround(-0.99));
+  expect(result.table[8]).toBe(result.summary[1]);
+  expect(result.summary[3]).toBeCloseTo(
+    -3 * (Math.log((4 / 6) * 2 * Math.PI) + 1) + 2 * Math.log(1.99),
+    6
+  );
+  expectRegressionRowsClose(result.residuals, STATIONARITY_INPUT.response, 0);
+});
+
 it('does not certify a zero-RSS pole inside the admissible interval as a finite maximum', () => {
   const response = Float32Array.of(-3, 1, -1, 2, 4, -2, 0, -1);
   const neighbors = Uint32Array.of(4, 5, 6, 7, 0, 1, 2, 3);
@@ -210,8 +297,9 @@ it('does not certify a zero-RSS pole inside the admissible interval as a finite 
     },
     {predictorCount: 1, logDeterminant: 'exact', maximumPower: 8}
   );
-  expect(result.status[0]).toBe(3);
-  expect(result.converged[0]).toBe(0);
+  expectUnusableFit(result, response.length);
+  expect(result.residuals.every(Number.isNaN)).toBe(true);
+  expect(Array.from(result.powerTraces)).toEqual([0, 8, 0, 8, 0, 8, 0, 8]);
 });
 
 it('preserves response/weight scaling, unused capacity, sentinel neighbors and the Philox seed', () => {
@@ -299,7 +387,6 @@ it('reports too few rows, rank deficiency, zero links and non-finite inputs with
   );
   expect(singular.status[0]).toBe(1);
   for (const invalid of [
-    {...input, response: Float32Array.from(input.response, (value, row) => (row ? value : NaN))},
     {
       ...input,
       weights: {...input.weights, weights: new Float32Array(input.weights.weights.length)}

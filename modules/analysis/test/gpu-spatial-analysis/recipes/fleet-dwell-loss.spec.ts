@@ -60,7 +60,7 @@ it.each([
           trackOverflow: track.view,
           eventOverflow: final.view
         },
-        table: {sumValues: sums.view}
+        table: {sum: sums.view}
       }
     });
     const statistics = result.status.stages.find(stage => stage.stage === 'zone-statistics');

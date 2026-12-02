@@ -48,6 +48,7 @@ import {
 } from './track-similarity-edit-programs';
 import {
   validateCapacity,
+  validateFiniteNumber,
   validateRequirement,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
@@ -222,9 +223,6 @@ export function decodeGPUTrackSimilarityPairStatus(
 export type GPUTrackSimilarityPairStatus = ReturnType<
   typeof decodeGPUTrackSimilarityPairStatus
 >[number];
-/** Status decoder spelling for consumers using producer-level status naming. */
-export const decodeGPUTrackSimilarityStatus = decodeGPUTrackSimilarityPairStatus;
-
 /** Caller-owned per-pair outputs of {@link GPUTrackSimilarity}. At least one measure is required. */
 export type GPUTrackSimilarityOutput = {
   /** Optional per-pair symmetric discrete Hausdorff distance in the context's length unit, NaN when not computed. */
@@ -383,6 +381,59 @@ export type GPUTrackSimilarityProps = {
   output: GPUTrackSimilarityOutput;
 };
 
+/** @internal Validate metric options shared by direct similarity and threshold search. */
+export function validateTrackSimilarityMetricOptions(
+  id: string,
+  props: Pick<
+    GPUTrackSimilarityProps,
+    | 'maximumFrechetVertexCount'
+    | 'dynamicTimeWarpingBandRadius'
+    | 'lcssTolerance'
+    | 'lcssBandRadius'
+    | 'editDistanceTolerance'
+  >
+): void {
+  validateCapacity(
+    id,
+    'maximumFrechetVertexCount',
+    props.maximumFrechetVertexCount ?? 256,
+    1,
+    MAXIMUM_FRECHET_VERTEX_COUNT
+  );
+  const {dynamicTimeWarpingBandRadius, lcssBandRadius} = props;
+  if (dynamicTimeWarpingBandRadius !== undefined) {
+    validateCapacity(
+      id,
+      'dynamicTimeWarpingBandRadius',
+      dynamicTimeWarpingBandRadius,
+      0,
+      MAXIMUM_BAND_RADIUS
+    );
+  }
+  if (lcssBandRadius !== undefined) {
+    validateCapacity(id, 'lcssBandRadius', lcssBandRadius, 0, MAXIMUM_BAND_RADIUS);
+  }
+  for (const name of ['lcssTolerance', 'editDistanceTolerance'] as const) {
+    const tolerance = props[name] ?? 1;
+    validateFiniteNumber(id, name, tolerance, 0);
+    validateRequirement(id, tolerance >= 0, `${name} must be nonnegative`);
+  }
+}
+
+/** Validates the input tuple and captures its coordinates for the GPU constructors. */
+export function captureTrackSimilarityGapPoint(
+  id: string,
+  gapPoint: GPUTrackSimilarityProps['editDistanceGapPoint']
+): GPUTrackSimilarityProps['editDistanceGapPoint'] {
+  if (gapPoint == null) return undefined;
+  validateRequirement(id, gapPoint.length === 2, 'editDistanceGapPoint must have two coordinates');
+  const horizontal = gapPoint[0];
+  const vertical = gapPoint[1];
+  validateFiniteNumber(id, 'editDistanceGapPoint', horizontal);
+  validateFiniteNumber(id, 'editDistanceGapPoint', vertical);
+  return Object.freeze([horizontal, vertical]);
+}
+
 /**
  * Computes Hausdorff, discrete Frechet and maximum vertex distance between pairs of lines or
  * polygon boundaries (rings given as closed vertex sequences).
@@ -432,19 +483,40 @@ export class GPUTrackSimilarity implements GPUCommandNodeProducer {
   readonly densifySubdivisions: number;
 
   constructor(input: GPUTrackSimilarityProps) {
-    this.id = input.id ?? 'track-similarity';
+    const snapshot = captureConstructionFields(input, [
+      'id',
+      'spatialContext',
+      'linesA',
+      'linesB',
+      'pairA',
+      'pairB',
+      'activePairCount',
+      'densify',
+      'maximumFrechetVertexCount',
+      'frechetEpsilon',
+      'dynamicTimeWarpingBandRadius',
+      'editDistanceTolerance',
+      'editDistanceGapPoint',
+      'lcssTolerance',
+      'lcssBandRadius',
+      'output'
+    ]);
+    this.id = snapshot.id ?? 'track-similarity';
     const {id} = this;
     this.spatialContext = resolveGPUSpatialContext(
       id,
-      input.spatialContext,
+      snapshot.spatialContext,
       SPATIAL_CONTEXT_SUPPORT
     );
     this.sphereRadius = getGPUGreatCircleRadius(this.spatialContext);
-    const props = {
-      ...input,
-      linesA: snapshotLineFeatureGeometry(id, input.linesA),
-      linesB: input.linesB && snapshotLineFeatureGeometry(id, input.linesB),
-      output: captureConstructionFields(input.output, [
+    const editDistanceGapPoint = captureTrackSimilarityGapPoint(id, snapshot.editDistanceGapPoint);
+    const props = Object.freeze({
+      ...snapshot,
+      ...(snapshot.spatialContext && {spatialContext: this.spatialContext}),
+      linesA: snapshotLineFeatureGeometry(id, snapshot.linesA),
+      linesB: snapshot.linesB && snapshotLineFeatureGeometry(id, snapshot.linesB),
+      ...(editDistanceGapPoint && {editDistanceGapPoint}),
+      output: captureConstructionFields(snapshot.output, [
         'hausdorff',
         'frechet',
         'frechetWithin',
@@ -456,7 +528,7 @@ export class GPUTrackSimilarity implements GPUCommandNodeProducer {
         'maximumDistance',
         'pairStatus'
       ])
-    };
+    });
     this.props = props;
     const {linesA, linesB, output} = props;
     validateMultipartTrackMeasures(
@@ -524,15 +596,7 @@ export class GPUTrackSimilarity implements GPUCommandNodeProducer {
         throw new Error(`${id} frechetEpsilon must contain one float32 row`);
       }
     }
-    if (props.dynamicTimeWarpingBandRadius !== undefined) {
-      validateCapacity(
-        id,
-        'dynamicTimeWarpingBandRadius',
-        props.dynamicTimeWarpingBandRadius,
-        0,
-        MAXIMUM_BAND_RADIUS
-      );
-    }
+    validateTrackSimilarityMetricOptions(id, props);
     for (const [name, view, format] of [
       ['hausdorff', output.hausdorff, 'float32'],
       ['frechet', output.frechet, 'float32'],
@@ -552,20 +616,6 @@ export class GPUTrackSimilarity implements GPUCommandNodeProducer {
         }
       }
     }
-    if (!Number.isFinite(Math.fround(props.lcssTolerance ?? 1)) || (props.lcssTolerance ?? 1) < 0) {
-      throw new Error(`${id} lcssTolerance must be finite and nonnegative`);
-    }
-    if (
-      !Number.isFinite(Math.fround(props.editDistanceTolerance ?? 1)) ||
-      (props.editDistanceTolerance ?? 1) < 0
-    ) {
-      throw new Error(`${id} editDistanceTolerance must be finite and nonnegative`);
-    }
-    if (props.editDistanceGapPoint?.some(value => !Number.isFinite(Math.fround(value)))) {
-      throw new Error(`${id} editDistanceGapPoint must be finite`);
-    }
-    if (props.lcssBandRadius !== undefined)
-      validateCapacity(id, 'lcssBandRadius', props.lcssBandRadius, 0, MAXIMUM_BAND_RADIUS);
     const densify = props.densify ?? 0;
     if (!(densify >= 0 && densify <= 1)) {
       throw new Error(`${id} densify must be a fraction from 0 to 1`);
@@ -575,13 +625,6 @@ export class GPUTrackSimilarity implements GPUCommandNodeProducer {
       throw new Error(`${id} densify must be at least 1 / ${MAXIMUM_DENSIFY_SUBDIVISIONS}`);
     }
     this.maximumFrechetVertexCount = props.maximumFrechetVertexCount ?? 256;
-    validateCapacity(
-      id,
-      'maximumFrechetVertexCount',
-      this.maximumFrechetVertexCount,
-      1,
-      MAXIMUM_FRECHET_VERTEX_COUNT
-    );
     validateTrajectoryOutputRanges(this.id, this.props.output);
     validateGraphOutputsDisjointFromInputs(
       id,

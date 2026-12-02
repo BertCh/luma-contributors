@@ -90,7 +90,7 @@ function createFixture(
       parameters: settings.importToGraph(graph),
       output: {
         vectorRuggedness: importGraphBuffer(graph, 'vrm', vrm, 'float32', PIXEL_COUNT),
-        outputValidity: importGraphBuffer(graph, 'validity', validity, 'uint32', PIXEL_COUNT)
+        validity: importGraphBuffer(graph, 'validity', validity, 'uint32', PIXEL_COUNT)
       },
       ...overrides
     })

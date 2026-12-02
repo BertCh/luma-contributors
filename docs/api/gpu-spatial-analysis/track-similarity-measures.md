@@ -149,6 +149,8 @@ writes it to `output.lowerBound`. Pairs whose bound exceeds the `threshold` (wit
 margin of `1e-6`) get status 1 and skip the measure, and their distance is NaN. The survivors are
 compacted and evaluated, and `topK` selects the exact stable top-k among the pairs within the
 threshold, grouped by `pairA`.
+The bound and exact stages use the spatial context captured at construction. Search validates
+shared metric options, including the DTW band radius, at construction for every survivor capacity.
 
 | Measure | Planar lower bound | Great-circle lower bound | Why it never exceeds the measure |
 | --- | --- | --- | --- |
@@ -213,3 +215,7 @@ Read `decodeGPUTrackSimilarityPairStatus` on base pair-status readback. Bit 8 is
 bit 16 is `invalidDecisionThreshold`. An identical pair with negative epsilon can have distance 0,
 `frechetWithin` 0 and status 16: the decision is unavailable, not a measured rejection. Use
 `decisionValid` before interpreting the decision and the decoder's measure-validity fields for distances.
+For `GPUTrackSimilaritySearch.output.status`, read the search codes directly. A value of 0 means
+the pair was evaluated, 1 means the bound pruned it, 2 means the pair, data or threshold was
+invalid, 4 means the dynamic-program capacity was exceeded and 8 means the survivor capacity
+was exceeded.

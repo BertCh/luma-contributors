@@ -423,18 +423,6 @@
         "reason": "CORE-118 audit: Centrality convergence publication scans batch status records. Constructor validates fixedNodes + batchCount * nodeCountPerBatch <= GPU_MAXIMUM_COMMAND_NODE_COUNT = 32768, with fixedNodes >= 1 and nodeCountPerBatch >= 3. Thus batchCount <= floor((32768 - 1) / nodeCountPerBatch) <= 10922; the command budget is an enforced bound on this serial axis."
       }
     ],
-    "modules/analysis/src/gpu-network/network-optimization/gpu-network-facility-optimization.ts": [
-      {
-        "id": "6caa8fdb643d575b55d2040f3774381fc54c77da4d9e2c9edb38996016557227:1",
-        "description": "GPUNetworkFacilityOptimization.getCommandNodes.nodes: kernel [\"\\u0000-initialize\"] shader 3ff9a0ae3b1cbb890d13af9637876efae67024e88542395a184429b1a95e03e3",
-        "reason": "CORE-118 audit: Facility-optimization reference initialization validates demand, facility costs and capacities. Constructor MAXIMUM_FACILITY_COUNT = 16 and MAXIMUM_DEMAND_COUNT = 64 bound axes and at most 1024 demand/facility entries (256 for dispersion)."
-      },
-      {
-        "id": "db43dea71f8bc142f72279714a7eb9a76271a6ead2a4cb004507c43db8c1e639:1",
-        "description": "GPUNetworkFacilityOptimization.getCommandNodes: kernel [\"\\u0000-publish\"] shader 25d6cfefa59f1e1994c26ec3466134c552ebe6f89e0db44e1d616bbde672da81",
-        "reason": "CORE-118 audit: Facility-optimization reference publication clears/writes facilities and demand assignments; constructor MAXIMUM_FACILITY_COUNT = 16 and MAXIMUM_DEMAND_COUNT = 64 bound both axes."
-      }
-    ],
     "modules/analysis/src/gpu-network/network-optimization/gpu-network-louvain.ts": [
       {
         "id": "fe33b9c7f183e5712b5463dd9e62ac9ed2a5be2a8421498053a0d1818d30a4f9:1",
@@ -462,13 +450,6 @@
         "description": "createAnalysisSpacingStatisticsNodes: kernel [\"\\u0000-search-parameters\"] shader 2aa3e440e9f50ee1c573455beec290933e7cce6d3d10c2b5e482855ef741a2a4",
         "owner": "gates-scripts",
         "reason": "CORE-118 audit: Search-parameter publication clears GPU_NEIGHBOR_SEARCH_PARAMETER_LENGTH = 12 parameter words; the allocation and shader loop use that layout constant. Neighbor rank and row count do not bound this kernel."
-      }
-    ],
-    "modules/analysis/src/gpu-spatial-analysis/distribution-dynamics/gpu-classification-fit.ts": [
-      {
-        "id": "07ec1537f57d7723de17a3276b1462e37d61c4b344b9613a915e75580170fa42:1",
-        "description": "GPUClassificationFit.getCommandNodes: kernel [\"\\u0000-summary\"] shader 5fed250d6a449b0bfc88dd2262f5ba5fc93b2b9464dd007eb68c5f4d047cbd43",
-        "reason": "CORE-118 audit: Classification fit summary scans classes; constructor MAXIMUM_CLASS_COUNT = 256 bounds the class axis, row statistics are pre-reduced."
       }
     ],
     "modules/analysis/src/gpu-spatial-analysis/location-allocation/gpu-bounded-facility-allocation.ts": [
@@ -632,9 +613,9 @@
     ],
     "modules/analysis/src/gpu-spatial-analysis/spatial-validation/gpu-area-of-applicability.ts": [
       {
-        "id": "530aba615f83f5a37e0624ac4afb4a6821e2aeb136eca484c5e8b63205d4280f:1",
-        "description": "GPUAreaOfApplicability.getCommandNodes: kernel [\"\\u0000-mean-distance\"] shader f176c567e6ecaabd68a32a32fd512bfe2631c953d2b4358c281af1274299e21c",
-        "reason": "CORE-118 audit: Area-of-applicability mean-distance scans training rows, checks each predictor variance and clears the summary. Constructor GPU_AREA_OF_APPLICABILITY_MAXIMUM_TRAINING_ROWS = 65536 and GPU_AREA_OF_APPLICABILITY_MAXIMUM_PREDICTOR_COUNT = 16 bound row/predictor axes; GPU_AREA_OF_APPLICABILITY_SUMMARY_LENGTH = 6 bounds the fixed summary clear."
+        "id": "a9479054b8e40041326e9730df5e9839136130a72eb95827f67280687906e032:1",
+        "description": "GPUAreaOfApplicability.getCommandNodes: kernel [\"\\u0000-mean-distance\"] shader 630b2aadd0a5271ca16cb237bffb1805967c08facacc408e47165974750b92dd",
+        "reason": "CORE-118 audit: Area-of-applicability mean-distance scans training rows, checks each predictor variance (now with a per-column power-of-two scale) and clears the summary. Constructor GPU_AREA_OF_APPLICABILITY_MAXIMUM_TRAINING_ROWS = 65536 and GPU_AREA_OF_APPLICABILITY_MAXIMUM_PREDICTOR_COUNT = 16 bound row/predictor axes; GPU_AREA_OF_APPLICABILITY_SUMMARY_LENGTH = 6 bounds the fixed summary clear."
       },
       {
         "id": "1632a982d368fe8124870eecec7a08fc3d2c4bc0c0597c7075fbb8eb32c9beaf:1",

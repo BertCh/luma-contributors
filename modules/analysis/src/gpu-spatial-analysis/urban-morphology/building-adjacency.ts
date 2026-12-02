@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateLandscapeViews} from '../landscape-ecology/landscape-validation';
 import {captureUrbanLandscapeDestinations} from '../landscape-ecology/urban-landscape-destinations';
 import {
   measureBuildingStructures,
@@ -53,14 +54,21 @@ export type GPUBuildingAdjacencyProps = {
   orientations: GraphDataView<'float32'>;
   /** Optional explicit Queen/custom neighborhood; absent means positive shared walls. */
   contiguity?: GraphDataView<'uint32x2'>;
-  /** Optional true union/exterior-perimeter analysis. Buffering is explicit upstream geometry work. */
-  structures?: GPUBuildingStructureGeometry;
-  /**
-   * Caller-owned result views. Any view that is absent is a graph-owned transient view, as before.
-   * Formats and lengths are those of {@link GPUBuildingAdjacencyOutput}.
-   */
-  output?: Partial<GPUBuildingAdjacencyOutput>;
-};
+} & (
+  | {
+      /** Enables union and exterior-perimeter analysis on the supplied upstream geometry. */
+      structures: GPUBuildingStructureGeometry;
+      /** Caller-owned result views. Omitted views are graph-owned transients. */
+      output?: Partial<GPUBuildingAdjacencyOutput>;
+    }
+  | {
+      structures?: undefined;
+      /** Caller-owned result views. Omitted views are graph-owned transients. */
+      output?: Partial<Omit<GPUBuildingAdjacencyOutput, 'structurePerimeters'>> & {
+        structurePerimeters?: never;
+      };
+    }
+);
 
 /** Shared-wall adjacency and axial alignment from the existing shared-path topology contributor. */
 export function addBuildingAdjacencyRecipe<Parameters>(
@@ -102,25 +110,43 @@ function declareBuildingAdjacencyRecipe<Parameters>(
     'complete',
     'structurePerimeters'
   ]);
-  // Inputs, supplied outputs and structures are otherwise checked between kernels: reject them
-  // before the first node.
-  validateGraphViewsBelongToGraph(id, graph, [
-    runs.positions,
-    runs.offsets,
-    runs.leftSourceIds,
-    runs.rightSourceIds,
-    runs.forward,
-    status.count,
-    status.overflow,
-    status.uncertainCount,
-    status.candidateOverflow,
-    status.requiredCount,
-    status.vertexCount,
-    status.requiredVertexCount,
-    props.lineBuildingIds,
-    props.orientations,
-    props.contiguity
-  ]);
+  validateRequirement(
+    id,
+    output?.structurePerimeters === undefined || Boolean(props.structures),
+    'output.structurePerimeters requires structures'
+  );
+  const geometry = props.structures?.geometry;
+  const inputs = {
+    'sharedPaths.runs.positions': runs.positions,
+    'sharedPaths.runs.offsets': runs.offsets,
+    'sharedPaths.runs.leftSourceIds': runs.leftSourceIds,
+    'sharedPaths.runs.rightSourceIds': runs.rightSourceIds,
+    'sharedPaths.runs.forward': runs.forward,
+    'sharedPaths.status.count': status.count,
+    'sharedPaths.status.overflow': status.overflow,
+    'sharedPaths.status.uncertainCount': status.uncertainCount,
+    'sharedPaths.status.candidateOverflow': status.candidateOverflow,
+    'sharedPaths.status.requiredCount': status.requiredCount,
+    'sharedPaths.status.vertexCount': status.vertexCount,
+    'sharedPaths.status.requiredVertexCount': status.requiredVertexCount,
+    lineBuildingIds: props.lineBuildingIds,
+    orientations: props.orientations,
+    contiguity: props.contiguity,
+    'structures.geometry.positions': geometry?.positions,
+    'structures.geometry.featureOffsets': geometry?.featureOffsets,
+    'structures.geometry.polygonOffsets': geometry?.polygonOffsets,
+    'structures.geometry.ringOffsets': geometry?.ringOffsets
+  };
+  validateGraphViewsBelongToGraph(id, graph, Object.values(inputs));
+  if (output) {
+    // Compare logical ranges across the recipe. Each kernel checks its own co-bound views.
+    validateLandscapeViews(
+      id,
+      inputs,
+      Object.fromEntries(Object.entries(output).map(([name, view]) => [`output.${name}`, view])),
+      []
+    );
+  }
   validateProvidedRecipeViews(graph, [
     [`${id}-run-lengths`, 'float32', runs.leftSourceIds.length, output?.lengths],
     [`${id}-pairs`, 'float32x4', count * count, output?.pairs],

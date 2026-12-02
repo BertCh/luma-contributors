@@ -419,6 +419,66 @@ it('GPUInverseDistanceWeighting stays finite for tiny distances and large powers
   fixture.destroy();
 });
 
+it.each([
+  0, 2, 65
+])('GPUInverseDistanceWeighting keeps extreme predictions finite at capacity %i', async maximumNeighborCount => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const extent = [-1, -1, 1, 1] as const;
+  const neighborCount = maximumNeighborCount === 0 ? 0 : 2;
+  const large = 2 ** 127;
+  const cases = [
+    {distances: [1, 1], values: [large, large], searchRadius: 2, expected: large},
+    {distances: [2, 1], values: [large, -large], searchRadius: 2, expected: -0.6 * large},
+    {
+      distances: [4, 4],
+      values: [7, 7],
+      searchRadius: large,
+      expected: 7,
+      taper: 'modified-shepard'
+    },
+    {
+      distances: [1, 2],
+      values: [2 ** -120, 2 ** 100],
+      searchRadius: 3,
+      power: 256,
+      expected: 2 ** -120
+    },
+    {
+      distances: [2, 1],
+      values: [2 ** 100, 2 ** -120],
+      searchRadius: 3,
+      power: 256,
+      expected: 2 ** -120
+    }
+  ] as const;
+  for (const testCase of cases) {
+    const [left, right] = testCase.distances;
+    const fixture = createFixture(device, {
+      positions: Float32Array.of(-left, 0, right, 0),
+      values: Float32Array.from(testCase.values),
+      width: 1,
+      height: 1,
+      indexGridSize: [1, 1],
+      indexBounds: [-5, -5, 5, 5],
+      maximumNeighborCount
+    });
+    try {
+      const result = await fixture.run({
+        extent,
+        searchRadius: testCase.searchRadius,
+        neighborCount,
+        power: 'power' in testCase ? testCase.power : 2,
+        taper: 'taper' in testCase ? testCase.taper : 'none'
+      });
+      expect(result.counts[0]).toBe(2);
+      expect(result.values[0] / testCase.expected).toBeCloseTo(1, 5);
+    } finally {
+      fixture.destroy();
+    }
+  }
+});
+
 it('GPUInverseDistanceWeighting output feeds GPUTerrainContours in the same graph', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

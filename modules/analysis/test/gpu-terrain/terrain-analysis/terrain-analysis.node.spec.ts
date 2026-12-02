@@ -592,7 +592,7 @@ it('GPUTerrainContours validates and schedules indirect draw layouts', () => {
   device.destroy();
 });
 
-it('retains the first overflow OR when the aggregate shares default or custom draw words', () => {
+it('rejects an aggregate overflow word inside the selected default or custom draw record (R07 F3)', () => {
   const device = createNullWebGPUDevice();
   try {
     for (const drawLayout of [undefined, 'line-list'] as const) {
@@ -605,25 +605,23 @@ it('retains the first overflow OR when the aggregate shares default or custom dr
           length: 3,
           byteOffset: 4
         });
-        const contributor = new GPUTerrainContours({
-          grid: makeGPURasterMetadata({width: 2, height: 2}),
-          elevation: createBand(graph, 'elevation', 4),
-          levels: [
-            {
-              level: 1,
-              vertices: createTransientView(graph, 'vertices', 'float32x2', 2),
-              status: {count: createTransientView(graph, 'count', 'uint32', 1)},
-              draw,
-              drawLayout
-            }
-          ],
-          output: {status: {overflow}}
-        });
-        const ids = contributor.getCommandNodes(graph).map(node => node.id);
-        expect(ids.at(-1)).toBe('terrain-contours-overflow-0');
-        expect(ids.at(-2)).toBe(
-          drawLayout ? 'terrain-contours-level-0-draw' : 'terrain-contours-level-0-publish'
-        );
+        expect(
+          () =>
+            new GPUTerrainContours({
+              grid: makeGPURasterMetadata({width: 2, height: 2}),
+              elevation: createBand(graph, 'elevation', 4),
+              levels: [
+                {
+                  level: 1,
+                  vertices: createTransientView(graph, 'vertices', 'float32x2', 2),
+                  status: {count: createTransientView(graph, 'count', 'uint32', 1)},
+                  draw,
+                  drawLayout
+                }
+              ],
+              output: {status: {overflow}}
+            })
+        ).toThrow();
       } finally {
         commands.destroy();
       }

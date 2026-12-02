@@ -184,7 +184,7 @@ it('native numeric histogram classifies native edges for every format, null as z
     selected.destroy();
   }
   expect(session.registry.memoryUsage.reservedBytes.gpu).toBe(0);
-  await session.destroy();
+  await session.destroy(Promise.resolve());
   expect(results.length).toBe(3 * 3 * 7);
 });
 
@@ -263,7 +263,7 @@ it('native numeric histogram median and deviation stay exact and within the decl
     }
   } finally {
     selected.destroy();
-    await session.destroy();
+    await session.destroy(Promise.resolve());
   }
 }, 120000);
 
@@ -396,6 +396,6 @@ it('native grouped line series rank labels by first (bin, row), merge Others, an
     expect(session.registry.memoryUsage.reservedBytes.gpu).toBe(0);
   } finally {
     selected.destroy();
-    await session.destroy();
+    await session.destroy(Promise.resolve());
   }
 });

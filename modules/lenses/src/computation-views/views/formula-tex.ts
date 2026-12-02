@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUComputationFormulaSymbol} from '@luma-contributors/analysis/computation-record';
+import {
+  resolveGPUComputationCaptureGraph,
+  type GPUComputationCapture,
+  type GPUComputationFormulaSymbol
+} from '@luma-contributors/analysis/computation-record';
 import type {LensRecord} from '../registry/view-registration';
 import type {MarkProvenance} from '../types';
 import {getAllCaptures, getCaptureProvenance, getCaptureValue} from './record-queries';
 import {isUnknownCaptureValue} from './capture-missing-values';
-import {resolveGPUComputationCaptureGraph} from '@luma-contributors/analysis/computation-record';
 
 /** Pass to KaTeX's `macros` option to retain symbol ids as HTML data attributes. */
 export const FORMULA_TEX_MACROS: Readonly<Record<string, string>> = {
@@ -147,6 +150,55 @@ export function resolveSymbolBinding(
     : {status: 'unknown', reason: `${kind} ${target} not found in this record`};
 }
 
+/** Resolves a named output capture. An explicit undefined iteration selects the unnumbered frame. */
+export function resolveFormulaOutputCapture(
+  record: LensRecord,
+  name: string,
+  scope?: {graph?: string; iteration?: number}
+) {
+  const candidates = getAllCaptures(record).flatMap(capture => {
+    if (capture.name !== name || capture.role !== 'output') return [];
+    const graph = resolveGPUComputationCaptureGraph(record, capture);
+    return graph && (scope?.graph === undefined || graph.id === scope.graph)
+      ? [{capture, graph}]
+      : [];
+  });
+  if (candidates.length === 0) return undefined;
+  const [first] = candidates;
+  if (
+    scope?.graph === undefined &&
+    candidates.some(
+      ({graph, capture}) =>
+        graph.id !== first.graph.id ||
+        capture.resource !== first.capture.resource ||
+        (capture.resource === undefined && capture.afterNode !== first.capture.afterNode)
+    )
+  )
+    return undefined;
+
+  const frame =
+    scope && 'iteration' in scope
+      ? (scope.iteration ?? Infinity)
+      : Math.max(...candidates.map(({capture}) => capture.iteration ?? Infinity));
+  const exact = candidates.filter(({capture}) => (capture.iteration ?? Infinity) === frame);
+  const applicable = exact.length
+    ? exact
+    : candidates.filter(({capture}) => capture.iteration === undefined);
+  return applicable.length === 1 ? applicable[0] : undefined;
+}
+
+/** Reads a previously resolved capture and preserves its provenance. */
+export function getCapturedSymbolValue(
+  record: LensRecord,
+  capture: GPUComputationCapture,
+  entity: number
+) {
+  const value = getCaptureValue(capture, entity);
+  return value === undefined || isUnknownCaptureValue(record, capture, value)
+    ? undefined
+    : {value, provenance: getCaptureProvenance(capture), captureId: capture.id};
+}
+
 /** Read a symbol only in one graph and applicable frame; ambiguous bindings stay unavailable. */
 export function getSymbolValueAt(
   record: LensRecord,
@@ -154,6 +206,14 @@ export function getSymbolValueAt(
   entity: number,
   scope?: {graph: string; iteration?: number}
 ): {value: number; provenance: MarkProvenance; captureId: string} | undefined {
+  if (symbol.binding?.startsWith('capture:')) {
+    const resolved = resolveFormulaOutputCapture(
+      record,
+      symbol.binding.slice('capture:'.length),
+      scope
+    );
+    return resolved && getCapturedSymbolValue(record, resolved.capture, entity);
+  }
   const captures = getAllCaptures(record);
   const resource = symbol.binding?.startsWith('resource:') ? symbol.binding.slice(9) : undefined;
   const resourceCaptures = resource
@@ -180,9 +240,5 @@ export function getSymbolValueAt(
     candidates = candidates.filter(candidate => (candidate.iteration ?? Infinity) === latest);
   }
   const capture = candidates.length === 1 ? candidates[0] : undefined;
-  if (!capture) return undefined;
-  const value = getCaptureValue(capture, entity);
-  return value === undefined || isUnknownCaptureValue(record, capture, value)
-    ? undefined
-    : {value, provenance: getCaptureProvenance(capture), captureId: capture.id};
+  return capture && getCapturedSymbolValue(record, capture, entity);
 }

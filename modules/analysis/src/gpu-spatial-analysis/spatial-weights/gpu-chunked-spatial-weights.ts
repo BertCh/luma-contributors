@@ -6,6 +6,7 @@ import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPUSpatialWeights} from './spatial-weights';
 import {validateGPUSpatialWeights} from './spatial-weights';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateGPUStatusPort} from '../../analysis-core/contracts/status';
 import {getWeightsLossSources} from './spatial-weights-loss';
 
 /**
@@ -57,6 +58,9 @@ export function validateGPUChunkedSpatialWeights(
   weights: GPUChunkedSpatialWeights
 ): number {
   validateCapacity(id, 'weights chunk count', weights.chunks.length, 1);
+  if (weights.status) {
+    validateGPUStatusPort(`${id} weights.status`, weights.status);
+  }
   let nextRow = 0;
   weights.chunks.forEach((chunk, index) => {
     if (chunk.rowStart !== nextRow) {

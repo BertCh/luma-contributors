@@ -13,7 +13,7 @@
     "value": "3/3"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-network.centrality.closeness</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{closeness}{C}=\\begin{cases}(\\term{reachedPartial}{r}-1)/\\term{totalCost}{S}&amp;\\term{totalCost}{S}&gt;0\\\\0&amp;\\text{otherwise}\\end{cases}</pre><p class=\"lens-ascii\">closeness = totalCost &gt; 0 ? (reachedPartial[0] - 1) / totalCost : 0, per pivot. Outward closeness: totalCost is the f32 sum of the search costs of every node the pivot reaches (infinite costs are skipped), added by a fixed 256-lane tree reduction so the value does not depend on thread order. reachedPartial[0] counts the reached nodes including the pivot itself. The Wasserman-Faust factor (r - 1) / (N - 1) is not applied; the unit is 1 / cost (1 / second on travel-time weights).</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-centrality-schedule-step-compiled:network-centrality-schedule-step-partial-batch-0-closeness\" data-value=\"closeness\">outward closeness · output · closeness</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-centrality-schedule-step-compiled:network-centrality-schedule-step-partial-batch-0-closeness\" data-value=\"reachedPartial\">reached nodes, pivot included · intermediate · reachedPartial</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-centrality-schedule-step-compiled:network-centrality-schedule-step-partial-batch-0-closeness\" data-value=\"totalCost\">sum of reached costs · intermediate · totalCost</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-network.centrality.closeness</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{closeness}{C}=\\begin{cases}(\\term{reachedPartial}{r}-1)/\\term{totalCost}{S}&amp;\\term{totalCost}{S}&gt;0\\\\0&amp;\\text{otherwise}\\end{cases}</pre><p class=\"lens-ascii\">closeness = totalCost &gt; 0 ? (reachedPartial[0] - 1) / totalCost : 0, per pivot. Outward closeness: totalCost is the f32 sum of the search costs of every node the pivot reaches (infinite costs are skipped), added by a fixed 256-lane tree reduction so the value does not depend on thread order. reachedPartial[0] counts the reached nodes including the pivot itself. The Wasserman-Faust factor (r - 1) / (N - 1) is not applied; the unit is 1 / cost (1 / second on travel-time weights).</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-centrality-schedule-step-compiled:network-centrality-schedule-step-partial-batch-0-closeness\" data-value=\"gpu-network.network-centrality-schedule-step-compiled:network-centrality-schedule-step-partial-batch-0-closeness\" data-symbol-id=\"closeness\">outward closeness · output · closeness</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-centrality-schedule-step-compiled:network-centrality-schedule-step-partial-batch-0-closeness\" data-value=\"gpu-network.network-centrality-schedule-step-compiled:network-centrality-schedule-step-partial-batch-0-closeness\" data-symbol-id=\"reachedPartial\">reached nodes, pivot included · intermediate · reachedPartial</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-centrality-schedule-step-compiled:network-centrality-schedule-step-partial-batch-0-closeness\" data-value=\"gpu-network.network-centrality-schedule-step-compiled:network-centrality-schedule-step-partial-batch-0-closeness\" data-symbol-id=\"totalCost\">sum of reached costs · intermediate · totalCost</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -61,8 +61,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:17.572Z",
-    "runId": "run-63136629",
+    "date": "2026-12-02T09:39:39.583Z",
+    "runId": "run-ed1367b7",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -70,7 +70,7 @@
     ]
   },
   "state": {
-    "runId": "run-63136629",
+    "runId": "run-ed1367b7",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

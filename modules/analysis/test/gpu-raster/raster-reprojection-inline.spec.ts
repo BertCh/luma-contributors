@@ -27,7 +27,7 @@ function sampleReference(
   column: number,
   row: number,
   method: 'nearest' | 'bilinear',
-  noDataPolicy: 'strict' | 'renormalize'
+  noDataPolicy: 'propagate' | 'renormalize'
 ): number {
   let numerator = 0;
   let denominator = 0;
@@ -50,7 +50,7 @@ function sampleReference(
 }
 
 for (const method of ['nearest', 'bilinear'] as const) {
-  for (const noDataPolicy of ['strict', 'renormalize'] as const) {
+  for (const noDataPolicy of ['propagate', 'renormalize'] as const) {
     it(`inline projection matches the materialized path and tent oracle: ${method}/${noDataPolicy} (LUM-26)`, async () => {
       const device = await getWebGPUTestDevice('core');
       requireTestDevice(device);

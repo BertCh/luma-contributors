@@ -78,7 +78,7 @@ async function runQuadraticWindow(
     parameters: derivativeSettings.importToGraph(graph),
     output: {
       slope: importGraphBuffer(graph, 'slope', slopeBuffer, 'float32', pixelCount),
-      outputValidity: importGraphBuffer(
+      validity: importGraphBuffer(
         graph,
         'slope-validity',
         slopeValidityBuffer,
@@ -97,7 +97,7 @@ async function runQuadraticWindow(
       curvatures: {
         laplacian: importGraphBuffer(graph, 'laplacian', laplacianBuffer, 'float32', pixelCount)
       },
-      outputValidity: importGraphBuffer(
+      validity: importGraphBuffer(
         graph,
         'curvature-validity',
         curvatureValidityBuffer,

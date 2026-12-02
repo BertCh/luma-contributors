@@ -243,7 +243,7 @@ export async function buildRasterExpansionScenario(
           quantity: 'density',
           output: {
             totals: session.output('totals', 'float32', {role: 'output'}, 1),
-            means: session.output('means', 'float32', {role: 'output'}, 1),
+            mean: session.output('means', 'float32', {role: 'output'}, 1),
             coveredArea: session.output('coveredArea', 'float32', {role: 'output'}, 1),
             validArea: session.output('validArea', 'float32', {role: 'output'}, 1),
             validity: session.output('zoneAggregateValidity', 'uint32', {role: 'output'}, 1)

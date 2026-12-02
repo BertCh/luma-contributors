@@ -41,7 +41,7 @@ function runSpillFillOnCPU(testCase: SpillFillCase, epsilon = 0, maximumIteratio
     width,
     height,
     cellSizeMode: 'uniform',
-    maxIterations: maximumIterations,
+    maximumIterations: maximumIterations,
     elevation: elevationView,
     filled,
     settings,
@@ -173,7 +173,7 @@ function runTileKernelSequentially(testCase: SpillFillCase, tileSize: number) {
     width,
     height,
     cellSizeMode: 'uniform',
-    maxIterations: 512,
+    maximumIterations: 512,
     elevation: createTransientView(graph, 'elevation', 'float32', cellCount),
     filled: createTransientView(graph, 'filled', 'float32', cellCount),
     settings: createTransientView(graph, 'settings', 'float32', 8)

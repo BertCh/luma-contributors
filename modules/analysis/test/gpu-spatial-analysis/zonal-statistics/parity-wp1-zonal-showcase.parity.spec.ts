@@ -11,7 +11,10 @@ import {
 } from '../../../src/gpu-spatial-analysis/zonal-statistics/index';
 import fixture from '../../oracles/fixtures/parity-wp1-round8-zonal-showcase.json';
 import {decodeOracleFixture} from '../../oracles/oracle-fixture';
-import {type ZonalCase as BaseZonalCase} from '../../oracles/parity-wp1-round4-fixture';
+import {
+  ZONAL_OUTPUT_RESOURCE_NAMES,
+  type ZonalCase as BaseZonalCase
+} from '../../oracles/parity-wp1-round4-fixture';
 import {createRound4Harness} from '../../oracles/parity-wp1-round4-harness';
 import {compareParity} from '../../oracles/parity-wp1-compare';
 import {requireTestDevice} from '../../utils/require-test-device';
@@ -38,20 +41,20 @@ for (let caseIndex = 0; caseIndex < 42; caseIndex++) {
     const sumOrder = testCase.sumOrder;
     const statistic = testCase.statistic;
     const key = {
-      count: 'counts',
-      sum: 'sums',
-      mean: 'means',
-      minimum: 'minima',
-      maximum: 'maxima',
+      count: 'pointCount',
+      sum: 'sum',
+      mean: 'mean',
+      minimum: 'minimum',
+      maximum: 'maximum',
       'density-area': 'densities',
       'density-population': 'densities'
-    }[statistic] as 'counts' | 'sums' | 'means' | 'minima' | 'maxima' | 'densities';
+    }[statistic] as 'pointCount' | 'sum' | 'mean' | 'minimum' | 'maximum' | 'densities';
     const usesValues = statistic !== 'count' && !statistic.startsWith('density');
-    const harness = createRound4Harness(device);
+    const harness = createRound4Harness(device, ZONAL_OUTPUT_RESOURCE_NAMES);
     try {
       const geometry = buildPolygonFeatureArrays(testCase.features);
       const output: GPUZonalStatisticsOutput = {
-        counts: harness.output('counts', testCase.featureCount, 'uint32'),
+        pointCount: harness.output('pointCount', testCase.featureCount, 'uint32'),
         extent: harness.output('extent', 2, 'float32'),
         extentStatistic: (statistic.startsWith('density')
           ? 'density'
@@ -61,7 +64,7 @@ for (let caseIndex = 0; caseIndex < 42; caseIndex++) {
           uncertainCount: harness.output('uncertainCount', 1, 'uint32')
         }
       };
-      if (key !== 'counts') output[key] = harness.output(key, testCase.featureCount, 'float32');
+      if (key !== 'pointCount') output[key] = harness.output(key, testCase.featureCount, 'float32');
       if (statistic === 'density-area')
         output.featureAreas = harness.output('featureAreas', testCase.featureCount, 'float32');
       harness.graph.add(
@@ -100,7 +103,7 @@ for (let caseIndex = 0; caseIndex < 42; caseIndex++) {
       );
       harness.run();
       const context = {...testCase, name: `${testCase.name}-${sumOrder}`};
-      for (const outputKey of ['counts', 'overflow', 'uncertainCount'] as const)
+      for (const outputKey of ['pointCount', 'overflow', 'uncertainCount'] as const)
         compareParity(
           'GPUZonalStatistics',
           context,
@@ -109,7 +112,7 @@ for (let caseIndex = 0; caseIndex < 42; caseIndex++) {
           testCase.expected[outputKey],
           'E'
         );
-      if (key !== 'counts')
+      if (key !== 'pointCount')
         compareParity(
           'GPUZonalStatistics',
           context,

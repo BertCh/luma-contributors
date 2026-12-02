@@ -109,7 +109,7 @@ export function createBufferSelectionOperation(
       'features.starts and features.ends must have equal lengths'
     );
   }
-  const distance = resolveBufferSelectionRadiusDescriptor(id, input);
+  const radius = resolveBufferSelectionRadiusDescriptor(id, input);
   const {candidateCapacity, leafCapacity, matchCapacity} = input;
   validateCapacity(id, 'candidateCapacity', candidateCapacity);
   validateCapacity(id, 'matchCapacity', matchCapacity);
@@ -137,7 +137,7 @@ export function createBufferSelectionOperation(
       ...(features.kind === 'segments'
         ? {featureStarts: features.starts.value, featureEnds: features.ends.value}
         : getPointJoinGeometryInputs('features', features)),
-      distance: distance.value
+      radius: radius.value
     },
     outputs: Object.fromEntries(
       Object.entries(output).map(([port, value]) => [
@@ -168,7 +168,7 @@ export function createBufferSelectionOperation(
                 ends: resolveSegmentEndpoint(id, 'featureEnds', features.ends, getView)
               }
             : resolvePointJoinGeometry(id, 'features', features, getView),
-        radius: getView('distance', 'float32'),
+        radius: getView('radius', 'float32'),
         candidateCapacity,
         leafCapacity,
         spatialSort: false,

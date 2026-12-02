@@ -140,6 +140,35 @@ it('packs the half-open authored grid bounds with directional rounding', () => {
     height: 1
   });
   expect(bounds).toEqual(new Float32Array([0, 3.8999998569488525, 3.9000000953674316, 0]));
+
+  const includesOrigin = ([west, north, east, south]: Float32Array) =>
+    0 >= west && 0 <= north && 0 < east && 0 > south;
+  const cellSize = 10 / 3;
+  expect(3 * cellSize).toBe(10);
+  const eastGrid = {westEdge: -10, northEdge: 1, cellSize, width: 3, height: 1};
+  const southGrid = {westEdge: -1, northEdge: 10, cellSize, width: 1, height: 3};
+  const eastCancellation = getGPUSplatElevationProfileGridBounds(eastGrid);
+  const southCancellation = getGPUSplatElevationProfileGridBounds(southGrid);
+  expect(eastCancellation[2]).toBe(2 ** -51);
+  expect(southCancellation[3]).toBe(-(2 ** -51));
+  expect(includesOrigin(eastCancellation)).toBe(true);
+  expect(includesOrigin(southCancellation)).toBe(true);
+  // Substitute a binary-exact span to put the origin exactly on each exclusive edge.
+  expect(
+    includesOrigin(getGPUSplatElevationProfileGridBounds({...eastGrid, westEdge: -9, cellSize: 3}))
+  ).toBe(false);
+  expect(
+    includesOrigin(getGPUSplatElevationProfileGridBounds({...southGrid, northEdge: 9, cellSize: 3}))
+  ).toBe(false);
+  // A residual from addition alone can straddle a float32 word as well.
+  const addition = getGPUSplatElevationProfileGridBounds({
+    westEdge: 1,
+    northEdge: -1,
+    cellSize: 2 ** -55,
+    width: 1,
+    height: 1
+  });
+  expect(addition).toEqual(Float32Array.of(1, -1, 1 + 2 ** -23, -1 - 2 ** -23));
   const {props, view} = makeProfile();
   expect(
     () => new GPUSplatElevationProfile({...props, gridBounds: view('float32', 'bad-bounds', 3)})

@@ -271,7 +271,7 @@ for (const mode of ['tiled', 'reference'] as const) {
         output: {
           statistic: statistic.view,
           status: status.view,
-          ...(mode === 'tiled' ? {includedCount: count.view} : {count: count.view})
+          includedCount: count.view
         }
       })
     );

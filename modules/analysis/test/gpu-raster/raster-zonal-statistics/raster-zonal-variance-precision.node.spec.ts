@@ -51,8 +51,8 @@ for (const sumOrder of ['sorted', 'atomic'] as const) {
             }
           : {}),
         output: {
-          variances: view('variances', 'float32', 2),
-          standardDeviations: view('deviations', 'float32', 2)
+          sampleVariance: view('variances', 'float32', 2),
+          standardDeviation: view('deviations', 'float32', 2)
         }
       }).getCommandNodes(graph);
       const ids = nodes.map(node => node.id);

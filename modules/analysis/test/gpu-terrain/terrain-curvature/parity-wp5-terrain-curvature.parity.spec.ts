@@ -84,7 +84,7 @@ for (const fixture of CURVATURE_CASES) {
                 importGraphBuffer(graph, kind, buffer, 'float32', pixelCount)
               ])
             ),
-            outputValidity: importGraphBuffer(
+            validity: importGraphBuffer(
               graph,
               'output-validity',
               outputValidity,

@@ -4,7 +4,7 @@
 
 import {expect, test} from 'vitest';
 import * as arrow from 'apache-arrow';
-import {GPUVector} from '@luma.gl/graph/gpu-data';
+import {makeResidentChartTestMask} from './utils/resident-chart-test-mask';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {requireTestDevice} from '../../analysis/test/utils/require-test-device';
 import {KeplerComputeSession} from '../src/session/compute-session';
@@ -82,13 +82,7 @@ test('integer auto switches between intervals and selected unique groups without
     expect(intervals?.categoryValues).toBeUndefined();
     expect(intervals?.boundaries).toEqual([4294967293, 4294967294, 4294967295]);
     expect(intervals?.summaries.slice(0, 2).map(summary => summary.count)).toEqual([1, 3]);
-    const mask = new GPUVector({
-      name: 'subset',
-      type: 'data',
-      format: 'uint32',
-      data: dataset.value.columns['subset'].data,
-      ownsData: false
-    });
+    const mask = makeResidentChartTestMask('subset', dataset.value.columns['subset']);
     scopes.setFilters(
       [
         {

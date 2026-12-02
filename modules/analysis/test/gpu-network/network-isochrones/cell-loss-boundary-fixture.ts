@@ -13,7 +13,7 @@ export function createCellLossBoundaryFixture(
 ) {
   const table = {
     cells: harness.input('uint32x2', CELL_SQUARE.key),
-    counts: harness.input('uint32', [1]),
+    rowCount: harness.input('uint32', [1]),
     status: {
       count: harness.input('uint32', [1]),
       overflow: harness.input('uint32', [candidateOnly ? 0 : 1]),

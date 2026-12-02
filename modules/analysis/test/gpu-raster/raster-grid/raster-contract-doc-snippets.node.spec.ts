@@ -553,7 +553,7 @@ function assertDisplayedTemporalBindings(code: string): void {
     'cellMajorNDVI',
     'cellMajorQA',
     'values',
-    'counts',
+    'validCount',
     'chosenSlice',
     'status'
   ];
@@ -570,7 +570,7 @@ function assertDisplayedTemporalBindings(code: string): void {
   expect(temporal['operation']).toBe('mean');
   expect(temporal['output']).toEqual(
     Object.fromEntries(
-      ['values', 'counts', 'chosenSlice', 'status'].map(name => [name, inputs[name]])
+      ['values', 'validCount', 'chosenSlice', 'status'].map(name => [name, inputs[name]])
     )
   );
   const transposes = getConstructorArguments(code, 'GPUCubeLayoutTranspose').map(expression =>

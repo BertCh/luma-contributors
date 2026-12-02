@@ -552,14 +552,23 @@ export function selectTests({
       !outsideRepository && status === 'M' && (graph.files.get(identity) ?? graph.files.get(path));
     let changedExports = change.exportsChanged;
     if (record && changedExports === undefined) {
+      const cachedChange = graph.exportsChanged?.(path) ?? graph.exportsChanged?.(identity);
       if (change.previousExportNames) {
         const previous = sorted(change.previousExportNames);
         const current = exportNames(record);
         changedExports =
           previous.length !== current.length ||
           previous.some((name, index) => name !== current[index]);
+        if (!changedExports && cachedChange) {
+          const cachedNames =
+            graph.previousExportNames?.(path) ?? graph.previousExportNames?.(identity);
+          // The cache can supply kinds if it describes the same previous names.
+          changedExports =
+            cachedNames?.length === previous.length &&
+            cachedNames.every((name, index) => name === previous[index]);
+        }
       } else {
-        changedExports = graph.exportsChanged?.(path) ?? graph.exportsChanged?.(identity);
+        changedExports = cachedChange;
       }
     }
     return {

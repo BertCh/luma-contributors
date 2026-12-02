@@ -109,9 +109,9 @@ defineLensScenario({
               }
             };
             const outputs: [string, {view: S2CaptureSpec['view']}, string][] = [
-              ['zoneStopCounts', {view: result.table.counts}, 'anchorages'],
-              ['zoneDwell', {view: result.table.sumValues}, 'anchorages'],
-              ['zoneLongestDwell', {view: result.table.maximums}, 'anchorages'],
+              ['zoneStopCounts', {view: result.table.rowCount}, 'anchorages'],
+              ['zoneDwell', {view: result.table.sum}, 'anchorages'],
+              ['zoneLongestDwell', {view: result.table.maximum}, 'anchorages'],
               ['stopTracks', {view: result.stops.ids}, 'stop'],
               ['stopCentroids', {view: result.stops.centroids}, 'stop'],
               ['stopDurations', {view: result.stops.durations}, 'stop'],

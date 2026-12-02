@@ -70,8 +70,8 @@ export function runTrajectoryCoverage(device: Device, kind: TrajectoryCoverageKi
       if (kind === 'trajectory-kalman') {
         await runTrajectoryKalman(graph, {
           positions: input('positions', 'float32x2', Float32Array.of(0, 0, 2, 0)),
-          times: input('times', 'float32', Float32Array.of(0, 1)),
-          offsets: input('offsets', 'uint32', Uint32Array.of(0, 2)),
+          timestamps: input('times', 'float32', Float32Array.of(0, 1)),
+          trackOffsets: input('offsets', 'uint32', Uint32Array.of(0, 2)),
           parameters: input('parameters', 'float32', Float32Array.of(0, 1, 1, 10)),
           output: {
             filteredState: output(
@@ -109,8 +109,8 @@ export function runTrajectoryCoverage(device: Device, kind: TrajectoryCoverageKi
       } else if (kind === 'trajectory-restriction') {
         await runTrajectoryRestriction(graph, {
           positions: input('positions', 'float32x2', Float32Array.of(-2, 0, 2, 0, 0, 0)),
-          times: input('times', 'float32', Float32Array.of(0, 4, 20)),
-          offsets: input('offsets', 'uint32', Uint32Array.of(0, 2, 3)),
+          timestamps: input('times', 'float32', Float32Array.of(0, 4, 20)),
+          trackOffsets: input('offsets', 'uint32', Uint32Array.of(0, 2, 3)),
           parameters: input('parameters', 'float32', Float32Array.of(0, 4, -1, -1, 1, 1, 5)),
           output: {
             positions: output(

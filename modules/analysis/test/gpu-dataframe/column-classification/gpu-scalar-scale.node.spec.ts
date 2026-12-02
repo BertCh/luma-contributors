@@ -9,6 +9,11 @@ import {runInNewContext} from 'node:vm';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {scaleLinear, scaleLog, scalePoint, scaleSqrt} from 'd3-scale';
 import {expect, it} from 'vitest';
+import {
+  createWGSLKernelNode,
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUScalarScale} from '../../../src/dataframe-analysis/column-classification/gpu-scalar-scale';
 import {
   getGPUScalarScaleParameterValues,
@@ -18,6 +23,10 @@ import {
   createNullWebGPUDevice,
   getParsedKernelSources
 } from '../../utils/gpu-contributor-test-utils';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {scalarScaleFixtures} from './scalar-scale-fixtures';
 
 it('checks scalar fixtures against the pinned d3-scale oracle', () => {
@@ -147,7 +156,7 @@ it('validates view topology and intentional separate-output-buffer restriction',
     range: createTransientView(graph, 'range', 'float32', 2),
     parameters: createTransientView(graph, 'parameters', 'float32', 4),
     maximumDomainCount: 8,
-    validity: createTransientView(graph, 'validity', 'uint32', 4),
+    mask: createTransientView(graph, 'mask', 'uint32', 4),
     output: {
       values: createTransientView(graph, 'output', 'float32', 4),
       validity: createTransientView(graph, 'output-validity', 'uint32', 4)
@@ -185,20 +194,20 @@ it('validates view topology and intentional separate-output-buffer restriction',
       () =>
         new GPUScalarScale({
           ...props,
-          validity: createTransientView(graph, 'short-validity', 'uint32', 3)
+          mask: createTransientView(graph, 'short-mask', 'uint32', 3)
         })
     ).toThrow();
     expect(() => contributor.getCommandNodes(new GPUCommandGraph(device))).toThrow();
     const empty = createTransientView(graph, 'empty', 'float32', 0);
     expect(
-      new GPUScalarScale({...props, values: empty, validity: undefined}).getCommandNodes(graph)
+      new GPUScalarScale({...props, values: empty, mask: undefined}).getCommandNodes(graph)
     ).toEqual([]);
   } finally {
     device.destroy();
   }
 });
 
-it('accepts mask as the row filter, keeps validity as a deprecated alias, and names failed limits', () => {
+it('accepts mask as the row filter, rejects the former input validity and names failed limits', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const props = {
@@ -212,9 +221,12 @@ it('accepts mask as the row filter, keeps validity as a deprecated alias, and na
   try {
     const mask = createTransientView(graph, 'mask', 'uint32', 4);
     const fromMask = new GPUScalarScale({...props, mask});
-    const fromValidity = new GPUScalarScale({...props, validity: mask});
     expect(fromMask.mask).toBe(mask);
-    expect(fromValidity.mask).toBe(mask);
+    const legacyProps = {...props, validity: mask};
+    expect(() => new GPUScalarScale(legacyProps)).toThrow(/^scalar-scale input validity .*mask/);
+    expect(() => new GPUScalarScale({...legacyProps, mask, id: 'scalar-custom'})).toThrow(
+      /^scalar-custom input validity .*mask/
+    );
     const maskSource = getParsedKernelSources(fromMask.getCommandNodes(graph));
     expect([...maskSource.values()].join('')).toContain('sourceMask');
     expect(
@@ -233,6 +245,138 @@ it('accepts mask as the row filter, keeps validity as a deprecated alias, and na
   } finally {
     device.destroy();
   }
+});
+
+function createScalarProps(graph: GPUCommandGraph, rowCount: number) {
+  return {
+    values: createTransientView(graph, 'values', 'float32', rowCount),
+    domain: createTransientView(graph, 'domain', 'float32', 2),
+    range: createTransientView(graph, 'range', 'float32', 2),
+    parameters: createTransientView(graph, 'parameters', 'float32', 4),
+    maximumDomainCount: 2,
+    output: {
+      values: createTransientView(graph, 'mapped', 'float32', rowCount),
+      validity: createTransientView(graph, 'output-validity', 'uint32', rowCount)
+    }
+  };
+}
+
+it('binds the original scalar output views when the caller replaces them after construction', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const props = createScalarProps(graph, 2);
+    const {values: originalValues, validity: originalValidity} = props.output;
+    const contributor = new GPUScalarScale(props);
+    props.output.values = createTransientView(graph, 'shorter', 'float32', 1);
+    props.output.validity = createTransientView(graph, 'shorter-validity', 'uint32', 1);
+    props.maximumDomainCount = 1;
+    const [node] = contributor.getCommandNodes(graph);
+    const kernel = getWGSLKernelNodeRecord(graph, node.id)!;
+    expect(kernel.bindings.find(binding => binding.name === 'outputValues')?.view).toBe(
+      originalValues
+    );
+    expect(kernel.bindings.find(binding => binding.name === 'outputValidity')?.view).toBe(
+      originalValidity
+    );
+    expect(kernel.invocationCount).toBe(2);
+    expect(kernel.declarations).toContain('MAXIMUM_DOMAIN_COUNT: u32 = 2u');
+    expect(contributor.props.output.values).toBe(originalValues);
+    expect(contributor.props.output.validity).toBe(originalValidity);
+  } finally {
+    device.destroy();
+  }
+});
+
+function runScalarKernel(
+  values: Float32Array,
+  domain: Float32Array,
+  range: Float32Array,
+  scale: 'linear' | 'identity' = 'linear'
+) {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const props = createScalarProps(graph, values.length);
+    const [node] = new GPUScalarScale(props).getCommandNodes(graph);
+    const kernel = getWGSLKernelNodeRecord(graph, node.id)!;
+    // Replay the recorded arithmetic with launch uniforms the interpreter supports.
+    const replay = createWGSLKernelNode(graph, {
+      id: `${kernel.id}-arithmetic`,
+      operation: kernel.operation,
+      bindings: [...kernel.bindings],
+      invocationCount: kernel.invocationCount,
+      declarations: kernel.declarations,
+      body: kernel.body
+    });
+    const memory = createCPUGraphMemory();
+    memory.write(props.values, values);
+    memory.write(props.domain, domain);
+    memory.write(props.range, range);
+    memory.write(
+      props.parameters,
+      getGPUScalarScaleParameterValues({
+        scale,
+        domainCount: 2,
+        nullValue: -99,
+        invert: scale === 'identity'
+      })
+    );
+    executeCommandNodesOnCPU([replay], memory);
+    return {
+      mapped: memory.readFloat32(props.output.values),
+      words: memory.readUint32(props.output.values),
+      validity: memory.readUint32(props.output.validity),
+      declarations: kernel.declarations,
+      body: kernel.body
+    };
+  } finally {
+    device.destroy();
+  }
+}
+
+it.each([false, true])('maps adjacent large float32 endpoints (descending=%s)', descending => {
+  const values = new Float32Array(Uint32Array.of(0x60ad78ed, 0x60ad78ee).buffer);
+  const domain = descending ? values.slice().reverse() : values;
+  const result = runScalarKernel(values, domain, Float32Array.of(2, 10));
+  expect([...result.mapped]).toEqual(descending ? [10, 2] : [2, 10]);
+  expect([...result.validity]).toEqual([1, 1]);
+});
+
+it('normalizes and inverts finite scalar endpoints across an overflowing span', () => {
+  const edge = 2 ** 127;
+  const domain = Float32Array.of(-edge, edge);
+  const values = Float32Array.of(-edge, -edge / 2, 0, edge / 2, edge);
+  const range = Float32Array.of(0, 4);
+  const linear = runScalarKernel(values, domain, range);
+  expect([...linear.mapped]).toEqual([0, 1, 2, 3, 4]);
+  expect([...linear.validity]).toEqual([1, 1, 1, 1, 1]);
+  const inverted = runScalarKernel(values, domain, range, 'identity');
+  expect([...inverted.mapped]).toEqual([edge, edge / 2, 0, -edge / 2, -edge]);
+  expect([...inverted.validity]).toEqual([1, 1, 1, 1, 1]);
+  expect(inverted.declarations).toContain('bitcast<f32>(bits - (shift << 23u))');
+  expect(inverted.body).toContain('scaledFirst = scaleDownFloat32(first, shift);');
+  expect(inverted.body).toContain('scaledSecond = scaleDownFloat32(second, shift);');
+  expect(inverted.body).toContain('scaledValue = scaleDownFloat32(transformed, shift);');
+  expect(inverted.body).toContain('scalarInterpolate(scaledSecond, scaledFirst, position)');
+});
+
+it('preserves the old linear scalar output words across ordinary inputs', () => {
+  const values = Float32Array.from({length: 65}, (_, index) => (index - 32) / 7);
+  const domain = Float32Array.of(-3.25, 2.75);
+  const range = Float32Array.of(-0.3, 2.7);
+  const round = Math.fround;
+  const oldMapped = Float32Array.from(values, value => {
+    const position = round(round(value - domain[0]) / round(domain[1] - domain[0]));
+    if (position === 0) return range[0];
+    if (position === 1) return range[1];
+    return round(round(range[0] * round(1 - position)) + round(range[1] * position));
+  });
+  const result = runScalarKernel(values, domain, range);
+  expect(result.words).toEqual(new Uint32Array(oldMapped.buffer));
+  expect(result.validity).toEqual(new Uint32Array(values.length).fill(1));
 });
 
 it.each([

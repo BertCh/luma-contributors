@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 
 import type {GPUCommandGraph, GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNode, GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
@@ -316,9 +317,9 @@ export class GPUPointCloudHeight implements GPUCommandNodeProducer {
     const coverageMask = this.props.parameters
       ? 'readParameters(0u)'
       : `${this.props.coverageBit ?? 0xffffffff}u`;
-    const supported = `(readCoverage(sampleIndex)&${coverageMask})!=0u && abs(readTerrain(sampleIndex))<=3.402823e38`;
-    let sample = `if ((readCoverage(cellIndex) & ${coverageMask}) == 0u || !(abs(readTerrain(cellIndex)) <= 3.402823e38)) { writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u); return; }
-elevation = readTerrain(cellIndex);`;
+    const supported = `(readCoverage(sampleIndex)&${coverageMask})!=0u && isFiniteValue(readTerrain(sampleIndex))`;
+    let sample = `elevation = readTerrain(cellIndex);
+if ((readCoverage(cellIndex) & ${coverageMask}) == 0u || !isFiniteValue(elevation)) { writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN}u); return; }`;
     if (interpolation?.method === 'bilinear')
       sample = `
 let centered=coordinate-vec2f(0.5);let lower=vec2i(floor(centered));let fraction=fract(centered);
@@ -383,15 +384,16 @@ if(!exact&&totalWeight>0.0){elevation=meanElevation;}if(!valid){writeStatus(inde
         ...(this.props.gridParameters ? {gridParameters: this.props.gridParameters} : {})
       },
       outputs: {heights: getGraphViewChunks(heights)[0], status: getGraphViewChunks(status)[0]},
+      declarations: IS_FINITE_VALUE_WGSL,
       body: `let position = readPositions(index);
 ${getPointCloudCellSource(grid, 'position', Boolean(this.props.gridParameters))}
 writeHeights(index, 0.0);
-if (!inside || !all(abs(position) <= vec3f(3.402823e38))) { writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_INVALID_POINT}u); return; }
+if (!inside || !isFiniteValue(position.x) || !isFiniteValue(position.y) || !isFiniteValue(position.z)) { writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_INVALID_POINT}u); return; }
 var elevation=0.0;
 ${sample}
 let height=position.z-elevation;
 // Finite observations can still overflow interpolation or the final signed difference.
-if(any((bitcast<vec2u>(vec2f(elevation,height))&vec2u(0x7f800000u))==vec2u(0x7f800000u))){writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_NONFINITE}u);return;}
+if(!isFiniteValue(elevation)||!isFiniteValue(height)){writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_NONFINITE}u);return;}
 writeHeights(index,height);writeStatus(index, ${GPU_POINT_CLOUD_HEIGHT_STATUS_VALID}u);`
     };
     return getPointCloudChunkKernelNodes(graph, {...kernelProps, plan: this.chunkPlan});

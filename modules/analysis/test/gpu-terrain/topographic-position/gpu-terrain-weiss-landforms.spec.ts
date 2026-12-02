@@ -83,7 +83,7 @@ it.each([
           'float32',
           2 * count
         ),
-        outputValidity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', count)
+        validity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', count)
       }
     };
     let standardization: GPUTerrainWeissStandardization = 'local';
@@ -197,13 +197,7 @@ async function runWeiss(
           'float32',
           2 * PIXEL_COUNT
         ),
-        outputValidity: importGraphBuffer(
-          graph,
-          'validity',
-          buffers.validity,
-          'uint32',
-          PIXEL_COUNT
-        )
+        validity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', PIXEL_COUNT)
       }
     })
   );

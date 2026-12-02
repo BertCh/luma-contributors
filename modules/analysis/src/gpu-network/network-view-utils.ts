@@ -15,6 +15,7 @@ import {
   isGraphVectorView,
   validateGPUStorageBindingByteLength
 } from '../analysis-core/kernels/gpu-contributor-utils';
+import {isPlainRecordPrototype} from '../analysis-core/kernels/construction-snapshot';
 
 /**
  * Validates output ranges without traversing graph handles or textures. With dispatch groups,
@@ -32,7 +33,7 @@ export function validateNetworkWritableViews(
     else if (
       value &&
       typeof value === 'object' &&
-      (Object.getPrototypeOf(value) === Object.prototype || Array.isArray(value))
+      (isPlainRecordPrototype(Object.getPrototypeOf(value)) || Array.isArray(value))
     ) {
       for (const [field, child] of Object.entries(value)) collect(`${name}.${field}`, child);
     }
@@ -113,7 +114,7 @@ export function getNetworkViews(value: unknown): (GraphDataView | GraphVectorVie
   if (
     value &&
     typeof value === 'object' &&
-    (Object.getPrototypeOf(value) === Object.prototype || Array.isArray(value))
+    (isPlainRecordPrototype(Object.getPrototypeOf(value)) || Array.isArray(value))
   ) {
     return Object.values(value).flatMap(getNetworkViews);
   }

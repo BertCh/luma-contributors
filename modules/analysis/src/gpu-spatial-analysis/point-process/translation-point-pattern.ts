@@ -19,6 +19,7 @@ import {
 import {IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import type {GPUInhomogeneousPointPatternProps} from './gpu-inhomogeneous-point-pattern';
 import {getPolygonTranslationOverlapWGSL} from './polygon-translation-overlap';
+import {createAnnularPairCorrelationNode} from './point-pattern-curve';
 
 /** Resident unordered-pair geometry followed by parallel event/radius partial reductions. */
 export function createTranslationPointPatternNodes<Parameters>(
@@ -26,7 +27,8 @@ export function createTranslationPointPatternNodes<Parameters>(
   props: GPUInhomogeneousPointPatternProps,
   id: string,
   boundary: GraphDataView<'float32'>,
-  window: GPUPolygonStudyWindowViews
+  window: GPUPolygonStudyWindowViews,
+  radiusValidity: GraphDataView<'uint32'>
 ) {
   const rows = props.positions.length;
   const pairCount = (rows * (rows - 1)) / 2;
@@ -145,7 +147,7 @@ fn correlationKernel(offset: f32) -> f32 {
       guardIndex: false,
       bindings: [
         {name: 'partials', view: partials, type: 'f32', access: 'read'},
-        {name: 'radii', view: props.radii, type: 'f32', access: 'read'},
+        {name: 'radiusValidity', view: radiusValidity, type: 'u32', access: 'read'},
         {name: 'values', view: props.output.k, type: 'f32', access: 'read_write'},
         {
           name: 'correlation',
@@ -188,41 +190,14 @@ var<workgroup> partialIncluded: array<u32, 256>;`,
   if (localInvocationIndex != 0u) { return; }
   count = partialCounts[0]; pairCorrelation = partialCorrelations[0];
   code = partialCodes[0]; included = partialIncluded[0];
-  let radius = radii[radiiOffset + radiusIndex];
-  if (!(radius > 0.0) || !isFiniteFloat(radius) || included == 0u || !isFiniteFloat(count) || !isFiniteFloat(pairCorrelation)) { code = 2u; }
-  for (var radiusRow = 0u; radiusRow < ${radiusCount}u; radiusRow++) {
-    let candidate = radii[radiiOffset + radiusRow];
-    if (!isFiniteFloat(candidate) || !(candidate > 0.0)) { code = 2u; }
-    if (radiusRow > 0u && !(candidate > radii[radiiOffset + radiusRow - 1u])) { code = 2u; }
+  if (radiusValidity[radiusValidityOffset] == 0u || included == 0u || !isFiniteFloat(count) || !isFiniteFloat(pairCorrelation)) {
+    code = 2u;
   }
   let invalid = bitcast<f32>(0x7fc00000u | (index & 0u));
   values[valuesOffset + radiusIndex] = select(invalid, count, code == 0u);
   correlation[correlationOffset + radiusIndex] = select(invalid, pairCorrelation, code == 0u);
   status[statusOffset + radiusIndex] = code;`
     }),
-    ...(correlation
-      ? []
-      : [
-          createWGSLKernelNode(graph, {
-            id: `${id}-translation-annular`,
-            operation: 'GPUInhomogeneousPointPattern',
-            variant: 'translation-annular-pcf',
-            invocationCount: radiusCount,
-            bindings: [
-              {name: 'radii', view: props.radii, type: 'f32', access: 'read'},
-              {name: 'values', view: props.output.k, type: 'f32', access: 'read'},
-              {
-                name: 'correlation',
-                view: props.output.pairCorrelation,
-                type: 'f32',
-                access: 'read_write'
-              }
-            ],
-            body: `var previous = 0.0; var previousRadius = 0.0;
-  if (index > 0u) { previous = values[valuesOffset + index - 1u]; previousRadius = radii[radiiOffset + index - 1u]; }
-  let radius = radii[radiiOffset + index];
-  correlation[correlationOffset + index] = (values[valuesOffset + index] - previous) / (3.141592653589793 * (radius * radius - previousRadius * previousRadius));`
-          })
-        ])
+    ...(correlation ? [] : [createAnnularPairCorrelationNode(graph, id, props)])
   ];
 }

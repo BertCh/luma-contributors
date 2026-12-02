@@ -78,33 +78,41 @@ export function validateCoregionalizationFitOptions(
  * Each supplied covariance defines the basic semivariogram `nugget + sill * shape(h/range)`
  * for positive lags. Use sill 1 and nugget 0 for a unit-sill structure, or sill 0 and nugget 1
  * for a pure nugget. Model codes and effective ranges match local kriging.
+ * A supplied target is updated only after every structure has been validated.
  */
 export function getGPUCoregionalizationFitParameterValues(
   structures: readonly CoregionalizationStructure[],
   tolerance: number = COREGIONALIZATION_DEFAULT_TOLERANCE,
-  target: Float32Array = new Float32Array(1 + 4 * structures.length)
+  target?: Float32Array
 ): Float32Array {
   const id = 'coregionalization-fit';
+  const structureCount = structures.length;
   validateCapacity(
     id,
     'structures.length',
-    structures.length,
+    structureCount,
     1,
     GPU_COREGIONALIZATION_MAXIMUM_STRUCTURE_COUNT
   );
   validateFiniteNumber(id, 'tolerance', tolerance, 0, 1);
   validateRequirement(id, Math.fround(tolerance) > 0, 'tolerance must be positive in float32');
+  const length = 1 + 4 * structureCount;
   validateRequirement(
     id,
-    target.length >= 1 + 4 * structures.length,
-    'target must hold 1 + 4 * structures.length elements'
+    target === undefined || target.length >= length,
+    `target must hold at least ${length} elements`
   );
-  target[0] = tolerance;
-  structures.forEach((structure, index) => {
+  const parameters = new Float32Array(length);
+  parameters[0] = tolerance;
+  for (let index = 0; index < structureCount; index++) {
+    const structure = structures[index];
+    const path = `structures[${index}]`;
+    validateRequirement(id, structure != null, `${path} must be a variogram structure`);
+    const modelCode = COREGIONALIZATION_MODEL_FAMILIES.indexOf(structure.model);
     validateRequirement(
       id,
-      COREGIONALIZATION_MODEL_FAMILIES.includes(structure.model),
-      'structures model must name a supported variogram family'
+      modelCode !== -1,
+      `${path}.model must name a supported variogram family`
     );
     const values = [structure.nugget ?? 0, structure.sill, structure.range].map(Math.fround);
     validateRequirement(
@@ -115,12 +123,11 @@ export function getGPUCoregionalizationFitParameterValues(
         values[0] + values[1] > 0 &&
         Number.isFinite(Math.fround(values[0] + values[1])) &&
         Math.fround(values[2]) > 0,
-      'structures nugget and sill must be nonnegative with positive total; range must be positive and float32 finite'
+      `${path} nugget and sill must be nonnegative with positive total; range must be positive and float32 finite`
     );
-    target.set(
-      [COREGIONALIZATION_MODEL_FAMILIES.indexOf(structure.model), ...values],
-      1 + 4 * index
-    );
-  });
+    parameters.set([modelCode, ...values], 1 + 4 * index);
+  }
+  if (target === undefined) return parameters;
+  target.set(parameters);
   return target;
 }

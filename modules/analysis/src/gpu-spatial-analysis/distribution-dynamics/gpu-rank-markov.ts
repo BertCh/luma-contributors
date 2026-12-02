@@ -25,6 +25,10 @@ import {
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
@@ -104,13 +108,31 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
   readonly rankingMethod: 'pairwise' | 'sorted';
   readonly estimatedCommandNodeCount = RANK_MARKOV_COMMAND_NODE_ALLOWANCE;
   readonly props: GPURankMarkovProps;
-  constructor(props: GPURankMarkovProps) {
-    props = {
-      ...props,
-      output: {...props.output, status: props.output.status ? {...props.output.status} : undefined}
+  constructor(inputProps: GPURankMarkovProps) {
+    const {output, ...construction} = inputProps;
+    const {status, ...outputFields} = captureConstructionFields(output, [
+      'ranks',
+      'counts',
+      'probabilities',
+      'rowTotals',
+      'ignored',
+      'mobility',
+      'homogeneity',
+      'steadyStates',
+      'stateSparsity',
+      'status'
+    ]);
+    this.id = construction.id ?? 'rank-markov';
+    const props = {
+      ...construction,
+      output: {
+        ...outputFields,
+        status: status
+          ? captureWritableStatusFields(`${this.id}-transitions`, status, ['converged'])
+          : undefined
+      }
     };
     this.props = props;
-    this.id = props.id ?? 'rank-markov';
     validateCapacity(
       this.id,
       'periodCount',
@@ -130,7 +152,7 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
       props.output.homogeneity ||
         props.output.steadyStates ||
         props.output.stateSparsity ||
-        props.output.status
+        props.output.status?.converged
     );
     if (
       this.rankingMethod === 'pairwise' &&
@@ -370,7 +392,7 @@ export function getGPURankMarkovExecutionPlan(
     props.output.homogeneity ||
       props.output.steadyStates ||
       props.output.stateSparsity ||
-      props.output.status
+      props.output.status?.converged
   );
   const descriptor = GPU_RANK_MARKOV_ROUTES[0];
   const checks = [
@@ -436,7 +458,7 @@ export function getGPURankMarkovExecutionPlan(
           quantity: 'classCount',
           kind: 'hard-limit',
           maximum: 64,
-          appliesWhen: 'any diagnostic output or status group'
+          appliesWhen: 'any diagnostic output or convergence destination'
         },
         rows
       )

@@ -67,19 +67,19 @@ const TOLERANCE = {
 };
 
 const FIELDS: Record<GPUGroupStatistic, (keyof GPUGroupStatisticsColumnOutput)[]> = {
-  count: ['counts'],
-  sum: ['sums', 'sumValues'],
-  mean: ['means'],
-  minimum: ['minimums'],
-  maximum: ['maximums'],
-  variance: ['variances'],
-  standardDeviation: ['standardDeviations'],
+  count: ['validCount'],
+  sum: ['fixedPointSum', 'sum'],
+  mean: ['mean'],
+  minimum: ['minimum'],
+  maximum: ['maximum'],
+  variance: ['variance'],
+  standardDeviation: ['standardDeviation'],
   skewness: ['skewness'],
   kurtosis: ['kurtosis'],
-  median: ['medians'],
+  median: ['median'],
   percentiles: ['quantiles'],
   mode: ['modes'],
-  uniqueCount: ['uniqueCounts'],
+  uniqueCount: ['uniqueCount'],
   zScore: ['zScores']
 };
 
@@ -106,7 +106,7 @@ type Actual = {
   overflow: number;
   total: number;
   keys: bigint[];
-  counts: number[];
+  rowCount: number[];
   columns: ActualColumn[];
   /** Raw words of every output buffer, in a fixed order. */
   words: number[];
@@ -253,7 +253,7 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
     : undefined;
   const outputBuffers = {
     keys: harness.output(capacity * keyWordCount),
-    counts: harness.output(capacity),
+    rowCount: harness.output(capacity),
     count: harness.output(1),
     overflow: harness.output(1),
     total: harness.output(1)
@@ -273,15 +273,15 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
         const length =
           field === 'zScores' ? rows : field === 'quantiles' ? capacity * fractionCount : capacity;
         const format =
-          field === 'sums'
+          field === 'fixedPointSum'
             ? 'uint32x2'
-            : field === 'counts' || field === 'uniqueCounts'
+            : field === 'validCount' || field === 'uniqueCount'
               ? 'uint32'
               : 'float32';
-        const offset = field === 'uniqueCounts' ? (scene.uniqueCountOffset ?? 0) : 0;
-        const buffer = harness.output(length * (field === 'sums' ? 2 : 1) + offset);
+        const offset = field === 'uniqueCount' ? (scene.uniqueCountOffset ?? 0) : 0;
+        const buffer = harness.output(length * (field === 'fixedPointSum' ? 2 : 1) + offset);
         buffers[field] = buffer;
-        lengths[field] = length * (field === 'sums' ? 2 : 1);
+        lengths[field] = length * (field === 'fixedPointSum' ? 2 : 1);
         const view = importGraphBuffer(graph, `c${columnIndex}-${field}`, buffer, format, length);
         views[field] = offset
           ? graph.createDataView(view.buffer, {
@@ -336,7 +336,7 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
     sumScale: SUM_SCALE,
     output: {
       keys: importGraphBuffer(graph, 'out-keys', outputBuffers.keys, keyFormat, capacity) as never,
-      counts: importGraphBuffer(graph, 'out-counts', outputBuffers.counts, 'uint32', capacity),
+      rowCount: importGraphBuffer(graph, 'out-counts', outputBuffers.rowCount, 'uint32', capacity),
       status: {
         count: importGraphBuffer(graph, 'out-count', outputBuffers.count, 'uint32', 1),
         overflow: importGraphBuffer(graph, 'out-overflow', outputBuffers.overflow, 'uint32', 1),
@@ -349,7 +349,7 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
   const compiled = graph.compile();
   const allOutputs: [Buffer, number][] = [
     [outputBuffers.keys, capacity * keyWordCount],
-    [outputBuffers.counts, capacity],
+    [outputBuffers.rowCount, capacity],
     [outputBuffers.count, 1],
     [outputBuffers.overflow, 1],
     [outputBuffers.total, 1]
@@ -398,7 +398,7 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
             : BigInt(keyWords[row])
         );
       }
-      const counts = Array.from(await readWords(outputBuffers.counts, capacity));
+      const rowCount = Array.from(await readWords(outputBuffers.rowCount, capacity));
       const actualColumns: ActualColumn[] = [];
       for (const output of columnOutputs) {
         const column: ActualColumn = {};
@@ -407,7 +407,7 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
           const offset = countOffsets.get(buffer) ?? 0;
           const raw = (await readWords(buffer, output.lengths[name]! + offset)).subarray(offset);
           column[name] =
-            name === 'counts' || name === 'uniqueCounts' || name === 'sums'
+            name === 'validCount' || name === 'uniqueCount' || name === 'fixedPointSum'
               ? Array.from(raw)
               : Array.from(new Float32Array(raw.buffer, raw.byteOffset, raw.length));
         }
@@ -418,7 +418,7 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
         overflow,
         total,
         keys,
-        counts,
+        rowCount,
         columns: actualColumns,
         words
       };
@@ -482,8 +482,8 @@ function expectMatchesOracle(
     expect(actual.overflow, `${label} overflow`).toBe(0);
     for (let key = 0; key < scene.capacity; key++) {
       expect(actual.keys[key], `${label} key ${key}`).toBe(BigInt(key));
-      expect(actual.counts[key], `${label} count of key ${key}`).toBe(
-        groupByKey.get(key)?.count ?? 0
+      expect(actual.rowCount[key], `${label} count of key ${key}`).toBe(
+        groupByKey.get(key)?.rowCount ?? 0
       );
     }
   } else {
@@ -495,12 +495,12 @@ function expectMatchesOracle(
     expect(actual.keys.slice(0, groupCount), `${label} keys`).toEqual(
       expected.groups.map(group => group.key)
     );
-    expect(actual.counts.slice(0, groupCount), `${label} counts`).toEqual(
-      expected.groups.map(group => group.count)
+    expect(actual.rowCount.slice(0, groupCount), `${label} rowCount`).toEqual(
+      expected.groups.map(group => group.rowCount)
     );
     for (let row = groupCount; row < scene.capacity; row++) {
       expect(actual.keys[row], `${label} tail key ${row}`).toBe(emptyKey);
-      expect(actual.counts[row], `${label} tail count ${row}`).toBe(0);
+      expect(actual.rowCount[row], `${label} tail count ${row}`).toBe(0);
     }
   }
   const fractionCount = scene.fractions.length;
@@ -514,22 +514,22 @@ function expectMatchesOracle(
           ? undefined
           : expected.groups[group].columns[columnIndex];
       const where = `${label} column ${columnIndex} group ${group}`;
-      if (out.counts) {
-        expect(out.counts[group], `${where} counts`).toBe(stats?.count ?? 0);
+      if (out.validCount) {
+        expect(out.validCount[group], `${where} validCount`).toBe(stats?.validCount ?? 0);
       }
-      if (out.sums) {
+      if (out.fixedPointSum) {
         const sum = BigInt.asIntN(
           64,
-          (BigInt(out.sums[2 * group + 1]) << 32n) | BigInt(out.sums[2 * group])
+          (BigInt(out.fixedPointSum[2 * group + 1]) << 32n) | BigInt(out.fixedPointSum[2 * group])
         );
-        expect(sum, `${where} sums`).toBe(stats?.sum ?? 0n);
+        expect(sum, `${where} fixedPointSum`).toBe(stats?.fixedPointSum ?? 0n);
       }
-      if (out.sumValues) {
+      if (out.sum) {
         expectClose(
-          out.sumValues[group],
-          stats?.sumValue ?? 0,
+          out.sum[group],
+          stats?.sum ?? 0,
           {relative: 1e-6, absolute: 1e-6},
-          `${where} sumValues`
+          `${where} sum`
         );
       }
       const checks: [
@@ -537,18 +537,18 @@ function expectMatchesOracle(
         number | undefined,
         'exact' | keyof typeof TOLERANCE
       ][] = [
-        ['means', stats?.mean, 'mean'],
-        ['minimums', stats?.minimum, 'exact'],
-        ['maximums', stats?.maximum, 'exact'],
-        ['variances', stats?.variance, 'variance'],
+        ['mean', stats?.mean, 'mean'],
+        ['minimum', stats?.minimum, 'exact'],
+        ['maximum', stats?.maximum, 'exact'],
+        ['variance', stats?.variance, 'variance'],
         [
-          'standardDeviations',
+          'standardDeviation',
           stats === undefined ? undefined : Math.sqrt(stats.variance),
           'variance'
         ],
         ['skewness', stats?.skewness, 'skewness'],
         ['kurtosis', stats?.kurtosis, 'kurtosis'],
-        ['medians', stats?.median, 'exact'],
+        ['median', stats?.median, 'exact'],
         ['modes', stats?.mode, 'exact']
       ];
       for (const [field, value, kind] of checks) {
@@ -559,7 +559,7 @@ function expectMatchesOracle(
         const wantedValue = value ?? NaN;
         if (kind === 'exact') {
           expectExactFloat(values[group], wantedValue, `${where} ${field}`);
-        } else if (field === 'standardDeviations') {
+        } else if (field === 'standardDeviation') {
           // sd tolerance follows the variance tolerance in the square root domain.
           expectClose(
             values[group],
@@ -571,8 +571,8 @@ function expectMatchesOracle(
           expectClose(values[group], wantedValue, TOLERANCE[kind], `${where} ${field}`);
         }
       }
-      if (out.uniqueCounts) {
-        expect(out.uniqueCounts[group], `${where} unique`).toBe(stats?.uniqueCount ?? 0);
+      if (out.uniqueCount) {
+        expect(out.uniqueCount[group], `${where} unique`).toBe(stats?.uniqueCount ?? 0);
       }
       if (out.quantiles) {
         for (let fraction = 0; fraction < fractionCount; fraction++) {
@@ -710,10 +710,10 @@ it('GPUGroupStatistics computes every statistic for u32 keys, a mask and NaN val
   const actual = await run.run();
   const expected = expectMatchesOracle(actual, scene, 'u32');
   // A few groups are tiny and the biggest holds more than 4096 rows.
-  expect(Math.max(...expected.groups.map(group => group.count))).toBeGreaterThan(4096);
-  expect(expected.groups.some(group => group.count === 1)).toBe(true);
-  expect(expected.groups.some(group => group.count === 2)).toBe(true);
-  expect(expected.groups.some(group => group.columns[0].count === 0)).toBe(false);
+  expect(Math.max(...expected.groups.map(group => group.rowCount))).toBeGreaterThan(4096);
+  expect(expected.groups.some(group => group.rowCount === 1)).toBe(true);
+  expect(expected.groups.some(group => group.rowCount === 2)).toBe(true);
+  expect(expected.groups.some(group => group.columns[0].validCount === 0)).toBe(false);
   run.destroy();
   harness.destroy();
 });
@@ -858,8 +858,8 @@ it('GPUGroupStatistics encodes bitwise identically twice and handles an all-mask
   const empty = await run.run();
   expect([empty.count, empty.total, empty.overflow]).toEqual([0, 0, 0]);
   expect(empty.columns[0].zScores!.every(Number.isNaN)).toBe(true);
-  expect(empty.counts.every(count => count === 0)).toBe(true);
-  expect(empty.columns[1].uniqueCounts!.every(count => count === 0)).toBe(true);
+  expect(empty.rowCount.every(count => count === 0)).toBe(true);
+  expect(empty.columns[1].uniqueCount!.every(count => count === 0)).toBe(true);
   expect(canonicalizeValue(-0)).toBe(0);
   run.destroy();
   harness.destroy();
@@ -958,14 +958,14 @@ it('GPUGroupStatistics keeps a finite mean when the group sum is past the float3
     const column = actual.columns[0];
     const group = actual.keys.indexOf(5n);
     const smallGroup = actual.keys.indexOf(6n);
-    expect(column.sumValues![group]).toBe(Number.POSITIVE_INFINITY);
-    expect(Number.isFinite(column.means![group]), `mean ${column.means![group]}`).toBe(true);
-    expect(column.means![group]).toBe(9.999999680285692e37);
-    expect(column.variances![group]).toBe(0);
+    expect(column.sum![group]).toBe(Number.POSITIVE_INFINITY);
+    expect(Number.isFinite(column.mean![group]), `mean ${column.mean![group]}`).toBe(true);
+    expect(column.mean![group]).toBe(9.999999680285692e37);
+    expect(column.variance![group]).toBe(0);
     expect(column.zScores!.slice(0, 4)).toEqual([0, 0, 0, 0]);
     // The ordinary finite path is unchanged: (2^120 + 3 * 2^120) / 2 = 2^121 exactly.
-    expect(column.sumValues![smallGroup]).toBe(2 ** 122);
-    expect(column.means![smallGroup]).toBe(2 ** 121);
+    expect(column.sum![smallGroup]).toBe(2 ** 122);
+    expect(column.mean![smallGroup]).toBe(2 ** 121);
   } finally {
     run.destroy();
     harness.destroy();
@@ -976,7 +976,7 @@ it('GPUGroupStatistics sums, means and z-scores of small-magnitude columns are r
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const harness = new Harness(device);
-  // Group 1 and group 2 hold values far below 1 / 65536, the unit of the fixed-point `sums`
+  // Group 1 and group 2 hold values far below 1 / 65536, the unit of the fixed-point `fixedPointSum`
   // words; group 3 shares the column with values ten orders of magnitude larger.
   const groups: [bigint, number[]][] = [
     [1n, [1.0e-4, 1.2e-4, 1.4e-4]],
@@ -1017,9 +1017,9 @@ it('GPUGroupStatistics sums, means and z-scores of small-magnitude columns are r
       const mean = sum / count;
       const variance =
         stored.reduce((total, value) => total + (value - mean) ** 2, 0) / (count - 1);
-      expectClose(column.sumValues![group], sum, tight, `group ${group} sum`);
-      expectClose(column.means![group], mean, tight, `group ${group} mean`);
-      expectClose(column.variances![group], variance, {relative: 2e-5, absolute: 0}, 'variance');
+      expectClose(column.sum![group], sum, tight, `group ${group} sum`);
+      expectClose(column.mean![group], mean, tight, `group ${group} mean`);
+      expectClose(column.variance![group], variance, {relative: 2e-5, absolute: 0}, 'variance');
       for (const value of stored) {
         const expectedScore = (value - mean) / Math.sqrt(variance);
         expectClose(
@@ -1032,13 +1032,14 @@ it('GPUGroupStatistics sums, means and z-scores of small-magnitude columns are r
       }
     }
     // Hand values: the first group is 1.0e-4, 1.2e-4, 1.4e-4, mean 1.2e-4, z-scores -1, 0, 1.
-    expect(column.means![0]).toBeCloseTo(1.2e-4, 9);
+    expect(column.mean![0]).toBeCloseTo(1.2e-4, 9);
     // Rounded to three decimals; adding 0 turns a rounded -0 into +0.
     expect(column.zScores!.slice(0, 3).map(value => Math.round(value * 1000) / 1000 + 0)).toEqual([
       -1, 0, 1
     ]);
     // The fixed-point words stay in units of 1 / sumScale: round(1e6 * 65536) + round(2e6 * 65536).
-    const largeSum = (BigInt(column.sums![2 * 2 + 1]) << 32n) | BigInt(column.sums![2 * 2]);
+    const largeSum =
+      (BigInt(column.fixedPointSum![2 * 2 + 1]) << 32n) | BigInt(column.fixedPointSum![2 * 2]);
     expect(largeSum).toBe(3_000_000n * 65536n);
   } finally {
     run.destroy();
@@ -1086,7 +1087,7 @@ it('GPUGroupStatistics z-scores keep the sub-unit part of a large mean', async (
       const mean = groupValues.reduce((total, value) => total + value, 0) / count;
       const variance =
         groupValues.reduce((total, value) => total + (value - mean) ** 2, 0) / (count - 1);
-      expectClose(column.variances![group], variance, {relative: 1e-5, absolute: 0}, 'variance');
+      expectClose(column.variance![group], variance, {relative: 1e-5, absolute: 0}, 'variance');
       for (const value of groupValues) {
         expectClose(
           column.zScores![row],
@@ -1157,14 +1158,14 @@ it('GPUGroupStatistics dense mode returns one row per key with empty keys at cou
     expectMatchesOracle(actual, scene, 'dense');
     // Keys 3, 17 and 59 have no rows, key 5 has rows with no finite value.
     for (const key of [3, 17, 59]) {
-      expect(actual.counts[key]).toBe(0);
-      expect(Number.isNaN(actual.columns[0].means![key])).toBe(true);
-      expect(actual.columns[0].counts![key]).toBe(0);
+      expect(actual.rowCount[key]).toBe(0);
+      expect(Number.isNaN(actual.columns[0].mean![key])).toBe(true);
+      expect(actual.columns[0].validCount![key]).toBe(0);
     }
-    expect(actual.counts[5]).toBeGreaterThan(0);
-    expect(actual.columns[0].counts![5]).toBe(0);
-    expect(Number.isNaN(actual.columns[0].minimums![5])).toBe(true);
-    expect(actual.counts.reduce((total, count) => total + count, 0)).toBeGreaterThan(2000);
+    expect(actual.rowCount[5]).toBeGreaterThan(0);
+    expect(actual.columns[0].validCount![5]).toBe(0);
+    expect(Number.isNaN(actual.columns[0].minimum![5])).toBe(true);
+    expect(actual.rowCount.reduce((total, count) => total + count, 0)).toBeGreaterThan(2000);
     // New contents, same graph.
     const nextKeys = Uint32Array.from(keys, key => (Number(key) + 1) % keyCount);
     run.keysBuffer.write(nextKeys);
@@ -1194,7 +1195,7 @@ it('GPUGroupStatistics dense mode validates its options', async () => {
     );
   const output = (rows: number) => ({
     keys: view(rows),
-    counts: view(rows),
+    rowCount: view(rows),
     status: {count: view(1), overflow: view(1)}
   });
   expect(
@@ -1284,10 +1285,10 @@ it('GPUGroupStatistics keeps small moment terms in a dominant group and clears e
     run.poison();
     const actual = await run.run();
     expect(actual.count).toBe(3);
-    expect(actual.columns[0].counts).toEqual([finiteCount, 0, 1, 0, 0]);
-    expect(actual.columns[0].means![0]).toBe(0);
+    expect(actual.columns[0].validCount).toEqual([finiteCount, 0, 1, 0, 0]);
+    expect(actual.columns[0].mean![0]).toBe(0);
     expectClose(
-      actual.columns[0].variances![0],
+      actual.columns[0].variance![0],
       expectedVariance,
       TOLERANCE.variance,
       'dominant variance'
@@ -1300,15 +1301,15 @@ it('GPUGroupStatistics keeps small moment terms in a dominant group and clears e
       'dominant kurtosis'
     );
     for (const group of [1, 3, 4]) {
-      expect(Number.isNaN(actual.columns[0].variances![group])).toBe(true);
+      expect(Number.isNaN(actual.columns[0].variance![group])).toBe(true);
     }
     expect((await run.run()).words).toEqual(actual.words);
     // Reuse scratch with all rows excluded. Every output must describe the new empty table.
     run.maskBuffer.write(new Uint32Array(values.length));
     const empty = await run.run();
     expect(empty.count).toBe(0);
-    expect(empty.columns[0].counts).toEqual([0, 0, 0, 0, 0]);
-    expect(empty.columns[0].variances!.every(Number.isNaN)).toBe(true);
+    expect(empty.columns[0].validCount).toEqual([0, 0, 0, 0, 0]);
+    expect(empty.columns[0].variance!.every(Number.isNaN)).toBe(true);
   } finally {
     run.destroy();
     harness.destroy();
@@ -1535,12 +1536,12 @@ it('GPUGroupStatistics streams over a million rows from chunked keys and values'
     const actual = await run.run();
     for (let group = 0; group < 4; group++) {
       const count = Math.floor(rows / 4) + Number(group < rows % 4);
-      expect(actual.counts[group]).toBe(count);
-      expect(actual.columns[0].counts![group]).toBe(count);
-      expect(actual.columns[0].sumValues![group]).toBe(count * (group + 1));
-      expect(actual.columns[0].means![group]).toBe(group + 1);
-      expect(actual.columns[0].minimums![group]).toBe(group + 1);
-      expect(actual.columns[0].maximums![group]).toBe(group + 1);
+      expect(actual.rowCount[group]).toBe(count);
+      expect(actual.columns[0].validCount![group]).toBe(count);
+      expect(actual.columns[0].sum![group]).toBe(count * (group + 1));
+      expect(actual.columns[0].mean![group]).toBe(group + 1);
+      expect(actual.columns[0].minimum![group]).toBe(group + 1);
+      expect(actual.columns[0].maximum![group]).toBe(group + 1);
     }
   } finally {
     run.destroy();
@@ -1572,10 +1573,10 @@ it('GPUGroupStatistics skips empty tails at allocation end and retains explicit 
         try {
           const actual = await run.run();
           expect(actual.keys).toEqual([0n, 1n]);
-          expect(actual.counts).toEqual([1, 2]);
-          expect(actual.columns[0].means).toEqual([4, 2]);
-          expect(actual.columns[0].minimums).toEqual([4, 1]);
-          expect(actual.columns[0].maximums).toEqual([4, 3]);
+          expect(actual.rowCount).toEqual([1, 2]);
+          expect(actual.columns[0].mean).toEqual([4, 2]);
+          expect(actual.columns[0].minimum).toEqual([4, 1]);
+          expect(actual.columns[0].maximum).toEqual([4, 3]);
           expectMatchesOracle(actual, scene, 'empty trailing input chunks');
           scene.columns[0].values.set([2, 6, 4]);
           run.rewriteColumn(0, scene.columns[0].values);
@@ -1611,10 +1612,10 @@ it('GPUGroupStatistics resets the shared scale from huge to tiny across actual s
     for (const magnitude of [2 ** 60, 2 ** -60, 2 ** 60, 2 ** -60]) {
       run.rewriteColumn(0, new Float32Array(rows).fill(magnitude));
       const actual = await run.run();
-      expect(actual.counts).toEqual([rows]);
-      expect(actual.columns[0].sumValues).toEqual([rows * magnitude]);
+      expect(actual.rowCount).toEqual([rows]);
+      expect(actual.columns[0].sum).toEqual([rows * magnitude]);
       expectClose(
-        actual.columns[0].means![0],
+        actual.columns[0].mean![0],
         magnitude,
         {relative: 1e-6, absolute: 0},
         'explicit magnitude mean'
@@ -1657,7 +1658,7 @@ it('GPUGroupStatistics handles chunk and workgroup boundaries at both accumulato
           expectMatchesOracle(actual, scene, `${rows} rows ${capacity} capacity`);
           expect(actual.count).toBe(capacity);
           expect(actual.overflow).toBe(0);
-          expect(actual.counts[0]).toBe(Math.ceil(rows / 3));
+          expect(actual.rowCount[0]).toBe(Math.ceil(rows / 3));
         } finally {
           run.destroy();
         }
@@ -1759,7 +1760,7 @@ it('GPUGroupStatistics orders chunked 64-bit keys larger than a binding and refr
       );
       expect(updated.keys).toEqual([1n << 41n, (1n << 41n) + 1n]);
       expect([updated.count, updated.total, updated.overflow]).toEqual([2, 2, 0]);
-      expect(updated.columns[0].means).toEqual([4, 4]);
+      expect(updated.columns[0].mean).toEqual([4, 4]);
       expect((await run.run()).words).toEqual(updated.words);
     } finally {
       run?.destroy();
@@ -1814,14 +1815,14 @@ it('GPUGroupStatistics rejects co-bound alignment overlap and computes explicit 
           }),
           statistics: ['count', 'mean'],
           output: {
-            counts,
-            means: graph.createDataView(counts.buffer, {format: 'float32', length: 1, byteOffset})
+            validCount: counts,
+            mean: graph.createDataView(counts.buffer, {format: 'float32', length: 1, byteOffset})
           }
         }
       ],
       output: {
         keys: importGraphBuffer(graph, `aligned-output-keys-${byteOffset}`, keyBuffer, 'uint32', 1),
-        counts: importGraphBuffer(
+        rowCount: importGraphBuffer(
           graph,
           `aligned-output-counts-${byteOffset}`,
           groupCountsBuffer,
@@ -1886,8 +1887,8 @@ it('GPUGroupStatistics keeps non-finite percentile fractions in runtime data and
   try {
     const actual = await run.run();
     expectMatchesOracle(actual, scene, 'non-finite runtime fractions');
-    expect(actual.counts).toEqual([4]);
-    expect(actual.columns[0].means).toEqual([2]);
+    expect(actual.rowCount).toEqual([4]);
+    expect(actual.columns[0].mean).toEqual([2]);
     expect(actual.columns[0].quantiles).toEqual([-1, 2, 5, NaN, NaN, NaN]);
   } finally {
     run.destroy();
@@ -2039,14 +2040,14 @@ it.each([512, 513])('counts distinct finite runs across encodes for %i rows', as
     const first = await run.run();
     expectMatchesOracle(first, scene, 'selected finite runs and a dropped group');
     expect(first.overflow).toBe(1);
-    expect(first.columns[0].uniqueCounts).toEqual(first.columns[2].uniqueCounts);
+    expect(first.columns[0].uniqueCount).toEqual(first.columns[2].uniqueCount);
     expect(first.columns[1].modes).toEqual(first.columns[2].modes);
     const mask = new Uint32Array(rowCount);
     mask[0] = mask[1] = mask[2] = 5;
     run.maskBuffer.write(mask);
     const second = await run.run();
     expectMatchesOracle(second, {...scene, mask}, 'rewritten mask');
-    expect(second.columns[0].uniqueCounts).toEqual(second.columns[2].uniqueCounts);
+    expect(second.columns[0].uniqueCount).toEqual(second.columns[2].uniqueCount);
     expect(second.columns[1].modes).toEqual(second.columns[2].modes);
   } finally {
     run.destroy();

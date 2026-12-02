@@ -50,6 +50,9 @@ const MAXIMUM_CELLS_PER_AXIS = 1 << 20;
 const MINIMUM_RING_LOOKUP_BUDGET = 1024;
 const RING_LOOKUPS_PER_POINT_SCAN = 16;
 
+/** Each planar axis can span twice Number.MAX_VALUE. This divisor keeps the diagonal finite. */
+const PLANAR_DISTANCE_OVERFLOW_SCALE = 4;
+
 /** Sweeps of Jacobi rotations for the 3 x 3 projection-axis problem; 3 to 5 reach rounding in practice. */
 const JACOBI_MAXIMUM_SWEEPS = 30;
 
@@ -287,7 +290,7 @@ export function computeGPUAnalysisSpacingStatisticsDetailed(
   const sphere = isGeographic ? createSpherePoints(valid.x, valid.y) : undefined;
   const centerInfo = sphere
     ? computeGeographicCenter(sphere, valid.x, valid.y)
-    : computePlanarCenter(valid.x, valid.y);
+    : computePlanarCenter(valid.x, valid.y, extent);
   const distancesFromCenter = new Float64Array(pointCount);
   for (let index = 0; index < pointCount; index++) {
     distancesFromCenter[index] = sphere
@@ -331,45 +334,56 @@ export function computeGPUAnalysisSpacingStatisticsDetailed(
   let nearestNeighbor: GPUAnalysisSpacingStatistics['nearestNeighbor'];
   let kDistance: GPUAnalysisSpacingStatistics['kDistance'];
   if (sampleSize >= 2) {
-    const searched = findNeighborDistances(valid, sphere, sampleIndices, neighborRank);
-    const sortedNearest = Float64Array.from(searched.nearest).sort();
-    const count = sortedNearest.length;
+    const searched = findSortedNeighborDistances(valid, sphere, sampleIndices, neighborRank);
+    const {nearest, scaledNearest} = searched;
+    const meanDistances = scaledNearest ?? nearest;
+    const count = nearest.length;
     let sum = 0;
     for (let index = 0; index < count; index++) {
-      sum += sortedNearest[index];
+      sum += meanDistances[index];
     }
-    const maximum = sortedNearest[count - 1];
-    const lowerQuartile = getQuantileOfSorted(sortedNearest, 0.25);
-    const upperQuartile = getQuantileOfSorted(sortedNearest, 0.75);
-    const upperFence = Math.min(
-      maximum,
-      upperQuartile === lowerQuartile
-        ? upperQuartile
-        : upperQuartile + UPPER_FENCE_INTERQUARTILE_RANGES * (upperQuartile - lowerQuartile)
-    );
+    const mean = Number.isFinite(sum) ? sum / count : computeScaledMean(meanDistances);
+    const maximum = nearest[count - 1];
+    const lowerQuartile = getNeighborDistanceQuantile(searched, 0.25);
+    const upperQuartile = getNeighborDistanceQuantile(searched, 0.75);
+    let upperFence = getUpperFence(maximum, lowerQuartile, upperQuartile);
+    // If the fence itself overflows, compare in scaled units to distinguish distances above it.
+    let comparisonFence = upperFence;
+    let fenceDistances = nearest;
+    if (upperFence === Infinity && scaledNearest) {
+      fenceDistances = scaledNearest;
+      comparisonFence = getUpperFence(
+        scaledNearest[count - 1],
+        getQuantileOfSorted(scaledNearest, 0.25),
+        getQuantileOfSorted(scaledNearest, 0.75)
+      );
+      upperFence = comparisonFence * PLANAR_DISTANCE_OVERFLOW_SCALE;
+    }
     let aboveUpperFenceCount = 0;
-    for (let index = count - 1; index >= 0 && sortedNearest[index] > upperFence; index--) {
+    for (let index = count - 1; index >= 0 && fenceDistances[index] > comparisonFence; index--) {
       aboveUpperFenceCount++;
     }
     const distinctSampleIndices = sampled
       ? selectDistinctLocationIndices(valid.x, valid.y, sampleIndices)
       : distinctLocationIndices;
+    const median = getNeighborDistanceQuantile(searched, 0.5);
     const nonZeroMedian =
       distinctSampleIndices.length < 2
         ? undefined
         : distinctSampleIndices.length === sampleSize
-          ? getMedianOfSorted(sortedNearest)
-          : getMedianOfSorted(
-              findNeighborDistances(valid, sphere, distinctSampleIndices, 1).nearest.sort()
+          ? median
+          : getNeighborDistanceQuantile(
+              findSortedNeighborDistances(valid, sphere, distinctSampleIndices, 1),
+              0.5
             );
     nearestNeighbor = {
       // The sample may miss a repeated location; the full set is known to hold one when
       // `duplicateLocationCount` is positive, and then the smallest distance is 0.
-      minimum: duplicateLocationCount > 0 ? 0 : sortedNearest[0],
+      minimum: duplicateLocationCount > 0 ? 0 : nearest[0],
       lowerQuartile,
-      median: getMedianOfSorted(sortedNearest),
+      median,
       upperQuartile,
-      mean: Number.isFinite(sum) ? sum / count : computeScaledMean(sortedNearest),
+      mean: scaledNearest ? mean * PLANAR_DISTANCE_OVERFLOW_SCALE : mean,
       maximum,
       upperFence,
       aboveUpperFenceCount,
@@ -378,7 +392,7 @@ export function computeGPUAnalysisSpacingStatisticsDetailed(
     if (searched.kth) {
       kDistance = {
         k: neighborRank,
-        distances: reduceToQuantiles(Float64Array.from(searched.kth).sort())
+        distances: reduceToQuantiles(searched.kth.sort())
       };
     }
   }
@@ -586,7 +600,11 @@ type CenterInfo = {
   latitudeRadians: number;
 };
 
-function computePlanarCenter(x: Float64Array, y: Float64Array): CenterInfo {
+function computePlanarCenter(
+  x: Float64Array,
+  y: Float64Array,
+  [minimumX, minimumY, maximumX, maximumY]: readonly [number, number, number, number]
+): CenterInfo {
   // Offsets from the first point keep the sum accurate for large coordinates with a small spread.
   let sumX = 0;
   let sumY = 0;
@@ -595,13 +613,56 @@ function computePlanarCenter(x: Float64Array, y: Float64Array): CenterInfo {
     sumY += y[index] - y[0];
   }
   const center: [number, number] = [
-    Number.isFinite(sumX) ? x[0] + sumX / x.length : computeScaledMean(x),
-    Number.isFinite(sumY) ? y[0] + sumY / x.length : computeScaledMean(y)
+    computePlanarCenterCoordinate(x, sumX, minimumX, maximumX),
+    computePlanarCenterCoordinate(y, sumY, minimumY, maximumY)
   ];
   return {center, longitudeRadians: NaN, latitudeRadians: NaN};
 }
 
-/** Fallback when summing offsets overflows although their mean is representable. */
+function computePlanarCenterCoordinate(
+  values: Float64Array,
+  offsetSum: number,
+  minimum: number,
+  maximum: number
+): number {
+  const offsetMean = values[0] + offsetSum / values.length;
+  // A mixed-sign mean this small relative to its inputs loses at least half the significand
+  // to cancellation. Sum the original values because subtracting the anchor can lose detail.
+  const severeCancellation =
+    minimum < 0 &&
+    maximum > 0 &&
+    Math.abs(offsetMean) <= Math.max(-minimum, maximum) * Math.sqrt(Number.EPSILON);
+  if (Number.isFinite(offsetMean) && !severeCancellation) {
+    return offsetMean;
+  }
+  const sum = computeCompensatedSum(values, 1);
+  if (Number.isFinite(sum)) {
+    return sum / values.length;
+  }
+  // A power-of-two divisor at least as large as the count keeps intermediate sums in range.
+  const scale = 2 ** Math.ceil(Math.log2(values.length));
+  const mean = computeCompensatedSum(values, scale) * (scale / values.length);
+  return Math.max(minimum, Math.min(maximum, mean));
+}
+
+/** Neumaier summation retains small residuals even when a later term cancels the running sum. */
+function computeCompensatedSum(values: Float64Array, scale: number): number {
+  let sum = 0;
+  let correction = 0;
+  for (const value of values) {
+    const term = value / scale;
+    const updatedSum = sum + term;
+    if (!Number.isFinite(updatedSum)) {
+      return updatedSum;
+    }
+    correction +=
+      Math.abs(sum) >= Math.abs(term) ? sum - updatedSum + term : term - updatedSum + sum;
+    sum = updatedSum;
+  }
+  return sum + correction;
+}
+
+/** Fallback when summing distances overflows although their mean is representable. */
 function computeScaledMean(values: Float64Array): number {
   let maximum = 0;
   for (const value of values) {
@@ -715,6 +776,12 @@ function computeHaversineDistance(
 
 // Order statistics
 
+type SortedNeighborDistances = {
+  nearest: Float64Array;
+  kth?: Float64Array;
+  scaledNearest?: Float64Array;
+};
+
 /** Quantile with linear interpolation between order statistics (NumPy's default method). */
 function getQuantileOfSorted(sorted: Float64Array, fraction: number): number {
   const position = fraction * (sorted.length - 1);
@@ -728,6 +795,26 @@ function getQuantileOfSorted(sorted: Float64Array, fraction: number): number {
 
 function getMedianOfSorted(sorted: Float64Array): number {
   return getQuantileOfSorted(sorted, 0.5);
+}
+
+function getNeighborDistanceQuantile(
+  {nearest, scaledNearest}: SortedNeighborDistances,
+  fraction: number
+): number {
+  // Keep finite results in source units, including subnormal distances that cannot be scaled down.
+  const quantile = getQuantileOfSorted(nearest, fraction);
+  return quantile === Infinity && scaledNearest
+    ? getQuantileOfSorted(scaledNearest, fraction) * PLANAR_DISTANCE_OVERFLOW_SCALE
+    : quantile;
+}
+
+function getUpperFence(maximum: number, lowerQuartile: number, upperQuartile: number): number {
+  return Math.min(
+    maximum,
+    upperQuartile === lowerQuartile
+      ? upperQuartile
+      : upperQuartile + UPPER_FENCE_INTERQUARTILE_RANGES * (upperQuartile - lowerQuartile)
+  );
 }
 
 function computeMedianOfUnsorted(values: Float64Array): number {
@@ -1084,13 +1171,36 @@ function findCellId(grid: GridHash, cellU: number, cellV: number): number {
 
 /**
  * Distances to the nearest and k-th nearest other point of every searched point. `kth` is present
- * only when every searched point has at least `k` other points.
+ * only when every searched point has at least `k` other points. Retry with scaled distances when
+ * an overflowing nearest-neighbor distance can affect an aggregate.
  */
-function findNeighborDistances(
+function findSortedNeighborDistances(
   valid: ValidPoints,
   sphere: SpherePoints | undefined,
   sampleIndices: Int32Array,
   neighborRank: number
+): SortedNeighborDistances {
+  const distances = findNeighborDistances(valid, sphere, sampleIndices, neighborRank, 1);
+  const nearest = distances.nearest.sort();
+  if (!sphere && nearest[nearest.length - 1] === Infinity) {
+    const scaled = findNeighborDistances(
+      valid,
+      undefined,
+      sampleIndices,
+      1,
+      PLANAR_DISTANCE_OVERFLOW_SCALE
+    );
+    return {...distances, scaledNearest: scaled.nearest.sort()};
+  }
+  return distances;
+}
+
+function findNeighborDistances(
+  valid: ValidPoints,
+  sphere: SpherePoints | undefined,
+  sampleIndices: Int32Array,
+  neighborRank: number,
+  distanceScale: number
 ): {nearest: Float64Array; kth?: Float64Array} {
   const pointCount = sampleIndices.length;
   const nearest = new Float64Array(pointCount);
@@ -1152,7 +1262,7 @@ function findNeighborDistances(
   }
 
   // Keep grid arithmetic in range even when products of finite extents overflow or
-  // underflow. Candidate distances retain the original source coordinates.
+  // underflow. Candidate distances use source-coordinate differences wherever they are finite.
   let gridScale = 1;
   if (!sphere) {
     let maximumCoordinate = 0;
@@ -1221,7 +1331,16 @@ function findNeighborDistances(
       ? differenceX * differenceX +
         differenceY * differenceY +
         (positionZ[candidate] - originZ) ** 2
-      : Math.hypot(differenceX, differenceY);
+      : distanceScale === 1
+        ? Math.hypot(differenceX, differenceY)
+        : Math.hypot(
+            Number.isFinite(differenceX)
+              ? differenceX / distanceScale
+              : positionX[candidate] / distanceScale - originX / distanceScale,
+            Number.isFinite(differenceY)
+              ? differenceY / distanceScale
+              : positionY[candidate] / distanceScale - originY / distanceScale
+          );
     if (found === neighborRank && distanceMeasure >= bestMeasures[neighborRank - 1]) {
       return;
     }
@@ -1288,7 +1407,7 @@ function findNeighborDistances(
       }
       // A point in an unvisited ring is at least `ring * cellSize` away in the grid plane, which
       // never exceeds its true distance.
-      const reach = ring * cellSize * gridScale;
+      const reach = ring * cellSize * (gridScale / distanceScale);
       const reachMeasure = isSphere ? reach * reach : reach;
       if (found === neighborRank && bestMeasures[neighborRank - 1] <= reachMeasure) {
         break;

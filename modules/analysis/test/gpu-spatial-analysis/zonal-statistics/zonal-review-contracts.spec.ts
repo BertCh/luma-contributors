@@ -53,7 +53,7 @@ it('feature-row status copies candidate-only loss and numeric uncertainty and re
         status: sourceStatus
       },
       output: {
-        counts: importGraphBuffer(graph, 'counts', countsBuffer, 'uint32', 1),
+        pointCount: importGraphBuffer(graph, 'counts', countsBuffer, 'uint32', 1),
         status: targetStatus
       }
     })
@@ -106,13 +106,13 @@ for (const sumOrder of ['sorted', 'atomic'] as const) {
         weights: importGraphBuffer(graph, 'weights', weightsBuffer, 'float32', 2),
         sumOrder,
         output: {
-          counts: importGraphBuffer(graph, 'counts', countsBuffer, 'uint32', 1),
-          valueCounts: importGraphBuffer(graph, 'value-counts', valueCountsBuffer, 'uint32', 1),
-          sums: importGraphBuffer(graph, 'sums', sumsBuffer, 'float32', 1),
-          weightSums: importGraphBuffer(graph, 'weight-sums', weightsOutputBuffer, 'float32', 1),
-          means: importGraphBuffer(graph, 'means', meansBuffer, 'float32', 1),
-          variances: importGraphBuffer(graph, 'variances', variancesBuffer, 'float32', 1),
-          standardDeviations: importGraphBuffer(graph, 'deviations', deviationsBuffer, 'float32', 1)
+          pointCount: importGraphBuffer(graph, 'counts', countsBuffer, 'uint32', 1),
+          validCount: importGraphBuffer(graph, 'value-counts', valueCountsBuffer, 'uint32', 1),
+          sum: importGraphBuffer(graph, 'sums', sumsBuffer, 'float32', 1),
+          weightSum: importGraphBuffer(graph, 'weight-sums', weightsOutputBuffer, 'float32', 1),
+          mean: importGraphBuffer(graph, 'means', meansBuffer, 'float32', 1),
+          variance: importGraphBuffer(graph, 'variances', variancesBuffer, 'float32', 1),
+          standardDeviation: importGraphBuffer(graph, 'deviations', deviationsBuffer, 'float32', 1)
         }
       })
     );

@@ -86,7 +86,7 @@ export function createPolygonConsumer(
     return new GPUZonalStatistics({
       ...common,
       features: {...polygons, candidateCapacity: 8},
-      output: {counts: options.result ?? scalar('counts'), status: outputStatus}
+      output: {pointCount: options.result ?? scalar('counts'), status: outputStatus}
     });
   if (operation === 'GPULineLengthPerPolygon')
     return new GPULineLengthPerPolygon({

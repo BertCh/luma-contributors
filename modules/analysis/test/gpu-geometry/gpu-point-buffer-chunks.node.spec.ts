@@ -295,7 +295,8 @@ it('S4 snapshots all nested spatial context metadata exposed in props', () => {
       id: 'local',
       kind: 'crs' as const,
       origin: [1, 2] as [number, number],
-      areaOfUse: [0, 0, 3, 4] as [number, number, number, number]
+      areaOfUse: [0, 0, 3, 4] as [number, number, number, number],
+      unit: {name: 'metre', metersPerUnit: 1}
     }
   };
   const contributor = new GPUPointBuffer({
@@ -305,12 +306,86 @@ it('S4 snapshots all nested spatial context metadata exposed in props', () => {
   spatialContext.frame.origin[0] = 99;
   spatialContext.frame.areaOfUse[0] = 99;
   spatialContext.frame.id = 'changed';
+  spatialContext.frame.unit.metersPerUnit = 99;
   spatialContext.coordinateSpace = 'longitude-latitude' as never;
+  const snapshot = contributor.props.spatialContext;
+  const frame = snapshot.frame!;
+  expect(Reflect.set(snapshot, 'coordinateSpace', 'longitude-latitude')).toBe(false);
+  expect(Reflect.set(frame, 'id', 'changed')).toBe(false);
+  expect(Reflect.set(frame.origin!, '0', 99)).toBe(false);
+  expect(Reflect.set(frame.areaOfUse!, '0', 99)).toBe(false);
+  expect(Reflect.set(frame.unit!, 'metersPerUnit', 99)).toBe(false);
   expect(contributor.props.spatialContext).toEqual({
     coordinateSpace: 'planar',
     metric: 'native',
-    frame: {id: 'local', kind: 'crs', origin: [1, 2], areaOfUse: [0, 0, 3, 4]}
+    frame: {
+      id: 'local',
+      kind: 'crs',
+      origin: [1, 2],
+      areaOfUse: [0, 0, 3, 4],
+      unit: {name: 'metre', metersPerUnit: 1}
+    }
   });
+});
+
+it('captures and freezes inherited spatial context getters before choosing the kernel', () => {
+  const graph = new GPUCommandGraph(device);
+  const input = createProps(graph, [1]);
+  let context: GPUPointBufferProps['spatialContext'] = input.spatialContext;
+  class GetterSpatialContext {
+    get coordinateSpace() {
+      return context.coordinateSpace;
+    }
+    get metric() {
+      return context.metric;
+    }
+  }
+  const contributor = new GPUPointBuffer({...input, spatialContext: new GetterSpatialContext()});
+  context = {coordinateSpace: 'planar', metric: 'native'};
+  const snapshot = contributor.props.spatialContext;
+  expect(Object.isFrozen(snapshot)).toBe(true);
+  expect(Reflect.set(snapshot, 'metric', 'native')).toBe(false);
+  expect(snapshot).toEqual(input.spatialContext);
+  expect(contributor.getCommandNodes(graph).at(-1)?.workload?.variant).toBe('geographic');
+});
+
+it('captures getter-backed props once and freezes the ring shape while borrowing its views', () => {
+  const graph = new GPUCommandGraph(device);
+  const input = createProps(graph, [1, 2]);
+  let vertexCountReads = 0;
+  class GetterProps implements GPUPointBufferProps<typeof input.points> {
+    get id() {
+      return input.id;
+    }
+    get points() {
+      return input.points;
+    }
+    get offsets() {
+      return input.offsets;
+    }
+    get parameters() {
+      return input.parameters;
+    }
+    get spatialContext() {
+      return input.spatialContext;
+    }
+    get verticesPerRing() {
+      return ++vertexCountReads === 1 ? 4 : 8;
+    }
+  }
+  const contributor = new GPUPointBuffer(new GetterProps());
+  expect(contributor.props.points).toBe(input.points);
+  expect(contributor.props.offsets).toBe(input.offsets);
+  expect(contributor.props.parameters).toBe(input.parameters);
+  expect(contributor.props.spatialContext).toEqual(input.spatialContext);
+  expect(contributor.props.spatialContext).not.toBe(input.spatialContext);
+  expect(Object.isFrozen(contributor.props)).toBe(true);
+  expect(Reflect.set(contributor.props, 'verticesPerRing', 8)).toBe(false);
+  expect(contributor.props.verticesPerRing).toBe(4);
+  const sources = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph));
+  expect(sources).toHaveLength(2);
+  for (const {source} of sources) expect(source).toContain('const VERTICES_PER_RING: u32 = 4u;');
+  expect(vertexCountReads).toBe(1);
 });
 
 it('B5 requires a mode declaration in the public input type', () => {

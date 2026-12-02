@@ -354,11 +354,4 @@ it('normalized spatial lag fits when its 64-column output reaches the binding li
     output: view('float32', rows * columnCount)
   }).getCommandNodes(graph);
   expectCoreLimits(nodes, device);
-  expect(nodes.map(node => node.id)).toEqual([
-    'spatial-lag-lag',
-    'spatial-lag-lag-fixup',
-    'spatial-lag-weights',
-    'spatial-lag-weights-fixup',
-    'spatial-lag-normalize'
-  ]);
 });

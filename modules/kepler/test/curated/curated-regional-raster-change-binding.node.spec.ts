@@ -66,7 +66,7 @@ it('ignores informational counts while gating declared loss words (S2)', () => {
     'candidateOverflow',
     'invalidInput',
     'invalidCount',
-    'iterationLimit',
+    'iterationLimitReached',
     'unresolvedCount',
     'incomplete'
   ])

@@ -40,8 +40,8 @@ export const RASTER_COVERAGE_TRANCHE_ONE_OPERATORS: RasterOperatorTable = {
     descriptor: {scope: 'zonal', reduction: 'scan-sort'},
     variables: {
       quantiles: 'measure',
-      populationVariances: 'measure',
-      sampleVariances: 'measure',
+      populationVariance: 'measure',
+      sampleVariance: 'measure',
       effectiveSampleSizes: 'measure',
       coveredArea: 'measure',
       validArea: 'measure',

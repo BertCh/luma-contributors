@@ -23,10 +23,10 @@ for boundary in ['open','closed','half-open']:
  for statistic in ['count','sum','mean','minimum','maximum','density-area','density-population']:
   for sumOrder in ['atomic','sorted']:
    case=copy.deepcopy(base);case.update(name=f'{boundary}-{statistic}-{sumOrder}',statistic=statistic,sumOrder=sumOrder)
-   key={'count':'counts','sum':'sums','mean':'means','minimum':'minima','maximum':'maxima','density-area':'densities','density-population':'densities'}[statistic]
+   key={'count':'pointCount','sum':'sum','mean':'mean','minimum':'minimum','maximum':'maximum','density-area':'densities','density-population':'densities'}[statistic]
    case['areas']=[2+index for index in range(base['featureCount'])] if statistic=='density-population' else []
    expected=np.array(case['expected'][key],dtype=float)
-   if case['areas']:expected=np.array(case['expected']['counts'])/case['areas'];case['expected']['densities']=expected
+   if case['areas']:expected=np.array(case['expected']['pointCount'])/case['areas'];case['expected']['densities']=expected
    finite=expected[np.isfinite(expected)];case['expected']['extent']=[float(finite.min()),float(finite.max())]
    cases.append(case)
 output=DIRECTORY/'fixtures/parity-wp1-round8-zonal-showcase.json';output.write_text(json.dumps(reference.clean(dict(generator=Path(__file__).name,command='/private/tmp/claude-501/-Users-robertchristie-Documents-GitHub-deck-gl-master/82c646e8-3e98-44d4-84b8-212745483f4a/scratchpad/eval/venv/bin/python -I modules/analysis/test/oracles/parity-wp1-zonal-showcase.py',versions=reference.VERSIONS,cases=cases)),separators=(',',':'))+'\n');print(output,len(cases))

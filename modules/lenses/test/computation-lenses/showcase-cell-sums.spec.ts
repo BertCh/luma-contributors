@@ -78,9 +78,9 @@ test('DGGS-102: actual showcase sum selection masks saturation, preserves counts
       values: values.view,
       output: {
         cells: cells.view,
-        counts: counts.view,
-        sums: sums.view,
-        sumValues: sumValues.view,
+        rowCount: counts.view,
+        fixedPointSum: sums.view,
+        sum: sumValues.view,
         status
       }
     })
@@ -88,13 +88,13 @@ test('DGGS-102: actual showcase sum selection masks saturation, preserves counts
   addShowcaseCellTableColumnsNode(
     graph,
     'sum-selection',
-    {counts: counts.view, sumValues: sumValues.view, status},
+    {rowCount: counts.view, sum: sumValues.view, status},
     {values: selectedSums.view, mask: sumMask.view}
   );
   addShowcaseCellTableColumnsNode(
     graph,
     'count-selection',
-    {counts: counts.view, status},
+    {rowCount: counts.view, status},
     {values: selectedCounts.view, mask: countMask.view}
   );
   addShowcaseCertifiedSumCountsNode(

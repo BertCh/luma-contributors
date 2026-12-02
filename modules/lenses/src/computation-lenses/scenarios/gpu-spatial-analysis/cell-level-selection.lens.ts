@@ -146,8 +146,8 @@ defineLensScenario({
                 keySpace: 'cell',
                 meaning: 'zoom-17 Quadbin cell key as (low, high) uint32 words'
               },
-              level1Counts: {
-                view: active.counts,
+              level1RowCount: {
+                view: active.rowCount,
                 role: 'intermediate',
                 keySpace: 'cell',
                 meaning: 'places per zoom-17 cell (count)'
@@ -159,7 +159,7 @@ defineLensScenario({
                 keySpace: 'boundaryVertex',
                 geometry: geographicGeometry('single-ring-polygons', {
                   offsetsCapture: 'boundaryOffsets',
-                  valuesCapture: 'level1Counts'
+                  valuesCapture: 'level1RowCount'
                 }),
                 meaning:
                   'the selected zoom-17 level valued by place count; boundaries from GPUCellGeometry for display'

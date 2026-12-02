@@ -274,7 +274,7 @@ export async function createOceanSeasonality(
         edgeMode: options.edgeMode,
         output: {
           values: view('smooth', smoothValues, 'float32', cellCount * sliceCount),
-          counts: view('counts', smoothCounts, 'uint32', cellCount * sliceCount),
+          validCount: view('counts', smoothCounts, 'uint32', cellCount * sliceCount),
           chosenSlice: view('chosen', smoothChosen, 'uint32', cellCount * sliceCount),
           status: view('status', smoothStatus, 'uint32', cellCount * sliceCount)
         }

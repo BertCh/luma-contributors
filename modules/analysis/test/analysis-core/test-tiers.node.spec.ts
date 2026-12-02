@@ -7,8 +7,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -26,13 +28,15 @@ import {
 import {
   getSlowFiles,
   readTestTiers,
+  suggestNodeSlowSpecs,
   TEST_TIERS_FILE,
   validateTestTiers
 } from '../../../../scripts/test-selection/tiers.mjs';
 import {
   getOptInTestExclusions,
   isBenchmark,
-  listTestFiles
+  listTestFiles,
+  readNodeDurations
 } from '../../../../scripts/verification-policy.mjs';
 import runExclusions from '../../../../test/kepler-compute-example-specs.json';
 
@@ -42,6 +46,7 @@ const LOCK_MODULE = new URL('../../../../scripts/test-selection/headless-lock.mj
 const NODE_SPEC = 'modules/sample/test/sample.node.spec.ts';
 const HEADLESS_SPEC = 'modules/sample/test/sample.spec.ts';
 const ENTRY = {file: HEADLESS_SPEC, project: 'headless', seconds: 12, reason: 'Measured fixture'};
+const NODE_ENTRY = {...ENTRY, file: NODE_SPEC, project: 'node'};
 const PROJECTS = ['node', 'headless'];
 const directories: string[] = [];
 const children: {child: ChildProcess; closed: Promise<number | null>}[] = [];
@@ -70,6 +75,215 @@ function writeManifest(root: string, slow: unknown[]) {
     })
   );
 }
+
+function nodeSuite(name: string, seconds: number, status = 'passed') {
+  return {
+    name,
+    startTime: 100,
+    endTime: 100 + seconds * 1000,
+    status,
+    assertionResults: [{status: status === 'pending' ? 'skipped' : status}]
+  };
+}
+
+function writeNodeReceipt(
+  root: string,
+  runIdentifier: string,
+  suites: ReturnType<typeof nodeSuite>[],
+  selected: string[] = [NODE_SPEC],
+  qualification = 'full'
+) {
+  const file = `.typecheck/verify/${runIdentifier}-node-1.json`;
+  writeFile(root, file, JSON.stringify({success: true, testResults: suites}));
+  return {
+    id: runIdentifier,
+    qualification,
+    inventories: {node: {selected, reports: [{file}]}}
+  };
+}
+
+describe('Node slow-spec evidence', () => {
+  it('uses passing absolute suite names in the receipt inventory and skips unavailable evidence', () => {
+    const root = createDirectory();
+    const outsideRoot = createDirectory();
+    const missingSpec = 'modules/sample/test/missing.node.spec.ts';
+    const outOfInventory = 'modules/sample/test/unlisted.node.spec.ts';
+    const skippedSpec = 'modules/sample/test/skipped.node.spec.ts';
+    const linkedSpec = 'modules/sample/test/linked.node.spec.ts';
+    const invalidSpec = 'modules/sample/test/reversed.node.spec.ts';
+    writeFile(root, NODE_SPEC);
+    writeFile(outsideRoot, NODE_SPEC);
+    symlinkSync(join(outsideRoot, NODE_SPEC), join(root, linkedSpec));
+    const receipt = writeNodeReceipt(
+      root,
+      'full-run',
+      [
+        nodeSuite(join(root, NODE_SPEC), 2.5),
+        nodeSuite(join(outsideRoot, NODE_SPEC), 90),
+        nodeSuite(join(root, outOfInventory), 90),
+        nodeSuite(missingSpec, 90),
+        nodeSuite(join(root, skippedSpec), 0, 'pending'),
+        nodeSuite(join(root, linkedSpec), 90),
+        nodeSuite(join(root, invalidSpec), -1)
+      ],
+      [NODE_SPEC, missingSpec, skippedSpec, linkedSpec, invalidSpec]
+    );
+    writeFile(root, '.typecheck/verify/invalid.json', 'broken');
+    const outsideReport = join(outsideRoot, 'report.json');
+    writeFileSync(
+      outsideReport,
+      JSON.stringify({
+        success: true,
+        testResults: [nodeSuite(join(root, missingSpec), 90)]
+      })
+    );
+    symlinkSync(outsideReport, join(root, '.typecheck/verify/linked.json'));
+    receipt.inventories.node.reports.push(
+      {file: '.typecheck/verify/invalid.json'},
+      {file: '.typecheck/verify/missing.json'},
+      {file: '.typecheck/verify/linked.json'},
+      {file: outsideReport}
+    );
+    writeFile(root, '.typecheck/verify/latest.json', JSON.stringify(receipt));
+    expect(readNodeDurations(root)).toEqual({[NODE_SPEC]: 2.5});
+  });
+
+  it('suggests entry only above the manifest threshold and leaves after two full runs at or below its lower threshold', () => {
+    const root = createDirectory();
+    writeFile(root, NODE_SPEC);
+    const receipt = (runIdentifier: string, seconds: number, qualification = 'full') =>
+      writeNodeReceipt(
+        root,
+        runIdentifier,
+        [nodeSuite(join(root, NODE_SPEC), seconds)],
+        undefined,
+        qualification
+      );
+    const equalEntry = receipt('equal-entry', 8);
+    const aboveEntry = receipt('enter', 8.1);
+    const firstLow = receipt('first-low', 5);
+    const secondLow = receipt('second-low', 4);
+    const partialLow = receipt('partial-low', 1, 'partial');
+    const aboveLeave = receipt('above-leave', 6);
+    writeManifest(root, [ENTRY]);
+    expect(suggestNodeSlowSpecs(root, [equalEntry, partialLow])).toEqual([]);
+    expect(suggestNodeSlowSpecs(root, [aboveEntry])).toEqual([
+      {file: NODE_SPEC, action: 'enter', seconds: 8.1, belowLeaveRuns: 0}
+    ]);
+    expect(suggestNodeSlowSpecs(root, [aboveEntry, firstLow, secondLow])).toEqual([]);
+
+    writeManifest(root, [ENTRY, NODE_ENTRY]);
+    const original = readFileSync(join(root, TEST_TIERS_FILE), 'utf8');
+    expect(suggestNodeSlowSpecs(root, [firstLow, firstLow, partialLow])).toEqual([
+      {file: NODE_SPEC, action: 'retain', seconds: 5, belowLeaveRuns: 1}
+    ]);
+    expect(suggestNodeSlowSpecs(root, [firstLow, aboveLeave, secondLow])).toEqual([
+      {file: NODE_SPEC, action: 'retain', seconds: 4, belowLeaveRuns: 1}
+    ]);
+    expect(suggestNodeSlowSpecs(root, [firstLow, partialLow, secondLow])).toEqual([
+      {file: NODE_SPEC, action: 'leave', seconds: 4, belowLeaveRuns: 0}
+    ]);
+    expect(readFileSync(join(root, TEST_TIERS_FILE), 'utf8')).toBe(original);
+    writeManifest(root, [{...NODE_ENTRY, seconds: 5, belowLeaveRuns: 1}]);
+    expect(suggestNodeSlowSpecs(root, [secondLow])).toEqual([
+      {file: NODE_SPEC, action: 'leave', seconds: 4, belowLeaveRuns: 0}
+    ]);
+  });
+
+  it('keeps deleted specs in timing evidence and only suggests leaving the manifest', () => {
+    const root = createDirectory();
+    writeFile(root, NODE_SPEC);
+    const slow = writeNodeReceipt(root, 'slow', [nodeSuite(join(root, NODE_SPEC), 10)]);
+    const fast = writeNodeReceipt(root, 'fast', [nodeSuite(join(root, NODE_SPEC), 4)]);
+    rmSync(join(root, NODE_SPEC));
+
+    expect(readNodeDurations(root, slow)).toEqual({[NODE_SPEC]: 10});
+    expect(suggestNodeSlowSpecs(root, [slow])).toEqual([]);
+    writeManifest(root, [NODE_ENTRY]);
+    expect(suggestNodeSlowSpecs(root, [slow])).toEqual([]);
+    writeManifest(root, [{...NODE_ENTRY, seconds: 5, belowLeaveRuns: 1}]);
+    expect(suggestNodeSlowSpecs(root, [fast])).toEqual([
+      {file: NODE_SPEC, action: 'leave', seconds: 4, belowLeaveRuns: 0}
+    ]);
+  });
+
+  it('persists the streak reset when the last full receipt has no measurement', () => {
+    const root = createDirectory();
+    writeFile(root, NODE_SPEC);
+    const measured = writeNodeReceipt(root, 'measured', [nodeSuite(join(root, NODE_SPEC), 4)]);
+    const missing = writeNodeReceipt(root, 'missing', []);
+    const reset = {file: NODE_SPEC, action: 'retain', seconds: 4, belowLeaveRuns: 0};
+    writeManifest(root, [NODE_ENTRY]);
+    expect(suggestNodeSlowSpecs(root, [measured, missing])).toEqual([reset]);
+    writeManifest(root, [{...NODE_ENTRY, seconds: 4, belowLeaveRuns: 1}]);
+    expect(suggestNodeSlowSpecs(root, [missing])).toEqual([reset]);
+    writeManifest(root, [{...NODE_ENTRY, seconds: 4, belowLeaveRuns: 0}]);
+    expect(suggestNodeSlowSpecs(root, [missing])).toEqual([]);
+    expect(suggestNodeSlowSpecs(root, [measured])).toEqual([{...reset, belowLeaveRuns: 1}]);
+  });
+
+  it('requires two new low measurements after an unmeasured full run interrupts the streak', () => {
+    const root = createDirectory();
+    writeFile(root, NODE_SPEC);
+    const firstLow = writeNodeReceipt(root, 'first-low', [nodeSuite(join(root, NODE_SPEC), 5)]);
+    const missing = writeNodeReceipt(root, 'missing', []);
+    rmSync(join(root, missing.inventories.node.reports[0].file));
+    const secondLow = writeNodeReceipt(root, 'second-low', [nodeSuite(join(root, NODE_SPEC), 4)]);
+    const thirdLow = writeNodeReceipt(root, 'third-low', [nodeSuite(join(root, NODE_SPEC), 4)]);
+    writeManifest(root, [NODE_ENTRY]);
+    expect(suggestNodeSlowSpecs(root, [firstLow, missing, secondLow])).toEqual([
+      {file: NODE_SPEC, action: 'retain', seconds: 4, belowLeaveRuns: 1}
+    ]);
+    expect(suggestNodeSlowSpecs(root, [firstLow, missing, secondLow, thirdLow])).toEqual([
+      {file: NODE_SPEC, action: 'leave', seconds: 4, belowLeaveRuns: 0}
+    ]);
+  });
+
+  it('produces valid manifest updates for every three-run timing history', () => {
+    const root = createDirectory();
+    writeFile(root, NODE_SPEC);
+    const helper = 'modules/sample/test/helper.ts';
+    const [firstReceipts, secondReceipts, thirdReceipts] = [1, 2, 3].map(position =>
+      [undefined, 0, 4, 5, 6, 8, 9].map(seconds =>
+        writeNodeReceipt(
+          root,
+          `run-${position}-${seconds}`,
+          [
+            nodeSuite(join(root, HEADLESS_SPEC), 9),
+            nodeSuite(join(root, helper), 9),
+            ...(seconds === undefined ? [] : [nodeSuite(join(root, NODE_SPEC), seconds)])
+          ],
+          [NODE_SPEC, HEADLESS_SPEC, helper]
+        )
+      )
+    );
+    const histories = firstReceipts.flatMap(first =>
+      secondReceipts.flatMap(second => thirdReceipts.map(third => [first, second, third]))
+    );
+    for (const initialEntries of [
+      [],
+      [NODE_ENTRY],
+      [{...NODE_ENTRY, seconds: 4, belowLeaveRuns: 1}],
+      [{...NODE_ENTRY, seconds: 4, belowLeaveRuns: 0}]
+    ]) {
+      writeManifest(root, [ENTRY, ...initialEntries]);
+      const manifest = readTestTiers(root);
+      for (const history of histories) {
+        for (const {file, action, seconds, belowLeaveRuns} of suggestNodeSlowSpecs(
+          root,
+          history,
+          manifest
+        )) {
+          const slow = manifest.slow.filter(
+            (entry: typeof ENTRY) => entry.project !== 'node' || entry.file !== file
+          );
+          if (action !== 'leave') slow.push({...NODE_ENTRY, file, seconds, belowLeaveRuns});
+          expect(validateTestTiers({...manifest, slow})).toEqual([]);
+        }
+      }
+    }
+  });
+});
 
 function findDeadPid() {
   for (let processId = 999999; ; processId++) {
@@ -172,6 +386,9 @@ describe('test tier manifest', () => {
     const entry = {...ENTRY, seconds: 4.2};
     expect(validateTestTiers({...base, slow: [entry]}).join('\n')).toContain('belowLeaveRuns: 1');
     expect(validateTestTiers({...base, slow: [{...entry, belowLeaveRuns: 1}]})).toEqual([]);
+    expect(
+      validateTestTiers({...base, slow: [{...entry, belowLeaveRuns: 0}]}).join('\n')
+    ).toContain('belowLeaveRuns: 1');
     expect(
       validateTestTiers({...base, slow: [{...entry, belowLeaveRuns: 2}]}).join('\n')
     ).toContain('remove the entry');

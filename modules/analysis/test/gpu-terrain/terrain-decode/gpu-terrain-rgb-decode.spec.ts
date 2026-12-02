@@ -101,7 +101,7 @@ async function runDecode(
       validity: inputValidityView,
       output: {
         values: importGraphBuffer(graph, 'values', outputValues, 'float32', pixelCount),
-        outputValidity: importGraphBuffer(graph, 'validity', outputValidity, 'uint32', pixelCount)
+        validity: importGraphBuffer(graph, 'validity', outputValidity, 'uint32', pixelCount)
       },
       ...policy
     })

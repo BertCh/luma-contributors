@@ -13,7 +13,7 @@
     "value": "3/5"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-spatial-analysis.areal-interpolation</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{value}{y_t}=\\sum_{s}\\term{weight}{w_{ts}}\\,\\term{source}{x_s},\\qquad \\term{weight}{w_{ts}}=\\frac{\\term{overlap}{a_{st}}}{\\term{sourceArea}{A_s}}</pre><p class=\"lens-ascii\">y_t = sum_s w_ts x_s, w_ts = a_st / A_s: a_st is the rasterized overlap of source s and target t (cell count), A_s the whole raster area of source s. Mass of a source outside every target is lost.</p></div><div class=\"lens-symbols\"><span class=\"lens-symbol-chip lens-symbol-chip--unbound\" data-value=\"value\">y_t · output · unbound — no binding declared</span><span class=\"lens-symbol-chip lens-symbol-chip--unbound\" data-value=\"source\">x_s · input · unbound — no binding declared</span><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-areal-interpolation-compiled:areal-interpolation-pair-keys\" data-value=\"weight\">w_ts · intermediate · weights</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-areal-interpolation-compiled:areal-interpolation-pair-keys\" data-value=\"overlap\">a_st · intermediate · areas</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-areal-interpolation-compiled:areal-interpolation-weights\" data-value=\"sourceArea\">A_s · intermediate · sourceTotals</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-spatial-analysis.areal-interpolation</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{value}{y_t}=\\sum_{s}\\term{weight}{w_{ts}}\\,\\term{source}{x_s},\\qquad \\term{weight}{w_{ts}}=\\frac{\\term{overlap}{a_{st}}}{\\term{sourceArea}{A_s}}</pre><p class=\"lens-ascii\">y_t = sum_s w_ts x_s, w_ts = a_st / A_s: a_st is the rasterized overlap of source s and target t (cell count), A_s the whole raster area of source s. Mass of a source outside every target is lost.</p></div><div class=\"lens-symbols\"><span class=\"lens-symbol-chip lens-symbol-chip--unbound\" data-value=\"value\">y_t · output · unbound — no binding declared</span><span class=\"lens-symbol-chip lens-symbol-chip--unbound\" data-value=\"source\">x_s · input · unbound — no binding declared</span><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-areal-interpolation-compiled:areal-interpolation-pair-keys\" data-value=\"gpu-spatial-analysis-areal-interpolation-compiled:areal-interpolation-pair-keys\" data-symbol-id=\"weight\">w_ts · intermediate · weights</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-areal-interpolation-compiled:areal-interpolation-pair-keys\" data-value=\"gpu-spatial-analysis-areal-interpolation-compiled:areal-interpolation-pair-keys\" data-symbol-id=\"overlap\">a_st · intermediate · areas</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-areal-interpolation-compiled:areal-interpolation-weights\" data-value=\"gpu-spatial-analysis-areal-interpolation-compiled:areal-interpolation-weights\" data-symbol-id=\"sourceArea\">A_s · intermediate · sourceTotals</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -99,12 +99,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:21.253Z",
-    "runId": "run-00cac098",
+    "date": "2026-12-02T09:39:48.538Z",
+    "runId": "run-b371bf8c",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-00cac098",
+    "runId": "run-b371bf8c",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

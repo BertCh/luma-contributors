@@ -50,7 +50,7 @@ fn getInfinity() -> f32 { var bits = 0x7f800000u; return bitcast<f32>(bits); }`;
  * Ties between equal masks keep the lowest luma D8 direction index (E, SE, S, SW, W, NW, N, NE),
  * which differs from RichDEM's neighbor order; the resulting flow field is equally valid. Cells
  * with infinite `towardLower` (flats without an outlet) stay `flat`. Each pass runs at most
- * `maxIterations` gated relaxations; `converged` is 1 only when all three reached their fixpoint
+ * `maximumIterations` gated relaxations; `converged` is 1 only when all three reached their fixpoint
  * and the optional upstream fill completed.
  * Cell size mode does not matter: hop counts are unitless. Also returns the status views of the
  * three relaxations (word 3 is 1 once a relaxation reached its fixpoint).
@@ -61,7 +61,7 @@ export function createTerrainFlowFlatNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: TerrainFlowGrid & {
     id: string;
-    maxIterations: number;
+    maximumIterations: number;
     continuation?: GPUTerrainFlowFlatContinuation;
     /** Canonical elevation, NaN for invalid cells. */
     elevation: GraphDataView<'float32'>;
@@ -153,7 +153,7 @@ export function createTerrainFlowFlatNodes<Parameters>(
       width: props.width,
       height: props.height,
       cellSizeMode: props.cellSizeMode,
-      maxIterations: props.maxIterations,
+      maximumIterations: props.maximumIterations,
       continuation: props.continuation && {
         state: props.continuation[suffix].state,
         retainConverged: true,

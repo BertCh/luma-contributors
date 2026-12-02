@@ -52,7 +52,7 @@ export class GPULOSHResidualPermutationTest implements GPUCommandNodeProducer {
 
   constructor(readonly props: GPULOSHResidualPermutationTestProps) {
     const defaultId = 'losh-residual-permutation-test';
-    props = snapshotSpatialAutocorrelationProps(props, defaultId);
+    props = snapshotSpatialAutocorrelationProps(props, {kind: 'permutation', defaultId});
     this.props = props;
     this.id = props.id ?? defaultId;
     if (!['greater', 'lesser', 'two-sided'].includes(props.alternative)) {

@@ -15,7 +15,17 @@ import {
 } from '@luma-contributors/analysis/splat-analysis';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {
+  createWGSLKernelNode,
+  getWGSLKernelBinding,
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
 
 function makeRaster() {
@@ -61,6 +71,70 @@ function makeRaster() {
   } satisfies GPUSplatAttributeRasterProps;
   return {graph, props, floatView, integerView, vectorView};
 }
+
+it('preserves weighted attribute products under reassociation and flush to zero', () => {
+  const {graph, props} = makeRaster();
+  try {
+    recordWGSLKernelNodes(graph);
+    const raster = new GPUSplatAttributeRaster({...props, normalization: 'none'});
+    raster.getCommandNodes(graph);
+    const record = getWGSLKernelNodeRecord(graph, 'gpu-splat-attribute-raster-composite')!;
+    // Observe the actual generated terms before adding them to the accumulators. Model the old
+    // shader's legal regrouping with a subnormal flush at the intermediate product.
+    const generated = record.declarations!.match(
+      /fn addSplatAttributeValue\([^]*?\) \{([^]*?)  \(\*accumulator\)\.minimum/
+    )![1];
+    const product = generated.replaceAll(
+      /addSplatCompensated\(&\(\*accumulator\)\.(scaled|regular), ([^;]+)\);/g,
+      (_call, range: string, expression: string) => {
+        const weighted = expression.replace(
+          '(value * 0x1p-16f) * weight',
+          'value * select(weight * 0x1p-16f, 0.0, abs(weight * 0x1p-16f) < 0x1p-126f)'
+        );
+        return range === 'scaled' ? `return (${weighted}) * 65536.0;` : `return ${weighted};`;
+      }
+    );
+    const samples = [
+      [2 ** 127, 2 ** -120],
+      [-(2 ** 127), 2 ** -120]
+    ];
+    for (let sample = 1; sample <= 16; sample++) {
+      samples.push([(sample - 8.25) * 2 ** (sample - 8), sample / 32]);
+    }
+    const makeColumn = (name: string) =>
+      createTransientView(graph, `weighted-attribute-${name}`, 'float32', samples.length);
+    const values = makeColumn('values');
+    const weights = makeColumn('weights');
+    const contributions = makeColumn('contributions');
+    const node = createWGSLKernelNode(graph, {
+      id: 'weighted-attribute-probe',
+      operation: 'GPUSplatAttributeRaster',
+      invocationCount: samples.length,
+      bindings: [
+        getWGSLKernelBinding('values', values),
+        getWGSLKernelBinding('weights', weights),
+        getWGSLKernelBinding('contributions', contributions, 'read_write')
+      ],
+      declarations: `fn getContribution(value: f32, weight: f32) -> f32 {\n${product}\n}`,
+      body: 'contributions[index] = getContribution(values[index], weights[index]);'
+    });
+    const memory = createCPUGraphMemory();
+    memory.write(
+      values,
+      samples.map(([value]) => value)
+    );
+    memory.write(
+      weights,
+      samples.map(([, weight]) => weight)
+    );
+    executeCommandNodesOnCPU([node], memory);
+    expect(Array.from(memory.readFloat32(contributions, 2))).toEqual([128, -128]);
+    const ordinary = Float32Array.from(samples.slice(2), ([value, weight]) => value * weight);
+    expect(memory.readUint32(contributions).slice(2)).toEqual(new Uint32Array(ordinary.buffer));
+  } finally {
+    graph.device.destroy();
+  }
+});
 
 it('refuses each cap one above its limit', () => {
   const {props} = makeRaster();

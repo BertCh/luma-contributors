@@ -210,12 +210,12 @@ function declareDrainageNetworkRecipe<Parameters>(
         {
           values: distance.distance,
           statistics: ['mean'],
-          output: {means: summary.meanDownstreamDistance}
+          output: {mean: summary.meanDownstreamDistance}
         }
       ],
       output: {
         keys: summary.catchmentIds,
-        counts: summary.cellCounts,
+        rowCount: summary.cellCounts,
         status: {count: summary.count, overflow: summary.overflow}
       }
     })

@@ -46,13 +46,13 @@ for (const {cellSizeMode, originY, area} of AREA_PACKET_CASES) {
         Object.fromEntries(Object.entries(result).map(([port, rows]) => [port, Array.from(rows)]))
       ).toEqual({
         totals: [Math.fround(3.5 * area)],
-        means: [7],
+        mean: [7],
         coveredArea: [Math.fround(0.5 * area)],
         validArea: [Math.fround(0.5 * area)],
         validity: [1]
       });
       expect(result.validity[0]).toBe(1);
-      expect(result.means[0]).toBe(7);
+      expect(result.mean[0]).toBe(7);
       for (const actual of [result.coveredArea[0], result.validArea[0], result.totals[0] / 7]) {
         expect(Number.isFinite(actual)).toBe(true);
         expect(actual / (0.5 * area)).toBeCloseTo(1, 6);
@@ -73,7 +73,7 @@ it('matches hand-integrated disjoint cell pieces with unequal coverage and calib
     expect(Array.from(result.totals)).toEqual(
       quantity === 'extensive' ? [4.75, 23.25, NaN, NaN] : [28.5, 139.5, NaN, NaN]
     );
-    expect(Array.from(result.means)).toEqual([Math.fround(19 / 3), Math.fround(93 / 5), NaN, NaN]);
+    expect(Array.from(result.mean)).toEqual([Math.fround(19 / 3), Math.fround(93 / 5), NaN, NaN]);
     expect(Array.from(result.coveredArea)).toEqual([9, 10.5, 6, 0]);
     expect(Array.from(result.validArea)).toEqual([4.5, 7.5, 0, 0]);
     expect(Array.from(result.validity)).toEqual([1, 1, 0, 0]);
@@ -87,7 +87,7 @@ it('preserves the observation for normal float32 coverage below 1e-30', () => {
   input.coverage.fractions[0] = 1e-32;
   const result = computeRasterFractionalZonalStatisticsOnCPU(input, STATISTICS_PROPS);
   // Positive normal float32 weights must divide by their actual sum.
-  expect(result.means[0]).toBe(5);
+  expect(result.mean[0]).toBe(5);
   expect(result.validity[0]).toBe(1);
   expect(result.validArea[0]).toBeGreaterThan(0);
 });
@@ -103,7 +103,7 @@ it('matches completeness, count clamping, ignored IDs and the compile-time area 
   expect(Array.from(result.validArea)).toEqual([0.75, NaN, 0, 0]);
   input.coverage.overflow[0] = 1;
   const incomplete = computeRasterFractionalZonalStatisticsOnCPU(input, STATISTICS_PROPS);
-  for (const port of ['totals', 'means', 'coveredArea', 'validArea'] as const)
+  for (const port of ['totals', 'mean', 'coveredArea', 'validArea'] as const)
     expect(incomplete[port].every(Number.isNaN)).toBe(true);
   expect(Array.from(incomplete.validity)).toEqual([0, 0, 0, 0]);
   input.coverage.overflow[0] = 0;
@@ -225,7 +225,7 @@ it('ignores surplus coverage rows on a unit singleton and keeps the hand-compute
     const result = computeRasterFractionalZonalStatisticsOnCPU(input, props);
     // One whole unit-area cell of calibrated value 5; the second validity word is not a zone.
     expect(result.totals).toEqual(Float32Array.of(5));
-    expect(result.means).toEqual(Float32Array.of(5));
+    expect(result.mean).toEqual(Float32Array.of(5));
     expect(result.coveredArea).toEqual(Float32Array.of(1));
     expect(result.validArea).toEqual(Float32Array.of(1));
     expect(result.validity).toEqual(Uint32Array.of(1));
@@ -290,15 +290,15 @@ for (const defect of [
   });
 }
 
-it('B3 captures a getter-backed means name for declarations and execution', async () => {
+it('B3 captures a getter-backed mean name for declarations and execution', async () => {
   let destination = 'average';
   let reads = 0;
   const output = {...STATISTICS_PROPS.output};
-  Reflect.deleteProperty(output, 'means');
+  Reflect.deleteProperty(output, 'mean');
   Object.setPrototypeOf(
     output,
     new (class {
-      get means() {
+      get mean() {
         reads++;
         return destination;
       }

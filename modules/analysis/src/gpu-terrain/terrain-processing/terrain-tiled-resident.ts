@@ -180,7 +180,7 @@ accumulation[accumulationOffset + index] = value; status[statusOffset + index] =
       operation: 'GPUTerrainTiledFlow',
       states: status,
       status: props.output?.status,
-      iterationLimit: {
+      iterationLimitReached: {
         source: solver.iterationStatus,
         expression: `u32(source[sourceOffset + 2u] >= ${maximumIterations}u && source[sourceOffset + 3u] == 0u)`
       }

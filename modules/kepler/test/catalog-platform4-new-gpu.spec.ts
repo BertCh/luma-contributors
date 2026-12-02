@@ -191,7 +191,7 @@ test('dggs-cell-aggregation matches the CPU oracle for Quadbin and runs H3 on th
     'GPUCellAggregation',
     'GPUCellGeometry'
   ]);
-  const counts = h3.tables[0].columns['count'] as number[];
+  const counts = h3.tables[0].columns['rowCount'] as number[];
   expect(counts.reduce((sum, count) => sum + count, 0)).toBe(500);
   expect(h3.tables[0].rowCount).toBeGreaterThan(3);
   const sums = h3.tables[0].columns['sum'] as number[];
@@ -566,7 +566,7 @@ test('DGGS-102: GPU publication certifies sums independently of spare cell capac
       // Two input slots, one occupied cell: capacity overflow cannot explain saturation.
       const expectedRows = id === 'dggs-cell-rollup' ? 2 : 1;
       expect(result.tables[0].rowCount).toBe(expectedRows);
-      expect(result.tables[0].columns['count']).toEqual(Array(expectedRows).fill(2));
+      expect(result.tables[0].columns['rowCount']).toEqual(Array(expectedRows).fill(2));
       expect(result.tables[0].columns['sum']).toEqual(
         Array(expectedRows).fill(saturated ? null : 6)
       );

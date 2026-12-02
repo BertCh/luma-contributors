@@ -41,7 +41,7 @@ function createProps(
       }
     },
     zoneCapacity: CAPACITY,
-    output: {means: createTransientView(graph, 'means', 'float32', CAPACITY)},
+    output: {mean: createTransientView(graph, 'means', 'float32', CAPACITY)},
     ...overrides
   };
 }
@@ -64,7 +64,7 @@ it('GPURasterZonalStatistics prefixes IDs and schedules only requested columns',
   const countIds = getNodeIds(
     createProps(countGraph, {
       output: {
-        cellCounts: createTransientView(countGraph, 'cell-counts', 'uint32', CAPACITY)
+        cellCount: createTransientView(countGraph, 'cell-counts', 'uint32', CAPACITY)
       }
     }),
     countGraph
@@ -78,12 +78,12 @@ it('GPURasterZonalStatistics prefixes IDs and schedules only requested columns',
   const fullIds = getNodeIds(
     createProps(fullGraph, {
       output: {
-        cellCounts: createTransientView(fullGraph, 'o0', 'uint32', CAPACITY),
-        valueCounts: createTransientView(fullGraph, 'o1', 'uint32', CAPACITY),
-        sums: createTransientView(fullGraph, 'o2', 'float32', CAPACITY),
-        means: createTransientView(fullGraph, 'o3', 'float32', CAPACITY),
-        minimums: createTransientView(fullGraph, 'o4', 'float32', CAPACITY),
-        maximums: createTransientView(fullGraph, 'o5', 'float32', CAPACITY),
+        cellCount: createTransientView(fullGraph, 'o0', 'uint32', CAPACITY),
+        validCount: createTransientView(fullGraph, 'o1', 'uint32', CAPACITY),
+        sum: createTransientView(fullGraph, 'o2', 'float32', CAPACITY),
+        mean: createTransientView(fullGraph, 'o3', 'float32', CAPACITY),
+        minimum: createTransientView(fullGraph, 'o4', 'float32', CAPACITY),
+        maximum: createTransientView(fullGraph, 'o5', 'float32', CAPACITY),
         status: {overflow: createTransientView(fullGraph, 'overflow', 'uint32', 1)}
       }
     }),
@@ -131,20 +131,20 @@ it('GPURasterZonalStatistics validates its props', () => {
   expectConstructorToThrow(
     graph => ({
       output: {
-        means: createTransientView(graph, 'wrong-length', 'float32', CAPACITY + 1)
+        mean: createTransientView(graph, 'wrong-length', 'float32', CAPACITY + 1)
       }
     }),
     /zoneCapacity rows/
   );
   expectConstructorToThrow(graph => ({
     output: {
-      means: createTransientView(graph, 'wrong-format', 'uint32', CAPACITY) as never
+      mean: createTransientView(graph, 'wrong-format', 'uint32', CAPACITY) as never
     }
   }));
   expectConstructorToThrow(
     graph => ({
       output: {
-        sums: createTransientView(graph, 'sums', 'float32', CAPACITY),
+        sum: createTransientView(graph, 'sums', 'float32', CAPACITY),
         status: {overflow: createTransientView(graph, 'overflow-two', 'uint32', 2)}
       }
     }),
@@ -152,17 +152,69 @@ it('GPURasterZonalStatistics validates its props', () => {
   );
 });
 
+it.each(['complete', 'certificate'])('rejects the unwritten status destination %s', field => {
+  expectConstructorToThrow(
+    graph => {
+      const status = {[field]: createTransientView(graph, 'certificate', 'uint32', 1)};
+      return {output: {cellCount: createTransientView(graph, 'count', 'uint32', CAPACITY), status}};
+    },
+    new RegExp(`zonal output\\.status\\.${field} has no writer`)
+  );
+});
+
+it('captures supported status getters once and freezes the resulting bindings', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const statusViews = {
+      incomplete: createTransientView(graph, 'incomplete', 'uint32', 1),
+      overflow: createTransientView(graph, 'overflow', 'uint32', 1),
+      invalidCount: createTransientView(graph, 'invalid-count', 'uint32', 1)
+    };
+    const reads: string[] = [];
+    const prototype = Object.create(null);
+    for (const [field, view] of Object.entries(statusViews)) {
+      Object.defineProperty(prototype, field, {
+        get() {
+          reads.push(field);
+          return view;
+        }
+      });
+    }
+    const status: typeof statusViews = Object.create(prototype);
+    const contributor = new GPURasterZonalStatistics(
+      createProps(graph, {
+        zoneDictionary: createTransientView(graph, 'dictionary', 'uint32', CAPACITY),
+        output: {
+          cellCount: createTransientView(graph, 'count', 'uint32', CAPACITY),
+          sourceZoneIds: createTransientView(graph, 'source-zone-ids', 'uint32', CAPACITY),
+          denseZoneRows: createTransientView(graph, 'dense-zone-rows', 'uint32', CAPACITY),
+          status
+        }
+      })
+    );
+    const snapshot = contributor.props.output.status;
+    expect(Object.isFrozen(snapshot)).toBe(true);
+    expect(snapshot).toEqual(statusViews);
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+    expect(reads).toEqual(Object.keys(statusViews));
+  } finally {
+    device.destroy();
+  }
+});
+
 it('GPURasterZonalStatistics rejects aliasing and foreign graphs', () => {
   expectConstructorToThrow(graph => {
     const shared = createTransientView(graph, 'shared', 'float32', CAPACITY);
-    return {output: {sums: shared, means: shared}};
+    return {output: {sum: shared, mean: shared}};
   }, /logical byte ranges must not overlap/);
   expectConstructorToThrow(graph => {
     const zones = createTransientView(graph, 'aliased-zones', 'uint32', WIDTH * HEIGHT);
     return {
       zones,
       zoneCapacity: WIDTH * HEIGHT,
-      output: {cellCounts: zones}
+      output: {cellCount: zones}
     };
   }, /logical byte ranges must not overlap/);
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
@@ -174,8 +226,8 @@ it('GPURasterZonalStatistics rejects aliasing and foreign graphs', () => {
 
 it('GPURasterZonalStatistics sumOrder defaults to sorted and atomic skips the sort nodes', () => {
   const outputs = (graph: GPUCommandGraph) => ({
-    sums: createTransientView(graph, 'o-sums', 'float32', CAPACITY),
-    means: createTransientView(graph, 'o-means', 'float32', CAPACITY)
+    sum: createTransientView(graph, 'o-sums', 'float32', CAPACITY),
+    mean: createTransientView(graph, 'o-means', 'float32', CAPACITY)
   });
   const defaultGraph = new GPUCommandGraph(createNullWebGPUDevice());
   const defaultIds = getNodeIds(
@@ -211,7 +263,7 @@ it('GPURasterZonalStatistics sumOrder defaults to sorted and atomic skips the so
   const minIds = getNodeIds(
     createProps(minGraph, {
       output: {
-        minimums: createTransientView(minGraph, 'o-min', 'float32', CAPACITY)
+        minimum: createTransientView(minGraph, 'o-min', 'float32', CAPACITY)
       },
       sumOrder: 'sorted'
     }),
@@ -250,7 +302,7 @@ it('the zonal oracle reproduces python area-weighted means and reliability varia
     zoneCapacity: 2,
     cellWeights
   });
-  expect(weighted.valueCounts).toEqual([3, 3]);
+  expect(weighted.validCount).toEqual([3, 3]);
   const expected = [
     {weightSum: 5293652683353.535, sum: 11136544540108.145, mean: 2.1037542895717767},
     {weightSum: 6976619150262.146, sum: 35175339811363.97, mean: 5.041889066001582}
@@ -258,17 +310,17 @@ it('the zonal oracle reproduces python area-weighted means and reliability varia
   const variances = [1.047000628016599, 0.9781397620488637];
   const deviations = [1.0232304862623078, 0.9890094853179435];
   for (const zone of [0, 1]) {
-    expect(weighted.weightSums[zone] / expected[zone].weightSum).toBeCloseTo(1, 12);
-    expect(weighted.sums[zone] / expected[zone].sum).toBeCloseTo(1, 12);
-    expect(weighted.means[zone]).toBeCloseTo(expected[zone].mean, 12);
-    expect(weighted.variances[zone]).toBeCloseTo(variances[zone], 12);
-    expect(weighted.standardDeviations[zone]).toBeCloseTo(deviations[zone], 12);
+    expect(weighted.weightSum[zone] / expected[zone].weightSum).toBeCloseTo(1, 12);
+    expect(weighted.sum[zone] / expected[zone].sum).toBeCloseTo(1, 12);
+    expect(weighted.mean[zone]).toBeCloseTo(expected[zone].mean, 12);
+    expect(weighted.sampleVariance[zone]).toBeCloseTo(variances[zone], 12);
+    expect(weighted.standardDeviation[zone]).toBeCloseTo(deviations[zone], 12);
   }
   // Uniform cells: plain mean and sum (v - mean)^2 / (n - 1) = 1 for 1,2,3 and 4,5,6.
   const uniform = computeZonalStatistics(GEOGRAPHIC_ZONES, GEOGRAPHIC_VALUES, {zoneCapacity: 2});
-  expect(uniform.means).toEqual([2, 5]);
-  expect(uniform.variances).toEqual([1, 1]);
-  expect(uniform.weightSums).toEqual([3, 3]);
+  expect(uniform.mean).toEqual([2, 5]);
+  expect(uniform.sampleVariance).toEqual([1, 1]);
+  expect(uniform.weightSum).toEqual([3, 3]);
 });
 
 it('GPURasterZonalStatistics schedules weighted moments only when requested', () => {
@@ -280,10 +332,10 @@ it('GPURasterZonalStatistics schedules weighted moments only when requested', ()
       parameterLayoutVersion: 1,
       parameters,
       output: {
-        means: createTransientView(graph, 'o-means', 'float32', CAPACITY),
-        weightSums: createTransientView(graph, 'o-weights', 'float32', CAPACITY),
-        variances: createTransientView(graph, 'o-variances', 'float32', CAPACITY),
-        standardDeviations: createTransientView(graph, 'o-deviations', 'float32', CAPACITY)
+        mean: createTransientView(graph, 'o-means', 'float32', CAPACITY),
+        weightSum: createTransientView(graph, 'o-weights', 'float32', CAPACITY),
+        sampleVariance: createTransientView(graph, 'o-variances', 'float32', CAPACITY),
+        standardDeviation: createTransientView(graph, 'o-deviations', 'float32', CAPACITY)
       }
     }),
     graph
@@ -300,7 +352,7 @@ it('GPURasterZonalStatistics schedules weighted moments only when requested', ()
     createProps(atomicGraph, {
       sumOrder: 'atomic',
       output: {
-        standardDeviations: createTransientView(atomicGraph, 'o-deviations', 'float32', CAPACITY)
+        standardDeviation: createTransientView(atomicGraph, 'o-deviations', 'float32', CAPACITY)
       }
     }),
     atomicGraph
@@ -341,9 +393,11 @@ it('GPURasterZonalStatistics validates geographic cell weighting', () => {
   );
   expectConstructorToThrow(
     graph => ({
-      output: {variances: createTransientView(graph, 'short-variances', 'float32', CAPACITY - 1)}
+      output: {
+        sampleVariance: createTransientView(graph, 'short-variances', 'float32', CAPACITY - 1)
+      }
     }),
-    /variances must contain zoneCapacity rows/
+    /sampleVariance must contain zoneCapacity rows/
   );
 });
 
@@ -390,7 +444,7 @@ it('GPURasterZonalStatistics skips the identity copy for canonical float32 buffe
 it('GPURasterZonalStatistics zone-reduce kernel passes its workgroup size', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
   const props = createProps(graph, {
-    output: {minimums: createTransientView(graph, 'minimums', 'float32', CAPACITY)}
+    output: {minimum: createTransientView(graph, 'minimums', 'float32', CAPACITY)}
   });
   const sources = getGPUCommandNodeKernelSources(
     new GPURasterZonalStatistics(props).getCommandNodes(graph)
@@ -420,13 +474,113 @@ it('RT-137 guards counts-only and all zonal reductions after their normal public
     const props = createProps(graph, {
       sumOrder,
       producerOverflow: createTransientView(graph, 'producer-overflow', 'uint32', 1),
-      output: {cellCounts: createTransientView(graph, 'counts', 'uint32', CAPACITY)}
+      output: {cellCount: createTransientView(graph, 'counts', 'uint32', CAPACITY)}
     });
     expect(() => new GPURasterZonalStatistics(props)).toThrow(/incomplete/);
     props.output.status = {incomplete: createTransientView(graph, 'incomplete', 'uint32', 1)};
     const ids = getNodeIds(props, graph);
     expect(ids).toContain('zonal-producer-cellCounts');
     expect(ids.at(-1)).toBe('zonal-producer-incomplete');
+  }
+});
+
+function createCountsOnlyProps(
+  graph: GPUCommandGraph,
+  sourceCount: number,
+  withDictionary: boolean,
+  withProducerOverflow: boolean
+): GPURasterZonalStatisticsProps {
+  return {
+    id: 'zonal-budget',
+    grid: makeGPURasterMetadata({width: 1, height: 1}),
+    zones: createTransientView(graph, 'zones', 'uint32', 1),
+    values: {
+      id: 'values',
+      format: 'float32',
+      storage: {kind: 'buffer', values: createTransientView(graph, 'values', 'float32', 1)}
+    },
+    zoneCapacity: 1,
+    producerOverflow: withProducerOverflow
+      ? createTransientView(graph, 'producer-overflow', 'uint32', 1)
+      : undefined,
+    incompleteSources: Array.from({length: sourceCount}, (_, index) =>
+      createTransientView(graph, `loss-${index}`, 'uint32', 1)
+    ),
+    zoneDictionary: withDictionary
+      ? createTransientView(graph, 'dictionary', 'uint32', 1)
+      : undefined,
+    output: {
+      cellCount: createTransientView(graph, 'counts', 'uint32', 1),
+      sourceZoneIds: withDictionary
+        ? createTransientView(graph, 'source-ids', 'uint32', 1)
+        : undefined,
+      denseZoneRows: withDictionary
+        ? createTransientView(graph, 'dense-rows', 'uint32', 1)
+        : undefined,
+      status: {
+        incomplete: createTransientView(graph, 'incomplete', 'uint32', 1),
+        invalidCount: withDictionary
+          ? createTransientView(graph, 'invalid-count', 'uint32', 1)
+          : undefined
+      }
+    }
+  };
+}
+
+it.each([false, true])('budgets every completeness command (dictionary=%s)', withDictionary => {
+  const device = createNullWebGPUDevice();
+  try {
+    for (const [sourceCount, withProducerOverflow] of [
+      [0, false],
+      [1, false],
+      [40, false],
+      [0, true],
+      [40, true]
+    ] as const) {
+      const graph = new GPUCommandGraph(device);
+      const props = createCountsOnlyProps(graph, sourceCount, withDictionary, withProducerOverflow);
+      const statistics = new GPURasterZonalStatistics(props);
+      expect(statistics.estimatedCommandNodeCount).toBe(statistics.getCommandNodes(graph).length);
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('rejects 16384 completeness sources at construction', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = createCountsOnlyProps(graph, 16384, false, false);
+    expect(() => new GPURasterZonalStatistics(props)).toThrow(
+      expect.objectContaining({
+        message: 'zonal-budget estimated command node count must be at most 32768',
+        received: 32770
+      })
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('keeps the command estimate valid when the exposed construction props are mutated', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const statistics = new GPURasterZonalStatistics(createCountsOnlyProps(graph, 0, false, false));
+    const replacementSources = Array.from({length: 40}, (_, index) =>
+      createTransientView(graph, `extra-loss-${index}`, 'uint32', 1)
+    );
+
+    expect(Reflect.set(statistics.props, 'incompleteSources', replacementSources)).toBe(false);
+    expect(Reflect.set(statistics.props.incompleteSources!, '0', replacementSources[0])).toBe(
+      false
+    );
+    expect(Reflect.set(statistics.props.output, 'status', undefined)).toBe(false);
+    expect(Reflect.set(statistics.props.output.status!, 'incomplete', undefined)).toBe(false);
+    expect(statistics.getCommandNodes(graph)).toHaveLength(statistics.estimatedCommandNodeCount);
+  } finally {
+    device.destroy();
   }
 });
 
@@ -446,15 +600,15 @@ it('RT-137 guards weighted moments and sparse dictionary result columns on both 
         producerOverflow: column('producer-overflow', 'uint32', 1),
         ...(sparse ? {zoneDictionary: column('dictionary', 'uint32')} : {}),
         output: {
-          cellCounts: column('cell-counts', 'uint32'),
-          valueCounts: column('value-counts', 'uint32'),
-          sums: column('sums', 'float32'),
-          means: column('weighted-means', 'float32'),
-          minimums: column('minimums', 'float32'),
-          maximums: column('maximums', 'float32'),
-          weightSums: column('weights', 'float32'),
-          variances: column('variances', 'float32'),
-          standardDeviations: column('deviations', 'float32'),
+          cellCount: column('cell-counts', 'uint32'),
+          validCount: column('value-counts', 'uint32'),
+          sum: column('sums', 'float32'),
+          mean: column('weighted-means', 'float32'),
+          minimum: column('minimums', 'float32'),
+          maximum: column('maximums', 'float32'),
+          weightSum: column('weights', 'float32'),
+          sampleVariance: column('variances', 'float32'),
+          standardDeviation: column('deviations', 'float32'),
           ...(sparse
             ? {
                 sourceZoneIds: column('source-ids', 'uint32'),
@@ -469,7 +623,19 @@ it('RT-137 guards weighted moments and sparse dictionary result columns on both 
       });
       const nodes = new GPURasterZonalStatistics(props).getCommandNodes(graph);
       const ids = nodes.map(node => node.id);
-      for (const name of Object.keys(props.output).filter(name => name !== 'status')) {
+      const guardedColumns = [
+        'cellCounts',
+        'valueCounts',
+        'sums',
+        'means',
+        'minimums',
+        'maximums',
+        'weightSums',
+        'variances',
+        'standardDeviations',
+        ...(sparse ? ['sourceZoneIds', 'denseZoneRows'] : [])
+      ];
+      for (const name of guardedColumns) {
         expect(ids).toContain(`zonal-producer-${name}`);
       }
       expect(ids.at(-1)).toBe('zonal-producer-incomplete');
@@ -490,14 +656,14 @@ it('CMP-09 captures loss-source lists and nested output maps at construction', (
   const loss = createTransientView(graph, 'loss', 'uint32', 1);
   const sources = [loss];
   const status = {incomplete: createTransientView(graph, 'incomplete', 'uint32', 1)};
-  const output = {means: createTransientView(graph, 'captured-means', 'float32', CAPACITY), status};
+  const output = {mean: createTransientView(graph, 'captured-means', 'float32', CAPACITY), status};
   const props = createProps(graph, {incompleteSources: sources, output});
   const contributor = new GPURasterZonalStatistics(props);
   sources.length = 0;
-  output.means = createTransientView(graph, 'replacement', 'float32', CAPACITY);
+  output.mean = createTransientView(graph, 'replacement', 'float32', CAPACITY);
   status.incomplete = createTransientView(graph, 'replacement-status', 'uint32', 1);
   expect(contributor.props.incompleteSources).toEqual([loss]);
-  expect(contributor.props.output.means).not.toBe(output.means);
+  expect(contributor.props.output.mean).not.toBe(output.mean);
   expect(contributor.props.output.status?.incomplete).not.toBe(status.incomplete);
   expect(contributor.getCommandNodes(graph).map(node => node.id)).toContain('zonal-producer-means');
 });
@@ -516,7 +682,7 @@ it('t1 retains the identity copy when an unmasked input shares disjoint output s
       }
     },
     output: {
-      means: graph.createDataView(pool.buffer, {
+      mean: graph.createDataView(pool.buffer, {
         format: 'float32',
         byteOffset: cellCount * 4,
         length: CAPACITY

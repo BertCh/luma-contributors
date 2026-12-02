@@ -219,6 +219,46 @@ it('GPUPointDensity writes an unweighted count field with internal counts', asyn
   destroyAll([positionsBuffer, valuesBuffer, extentBuffer]);
 });
 
+it('GPUPointDensity counts both points on or just inside the hexagon grid’s left edge', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const bounds = [0, 0, 6, 6] as const;
+  const hexagonRadius = 1;
+  const gridSize = getGPUPointDensityHexagonGridSize(bounds, hexagonRadius);
+  const [columns, rows] = gridSize;
+  const cellCount = columns * rows;
+  const positionsBuffer = createInputBuffer(device, Float32Array.of(0, 1.625, 2 ** -30, 1.625));
+  const valuesBuffer = createOutputBuffer(device, cellCount);
+  const countsBuffer = createOutputBuffer(device, cellCount);
+  try {
+    const graph = new GPUCommandGraph(device);
+    graph.add(
+      new GPUPointDensity({
+        positions: importGraphBuffer(graph, 'positions', positionsBuffer, 'float32x2', 2),
+        bounds,
+        gridSize,
+        binning: 'hexagon',
+        hexagonRadius,
+        output: {
+          values: importGraphBuffer(graph, 'values', valuesBuffer, 'float32', cellCount),
+          counts: importGraphBuffer(graph, 'counts', countsBuffer, 'uint32', cellCount)
+        }
+      })
+    );
+    const compiled = graph.compile();
+    try {
+      submitGraph(device, compiled, undefined);
+      const counts = await readUint32(countsBuffer, cellCount);
+      expect(counts.reduce((sum, count) => sum + count, 0)).toBe(2);
+      expect(counts[columns]).toBe(2);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    destroyAll([positionsBuffer, valuesBuffer, countsBuffer]);
+  }
+});
+
 /** Seeded points that are not near a hexagon tie for any of the given radii. */
 function createHexagonFixture(radii: number[]): number[] {
   const candidates = createSeededPoints(7, 200, [0, 0, 6, 6]);

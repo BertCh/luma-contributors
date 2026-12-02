@@ -158,12 +158,12 @@ export class GPURasterFractionalZonalDistributionOperation extends GPUContributo
             }
           },
           output: {
-            means: getView<'float32'>('means'),
-            populationVariances: getView<'float32'>('populationVariances'),
-            sampleVariances: getView<'float32'>('sampleVariances'),
+            mean: getView<'float32'>('mean'),
+            populationVariance: getView<'float32'>('populationVariance'),
+            sampleVariance: getView<'float32'>('sampleVariance'),
             effectiveSampleSizes: getView<'float32'>('effectiveSampleSizes'),
-            weightSums: getView<'float32'>('weightSums'),
-            squaredWeightSums: getView<'float32'>('squaredWeightSums'),
+            weightSum: getView<'float32'>('weightSum'),
+            squaredWeightSum: getView<'float32'>('squaredWeightSum'),
             coveredArea: getView<'float32'>('coveredArea'),
             validArea: getView<'float32'>('validArea'),
             quantiles: getView<'float32'>('quantiles'),

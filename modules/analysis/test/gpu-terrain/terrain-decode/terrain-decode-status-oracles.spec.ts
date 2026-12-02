@@ -30,7 +30,7 @@ it('spike repair has a mandatory changed first round on one edge and clears on a
     },
     output: {
       values: repaired.view,
-      outputValidity: validity.view,
+      validity: validity.view,
       labels: labels.view,
       status: {converged: converged.view, iterationLimitReached: limit.view}
     }

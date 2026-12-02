@@ -85,6 +85,55 @@ describe('LadderCoordinator', () => {
     expect(resolved(coordinator)).toEqual({status: 'ok', keys: new Set()});
   });
 
+  test('notifies subscribers and records an action only when an existing resolution changes', () => {
+    const coordinator = new LadderCoordinator({now: () => 42});
+    coordinator.setWriter('pointer');
+    const events: CoordinatorEvent[] = [];
+    const resolutions: ReturnType<typeof resolved>[] = [];
+    coordinator.subscribe(event => {
+      events.push(event);
+      if (event.type === 'selection' && event.selectionId === 'filter') {
+        resolutions.push(resolved(coordinator));
+      }
+    });
+    coordinator.defineSelection('custom', 'union');
+    expect(events).toEqual([]);
+    expect(coordinator.getActionLog()).toEqual([]);
+
+    coordinator.addClause('filter', clause('a', [1]));
+    coordinator.addClause('filter', clause('b', [2]));
+    expect(resolved(coordinator)).toEqual({status: 'ok', keys: new Set()});
+    events.length = 0;
+    resolutions.length = 0;
+
+    coordinator.defineSelection('filter', 'union');
+    coordinator.defineSelection('filter', 'union');
+    expect(events).toEqual([
+      {type: 'selection', selectionId: 'filter', writer: 'pointer', heat: 'hot'}
+    ]);
+    expect(resolutions).toEqual([{status: 'ok', keys: new Set([1, 2])}]);
+    expect(coordinator.getActionLog().slice(2)).toEqual([
+      {
+        sequence: 3,
+        kind: 'resolution',
+        label: 'Set filter resolution to union',
+        writer: 'pointer',
+        time: 42
+      }
+    ]);
+  });
+
+  test('a rejected pick returns undefined without changing selection or recording an action', () => {
+    const coordinator = new LadderCoordinator();
+    const events: CoordinatorEvent[] = [];
+    coordinator.subscribe(event => events.push(event));
+    const view = {viewId: 'map', keySpace: 'rows'};
+    expect(coordinator.pick('selection', view, [1], {ifWriter: 'pointer'})).toBeUndefined();
+    expect(coordinator.getClauses('selection')).toEqual([]);
+    expect(coordinator.getActionLog()).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
   test('self-excludes and respects client scopes before resolving single', () => {
     const coordinator = new LadderCoordinator();
     coordinator.addClause('selection', clause('a', [1, 2]));

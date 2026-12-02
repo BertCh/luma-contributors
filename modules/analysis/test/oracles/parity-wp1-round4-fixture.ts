@@ -29,13 +29,26 @@ export type Round4Case = {
   provenance: Record<string, unknown>;
 };
 
+/** Graph resource names are independent of the output port names. */
+export const ZONAL_OUTPUT_RESOURCE_NAMES = {
+  pointCount: 'counts',
+  validCount: 'valueCounts',
+  sum: 'sums',
+  weightSum: 'weightSums',
+  mean: 'means',
+  minimum: 'minima',
+  maximum: 'maxima',
+  variance: 'variances',
+  standardDeviation: 'standardDeviations'
+} as const;
+
 export const ZONAL_FLOAT_OUTPUTS = [
-  'sums',
-  'means',
-  'minima',
-  'maxima',
-  'variances',
-  'standardDeviations',
+  'sum',
+  'mean',
+  'minimum',
+  'maximum',
+  'variance',
+  'standardDeviation',
   'featureAreas',
   'densities',
   'extent'
@@ -49,10 +62,10 @@ export type ZonalCase = Round4Case & {
   featureCount: number;
   expected: Record<
     | (typeof ZONAL_FLOAT_OUTPUTS)[number]
-    | 'weightSums'
+    | 'weightSum'
     | 'weightedDensities'
-    | 'counts'
-    | 'valueCounts'
+    | 'pointCount'
+    | 'validCount'
     | 'pointFeatureRows'
     | 'overflow'
     | 'uncertainCount',

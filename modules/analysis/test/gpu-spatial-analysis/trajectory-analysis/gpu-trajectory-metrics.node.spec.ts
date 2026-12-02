@@ -12,6 +12,10 @@ import {
   type GPUTrajectoryMetricsProps
 } from '../../../src/gpu-spatial-analysis/trajectory-analysis/index';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
 
 let uniqueIndex = 0;
 const unique = (id: string) => `${id}-${uniqueIndex++}`;
@@ -313,4 +317,63 @@ it('GPUTrajectoryMetrics validates its distance frame', () => {
   );
   expect(() => new GPUTrajectoryMetrics({...props, spatialContext: DISTANCE_FRAME})).not.toThrow();
   device.destroy();
+});
+
+it('keeps planar step speeds finite and nonzero when squaring would overflow or underflow', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const stepSpeeds = createTransientView(graph, 'extreme-speeds', 'float32', 8);
+    const props = createProps(graph, {
+      trackOffsets: createTransientView(graph, 'extreme-offsets', 'uint32', 5),
+      output: {trackLengths: undefined, stepSpeeds}
+    });
+    const extreme = 2 ** 70;
+    const large = 1.5 * 2 ** 63;
+    const tiny = 2 ** -80;
+    const ordinaryX = 1.25;
+    const ordinaryY = -2.125;
+    const memory = createCPUGraphMemory();
+    memory.write(
+      props.positions,
+      Float32Array.of(
+        0,
+        0,
+        extreme,
+        0,
+        0,
+        0,
+        large,
+        -large,
+        0,
+        0,
+        tiny,
+        0,
+        0,
+        0,
+        ordinaryX,
+        ordinaryY
+      )
+    );
+    memory.write(props.timestamps, Float32Array.of(0, 1, 0, 1, 0, 1, 0, 3));
+    memory.write(props.trackOffsets, Uint32Array.of(0, 2, 4, 6, 8));
+    executeCommandNodesOnCPU(new GPUTrajectoryMetrics(props).getCommandNodes(graph), memory);
+    const {fround} = Math;
+    const ordinaryDistance = fround(
+      Math.sqrt(fround(fround(ordinaryX * ordinaryX) + fround(ordinaryY * ordinaryY)))
+    );
+    const expected = Float32Array.of(
+      0,
+      extreme,
+      0,
+      Math.hypot(large, large),
+      0,
+      tiny,
+      0,
+      ordinaryDistance / 3
+    );
+    expect(memory.readUint32(stepSpeeds)).toEqual(new Uint32Array(expected.buffer));
+  } finally {
+    device.destroy();
+  }
 });

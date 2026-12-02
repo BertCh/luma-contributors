@@ -146,7 +146,7 @@ export const KEPLER_CURATED_ANALYSES: readonly KeplerCuratedAnalysis[] = [
     title: 'How do hot spots change over time?',
     name: 'Emerging hot spots',
     method:
-      'Points are counted in the cells of a lattice for each time period, which gives a cube of cells by periods. Each cell is tested for a hot or cold spot in every period and the series of results is classified as new, consecutive, intensifying, persistent, diminishing, sporadic, oscillating or historical. The map shows each cell with its class.',
+      'Points are counted in the cells of a lattice for each time period. Cells with no events in any period are excluded and reported with zero counts and null inference. Cells with at least one event are tested for hot and cold spots across all periods, including periods with zero events in the cell. The series of results determines the class shown on the map, such as new, consecutive, intensifying, persistent, diminishing, sporadic, oscillating or historical.',
     wave: 1,
     slots: [
       makePointsSlot(
@@ -186,7 +186,7 @@ export const KEPLER_CURATED_ANALYSES: readonly KeplerCuratedAnalysis[] = [
         makeNumberRole(
           'value',
           'Value (needed to sum or average)',
-          {whenParameter: 'statistic', equals: ['sum', 'mean']},
+          {parameter: 'statistic', equals: ['sum', 'mean']},
           undefined
         )
       ]),
@@ -194,7 +194,7 @@ export const KEPLER_CURATED_ANALYSES: readonly KeplerCuratedAnalysis[] = [
         makeNumberRole(
           'value',
           'Value (the same column as in the earlier points)',
-          {whenParameter: 'statistic', equals: ['sum', 'mean']},
+          {parameter: 'statistic', equals: ['sum', 'mean']},
           undefined
         )
       ])
@@ -285,7 +285,7 @@ export const KEPLER_CURATED_ANALYSES: readonly KeplerCuratedAnalysis[] = [
         makeNumberRole(
           'value',
           'Value (needed unless counting)',
-          {whenParameter: 'statistic', equals: ['sum', 'mean', 'minimum', 'maximum']},
+          {parameter: 'statistic', equals: ['sum', 'mean', 'minimum', 'maximum']},
           undefined
         )
       ]),
@@ -649,7 +649,7 @@ export const KEPLER_CURATED_ANALYSES: readonly KeplerCuratedAnalysis[] = [
             label: 'Cost along the street (needed for a cost property)',
             accepts: NUMBER_COLUMN,
             measurement: ['amount'],
-            required: {whenParameter: 'costMode', equals: ['property']}
+            required: {parameter: 'costMode', equals: ['property']}
           },
           {
             role: 'reverse-cost',
@@ -753,7 +753,7 @@ export const KEPLER_CURATED_ANALYSES: readonly KeplerCuratedAnalysis[] = [
     title: 'Which observations need checking?',
     name: 'Track quality',
     method:
-      'For each observation, the speed of the arriving step and the elapsed time gap are checked against explicit limits. All raw observations remain on the map, colored by whether they need checking, with independent flag bits and per-track counts, lengths, durations and maximum speeds. Turning angles and acceleration are not computed.',
+      'For each observation, the speeds of its adjacent steps (point-centred by default, so a displaced fix is flagged without its recovery fix; the arriving-step check is available) and the elapsed time gap are checked against explicit limits. All raw observations remain on the map, colored by whether they need checking, with independent flag bits and per-track counts, lengths, durations and maximum speeds. Turning angles and acceleration are not computed.',
     wave: 2,
     slots: [
       {

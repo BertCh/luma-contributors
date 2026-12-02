@@ -49,13 +49,13 @@ it.each([
             values: createTransientView(graph, 'depths', 'float32', rowCount),
             statistics: ['mean', 'standardDeviation', 'percentiles'],
             output: {
-              means: createTransientView(graph, 'means', 'float32', 64),
-              standardDeviations: createTransientView(graph, 'deviations', 'float32', 64),
+              mean: createTransientView(graph, 'means', 'float32', 64),
+              standardDeviation: createTransientView(graph, 'deviations', 'float32', 64),
               quantiles: createTransientView(graph, 'quantiles', 'float32', 192)
             }
           }
         ],
-        output: {...createLegacyOutput('distance', 64), counts: view('distance-counts', 64)}
+        output: {...createLegacyOutput('distance', 64), rowCount: view('distance-counts', 64)}
       })
     );
     if (useSceneRoute) {
@@ -77,7 +77,7 @@ it.each([
           mask,
           keyCount: classCounts.length,
           columns: [],
-          output: {...createLegacyOutput('class', classCounts.length), counts: classCounts}
+          output: {...createLegacyOutput('class', classCounts.length), rowCount: classCounts}
         })
       );
       graph.add(
@@ -88,7 +88,7 @@ it.each([
           columns: [],
           output: {
             ...createLegacyOutput('magnitude-table', magnitudeCounts.length),
-            counts: magnitudeCounts
+            rowCount: magnitudeCounts
           }
         })
       );

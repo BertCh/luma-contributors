@@ -637,7 +637,7 @@ describe('addDriveTimeCatchmentRecipe at the core device limits', () => {
       maximumSnapDistance: view('float32', 1, 'snap'),
       candidateCapacity: 4096,
       costLimit: view('float32', 1, 'cost-limit'),
-      maxIterations: 64,
+      maximumIterations: 64,
       costBreaks: view('float32', 16, 'band-breaks'),
       bandCapacity: 64
     } as never);
@@ -664,7 +664,7 @@ describe('addDriveTimeCatchmentRecipe isochrones at the core device limits', () 
         maximumSnapDistance: view('float32', 1, 'snap'),
         candidateCapacity: 4096,
         costLimit: view('float32', 1, 'cost-limit'),
-        maxIterations: 64,
+        maximumIterations: 64,
         costBreaks: view('float32', 16, 'band-breaks'),
         bandCapacity: 64,
         isochrones: {

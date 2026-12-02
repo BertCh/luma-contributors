@@ -648,7 +648,7 @@ fn walkSide(start: u32, count: u32, local: u32, peak: f32, direction: i32) -> Si
           gateId: `${id}-nms-gate`,
           operation: OPERATION,
           state: suppression,
-          maxIterations: maximumSuppressionIterations,
+          maximumIterations: maximumSuppressionIterations,
           createRound: ({nodeId, slotBinding, markChangedWGSL, condition, extraResources}) =>
             createWGSLKernelNode<Parameters>(graph, {
               id: nodeId,

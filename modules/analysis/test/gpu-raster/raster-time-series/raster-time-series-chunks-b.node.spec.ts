@@ -403,7 +403,7 @@ describe('SC3-RTS-B complete cell chunks', () => {
                       dateAxis,
                       output: {
                         values: field('mean', 'float32', 12),
-                        counts: field('counts', 'uint32', 12),
+                        validCount: field('counts', 'uint32', 12),
                         chosenSlice: field('chosen', 'uint32', 12),
                         status: field('sg-status', 'uint32', 12)
                       }
@@ -598,7 +598,7 @@ describe('SC3-RTS-B complete cell chunks', () => {
             dateAxis,
             output: {
               values: output(12),
-              counts: integers('counts', 12),
+              validCount: integers('counts', 12),
               chosenSlice: integers('chosen', 12),
               status: integers('sg-status', 12)
             }
@@ -1012,7 +1012,7 @@ it('allows read-only chunks to reuse bytes across separate cell dispatches', () 
       operation: 'mean',
       output: {
         values: fields.field('mean', 'float32', 1),
-        counts: fields.field('counts', 'uint32', 1),
+        validCount: fields.field('counts', 'uint32', 1),
         chosenSlice: fields.field('chosen', 'uint32', 1),
         status: fields.field('status', 'uint32', 1)
       }
@@ -1057,7 +1057,7 @@ it('ignores unused dates for composites and change statistics without Sen slope'
               dateAxis,
               output: {
                 values: fields.field('mean', 'float32', 1),
-                counts: fields.field('counts', 'uint32', 1),
+                validCount: fields.field('counts', 'uint32', 1),
                 chosenSlice: fields.field('chosen', 'uint32', 1),
                 status: fields.field('status', 'uint32', 1)
               }
@@ -1182,7 +1182,7 @@ it('allows unused date/slot views to alias outputs that actually write their byt
       dateAxis,
       output: {
         values: graph.createDataView(backing.buffer, {format: 'float32', length: 1}),
-        counts: harness.field('counts', 'uint32', 1),
+        validCount: harness.field('counts', 'uint32', 1),
         chosenSlice: harness.field('chosen', 'uint32', 1),
         status: harness.field('status', 'uint32', 1)
       }

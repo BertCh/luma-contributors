@@ -64,7 +64,7 @@ const cases: [string, (view: ViewFactory, source: SourceFactory) => GPUCommandNo
         values: source('float32'),
         cellCount: 1,
         periodCount: 1,
-        output: {counts: view('uint32')}
+        output: {validCount: view('uint32')}
       })
   ],
   [
@@ -88,9 +88,9 @@ const cases: [string, (view: ViewFactory, source: SourceFactory) => GPUCommandNo
         cellCount: 1,
         bucketCount: 1,
         output: {
-          counts: view('uint32'),
-          minimums: view('float32'),
-          maximums: view('float32'),
+          validCount: view('uint32'),
+          minimum: view('float32'),
+          maximum: view('float32'),
           first: view('float32'),
           last: view('float32'),
           occupiedSlots: {
@@ -228,7 +228,7 @@ it('allows shared output prefixes across separate passes and aligned packed fiel
         values: view('float32'),
         cellCount: 1,
         periodCount: 1,
-        output: {counts: output('uint32', 0), sums: output('float32', 4)}
+        output: {validCount: output('uint32', 0), sum: output('float32', 4)}
       }),
       new GPUKeyLookup({
         id: 'join',
@@ -325,9 +325,9 @@ it('allows shared output prefixes across separate passes and aligned packed fiel
         cellCount: 1,
         periodCount: 1,
         output: {
-          counts: output('uint32', 0),
-          sums: output('float32', 256),
-          means: output('float32', 512)
+          validCount: output('uint32', 0),
+          sum: output('float32', 256),
+          mean: output('float32', 512)
         }
       }),
       new GPUColumnProfile({
@@ -373,11 +373,11 @@ it('allows shared output prefixes across separate passes and aligned packed fiel
         cellCount: 1,
         bucketCount: 1,
         output: {
-          counts: output('uint32', 0),
+          validCount: output('uint32', 0),
           first: output('float32', 256),
           last: output('float32', 512),
-          minimums: output('float32', 768),
-          maximums: output('float32', 1024),
+          minimum: output('float32', 768),
+          maximum: output('float32', 1024),
           occupiedSlots: {
             ids: output('uint32', 1280),
             status: {count: output('uint32', 1536), overflow: output('uint32', 1792)}

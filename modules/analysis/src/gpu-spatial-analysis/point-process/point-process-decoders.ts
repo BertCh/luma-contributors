@@ -47,7 +47,7 @@ export function decodeGPUSpatialBalancedSampleStatus(input: UintInput, allocatio
     code,
     complete: code === 0,
     invalidInput: code === 1,
-    iterationLimit: code === 2
+    iterationLimitReached: code === 2
   };
 }
 /** Decode one fixed-stride wave status; incomplete waves cannot support weighted estimates. */

@@ -44,27 +44,30 @@ export function getGPUForestInferenceParameterLength(outputCount: number): numbe
   return outputCount + 1;
 }
 
-/** Packs [sigmoid, ...baseScores] for replay without recompilation. */
+/** Packs [sigmoid, ...baseScores], updating a supplied target only after validation succeeds. */
 export function getGPUForestInferenceParameterValues(
   settings: GPUForestInferenceSettings,
-  target: Float32Array = new Float32Array(
-    getGPUForestInferenceParameterLength(settings.baseScores.length)
-  )
+  target?: Float32Array
 ): Float32Array {
-  const length = getGPUForestInferenceParameterLength(settings.baseScores.length);
+  const baseScores = settings.baseScores;
+  const length = getGPUForestInferenceParameterLength(baseScores.length);
   validateRequirement(
     ID,
-    target.length >= length,
+    target === undefined || target.length >= length,
     `parameter target length must be at least ${length}`
   );
   const sigmoid = settings.sigmoid ?? 1;
   validateFiniteNumber(ID, 'sigmoid', sigmoid);
   validateRequirement(ID, Math.fround(sigmoid) > 0, 'sigmoid must be greater than 0 as float32');
-  target[0] = sigmoid;
-  settings.baseScores.forEach((score, index) => {
+  const values = new Float32Array(length);
+  values[0] = sigmoid;
+  for (let index = 0; index < length - 1; index++) {
+    const score = baseScores[index];
     validateFiniteNumber(ID, `baseScores[${index}]`, score);
-    target[index + 1] = score;
-  });
+    values[index + 1] = score;
+  }
+  if (target === undefined) return values;
+  target.set(values);
   return target;
 }
 

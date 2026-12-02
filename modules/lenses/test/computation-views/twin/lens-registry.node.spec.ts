@@ -49,7 +49,7 @@ test('B7: an explicit empty presentation preserves the last-output choice throug
   const decoded = fromRecordedLensFile({...file, presentation: {}});
   const directive = {scenario: decoded.scenarioId, rung: 'result'};
   const before = buildLensTwin(decoded, directive);
-  // The explicit empty choice selects the last capture (uncertainCount: one row), rather than
+  // The explicit empty choice selects the last capture (a one-row diagnostic), rather than
   // the absent-presentation kriging fallback (rainfall: 4,662 cells).
   expect(before.keyNumber).toEqual({label: 'rows', value: '1'});
   const rewritten = toRecordedLensFile(decoded.record, {

@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.terrain-summits.drop</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{drop}{\\delta}(p) = \\term{ownHeight}{h_p} - \\max_{q \\in \\mathrm{Ring}(p)\\setminus\\{p\\}} \\term{ringHeight}{h_q},\\quad p \\text{ is a summit} \\iff h_p \\text{ is the disc maximum and } \\delta(p) \\ge \\term{minimumDrop}{\\delta_{\\min}}</pre><p class=\"lens-ascii\">p is a summit iff it is the strict maximum of its metric disc (ties: lowest row-major index wins) and drop(p) = h(p) - max(h(q)) over the disc ring &gt;= minimumDrop; the disc is ((dx*cx)^2 + (dy*cy)^2) &lt;= radius^2 at the centre row; reject policy: a disc leaving the grid or touching nodata is no summit; drop is +Infinity with an empty ring; NaN where there is no summit</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-value=\"drop\">δ · output · dropValue</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-value=\"ownHeight\">h_p · input · ownHeight</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-value=\"ringHeight\">h_q · intermediate · ringHeight</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-value=\"minimumDrop\">δ_min · parameter · minimumDrop</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.terrain-summits.drop</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{drop}{\\delta}(p) = \\term{ownHeight}{h_p} - \\max_{q \\in \\mathrm{Ring}(p)\\setminus\\{p\\}} \\term{ringHeight}{h_q},\\quad p \\text{ is a summit} \\iff h_p \\text{ is the disc maximum and } \\delta(p) \\ge \\term{minimumDrop}{\\delta_{\\min}}</pre><p class=\"lens-ascii\">p is a summit iff it is the strict maximum of its metric disc (ties: lowest row-major index wins) and drop(p) = h(p) - max(h(q)) over the disc ring &gt;= minimumDrop; the disc is ((dx*cx)^2 + (dy*cy)^2) &lt;= radius^2 at the centre row; reject policy: a disc leaving the grid or touching nodata is no summit; drop is +Infinity with an empty ring; NaN where there is no summit</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-value=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-symbol-id=\"drop\">δ · output · dropValue</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-value=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-symbol-id=\"ownHeight\">h_p · input · ownHeight</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-value=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-symbol-id=\"ringHeight\">h_q · intermediate · ringHeight</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-value=\"gpu-terrain-terrain-summits-compiled:terrain-summits-summits\" data-symbol-id=\"minimumDrop\">δ_min · parameter · minimumDrop</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -81,8 +81,8 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:35.211Z",
-    "runId": "run-3b8c3294",
+    "date": "2026-12-02T09:41:05.687Z",
+    "runId": "run-c723e9da",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -90,7 +90,7 @@
     ]
   },
   "state": {
-    "runId": "run-3b8c3294",
+    "runId": "run-c723e9da",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

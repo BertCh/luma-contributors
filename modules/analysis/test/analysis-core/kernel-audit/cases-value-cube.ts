@@ -25,9 +25,9 @@ function addValueCube(
       values: view('float32', rows),
       mask: view('uint32', rows),
       output: {
-        counts: view('uint32', binCount),
-        sums: view('float32', binCount),
-        means: view('float32', binCount),
+        validCount: view('uint32', binCount),
+        sum: view('float32', binCount),
+        mean: view('float32', binCount),
         status: withStatus ? {invalidCount: view('uint32', 1)} : undefined
       }
     })

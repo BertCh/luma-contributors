@@ -457,7 +457,7 @@ it('rejects spatial and time-unit props that cannot be represented in float32', 
                   new producer.constructor({
                     ...producer.props,
                     temporalContext: undefined,
-                    times: context.view('uint32x2', props.positions.length),
+                    timestamps: context.view('uint32x2', props.positions.length),
                     timeUnitsPerSecond
                   })
               ).toThrow(/timeUnitsPerSecond.*finite/);

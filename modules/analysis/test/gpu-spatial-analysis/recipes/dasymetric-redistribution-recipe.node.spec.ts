@@ -9,6 +9,8 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {getGPURasterFractionalCoverageParameterValues} from '../../../src/raster-analysis/gpu-raster-fractional-coverage';
 import {addDasymetricRedistributionRecipe} from '../../../src/gpu-spatial-analysis/recipes/dasymetric-redistribution-recipe';
 import {GPUArealInterpolation} from '../../../src/gpu-spatial-analysis/areal-interpolation/gpu-areal-interpolation';
 import {createSpatialWeightsSuppressionNodes} from '../../../src/gpu-spatial-analysis/spatial-weights/spatial-weights-suppression';
@@ -62,6 +64,99 @@ function createContext() {
   };
   return {device, graph, view, props};
 }
+
+function createPolygonContext() {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const grid: GPURasterMetadata = {
+    width: 1,
+    height: 1,
+    affine: [1, 0, 0, 0, 1, 0],
+    pixelInterpretation: 'area'
+  };
+  const parameterValues = getGPURasterFractionalCoverageParameterValues(grid);
+  const parameterStorage = createTransientView(
+    graph,
+    'affine-storage',
+    'float32',
+    parameterValues.length + 1
+  );
+  const parameters = graph.createDataView(parameterStorage.buffer, {
+    format: 'float32',
+    length: parameterValues.length,
+    byteOffset: Float32Array.BYTES_PER_ELEMENT
+  });
+  const zones = {
+    positions: createTransientView(graph, 'positions', 'float32x2', 4),
+    featureOffsets: createTransientView(graph, 'features', 'uint32', 2),
+    polygonOffsets: createTransientView(graph, 'polygons', 'uint32', 2),
+    ringOffsets: createTransientView(graph, 'rings', 'uint32', 2)
+  };
+  const sourceTotals = createTransientView(graph, 'totals', 'float32', 1);
+  const targetZones = createTransientView(graph, 'targets', 'uint32', 1);
+  const density = createTransientView(graph, 'density', 'float32', 1);
+  const props = {
+    grid,
+    source: {kind: 'polygons' as const, zones, tupleCapacity: 1, parameters},
+    sourceTotals,
+    targetZones,
+    targetZoneCount: 1,
+    ancillary: {
+      id: 'density',
+      format: 'float32' as const,
+      storage: {kind: 'buffer' as const, values: density}
+    },
+    pairCapacity: 1
+  };
+  return {device, graph, props};
+}
+
+it('the polygon eligibility kernel reads the live determinant at each encoding', () => {
+  const {device, graph, props} = createPolygonContext();
+  try {
+    const result = addDasymetricRedistributionRecipe(graph, props);
+    const eligibility = (graph as unknown as {nodes: GPUCommandNode[]}).nodes.find(node =>
+      node.id.endsWith('-eligibility')
+    )!;
+    const [values, validity] = eligibility.resources as {buffer: GraphDataView}[];
+    const memory = createCPUGraphMemory();
+    // Seed the outputs of the cooperative raster calibration kernel.
+    memory.write(values.buffer, Float32Array.of(3));
+    memory.write(validity.buffer, Uint32Array.of(1));
+    for (const [affine, support] of [
+      [props.grid.affine, 3],
+      [[2, 0, 0, 0, 2, 0], 12],
+      [[2, 0, 0, 0, -2, 2], 12]
+    ] as const) {
+      memory.write(
+        props.source.parameters,
+        getGPURasterFractionalCoverageParameterValues({...props.grid, affine: [...affine]})
+      );
+      executeCommandNodesOnCPU([eligibility], memory);
+      expect(memory.readFloat32(result.intermediates.cellWeights)[0]).toBe(support);
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('rejects a polygon parameter view sharing the source eligible weight output buffer', () => {
+  const {device, graph, props} = createPolygonContext();
+  try {
+    const sourceEligibleWeights = graph.createDataView(props.source.parameters.buffer, {
+      format: 'float32',
+      length: 1,
+      byteOffset: props.source.parameters.byteOffset + 6 * Float32Array.BYTES_PER_ELEMENT
+    });
+    expect(() =>
+      addDasymetricRedistributionRecipe(graph, {...props, output: {sourceEligibleWeights}})
+    ).toThrow(
+      'dasymetric-redistribution-recipe outputs must not share buffers with inputs: sourceEligibleWeights conflicts with source.parameters'
+    );
+  } finally {
+    device.destroy();
+  }
+});
 
 it('F1 prepared dasymetric coverage reads candidate exhaustion independently of tuple overflow', () => {
   const {device, graph, view, props} = createContext();

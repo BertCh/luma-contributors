@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isobands-parameters';
 import {Texture} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
@@ -50,7 +51,7 @@ function createFixture(kind: 'isolines' | 'isobands', width = 3) {
       )
     }
   });
-  const parameters = view('float32', 12);
+  const parameters = view('float32', GPU_ISOBANDS_PARAMETER_LENGTH);
   const breaks = view('float32', 2);
   const segments = view('float32x4', 1);
   const classes = view('uint32', width * width + 2);
@@ -90,10 +91,14 @@ it('accounts for degenerate triangle records at a calibrated break equality', ()
   const geometry = {
     cellColumn: 0,
     cellRow: 0,
-    minX: 0,
-    minY: 0,
-    cellWidth: 1,
-    cellHeight: 1
+    anchorX: 0,
+    anchorY: 0,
+    columnX: 1,
+    rowX: 0,
+    columnY: 0,
+    rowY: 1,
+    sampleShift: 0.5,
+    reflected: false
   };
   // The sole valid cell of the headless band fixture has these calibrated corners, CCW.
   const corners = [10, 12, 12, 10];

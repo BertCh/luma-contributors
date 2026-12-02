@@ -205,6 +205,33 @@ export type GPUParameterBufferProps<Format extends GPUParameterFormat> = {
 };
 
 /**
+ * Backing buffers whose construction-failure cleanup threw, keyed by device. The constructor
+ * cannot hand them to the caller, so the next parameter buffer construction or destruction on the
+ * same device retries their destruction instead of leaking them.
+ */
+const PARAMETER_BUFFERS_PENDING_DESTRUCTION = new WeakMap<Device, Set<Buffer>>();
+
+/**
+ * @internal Retries destruction of buffers left on `device` by failed parameter-buffer
+ * constructions. Never throws; a buffer whose destruction still fails stays pending. Contributors
+ * whose parameter allocation failed call it from their own `destroy()`, because they never
+ * received the failed `GPUParameterBuffer`.
+ */
+export function destroyPendingGPUParameterBuffers(device: Device): void {
+  const pending = PARAMETER_BUFFERS_PENDING_DESTRUCTION.get(device);
+  if (!pending) return;
+  for (const buffer of [...pending]) {
+    try {
+      buffer.destroy();
+      pending.delete(buffer);
+    } catch {
+      /* Keep it for the next retry; a lost device may still refuse cleanup. */
+    }
+  }
+  if (pending.size === 0) PARAMETER_BUFFERS_PENDING_DESTRUCTION.delete(device);
+}
+
+/**
  * A small application-owned storage buffer for values that change between encodings.
  *
  * Contributors read viewports, time windows, thresholds, and similar per-frame state from a packed
@@ -238,6 +265,7 @@ export class GPUParameterBuffer<Format extends GPUParameterFormat = GPUParameter
     if (values !== undefined) {
       validateGPUParameterValues(this, values);
     }
+    destroyPendingGPUParameterBuffers(device);
     this.buffer = device.createBuffer({
       id: this.id,
       byteLength: Math.max(this.length, 1) * Uint32Array.BYTES_PER_ELEMENT,
@@ -252,7 +280,10 @@ export class GPUParameterBuffer<Format extends GPUParameterFormat = GPUParameter
       try {
         this.buffer.destroy();
       } catch {
-        /* The original upload error is authoritative. */
+        // The original upload error is authoritative. Retry the cleanup later on this device.
+        const pending = PARAMETER_BUFFERS_PENDING_DESTRUCTION.get(device) ?? new Set<Buffer>();
+        pending.add(this.buffer);
+        PARAMETER_BUFFERS_PENDING_DESTRUCTION.set(device, pending);
       }
       throw error;
     }
@@ -277,9 +308,18 @@ export class GPUParameterBuffer<Format extends GPUParameterFormat = GPUParameter
     this.buffer.write(values, firstElement * Uint32Array.BYTES_PER_ELEMENT);
   }
 
-  /** Destroys the owned backing buffer. Destroy compiled graphs that use it first. */
+  /**
+   * Destroys the owned backing buffer. Destroy compiled graphs that use it first. Also retries
+   * cleanup of buffers left by failed parameter-buffer constructions on the same device.
+   */
   destroy(): void {
-    this.buffer.destroy();
+    try {
+      this.buffer.destroy();
+    } finally {
+      // Buffers created by a device keep a reference to it.
+      const device = (this.buffer as Partial<Pick<Buffer, 'device'>>).device;
+      if (device) destroyPendingGPUParameterBuffers(device);
+    }
   }
 }
 
@@ -404,6 +444,45 @@ export function validateGraphOutputsDisjointFromInputs(
           `${id} outputs must not share buffers with inputs: ${port} conflicts with ${inputPort}`
         );
       }
+    }
+  }
+}
+
+/**
+ * @internal Throws when a view bound writable in one dispatch shares a physical buffer with a view
+ * bound read-only in that dispatch.
+ *
+ * WebGPU checks usage compatibility over the whole buffer for each dispatch, so disjoint byte
+ * ranges of one buffer still conflict when one is bound `storage-read` and another
+ * `storage-read-write`. Use this for views that are both outputs of the contributor, produced by an
+ * earlier stage and read again by a later dispatch (for example `output.positions` read while
+ * `output.intersects` is written), where {@link validateGraphOutputsDisjointFromInputs} does not
+ * apply. Writable views may share a buffer with each other at disjoint ranges; check those with
+ * `validateDisjointWritableViews`. Records are keyed by port path; undefined entries are skipped.
+ * The message starts with the contributor ID and names both ports.
+ */
+export function validateWritableBuffersDisjointFromReadOnly(
+  id: AnalysisValidationIdentity,
+  writable: Readonly<Record<string, GraphDataView | GraphVectorView | undefined>>,
+  readOnly: Readonly<Record<string, GraphDataView | GraphVectorView | undefined>>
+): void {
+  const readOnlyBuffers = new Map<unknown, string>();
+  for (const [port, view] of Object.entries(readOnly)) {
+    if (!view) continue;
+    for (const chunk of getGraphViewChunks(view)) {
+      const buffer = getGraphViewBufferIdentity(chunk);
+      if (!readOnlyBuffers.has(buffer)) readOnlyBuffers.set(buffer, port);
+    }
+  }
+  for (const [port, view] of Object.entries(writable)) {
+    if (!view) continue;
+    for (const chunk of getGraphViewChunks(view)) {
+      const readOnlyPort = readOnlyBuffers.get(getGraphViewBufferIdentity(chunk));
+      validateRequirement(
+        id,
+        readOnlyPort === undefined,
+        `${port} must not share a buffer with read-only ${readOnlyPort} in one dispatch`
+      );
     }
   }
 }
@@ -706,7 +785,7 @@ export function validatePowerOfTwo(
   }
 }
 
-/** Validates the packed layout and minimum row counts of a {@link GPUCompactOutput}. */
+/** Validates the packed layout and one-row status scalars of a {@link GPUCompactOutput}. */
 export function validateCompactOutput(
   id: AnalysisValidationIdentity,
   output: GPUCompactOutput,
@@ -749,14 +828,17 @@ export function validateCompactOutput(
   for (const [name, scalar] of scalars) {
     if (scalar === undefined || scalar === null) continue;
     validateSinglePackedView(scalar, ['uint32'], identity, `${path}.status.${name}`);
-    if (scalar.length < 1) {
-      throw new AnalysisValidationError(id, `${path}.status.${name} must contain one uint32 row`, {
+    validateRequirement(
+      id,
+      scalar.length === 1,
+      `${path}.status.${name} must contain one uint32 row`,
+      {
         code: 'VIEW_LENGTH',
         path: `${path}.status.${name}`,
         received: scalar.length,
-        expected: {minimumRows: 1}
-      });
-    }
+        expected: {format: 'uint32', length: 1}
+      }
+    );
   }
 }
 

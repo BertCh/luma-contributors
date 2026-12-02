@@ -107,7 +107,7 @@ async function runRaster(
     settings: GPUNetworkIsochronesSettings;
     maximumBufferPixels?: number;
     triangleCapacity?: number;
-    maxIterations?: number;
+    maximumIterations?: number;
     localIterations?: number;
   }
 ) {
@@ -176,7 +176,7 @@ async function runRaster(
       },
       costs: importGraphBuffer(graph, 'costs', out.costs, 'float32', NODE_COUNT),
       startNodes: importGraphBuffer(graph, 'sources', input(Uint32Array.of(0)), 'uint32', 1),
-      maximumIterations: options.maxIterations ?? 128,
+      maximumIterations: options.maximumIterations ?? 128,
       localIterations: options.localIterations,
       output: {
         status: {converged: importGraphBuffer(graph, 'converged', out.converged, 'uint32', 1)}
@@ -233,7 +233,7 @@ it('GPUNetworkIsochrones reports a search cut short by maximumIterations', async
   const truncated = await runRaster(device, {
     mode: 'min',
     settings,
-    maxIterations: 1,
+    maximumIterations: 1,
     localIterations: 1
   });
   expect(truncated.converged).toBe(0);

@@ -4,6 +4,7 @@
 
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {
   GPUDatumGridTransform,
   GPU_DATUM_GRID_TRANSFORM_STATUS,
@@ -102,4 +103,80 @@ it('GPUDatumGridTransform validates the grid records it captures', () => {
     );
   };
   expect(lower(true)).toEqual(lower(false));
+});
+
+function createAdjacentGridProps(graph: GPUCommandGraph) {
+  const grids: GPUDatumGrid[] = [
+    {width: 2, height: 2, sampleOffset: 0, origin: [0, 0], spacing: [1, 1]},
+    {width: 2, height: 2, sampleOffset: 4, origin: [1, 0], spacing: [1, 1]}
+  ];
+  return {
+    id: 'adjacent-datum-grids',
+    grids,
+    positions: createTransientView(graph, 'positions', 'float32x3', 1),
+    samples: createTransientView(graph, 'samples', 'float32x3', 8),
+    mask: createTransientView(graph, 'mask', 'uint32', 8),
+    operation: 'vertical' as const,
+    sourceVerticalReference: 'source',
+    targetVerticalReference: 'target',
+    output: {
+      positions: createTransientView(graph, 'output', 'float32x3', 1),
+      status: createTransientView(graph, 'status', 'uint32', 1)
+    }
+  };
+}
+
+it.each([
+  'origin',
+  'spacing'
+] as const)('GPUDatumGridTransform requires exactly two present %s components', field => {
+  const device = createNullWebGPUDevice();
+  try {
+    const props = createAdjacentGridProps(new GPUCommandGraph(device));
+    const tupleWithHole = new Array<number>(2);
+    tupleWithHole[1] = 7;
+    for (const malformed of [[7], [7, 8, 9], tupleWithHole]) {
+      props.grids[1][field] = malformed as unknown as GPUDatumGrid[typeof field];
+      expect(() => new GPUDatumGridTransform(props)).toThrow(
+        `adjacent-datum-grids grids[1].${field} must have length 2 with both components present`
+      );
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('GPUDatumGridTransform gives the earlier adjacent grid priority within the shared-edge margin', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const contributor = new GPUDatumGridTransform(createAdjacentGridProps(graph));
+    const [kernel] = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph));
+    // WgslExec's vector mix needs a vector factor, so splat the scalar in the emitted calls.
+    const source = kernel.source
+      .replace(/^\s*_ = .*;$/gm, '')
+      .replaceAll(/, fraction\.([xy])\)/g, ', vec3f(fraction.$1))');
+    const output = new Float32Array(3).fill(NaN);
+    const status = new Uint32Array(1).fill(0xffffffff);
+    const longitude = 1 + 2 ** -18;
+    const shifts = Float32Array.from([1, 1, 1, 1, 9, 9, 9, 9].flatMap(shift => [0, 0, shift]));
+    new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups(
+      kernel.entryPoint,
+      1,
+      {
+        0: {
+          0: Float32Array.of(longitude, 0.5, 10),
+          1: shifts,
+          2: new Uint32Array(8).fill(1),
+          3: output,
+          4: status
+        }
+      },
+      {constants: kernel.constants}
+    );
+    expect([...output]).toEqual([longitude, 0.5, 11]);
+    expect(status[0]).toBe(GPU_DATUM_GRID_TRANSFORM_STATUS.success);
+  } finally {
+    device.destroy();
+  }
 });

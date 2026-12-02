@@ -43,7 +43,7 @@ export type GPUTerrainRuggednessOutput = TerrainAtLeastOne<{
   /** Optional roughness: maximum minus minimum elevation of the 3x3 window. */
   roughness?: GraphDataView<'float32'>;
   /** Optional per-pixel 1 where every output is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
 }>;
 
 /**
@@ -101,7 +101,7 @@ export class GPUTerrainRuggedness implements GPUCommandNodeProducer, GPURasterHa
       !output.topographicPositionIndex &&
       !output.terrainRuggednessIndex &&
       !output.roughness &&
-      !output.outputValidity
+      !output.validity
     ) {
       throw new Error(`${id} requires at least one output`);
     }
@@ -117,10 +117,10 @@ export class GPUTerrainRuggedness implements GPUCommandNodeProducer, GPURasterHa
         }
       }
     }
-    if (output.outputValidity) {
-      validateSinglePackedView(output.outputValidity, ['uint32'], `${id} output.outputValidity`);
-      if (output.outputValidity.length !== pixelCount) {
-        throw new Error(`${id} output.outputValidity must contain one value per pixel`);
+    if (output.validity) {
+      validateSinglePackedView(output.validity, ['uint32'], `${id} output.validity`);
+      if (output.validity.length !== pixelCount) {
+        throw new Error(`${id} output.validity must contain one value per pixel`);
       }
     }
     if (!['riley', 'wilson'].includes(props.terrainRuggednessAlgorithm ?? 'riley')) {
@@ -139,7 +139,7 @@ export class GPUTerrainRuggedness implements GPUCommandNodeProducer, GPURasterHa
         output.topographicPositionIndex,
         output.terrainRuggednessIndex,
         output.roughness,
-        output.outputValidity
+        output.validity
       ],
       getRasterBandViews(props.elevation)
     );
@@ -160,7 +160,7 @@ export class GPUTerrainRuggedness implements GPUCommandNodeProducer, GPURasterHa
       output.topographicPositionIndex,
       output.terrainRuggednessIndex,
       output.roughness,
-      output.outputValidity
+      output.validity
     ]);
     const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
     const bindings: WGSLKernelBinding[] = [
@@ -176,7 +176,7 @@ export class GPUTerrainRuggedness implements GPUCommandNodeProducer, GPURasterHa
       ['tpiValues', output.topographicPositionIndex, 'f32'],
       ['rugValues', output.terrainRuggednessIndex, 'f32'],
       ['roughnessValues', output.roughness, 'f32'],
-      ['validityValues', output.outputValidity, 'u32']
+      ['validityValues', output.validity, 'u32']
     ];
     for (const [name, view, type] of outputs) {
       if (view) {
@@ -309,5 +309,5 @@ function getBody(
   ${props.output.topographicPositionIndex ? 'tpiValues[tpiValuesOffset + index] = select(invalidValue, topographicPosition, isValid);' : ''}
   ${props.output.terrainRuggednessIndex ? 'rugValues[rugValuesOffset + index] = select(invalidValue, ruggedness, isValid);' : ''}
   ${props.output.roughness ? 'roughnessValues[roughnessValuesOffset + index] = select(invalidValue, roughness, isValid);' : ''}
-  ${props.output.outputValidity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`;
+  ${props.output.validity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`;
 }

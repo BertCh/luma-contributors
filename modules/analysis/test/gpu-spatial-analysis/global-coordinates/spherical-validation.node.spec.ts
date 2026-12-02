@@ -16,6 +16,10 @@ import {
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
 
 type Format = 'float32x3' | 'float32x4' | 'uint32' | 'uint32x2';
 
@@ -39,6 +43,96 @@ const LINEAR_EDGES = {
   metric: 'none',
   edgeModel: 'linear'
 } as const;
+
+it('rejects a doubled convex traversal even when the second lap has different vector lengths', () => {
+  const {device, graph, view} = createViews();
+  const memory = createCPUGraphMemory();
+  try {
+    const positions = view('float32x3', 6);
+    const secondPositions = view('float32x3', 6);
+    const offsets = view('uint32', 2);
+    const secondOffsets = view('uint32', 2);
+    const queries = view('float32x3', 1);
+    const polygonIndices = view('uint32', 1);
+    const contains = view('uint32', 1);
+    const containmentStatus = view('uint32', 1);
+    const intersectionStatus = view('uint32', 1);
+    const counts = view('uint32x2', 1);
+    const measures = view('float32x4', 1);
+    const nodes = [
+      ...new GPUSphericalConvexContains({
+        positions,
+        offsets,
+        queries,
+        polygonIndices,
+        output: {contains, status: containmentStatus}
+      }).getCommandNodes(graph),
+      ...new GPUSphericalConvexIntersection({
+        firstPositions: positions,
+        secondPositions,
+        firstOffsets: offsets,
+        secondOffsets,
+        capacity: 6,
+        output: {positions: view('float32x3', 6), status: intersectionStatus, counts, measures}
+      }).getCommandNodes(graph)
+    ];
+    const scale = 1 + 2 ** -20;
+    const center = 1 / Math.sqrt(3);
+    const triangleAndScaledCopy = Float32Array.of(
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      scale,
+      0,
+      0,
+      0,
+      scale,
+      0,
+      0,
+      0,
+      scale
+    );
+    memory.write(positions, triangleAndScaledCopy);
+    memory.write(secondPositions, triangleAndScaledCopy);
+    memory.write(queries, Float32Array.of(center, center, center));
+    memory.write(polygonIndices, Uint32Array.of(0));
+    for (const [firstCount, secondCount] of [
+      [3, 3],
+      [6, 3],
+      [3, 6],
+      [6, 6]
+    ]) {
+      memory.write(offsets, Uint32Array.of(0, firstCount));
+      memory.write(secondOffsets, Uint32Array.of(0, secondCount));
+      executeCommandNodesOnCPU(nodes, memory);
+      const validContainment = firstCount === 3;
+      const validIntersection = validContainment && secondCount === 3;
+      expect(memory.readUint32(contains)).toEqual(Uint32Array.of(Number(validContainment)));
+      expect(memory.readUint32(containmentStatus)).toEqual(
+        Uint32Array.of(Number(!validContainment))
+      );
+      expect(memory.readUint32(intersectionStatus)).toEqual(
+        Uint32Array.of(Number(!validIntersection))
+      );
+      expect(memory.readUint32(counts)).toEqual(
+        validIntersection ? Uint32Array.of(3, 3) : Uint32Array.of(0, 0)
+      );
+      if (validIntersection) {
+        expect(memory.readFloat32(measures).slice(1, 3)).toEqual(Float32Array.of(1, 1));
+      } else {
+        expect([...memory.readFloat32(measures)].every(Number.isNaN)).toBe(true);
+      }
+    }
+  } finally {
+    device.destroy();
+  }
+});
 
 it('spherical and S2 covering classes take a longitude-latitude spatial context and reject planar', () => {
   const {device, graph, view} = createViews();

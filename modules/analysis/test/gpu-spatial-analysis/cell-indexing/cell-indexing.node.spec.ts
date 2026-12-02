@@ -5,6 +5,7 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
+  GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT,
   GPU_CELL_INDEX_RESOLUTION_RANGES,
   GPU_CELL_GEOMETRY_VERTEX_COUNTS,
   GPUCellGeometry,
@@ -276,13 +277,14 @@ it('GPUCellGeometry validates props and emits deterministic nodes', () => {
   const graph = new GPUCommandGraph(device);
   const view = <Format extends 'uint32' | 'uint32x2' | 'float32x2'>(format: Format, length = 8) =>
     createTransientView(graph, `geometry-view-${serial++}`, format, length);
+  const boundaryLength = 8 * GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT;
   const createGeometryProps = (overrides: Partial<GPUCellGeometryProps> = {}) =>
     ({
       family: 'h3',
       cells: view('uint32x2'),
       output: {
         centers: view('float32x2'),
-        boundaries: view('float32x2', 48),
+        boundaries: view('float32x2', boundaryLength),
         vertexCounts: view('uint32')
       },
       ...overrides
@@ -316,9 +318,9 @@ it('GPUCellGeometry validates props and emits deterministic nodes', () => {
     {output: {centers: view('float32x2', 7)}},
     /cell-geometry centers must match cells row count and chunk topology/
   );
-  expectThrows({output: {boundaries: view('float32x2', 47)}}, /boundaries length/);
+  expectThrows({output: {boundaries: view('float32x2', boundaryLength - 1)}}, /boundaries length/);
   expectThrows(
-    {output: {boundaries: view('float32x2', 48), vertexCounts: view('uint32', 7)}},
+    {output: {boundaries: view('float32x2', boundaryLength), vertexCounts: view('uint32', 7)}},
     /cell-geometry vertexCounts must match cells row count and chunk topology/
   );
   const shared = view('uint32x2');

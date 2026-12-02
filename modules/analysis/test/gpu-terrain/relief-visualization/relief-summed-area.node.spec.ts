@@ -242,7 +242,7 @@ function createSimple(graph: GPUCommandGraph, instance: number, maximumRadius: n
     parameters: createTransientView(graph, `settings-${instance}`, 'float32', 4),
     output: {
       relief: createTransientView(graph, `relief-${instance}`, 'float32', size),
-      outputValidity: createTransientView(graph, `validity-${instance}`, 'uint32', size)
+      validity: createTransientView(graph, `validity-${instance}`, 'uint32', size)
     }
   });
 }

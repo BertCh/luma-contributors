@@ -5,7 +5,7 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {GPUWardRegionsOperation} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-ward-regions-operation';
 import {GPUSkaterRegionsOperation} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-skater-regions-operation';
-import {GPURedcapSingleLinkage} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+import {GPUConstrainedSingleLinkageRegions} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {createStandardizeColumnsNode} from '../../../src/gpu-spatial-analysis/spatial-regionalization/regionalization-inputs';
@@ -366,7 +366,7 @@ it('R5 retains the zero-cost cycle edge even when sklearn changes its numeric or
     const iterationLimitReached = rig.output('uint32', 1);
     const invalidCount = rig.output('uint32', 1);
     rig.graph.add(
-      new GPURedcapSingleLinkage({
+      new GPUConstrainedSingleLinkageRegions({
         weights: rig.uploadWeights({
           offsets: [0, 2, 4, 6, 8],
           neighbors: [1, 3, 0, 2, 1, 3, 0, 2],

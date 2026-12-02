@@ -519,7 +519,7 @@ export class GPUNetworkReachability implements GPUCommandNodeProducer {
       weights
     };
     const phase: FrontierPhase = {
-      maxRounds: maximumIterations,
+      maximumIterations: maximumIterations,
       stampBase: 0,
       controlWordOffset: 0,
       dispatchSlotOffset: 0
@@ -527,7 +527,7 @@ export class GPUNetworkReachability implements GPUCommandNodeProducer {
     const layout = getFrontierPhaseLayout(maximumIterations);
     const tieLayout = getFrontierPhaseLayout(this.maximumTieIterations);
     const tiePhase: FrontierPhase = {
-      maxRounds: this.maximumTieIterations,
+      maximumIterations: this.maximumTieIterations,
       stampBase: getFrontierPhaseMaximumStamp(phase),
       controlWordOffset: layout.controlWordCount,
       dispatchSlotOffset: layout.dispatchSlotCount

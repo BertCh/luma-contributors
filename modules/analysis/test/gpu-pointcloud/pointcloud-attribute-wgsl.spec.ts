@@ -6,7 +6,7 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {
   readPointCloudAttribute,
   writePointCloudAttribute
-} from '@luma-contributors/analysis/pointcloud-analysis';
+} from '../../src/pointcloud-analysis/operations/pointcloud-attribute';
 import {getPointCloudKernelNodes} from '../../src/pointcloud-analysis/operations/pointcloud-kernel-nodes';
 import {requireTestDevice} from '../../src/testing/require-test-device';
 import {makeSpatialFixture, readFloats} from '../spatial-test-utils';

@@ -482,6 +482,10 @@ if(!isFiniteBits(objective)){state[stateOffset]=1.0;return;}state[stateOffset]=s
       type: 'f32',
       access: 'read'
     });
+    if (design.mode === 'nndm') {
+      // Diagnostics may be reused across submissions. Clear radii before checking inputs.
+      body += `for(var row=0u;row<${rows}u;row++){state[stateOffset+row+4u]=0.0;}`;
+    }
     body += `var predictionDistances:array<f32,${predictions}>; for(var row=0u;row<${rows}u;row++){if(!valid(row)){state[stateOffset]=1.0;return;}}
 for(var sample=0u;sample<${predictions}u;sample++){let point=vec2<f32>(prediction[predictionOffset+sample*2u],prediction[predictionOffset+sample*2u+1u]);if(!isFiniteBits(point.x)||!isFiniteBits(point.y)){state[stateOffset]=1.0;return;}var nearest=3.402823e38;for(var row=0u;row<${rows}u;row++){let separation=distance(point,location(row));if(!isFiniteBits(separation)){state[stateOffset]=1.0;return;}nearest=min(nearest,separation);}predictionDistances[sample]=nearest;}`;
     if (design.mode === 'nndm') {

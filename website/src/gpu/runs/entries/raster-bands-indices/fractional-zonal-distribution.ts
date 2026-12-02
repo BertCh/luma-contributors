@@ -41,12 +41,12 @@ export default defineOperationRun({
     const zoneCount = features.featureCount;
     const probabilities = builder.allocate('probabilities', 'float32', 1);
     const output = {
-      means: builder.allocate('means', 'float32', zoneCount),
-      populationVariances: builder.allocate('population-variances', 'float32', zoneCount),
-      sampleVariances: builder.allocate('sample-variances', 'float32', zoneCount),
+      mean: builder.allocate('means', 'float32', zoneCount),
+      populationVariance: builder.allocate('population-variances', 'float32', zoneCount),
+      sampleVariance: builder.allocate('sample-variances', 'float32', zoneCount),
       effectiveSampleSizes: builder.allocate('effective-sample-sizes', 'float32', zoneCount),
-      weightSums: builder.allocate('weight-sums', 'float32', zoneCount),
-      squaredWeightSums: builder.allocate('squared-weight-sums', 'float32', zoneCount),
+      weightSum: builder.allocate('weight-sums', 'float32', zoneCount),
+      squaredWeightSum: builder.allocate('squared-weight-sums', 'float32', zoneCount),
       coveredArea: builder.allocate('covered-area', 'float32', zoneCount),
       validArea: builder.allocate('valid-area', 'float32', zoneCount),
       quantiles: builder.allocate('quantiles', 'float32', zoneCount),
@@ -70,7 +70,7 @@ export default defineOperationRun({
     return {
       outputs: {
         quantiles: output.quantiles,
-        sampleVariances: output.sampleVariances,
+        sampleVariance: output.sampleVariance,
         cellValues,
         columns: result.columns,
         rows: result.rows,

@@ -2,23 +2,25 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {resolveRecipeDestinations} from './recipe-utils';
-
 import {addPreparedRecipe} from './prepared-recipe';
 
-import {
-  getViewBindingRange,
-  type GPUCommandGraph,
-  type GraphDataView
-} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
 import {GPUGroupStatistics} from '../../dataframe-analysis/group-statistics/index';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  getGraphViewChunks,
+  validateGraphOutputsDisjointFromInputs,
+  validateRequirement,
+  validateWritableBuffersDisjointFromReadOnly
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUTemporalContext} from '../../analysis-core/contracts/temporal-context';
 import {resolveGPUTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
-import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {getGraphViewBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
+import type {GraphChunkDispatchViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,
@@ -57,16 +59,18 @@ const SPATIAL_CONTEXT_SUPPORT = Object.freeze({
 
 /**
  * Caller-owned per-zone statistics table of the fleet dwell recipes. Every view is optional.
+ * Each supplied column has exactly one row per zone slot (`zoneCapacity` if set, otherwise
+ * the zone count).
  *
  * The table is dense: `GPUGroupStatistics` runs with `keyCount` equal to the table rows, so row `k`
- * is zone `k` for every zone, including zones nothing visited (`counts` 0, `sumValues` 0, NaN for
- * `means` and `maximums`). It can be drawn per zone without an expansion step.
+ * is zone `k` for every zone, including zones nothing visited (`rowCount` 0, `sum` 0, NaN for
+ * `mean` and `maximum`). It can be drawn per zone without an expansion step.
  */
 export type GPUFleetDwellZoneTable = {
   /** Zone keys: row `k` holds `k`. */
   keys?: GraphDataView<'uint32'>;
   /** Rows per zone: stops (stops variant) or visiting tracks (zone events variant). */
-  counts?: GraphDataView<'uint32'>;
+  rowCount?: GraphDataView<'uint32'>;
   /** Optional one-row status words of the zone statistics stage. */
   status?: {
     /** Number of table rows (the zone count). */
@@ -77,17 +81,18 @@ export type GPUFleetDwellZoneTable = {
     requiredCount?: GPUStatusScalar;
   };
   /** Total dwell time per zone. */
-  sumValues?: GraphDataView<'float32'>;
+  sum?: GraphDataView<'float32'>;
   /** Mean dwell per stop (stops variant) or per visiting track (zone events variant). */
-  means?: GraphDataView<'float32'>;
+  mean?: GraphDataView<'float32'>;
   /** Longest dwell per zone. */
-  maximums?: GraphDataView<'float32'>;
+  maximum?: GraphDataView<'float32'>;
 };
 
 /** Named per-zone table of the fleet dwell recipes. */
 export type GPUFleetDwellZoneTableViews = {
   keys: GraphDataView<'uint32'>;
-  counts: GraphDataView<'uint32'>;
+  /** Rows per zone: stops or visiting tracks, depending on the recipe. */
+  rowCount: GraphDataView<'uint32'>;
   /** One-row status words of the zone statistics stage. */
   status: {
     count: GPUStatusScalar;
@@ -95,9 +100,9 @@ export type GPUFleetDwellZoneTableViews = {
     /** Unclamped group count (equals the row count in dense mode). */
     requiredCount: GPUStatusScalar;
   };
-  sumValues: GraphDataView<'float32'>;
-  means: GraphDataView<'float32'>;
-  maximums: GraphDataView<'float32'>;
+  sum: GraphDataView<'float32'>;
+  mean: GraphDataView<'float32'>;
+  maximum: GraphDataView<'float32'>;
 };
 
 function createZoneTable<Parameters>(
@@ -106,30 +111,208 @@ function createZoneTable<Parameters>(
   capacity: number,
   provided: GPUFleetDwellZoneTable = {}
 ): GPUFleetDwellZoneTableViews {
+  for (const [legacy, current] of [
+    ['counts', 'rowCount'],
+    ['sumValues', 'sum'],
+    ['means', 'mean'],
+    ['maximums', 'maximum']
+  ] as const) {
+    validateRequirement(
+      id,
+      !(legacy in provided),
+      `output.table.${legacy} was renamed to output.table.${current}`
+    );
+  }
+  const {status: givenStatus, ...columns} = captureConstructionFields(provided, [
+    'status',
+    'keys',
+    'rowCount',
+    'sum',
+    'mean',
+    'maximum'
+  ]);
+  const status =
+    givenStatus &&
+    captureWritableStatusFields(
+      id,
+      givenStatus,
+      ['count', 'overflow', 'requiredCount'],
+      'output.table.status'
+    );
+  for (const [name, view] of Object.entries(columns)) {
+    if (view) {
+      validateRequirement(
+        id,
+        view.length === capacity,
+        `output.table.${name} must have exactly ${capacity} rows (zone capacity)`
+      );
+    }
+  }
   return {
-    keys: getOrCreateView(graph, `${id}-zone-keys`, 'uint32', capacity, provided.keys),
-    counts: getOrCreateView(graph, `${id}-zone-counts`, 'uint32', capacity, provided.counts),
+    keys: getOrCreateView(graph, `${id}-zone-keys`, 'uint32', capacity, columns.keys),
+    rowCount: getOrCreateView(graph, `${id}-zone-counts`, 'uint32', capacity, columns.rowCount),
     status: {
-      count: getOrCreateView(graph, `${id}-zone-count`, 'uint32', 1, provided.status?.count),
-      overflow: getOrCreateView(
-        graph,
-        `${id}-zone-overflow`,
-        'uint32',
-        1,
-        provided.status?.overflow
-      ),
+      count: getOrCreateView(graph, `${id}-zone-count`, 'uint32', 1, status?.count),
+      overflow: getOrCreateView(graph, `${id}-zone-overflow`, 'uint32', 1, status?.overflow),
       requiredCount: getOrCreateView(
         graph,
         `${id}-zone-required-count`,
         'uint32',
         1,
-        provided.status?.requiredCount
+        status?.requiredCount
       )
     },
-    sumValues: getOrCreateView(graph, `${id}-zone-sums`, 'float32', capacity, provided.sumValues),
-    means: getOrCreateView(graph, `${id}-zone-means`, 'float32', capacity, provided.means),
-    maximums: getOrCreateView(graph, `${id}-zone-maximums`, 'float32', capacity, provided.maximums)
+    sum: getOrCreateView(graph, `${id}-zone-sums`, 'float32', capacity, columns.sum),
+    mean: getOrCreateView(graph, `${id}-zone-means`, 'float32', capacity, columns.mean),
+    maximum: getOrCreateView(graph, `${id}-zone-maximums`, 'float32', capacity, columns.maximum)
   };
+}
+
+function getZoneTableWrites(table: GPUFleetDwellZoneTableViews): GraphChunkDispatchViews {
+  return {
+    'output.table.keys': table.keys,
+    'output.table.rowCount': table.rowCount,
+    'output.table.sum': table.sum,
+    'output.table.mean': table.mean,
+    'output.table.maximum': table.maximum,
+    'output.table.status.count': table.status.count,
+    'output.table.status.overflow': table.status.overflow,
+    'output.table.status.requiredCount': table.status.requiredCount
+  };
+}
+
+function getFleetInputViews(
+  trajectories: GPUFleetDwellTrajectories,
+  zones: GPUPackedGeometryPort<GPUPolygonGeometryPort>
+) {
+  return {
+    trajectoryInputs: {
+      'trajectories.positions': trajectories.positions,
+      'trajectories.timestamps': trajectories.timestamps,
+      'trajectories.timestampsLow': trajectories.timestampsLow,
+      'trajectories.trackOffsets': trajectories.trackOffsets
+    },
+    zoneInputs: {
+      'zones.positions': zones.positions,
+      'zones.featureOffsets': zones.featureOffsets,
+      'zones.polygonOffsets': zones.polygonOffsets,
+      'zones.ringOffsets': zones.ringOffsets
+    },
+    sourceIds: {
+      'trajectories.sourceIds': trajectories.sourceIds,
+      'zones.sourceIds': zones.sourceIds
+    }
+  };
+}
+
+/** Rows a view chunk touches: `length` elements of `rowBytes` bytes, `stride` bytes apart. */
+type FleetStorageRun = {
+  name: string;
+  offset: number;
+  stride: number;
+  rowBytes: number;
+  length: number;
+};
+
+/** Strided runs with more rows than this on both sides fall back to their bounding spans. */
+const MAXIMUM_EXACT_STRIDED_ROWS = 65536;
+
+function getFleetStorageRuns(
+  views: GraphChunkDispatchViews
+): Map<ReturnType<typeof getGraphViewBufferIdentity>, FleetStorageRun[]> {
+  const runsByBuffer = new Map<ReturnType<typeof getGraphViewBufferIdentity>, FleetStorageRun[]>();
+  for (const [name, view] of Object.entries(views)) {
+    for (const [chunkIndex, chunk] of view ? getGraphViewChunks(view).entries() : []) {
+      if (chunk.length === 0) {
+        continue;
+      }
+      const buffer = getGraphViewBufferIdentity(chunk);
+      const runs = runsByBuffer.get(buffer) ?? [];
+      // A dense run (one row, or rows packed back to back) is one interval.
+      const isDense = chunk.length === 1 || chunk.byteStride === chunk.rowByteLength;
+      runs.push({
+        name: `${name} chunk ${chunkIndex}`,
+        offset: chunk.byteOffset,
+        stride: isDense ? 0 : chunk.byteStride,
+        rowBytes: isDense
+          ? (chunk.length - 1) * chunk.byteStride + chunk.rowByteLength
+          : chunk.rowByteLength,
+        length: isDense ? 1 : chunk.length
+      });
+      runsByBuffer.set(buffer, runs);
+    }
+  }
+  return runsByBuffer;
+}
+
+function getRunEnd(run: FleetStorageRun): number {
+  return run.offset + (run.length - 1) * run.stride + run.rowBytes;
+}
+
+/** Whether some row of a strided run intersects `[start, end)`; O(1). */
+function doesRunTouchInterval(run: FleetStorageRun, start: number, end: number): boolean {
+  if (run.length === 1) {
+    return run.offset < end && start < run.offset + run.rowBytes;
+  }
+  const firstRow = Math.max(0, Math.floor((start - run.rowBytes - run.offset) / run.stride) + 1);
+  return firstRow < run.length && run.offset + firstRow * run.stride < end;
+}
+
+/** Whether two runs share a byte the rows actually touch (not the gaps between strided rows). */
+function doRunsOverlap(first: FleetStorageRun, second: FleetStorageRun): boolean {
+  if (getRunEnd(first) <= second.offset || getRunEnd(second) <= first.offset) {
+    return false;
+  }
+  if (first.length === 1) {
+    return doesRunTouchInterval(second, first.offset, first.offset + first.rowBytes);
+  }
+  if (second.length === 1) {
+    return doesRunTouchInterval(first, second.offset, second.offset + second.rowBytes);
+  }
+  const [shorter, longer] = first.length <= second.length ? [first, second] : [second, first];
+  if (shorter.length > MAXIMUM_EXACT_STRIDED_ROWS) {
+    return true;
+  }
+  for (let row = 0; row < shorter.length; row++) {
+    const start = shorter.offset + row * shorter.stride;
+    if (doesRunTouchInterval(longer, start, start + shorter.rowBytes)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateRunsDisjoint(id: string, first: FleetStorageRun, second: FleetStorageRun): void {
+  const [lower, upper] = first.offset <= second.offset ? [first, second] : [second, first];
+  validateRequirement(
+    id,
+    !doRunsOverlap(lower, upper),
+    `${lower.name} and ${upper.name} logical byte ranges must not overlap`
+  );
+}
+
+/**
+ * Logical separation of every caller write from every other write and from every input, by the
+ * bytes each row actually touches: a scalar may sit in the gap between strided rows, as at base.
+ * Inputs may overlap one another. Same-dispatch whole-buffer rules are checked separately.
+ */
+function validateFleetStorage(
+  id: string,
+  writes: GraphChunkDispatchViews,
+  inputs: GraphChunkDispatchViews
+): void {
+  const writeRuns = getFleetStorageRuns(writes);
+  const inputRuns = getFleetStorageRuns(inputs);
+  for (const [buffer, runs] of writeRuns) {
+    for (let index = 0; index < runs.length; index++) {
+      for (let other = index + 1; other < runs.length; other++) {
+        validateRunsDisjoint(id, runs[index], runs[other]);
+      }
+      for (const input of inputRuns.get(buffer) ?? []) {
+        validateRunsDisjoint(id, runs[index], input);
+      }
+    }
+  }
 }
 
 function addZoneStatistics<Parameters>(
@@ -152,16 +335,21 @@ function addZoneStatistics<Parameters>(
           values,
           statistics: ['sum', 'mean', 'maximum'],
           output: {
-            sums: getOrCreateView(builder.graph, `${id}-zone-sum-words`, 'uint32x2', capacity),
-            sumValues: table.sumValues,
-            means: table.means,
-            maximums: table.maximums
+            fixedPointSum: getOrCreateView(
+              builder.graph,
+              `${id}-zone-sum-words`,
+              'uint32x2',
+              capacity
+            ),
+            sum: table.sum,
+            mean: table.mean,
+            maximum: table.maximum
           }
         }
       ],
       output: {
         keys: table.keys,
-        counts: table.counts,
+        rowCount: table.rowCount,
         status: table.status
       }
     })
@@ -276,7 +464,7 @@ type GPUFleetDwellRecipeViews = {
     };
   };
   stopZones: GraphDataView<'uint32'>;
-  /** Per-zone stop count (`counts`), total, mean and longest dwell. */
+  /** Per-zone stop count (`rowCount`), total, mean and longest dwell. */
   table: GPUFleetDwellZoneTableViews;
   /** Status words next to the per-stage `stages`. */
   status: {
@@ -316,14 +504,13 @@ function declareFleetDwellRecipe<Parameters>(
   props: GPUFleetDwellRecipeProps
 ): GPUFleetDwellRecipeResult {
   const id = props.id ?? 'fleet-dwell';
-  const destinations = resolveRecipeDestinations(id, props);
   const spatialContext = resolveGPUSpatialContext(
     id,
     props.spatialContext,
     SPATIAL_CONTEXT_SUPPORT
   );
   const builder = new RecipeBuilder(graph);
-  const outputs = captureConstructionFields(destinations ?? {}, ['stops', 'table', 'status']);
+  const outputs = captureConstructionFields(props.output ?? {}, ['stops', 'table', 'status']);
   const scratch = captureConstructionFields(props.scratch ?? {}, ['stopMask', 'stopZones']);
   const capacity = props.stopCapacity;
   const zoneCount = props.zones.featureOffsets.length - 1;
@@ -336,6 +523,10 @@ function declareFleetDwellRecipe<Parameters>(
   );
   assertRecipe(ID, capacity >= 1, 'stopCapacity must be positive');
   assertRecipe(ID, zoneCount >= 1, 'needs at least one zone');
+  const table = createZoneTable(graph, id, props.zoneCapacity ?? zoneCount, outputs.table);
+  const status =
+    outputs.status &&
+    captureWritableStatusFields(id, outputs.status, ['joinOverflow', 'joinUncertainCount']);
   const capturedStops = captureConstructionFields(outputs.stops ?? {}, [
     'ids',
     'centroids',
@@ -346,24 +537,15 @@ function declareFleetDwellRecipe<Parameters>(
   ]);
   const provided = {
     ...capturedStops,
-    ...(capturedStops.status
-      ? {
-          status: captureConstructionFields(capturedStops.status, [
-            'count',
-            'overflow',
-            'requiredCount'
-          ])
-        }
-      : {})
-  };
-  // The mask is a cross-stage write: even a status word or optional row output must survive it.
-  for (const [name, view] of Object.entries({...provided, status: undefined, ...provided.status}))
-    if (view)
-      validateDisjointWritableViews(
+    status:
+      capturedStops.status &&
+      captureWritableStatusFields(
         id,
-        {[name]: view, stopMask: scratch.stopMask},
-        {separateDispatches: true}
-      );
+        capturedStops.status,
+        ['count', 'overflow', 'requiredCount'],
+        'output.stops.status'
+      )
+  };
   const stops = {
     ids: getOrCreateView(graph, `${id}-stop-ids`, 'uint32', capacity, provided.ids),
     status: {
@@ -398,6 +580,76 @@ function declareFleetDwellRecipe<Parameters>(
       provided.durations
     )
   };
+  const stopZones = getOrCreateView(
+    graph,
+    `${id}-stop-zones`,
+    'uint32',
+    capacity,
+    scratch.stopZones
+  );
+  const joinOverflow = getOrCreateView(
+    graph,
+    `${id}-join-overflow`,
+    'uint32',
+    1,
+    status?.joinOverflow
+  );
+  const joinUncertainCount = getOrCreateView(
+    graph,
+    `${id}-join-uncertain-count`,
+    'uint32',
+    1,
+    status?.joinUncertainCount
+  );
+  // The join rejects nonfinite coordinates before counting candidates. Hide padding in a private
+  // positions view, preserving the metrics output's zero-filled centroids for callers.
+  const mask = getOrCreateView(graph, `${id}-stop-mask`, 'uint32', capacity, scratch.stopMask);
+  const joinPositions = getOrCreateView(graph, `${id}-join-positions`, 'float32x2', capacity);
+  const stopWrites = {
+    'output.stops.ids': stops.ids,
+    'output.stops.centroids': stops.centroids,
+    'output.stops.durations': stops.durations,
+    'output.stops.startRows': provided.startRows,
+    'output.stops.endRows': provided.endRows,
+    'output.stops.status.count': stops.status.count,
+    'output.stops.status.overflow': stops.status.overflow,
+    'output.stops.status.requiredCount': stops.status.requiredCount
+  };
+  const tableWrites = getZoneTableWrites(table);
+  const {trajectoryInputs, zoneInputs, sourceIds} = getFleetInputViews(trajectories, props.zones);
+  const metricsInputs = {...trajectoryInputs, parameters: props.parameters};
+  validateFleetStorage(
+    id,
+    {
+      ...stopWrites,
+      ...tableWrites,
+      'output.status.joinOverflow': joinOverflow,
+      'output.status.joinUncertainCount': joinUncertainCount,
+      'scratch.stopZones': stopZones,
+      'scratch.stopMask': mask
+    },
+    {...metricsInputs, ...zoneInputs, ...sourceIds}
+  );
+  // Preserve the metrics and statistics contributors' whole-buffer input checks with recipe paths.
+  validateGraphOutputsDisjointFromInputs(id, stopWrites, metricsInputs);
+  validateGraphOutputsDisjointFromInputs(id, tableWrites, {
+    'scratch.stopZones': stopZones,
+    'scratch.stopMask': mask,
+    'output.stops.durations': stops.durations
+  });
+  validateWritableBuffersDisjointFromReadOnly(
+    id,
+    {'scratch.stopZones': stopZones},
+    {'zones.sourceIds': props.zones.sourceIds}
+  );
+  validateWritableBuffersDisjointFromReadOnly(
+    id,
+    {'scratch.stopMask': mask},
+    {'output.stops.status.count': stops.status.count}
+  );
+  // Keep the adjacent centroid/mask layout legal by binding them in separate dispatches.
+  const splitAdapter =
+    getGraphViewBufferIdentity(stops.centroids) === getGraphViewBufferIdentity(mask);
   builder.add(
     new GPUTrajectoryMetrics({
       spatialContext,
@@ -421,43 +673,6 @@ function declareFleetDwellRecipe<Parameters>(
     })
   );
 
-  const stopZones = getOrCreateView(
-    graph,
-    `${id}-stop-zones`,
-    'uint32',
-    capacity,
-    scratch.stopZones
-  );
-  const joinOverflow = getOrCreateView(
-    graph,
-    `${id}-join-overflow`,
-    'uint32',
-    1,
-    outputs.status?.joinOverflow
-  );
-  const joinUncertainCount = getOrCreateView(
-    graph,
-    `${id}-join-uncertain-count`,
-    'uint32',
-    1,
-    outputs.status?.joinUncertainCount
-  );
-  // The join rejects nonfinite coordinates before counting candidates. Hide padding in a private
-  // positions view, preserving the metrics output's zero-filled centroids for callers.
-  const mask = getOrCreateView(graph, `${id}-stop-mask`, 'uint32', capacity, scratch.stopMask);
-  const joinPositions = getOrCreateView(graph, `${id}-join-positions`, 'float32x2', capacity);
-  const centroidBuffer = stops.centroids.buffer.defaultBuffer
-    ? getCoreDefaultBuffer(stops.centroids.buffer.defaultBuffer)
-    : stops.centroids.buffer;
-  const maskBuffer = mask.buffer.defaultBuffer
-    ? getCoreDefaultBuffer(mask.buffer.defaultBuffer)
-    : mask.buffer;
-  const centroidRange = getViewBindingRange(stops.centroids);
-  const maskRange = getViewBindingRange(mask);
-  const splitAdapter =
-    centroidBuffer === maskBuffer &&
-    centroidRange.offset < maskRange.offset + maskRange.size &&
-    maskRange.offset < centroidRange.offset + centroidRange.size;
   builder.addGlue(
     splitAdapter ? 'join-positions' : 'stop-mask',
     createWGSLKernelNode<Parameters>(graph, {
@@ -511,7 +726,6 @@ function declareFleetDwellRecipe<Parameters>(
     })
   );
 
-  const table = createZoneTable(graph, id, props.zoneCapacity ?? zoneCount, outputs.table);
   addZoneStatistics(builder, id, stopZones, mask, stops.durations, table);
   return {
     spatialContext,
@@ -658,7 +872,7 @@ type GPUFleetDwellZoneEventsRecipeViews = {
  *
  * Chain: `GPUZoneEvents` -> adapter (zone key and visited mask per `(track, zone)` cell) ->
  * dense `GPUGroupStatistics` of dwell time keyed by zone, one row per zone. Unlike the stops variant this counts any time
- * spent inside a zone, moving or not, and needs no point-in-polygon join. `table.counts` is the
+ * spent inside a zone, moving or not, and needs no point-in-polygon join. `table.rowCount` is the
  * number of tracks that visited the zone. `events.eventPositions` and `visitTable` are optional
  * pass-through outputs of `GPUZoneEvents` (crossing positions and a sparse `(track, zone)` table).
  *
@@ -682,14 +896,20 @@ function declareFleetDwellZoneEventsRecipe<Parameters>(
   props: GPUFleetDwellZoneEventsRecipeProps
 ): GPUFleetDwellZoneEventsRecipeResult {
   const id = props.id ?? 'fleet-dwell-zone-events';
-  const destinations = resolveRecipeDestinations(id, props);
   const spatialContext = resolveGPUSpatialContext(
     id,
     props.spatialContext,
     SPATIAL_CONTEXT_SUPPORT
   );
   const builder = new RecipeBuilder(graph);
-  const outputs = destinations ?? {};
+  const outputs = captureConstructionFields(props.output ?? {}, [
+    'events',
+    'dwellTimes',
+    'visitCounts',
+    'trackEventCounts',
+    'status',
+    'table'
+  ]);
   const scratch = props.scratch ?? {};
   const {trajectories, zones} = props;
   validateRequirement(
@@ -703,25 +923,41 @@ function declareFleetDwellZoneEventsRecipe<Parameters>(
   assertRecipe(ID, trackCount >= 1 && zoneCount >= 1, 'needs tracks and zones');
   const cellCount = trackCount * zoneCount;
   const eventCapacity = props.eventCapacity ?? trackCount * props.trackEventCapacity;
+  const table = createZoneTable(graph, id, zoneCount, outputs.table);
   const given = outputs.events ?? {};
+  const givenStatus = given.status;
+  const eventStatus =
+    givenStatus &&
+    captureWritableStatusFields(
+      id,
+      givenStatus,
+      ['count', 'overflow', 'candidateOverflow', 'requiredCount'],
+      'output.events.status'
+    );
+  const givenDiagnostics = captureWritableStatusFields(id, outputs.status ?? {}, [
+    'candidateCount',
+    'candidateOverflow',
+    'trackOverflow',
+    'eventOverflow'
+  ]);
   const events = {
     ids: getOrCreateView(graph, `${id}-event-ids`, 'uint32', eventCapacity, given.ids),
     status: {
-      count: getOrCreateView(graph, `${id}-event-count`, 'uint32', 1, given.status?.count),
-      overflow: getOrCreateView(graph, `${id}-event-overflow`, 'uint32', 1, given.status?.overflow),
+      count: getOrCreateView(graph, `${id}-event-count`, 'uint32', 1, eventStatus?.count),
+      overflow: getOrCreateView(graph, `${id}-event-overflow`, 'uint32', 1, eventStatus?.overflow),
       candidateOverflow: getOrCreateView(
         graph,
         `${id}-event-candidate-overflow`,
         'uint32',
         1,
-        given.status?.candidateOverflow
+        eventStatus?.candidateOverflow
       ),
       requiredCount: getOrCreateView(
         graph,
         `${id}-event-required-count`,
         'uint32',
         1,
-        given.status?.requiredCount
+        eventStatus?.requiredCount
       )
     },
     zones: getOrCreateView(graph, `${id}-event-zones`, 'uint32', eventCapacity, given.eventZones),
@@ -751,7 +987,6 @@ function declareFleetDwellZoneEventsRecipe<Parameters>(
     trackCount,
     outputs.trackEventCounts
   );
-  const givenDiagnostics = outputs.status ?? {};
   const diagnostics = {
     candidateCount: getOrCreateView(
       graph,
@@ -782,6 +1017,71 @@ function declareFleetDwellZoneEventsRecipe<Parameters>(
       givenDiagnostics.eventOverflow
     )
   };
+  // Adapter: one group row per (track, zone) cell, keyed by zone, masked to visited cells.
+  const cellZones = getOrCreateView(
+    graph,
+    `${id}-cell-zones`,
+    'uint32',
+    cellCount,
+    scratch.cellZones
+  );
+  const cellMask = getOrCreateView(graph, `${id}-cell-mask`, 'uint32', cellCount, scratch.cellMask);
+  const visitTable = scratch.visitTable;
+  const visitStatus = visitTable?.status;
+  const visitStatusWrites = {
+    'scratch.visitTable.status.count': visitStatus?.count,
+    'scratch.visitTable.status.overflow': visitStatus?.overflow,
+    'scratch.visitTable.status.candidateOverflow': visitStatus?.candidateOverflow,
+    'scratch.visitTable.status.requiredCount': visitStatus?.requiredCount
+  };
+  const eventWrites = {
+    'output.events.ids': events.ids,
+    'output.events.eventZones': events.zones,
+    'output.events.eventTypes': events.types,
+    'output.events.eventTimes': events.times,
+    'output.events.eventRows': events.rows,
+    'output.events.eventPositions': events.positions,
+    'output.events.status.count': events.status.count,
+    'output.events.status.overflow': events.status.overflow,
+    'output.events.status.candidateOverflow': events.status.candidateOverflow,
+    'output.events.status.requiredCount': events.status.requiredCount,
+    'output.dwellTimes': dwellTimes,
+    'output.visitCounts': visitCounts,
+    'output.trackEventCounts': trackEventCounts,
+    'output.status.candidateCount': diagnostics.candidateCount,
+    'output.status.candidateOverflow': diagnostics.candidateOverflow,
+    'output.status.trackOverflow': diagnostics.trackOverflow,
+    'output.status.eventOverflow': diagnostics.eventOverflow,
+    'scratch.visitTable.ids': visitTable?.ids,
+    'scratch.visitTable.zones': visitTable?.zones,
+    'scratch.visitTable.visits': visitTable?.visits,
+    'scratch.visitTable.dwellTimes': visitTable?.dwellTimes,
+    'scratch.visitTable.firstEnterTimes': visitTable?.firstEnterTimes,
+    'scratch.visitTable.lastExitTimes': visitTable?.lastExitTimes,
+    ...visitStatusWrites
+  };
+  const tableWrites = getZoneTableWrites(table);
+  const {trajectoryInputs, zoneInputs, sourceIds} = getFleetInputViews(trajectories, zones);
+  const eventInputs = {...trajectoryInputs, ...zoneInputs};
+  const cellWrites = {'scratch.cellZones': cellZones, 'scratch.cellMask': cellMask};
+  validateFleetStorage(
+    id,
+    {...eventWrites, ...tableWrites, ...cellWrites},
+    {...eventInputs, ...sourceIds}
+  );
+  validateGraphOutputsDisjointFromInputs(id, eventWrites, eventInputs);
+  validateGraphOutputsDisjointFromInputs(id, tableWrites, {
+    ...cellWrites,
+    'output.dwellTimes': dwellTimes
+  });
+  validateWritableBuffersDisjointFromReadOnly(id, cellWrites, {
+    'output.visitCounts': visitCounts
+  });
+  if (visitStatus?.candidateOverflow) {
+    validateWritableBuffersDisjointFromReadOnly(id, visitStatusWrites, {
+      'output.status.candidateOverflow': diagnostics.candidateOverflow
+    });
+  }
   builder.add(
     new GPUZoneEvents({
       id: `${id}-events`,
@@ -806,7 +1106,7 @@ function declareFleetDwellZoneEventsRecipe<Parameters>(
           eventRows: events.rows,
           eventPositions: events.positions
         },
-        visitTable: scratch.visitTable,
+        visitTable,
         dwellTimes,
         visitCounts,
         trackEventCounts,
@@ -815,15 +1115,6 @@ function declareFleetDwellZoneEventsRecipe<Parameters>(
     })
   );
 
-  // Adapter: one group row per (track, zone) cell, keyed by zone, masked to visited cells.
-  const cellZones = getOrCreateView(
-    graph,
-    `${id}-cell-zones`,
-    'uint32',
-    cellCount,
-    scratch.cellZones
-  );
-  const cellMask = getOrCreateView(graph, `${id}-cell-mask`, 'uint32', cellCount, scratch.cellMask);
   builder.addGlue(
     'cell-keys',
     createWGSLKernelNode<Parameters>(graph, {
@@ -841,19 +1132,18 @@ function declareFleetDwellZoneEventsRecipe<Parameters>(
   cellMask[cellMaskOffset + index] = select(0u, 1u, visitCounts[visitCountsOffset + index] > 0u);`
     })
   );
-  const table = createZoneTable(graph, id, zoneCount, outputs.table);
   addZoneStatistics(builder, id, cellZones, cellMask, dwellTimes, table);
   return {
     spatialContext,
     contributors: builder.contributors,
     events,
-    visitTable: scratch.visitTable,
+    visitTable,
     dwellTimes,
     visitCounts,
     trackEventCounts,
     table,
     outputs: {events, dwellTimes, visitCounts, trackEventCounts, table},
-    intermediates: {visitTable: scratch.visitTable, cellZones, cellMask},
+    intermediates: {visitTable, cellZones, cellMask},
     status: {
       ...diagnostics,
       stages: [
@@ -861,14 +1151,14 @@ function declareFleetDwellZoneEventsRecipe<Parameters>(
           stage: 'zone-events',
           status: events.status
         },
-        ...(scratch.visitTable
+        ...(visitTable
           ? [
               {
                 stage: 'visit-table',
                 status: {
-                  ...scratch.visitTable.status,
+                  ...visitTable.status,
                   candidateOverflow:
-                    scratch.visitTable.status.candidateOverflow ?? diagnostics.candidateOverflow
+                    visitTable.status.candidateOverflow ?? diagnostics.candidateOverflow
                 }
               }
             ]

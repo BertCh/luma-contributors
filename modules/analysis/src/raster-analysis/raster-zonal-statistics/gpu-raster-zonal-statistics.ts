@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {RequireRasterOutput} from './raster-required-output';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {getFusedStatisticsNodes} from './raster-zonal-fused-statistics';
 import {
   getRasterZonalMomentNodes,
@@ -12,7 +15,12 @@ import {
 } from './raster-zonal-reductions';
 import {getCellWeightWGSL} from './raster-zonal-cell-weight';
 import {
+  getRasterWeightDenominatorPlan,
+  type RasterWeightDenominatorPlan
+} from './raster-zonal-weight-denominators';
+import {
   validateRasterProducerCompleteness,
+  getRasterProducerCompletenessCommandCount,
   getRasterProducerCompletenessNodes
 } from './raster-producer-completeness';
 import type {Device} from '@luma.gl/core';
@@ -38,6 +46,7 @@ import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
   getStorageBindingElementLimit,
   validateCapacity,
+  validateCommandNodeBudget,
   validateMaximumCount,
   validateRequirement,
   getGraphOutputViews,
@@ -141,11 +150,18 @@ export function getGPURasterZonalStatisticsMaximumSortedZoneCapacity(device: Dev
 export const GPU_RASTER_ZONAL_STATISTICS_NO_ZONE = 0xffffffff;
 /** Dictionary-validation violations plus missing source rows must fit one uint32 count. */
 const MAXIMUM_ZONE_DICTIONARY_VALIDATION_COUNT = 0xffffffff;
+// A packed GPUSort has at most eight radix digits; 128 nodes cover their scans and scatters.
+const RASTER_ZONAL_SORT_NODE_ALLOWANCE = 128;
+// Canonicalization, dictionary/status, masks, fused/count/extrema and the moment kernels.
+const RASTER_ZONAL_FIXED_NODE_ALLOWANCE = 64;
+// Group sum tile keys have 24 group bits. A packed uint32-length input needs at most two
+// scratch words per group to hold distinct row blocks at the maximum supported tile span.
+const RASTER_ZONAL_MAXIMUM_SUM_GROUPS_PER_PARTITION = 0xffffff;
 
 /**
  * Caller-owned per-zone result columns. At least one column is required and every column must hold
  * exactly `zoneCapacity` rows. Zones with no contributing cell yield `0` for counts and sums and
- * NaN for `means`, `minimums`, and `maximums`.
+ * NaN for `mean`, `minimum`, and `maximum`.
  */
 export type GPURasterZonalStatisticsDictionaryOutput = {
   /** With zoneDictionary: original sparse ID for each dense output row. */
@@ -160,17 +176,17 @@ export type GPURasterZonalStatisticsDictionaryOutput = {
 
 type RasterZonalStatisticsColumns = {
   /** Per zone: cells whose zone ID is in range and not ignored, regardless of value validity. */
-  cellCounts?: GraphDataView<'uint32'>;
+  cellCount?: GraphDataView<'uint32'>;
   /** Per zone: cells with a valid, finite calibrated value. */
-  valueCounts?: GraphDataView<'uint32'>;
+  validCount?: GraphDataView<'uint32'>;
   /** Per zone: sum of valid calibrated values (0 for empty zones). */
-  sums?: GraphDataView<'float32'>;
+  sum?: GraphDataView<'float32'>;
   /** Per zone: mean of valid calibrated values (NaN for zones without valid values). */
-  means?: GraphDataView<'float32'>;
+  mean?: GraphDataView<'float32'>;
   /** Per zone: minimum valid calibrated value (NaN for zones without valid values). */
-  minimums?: GraphDataView<'float32'>;
+  minimum?: GraphDataView<'float32'>;
   /** Per zone: maximum valid calibrated value (NaN for zones without valid values). */
-  maximums?: GraphDataView<'float32'>;
+  maximum?: GraphDataView<'float32'>;
   /** Optional one-row status words, rewritten on every encoding. */
   status?: GPURasterZonalStatisticsStatus;
 };
@@ -185,16 +201,16 @@ export type GPURasterZonalStatisticsOutput = RasterZonalStatisticsColumns;
  */
 type RasterZonalStatisticsSelectedOutput = RequireRasterOutput<
   RasterZonalStatisticsColumns & GPURasterZonalStatisticsMomentOutput,
-  | 'cellCounts'
-  | 'valueCounts'
-  | 'sums'
-  | 'means'
-  | 'minimums'
-  | 'maximums'
-  | 'weightSums'
-  | 'variances'
-  | 'populationVariances'
-  | 'standardDeviations'
+  | 'cellCount'
+  | 'validCount'
+  | 'sum'
+  | 'mean'
+  | 'minimum'
+  | 'maximum'
+  | 'weightSum'
+  | 'sampleVariance'
+  | 'populationVariance'
+  | 'standardDeviation'
 > &
   GPURasterZonalStatisticsDictionaryOutput;
 
@@ -221,7 +237,7 @@ export type GPURasterZonalStatisticsMomentOutput = {
    * Per zone: sum of the cell weights of valid values. Square meters with
    * `cellSizeMode: 'geographic'`, otherwise the valid value count as a float. 0 for empty zones.
    */
-  weightSums?: GraphDataView<'float32'>;
+  weightSum?: GraphDataView<'float32'>;
   /**
    * Per zone: unbiased sample variance of the valid values. Uniform cells:
    * `sum (v - mean)^2 / (n - 1)`. Geographic cells, whose areas act as reliability weights:
@@ -232,22 +248,22 @@ export type GPURasterZonalStatisticsMomentOutput = {
    * values far from zero (1e7 + N(0, 1) over 100,000 cells) keep a variance close to the float64
    * one. NaN below two valid values or for a non-positive denominator.
    */
-  variances?: GraphDataView<'float32'>;
-  /** Per zone: corrected squared deviations divided by sum of weights (population variance).
+  sampleVariance?: GraphDataView<'float32'>;
+  /** Per zone: corrected squared deviations divided by `n` (uniform) or `V1 = sum w` (weighted).
    * Zero for one positive-weight value; NaN without positive valid support.
    */
-  populationVariances?: GraphDataView<'float32'>;
+  populationVariance?: GraphDataView<'float32'>;
   /**
-   * Per zone: `sqrt(variances)`, the sample standard deviation (divisor `n - 1`); NaN where the
-   * variance is NaN. `GPURasterCellStatistics` divides by `n`.
+   * Per zone: square root of `sampleVariance`. The divisor is `n - 1` for uniform cells or
+   * `V1 - V2 / V1` for geographic reliability weights. NaN where `sampleVariance` is NaN.
    */
-  standardDeviations?: GraphDataView<'float32'>;
+  standardDeviation?: GraphDataView<'float32'>;
 };
 
 /**
  * How per-zone sums (and means) are accumulated.
  * - `'sorted'` (default): cells are stably sorted by zone and reduced per zone in a fixed tree, so
- *   `sums` and `means` are bitwise reproducible across encodings on one device. Cost is roughly
+ *   `sum` and `mean` are bitwise reproducible across encodings on one device. Cost is roughly
  *   flat (about 10 to 25 ms at 2048x2048 on an Apple M3 Pro) whatever the zone layout.
  * - `'atomic'`: `GPUGroupAggregation` reduces fixed row blocks into graph-owned partials, then
  *   combines them in a fixed order. This skips the whole-raster sort and can partition large
@@ -306,9 +322,9 @@ export type GPURasterZonalStatisticsProps = {
    */
   ignoredZone?: number;
   /**
-   * Cell weighting. Defaults to `'uniform'`. With `'geographic'`, `sums`, `means`, `weightSums` and
-   * `variances` weight each cell by its spherical area; counts, minimums and maximums are never
-   * weighted. Compile-time.
+   * Cell weighting. Defaults to `'uniform'`. With `'geographic'`, `sum`, `mean`, `weightSum` and
+   * both variance estimators weight each cell by its spherical area. Counts and extrema are
+   * unweighted. Compile-time.
    */
   cellSizeMode?: GPURasterZonalStatisticsCellSizeMode;
   /**
@@ -329,31 +345,45 @@ export type GPURasterZonalStatisticsProps = {
    */
   parameters?: GraphDataView<'float32'>;
   /**
-   * Accumulation order for `sums` and `means`. Defaults to `'sorted'`. Compile-time.
+   * Accumulation order for `sum` and `mean`. Defaults to `'sorted'`. Compile-time.
    * `'sorted'` uses a radix sort of all cells, a scan, and a gather per encoding. `'atomic'` uses
-   * grouped partial reductions. Both are repeatable on the same device. Counts, minimums, and
-   * maximums are exact either way.
+   * grouped partial reductions. Both are repeatable on the same device.
+   * `cellCount`, `validCount`, `minimum`, and `maximum` are exact in both routes.
    */
   sumOrder?: GPURasterZonalStatisticsSumOrder;
   /** Per-zone result columns, rewritten on every encoding. Which columns exist is compile-time. */
   output: RasterZonalStatisticsSelectedOutput;
 };
 
+// Graph node IDs retain their existing suffixes independently of the public port labels.
+const COLUMN_IDS: Readonly<Record<string, string>> = {
+  cellCount: 'cellCounts',
+  validCount: 'valueCounts',
+  sum: 'sums',
+  mean: 'means',
+  minimum: 'minimums',
+  maximum: 'maximums',
+  weightSum: 'weightSums',
+  sampleVariance: 'variances',
+  populationVariance: 'populationVariances',
+  standardDeviation: 'standardDeviations'
+};
+
 const COLUMN_OPERATIONS = [
-  ['cellCounts', 'count'],
-  ['valueCounts', 'count'],
-  ['sums', 'sum'],
-  ['means', 'mean'],
-  ['minimums', 'min'],
-  ['maximums', 'max']
+  ['cellCount', 'count'],
+  ['validCount', 'count'],
+  ['sum', 'sum'],
+  ['mean', 'mean'],
+  ['minimum', 'min'],
+  ['maximum', 'max']
 ] as const;
 
 /** Float columns computed by the weighted moment path rather than `GPUGroupAggregation`. */
 const MOMENT_COLUMNS = [
-  'weightSums',
-  'variances',
-  'populationVariances',
-  'standardDeviations'
+  'weightSum',
+  'sampleVariance',
+  'populationVariance',
+  'standardDeviation'
 ] as const;
 
 type RasterZonalStatisticsSnapshot = Readonly<
@@ -436,36 +466,39 @@ export function getRasterZonalCellArea(
  *
  * Cell weights: with the default `cellSizeMode: 'uniform'` every cell weighs one, the right model
  * for planar or projected rasters. Longitude/latitude rasters, whose cells shrink with
- * `cos(latitude)`, set `cellSizeMode: 'geographic'` and `parameters`: `sums` become `sum(a * v)`,
- * `means` `sum(a * v) / sum(a)` and `variances` reliability-weighted, with `a` the cell area in
+ * `cos(latitude)`, set `cellSizeMode: 'geographic'` and `parameters`: `sum` becomes `sum(a * v)`,
+ * `mean` `sum(a * v) / sum(a)` and `sampleVariance` reliability-weighted, with `a` the cell area in
  * square meters on the WGS84 authalic sphere, R² |Δlongitude (sin(top) - sin(bottom))|.
  * Grid-derived fractional areas instead use WGS84 ellipsoidal meters per degree at the row center;
- * supplied fractional cellAreas retain caller-declared units. Counts, minimums and maximums are never weighted.
+ * supplied fractional cellAreas retain caller-declared units.
+ * `cellCount`, `validCount`, `minimum`, and `maximum` are unweighted.
  *
  * Variance and standard deviation divisor: `n - 1`, the unbiased sample form (`numpy.var` with
  * `ddof=1`), also for a zone that is a whole population. Two cells with values 1 and 3 give a
  * standard deviation of 1.414. ArcGIS Zonal Statistics, rasterstats `std`, exactextract `stdev`
  * and `GPURasterCellStatistics` use the population form (`n`), which gives 1 for the same two
  * cells. For uniform weights only, multiply a variance by `(n - 1) / n` to convert.
- * For reliability weights use `1 - sum(w²) / sum(w)²`; `weightSums` alone cannot recover this
- * factor. Request `populationVariances` directly for either weighting mode. Published luma.gl raster statistics
+ * For reliability weights use `1 - sum(w²) / sum(w)²`; `weightSum` alone cannot recover this
+ * factor. Request `populationVariance` directly for either weighting mode. Published luma.gl raster statistics
  * state no divisor, so each class keeps and documents its own.
  *
  * Variances and standard deviations take two more passes over the cells after the means (one
- * refines the mean, one sums the corrected two-pass terms around it; with `sumOrder: 'sorted'`,
- * each pass also sorts), so they are only computed when requested.
+ * refines the mean, one sums the corrected two-pass terms around it), so they are only computed
+ * when requested. Sorted geographic sample statistics share one zone ordering across these
+ * passes. Both sum orders compute weight pairs only for zones with an ill-conditioned divisor.
  *
- * The value band is canonicalized (calibration, nodata, validity, non-finite samples). Counts,
- * minimums, and maximums are reduced together (with the optional overflow flag) in one pass over
- * the cells using workgroup-private per-zone tables and one global merge per workgroup, when
+ * The value band is canonicalized (calibration, nodata, validity, non-finite samples).
+ * `cellCount`, `validCount`, and both extrema are reduced with the optional overflow flag in
+ * one pass over the cells, using workgroup-private per-zone tables and one global merge per workgroup when
  * `zoneCapacity` words per requested column fit in workgroup storage. Otherwise, and for grouped
  * sums and means, a kernel derives zone and value masks and one `GPUGroupAggregation` runs per
- * requested column. Only kernels and masks that a requested column needs are scheduled. Empty zones produce counts of 0, sums of 0, and NaN means, minimums, and
- * maximums. Zones with cells but no valid values count in `cellCounts` only.
+ * requested column. Only kernels and masks that a requested column needs are scheduled. Empty
+ * zones have zero `cellCount`, `validCount`, and `sum`, and NaN `mean`, `minimum`, and `maximum`.
+ * Zones with assigned cells and no accepted values have positive `cellCount` and zero `validCount`.
  *
- * Determinism: counts, minimums, and maximums are exact. With the default `sumOrder: 'sorted'`
+ * `cellCount`, `validCount`, `minimum`, and `maximum` are exact. With the default `sumOrder: 'sorted'`
  * the cells are stably sorted by zone ID, scanned into zone offsets, and each zone is reduced with
- * a fixed tree, so `sums` and `means` (sum divided by `valueCounts`) are bitwise reproducible
+ * a fixed tree, so `sum` and `mean` (sum divided by `validCount`) are bitwise reproducible
  * across encodings on one device. This adds a sort over `width * height` cells, a scan, a gather,
  * and one segmented reduction per encoding. With `sumOrder: 'atomic'`, luma.gl uses a partial
  * reduction followed by a fixed-order combine per zone partition. Both routes are bitwise
@@ -476,16 +509,19 @@ export function getRasterZonalCellArea(
  * - No dictionary construction or string IDs: sparse uint32 IDs use the caller-supplied sorted
  *   `zoneDictionary`, with explicit source-to-dense output rows.
  * - No polygon rasterization: rasterize zones upstream.
- * - Single tile only: no cross-tile merge, although counts, sums, minimums, and maximums are
- *   mergeable by the caller.
+ * - Single tile only. Callers can merge `cellCount`, `validCount`, `sum`, `minimum`, and
+ *   `maximum` across tiles.
  */
 export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPURasterZonalStatisticsProps;
+  readonly props: Readonly<GPURasterZonalStatisticsProps>;
   /** Validated sum order. */
   readonly sumOrder: GPURasterZonalStatisticsSumOrder;
+  /** Upper bound on declared commands, including completeness and geographic weight pairs. */
+  readonly estimatedCommandNodeCount: number;
+  private readonly weightDenominatorPlan?: RasterWeightDenominatorPlan;
 
   constructor(inputProps: GPURasterZonalStatisticsProps) {
     const captured = captureConstructionFields(inputProps, [
@@ -505,40 +541,42 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
       'output'
     ]);
     const capturedOutput = captureConstructionFields(captured.output, [
-      'cellCounts',
-      'valueCounts',
-      'sums',
-      'means',
-      'minimums',
-      'maximums',
-      'weightSums',
-      'variances',
-      'populationVariances',
-      'standardDeviations',
+      'cellCount',
+      'validCount',
+      'sum',
+      'mean',
+      'minimum',
+      'maximum',
+      'weightSum',
+      'sampleVariance',
+      'populationVariance',
+      'standardDeviation',
       'sourceZoneIds',
       'denseZoneRows',
       'status'
     ]);
-    const props = {
+    const id = captured.id ?? 'raster-zonal-statistics';
+    const props = Object.freeze({
       ...captured,
       grid: snapshotRasterGrid(captured.grid),
-      values: snapshotRasterBand(captured.values),
-      incompleteSources: captured.incompleteSources ? [...captured.incompleteSources] : undefined,
-      output: {
+      values: Object.freeze(snapshotRasterBand(captured.values)),
+      incompleteSources: captured.incompleteSources
+        ? Object.freeze([...captured.incompleteSources])
+        : undefined,
+      output: Object.freeze({
         ...capturedOutput,
         ...(capturedOutput.status
           ? {
-              status: captureConstructionFields(capturedOutput.status, [
+              status: captureWritableStatusFields(id, capturedOutput.status, [
                 'incomplete',
                 'overflow',
                 'invalidCount'
               ])
             }
           : {})
-      }
-    };
-    this.id = props.id ?? 'raster-zonal-statistics';
-    const {id} = this;
+      })
+    });
+    this.id = id;
     this.sumOrder = props.sumOrder ?? 'sorted';
     if (this.sumOrder !== 'atomic' && this.sumOrder !== 'sorted') {
       throw new Error(`${id} sumOrder must be atomic or sorted`);
@@ -671,13 +709,6 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
         }
       }
     }
-    validateRasterProducerCompleteness(
-      id,
-      props.producerOverflow,
-      output.status?.incomplete,
-      getGraphOutputViews(output),
-      props.incompleteSources
-    );
     const overflow = output.status?.overflow;
     if (overflow) {
       validateSinglePackedView(overflow, ['uint32'], `${id} output.status.overflow`);
@@ -686,10 +717,63 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
       }
     }
     const sourceGraph = props.zones.buffer.graph as GPUCommandGraph;
-    const {weighted, momentPath, sortedSums, fused} = getRasterZonalReductionPlan(
+    const {weighted, needsVariance, momentPath, sortedSums, fused} = getRasterZonalReductionPlan(
       props,
       this.sumOrder,
       sourceGraph.device.limits.maxComputeWorkgroupStorageSize
+    );
+    const {maxBufferSize, maxStorageBufferBindingSize} = sourceGraph.device.limits;
+    const storageByteLimit = Math.min(maxBufferSize, maxStorageBufferBindingSize);
+    if (weighted && (output.sampleVariance || output.standardDeviation)) {
+      this.weightDenominatorPlan = getRasterWeightDenominatorPlan(
+        cellCount,
+        props.zoneCapacity,
+        sortedSums,
+        storageByteLimit
+      );
+      if (this.weightDenominatorPlan.partialByteLength > 0) {
+        validateRasterFractionalBindingByteLength(
+          sourceGraph.device,
+          id,
+          'weight pair partial scratch',
+          this.weightDenominatorPlan.partialByteLength,
+          'reduce grid dimensions or zoneCapacity'
+        );
+      }
+    }
+    const sortCount = sortedSums ? (needsVariance && !this.weightDenominatorPlan ? 3 : 1) : 0;
+    const groupsPerPartition = Math.max(
+      1,
+      Math.min(RASTER_ZONAL_MAXIMUM_SUM_GROUPS_PER_PARTITION, Math.floor(storageByteLimit / 8))
+    );
+    // A packed grouped sum uses up to two nodes per partition, with at most six such sums.
+    const groupedSumAllowance = sortedSums
+      ? 0
+      : 12 * Math.ceil(props.zoneCapacity / groupsPerPartition);
+    // Fused cell counts use an initialization and a reduction, plus an optional overflow reset.
+    // A dictionary adds four commands to reset, validate, publish and map the sparse IDs.
+    const reductionCommandCount =
+      fused && !needsRasterZonalValueColumn(output, momentPath)
+        ? 2 + (overflow ? 1 : 0) + (props.zoneDictionary ? 4 : 0)
+        : RASTER_ZONAL_FIXED_NODE_ALLOWANCE +
+          sortCount * RASTER_ZONAL_SORT_NODE_ALLOWANCE +
+          groupedSumAllowance +
+          (this.weightDenominatorPlan?.commandCount ?? 0);
+    this.estimatedCommandNodeCount =
+      reductionCommandCount +
+      getRasterProducerCompletenessCommandCount(
+        props.producerOverflow,
+        output.status?.incomplete,
+        output,
+        props.incompleteSources
+      );
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+    validateRasterProducerCompleteness(
+      id,
+      props.producerOverflow,
+      output.status?.incomplete,
+      getGraphOutputViews(output),
+      props.incompleteSources
     );
     const input = props.values;
     const reusedBandViews = canReuseRasterZonalValues(input, output, cellCount)
@@ -716,10 +800,10 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
           ? [
               {
                 writes: [
-                  output.cellCounts,
-                  output.valueCounts,
-                  output.minimums,
-                  output.maximums,
+                  output.cellCount,
+                  output.validCount,
+                  output.minimum,
+                  output.maximum,
                   overflow
                 ],
                 reads: [denseZones, ...reusedBandViews]
@@ -728,28 +812,32 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
           : []),
         ...COLUMN_OPERATIONS.flatMap(([name]) => {
           if (
-            (fused && name !== 'sums' && name !== 'means') ||
-            ((sortedSums || momentPath) && (name === 'sums' || name === 'means'))
+            (fused && name !== 'sum' && name !== 'mean') ||
+            ((sortedSums || momentPath) && (name === 'sum' || name === 'mean'))
           )
             return [];
           return [
             {
               writes: [output[name]],
-              reads: [denseZones, ...(name === 'cellCounts' ? [] : reusedBandViews)]
+              reads: [denseZones, ...(name === 'cellCount' ? [] : reusedBandViews)]
             }
           ];
         }),
         ...(sortedSums || momentPath
           ? [
-              {writes: [output.sums], reads: sortedSums ? [] : [denseZones]},
-              {writes: [output.weightSums], reads: sortedSums ? [] : [denseZones]},
+              {writes: [output.sum], reads: sortedSums ? [] : [denseZones]},
+              {writes: [output.weightSum], reads: sortedSums ? [] : [denseZones]},
               {
-                writes: [output.means],
-                reads: [output.sums, output.valueCounts, weighted ? output.weightSums : undefined]
+                writes: [output.mean],
+                reads: [output.sum, output.validCount, weighted ? output.weightSum : undefined]
               },
               {
-                writes: [output.variances, output.populationVariances, output.standardDeviations],
-                reads: [output.valueCounts, weighted ? output.weightSums : undefined]
+                writes: [
+                  output.sampleVariance,
+                  output.populationVariance,
+                  output.standardDeviation
+                ],
+                reads: [output.validCount, weighted ? output.weightSum : undefined]
               }
             ]
           : []),
@@ -805,7 +893,8 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
           props.producerOverflow,
           props.output.status?.incomplete,
           props.output,
-          props.incompleteSources
+          props.incompleteSources,
+          COLUMN_IDS
         )
       ];
     }
@@ -836,29 +925,25 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
       weighted,
       needsVariance,
       momentPath,
-      needsMeans,
-      needsWeightSums,
+      needsMean,
+      needsWeightSum,
       sortedSums,
-      needsValueCounts,
+      needsValidCount,
       fused
     } = getRasterZonalReductionPlan(
       props,
       this.sumOrder,
       graph.device.limits.maxComputeWorkgroupStorageSize
     );
-    const needsValueColumn =
-      momentPath ||
-      Boolean(
-        output.valueCounts || output.sums || output.means || output.minimums || output.maximums
-      );
+    const needsValueColumn = needsRasterZonalValueColumn(output, momentPath);
     // Counts, minimums and maximums are reduced together in ONE pass with workgroup-private
     // tables (see `getFusedStatisticsNodes`) whenever the tables fit in workgroup memory. Without
     // that pass every column re-reads zones and a mask through its own `GPUGroupAggregation`.
     // Masks only feed the per-column aggregations that the fused pass replaces.
-    const needsZoneMask = !fused && Boolean(output.cellCounts);
+    const needsZoneMask = !fused && Boolean(output.cellCount);
     const needsValueMask = fused
-      ? !sortedSums && (momentPath || Boolean(output.sums || output.means))
-      : momentPath || COLUMN_OPERATIONS.some(([name]) => name !== 'cellCounts' && output[name]);
+      ? !sortedSums && (momentPath || Boolean(output.sum || output.mean))
+      : momentPath || COLUMN_OPERATIONS.some(([name]) => name !== 'cellCount' && output[name]);
     const nodes: GPUCommandNode<Parameters>[] = [];
 
     let canonicalValues: GraphDataView<'float32'> | undefined;
@@ -928,7 +1013,7 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
         ? createTransientView(graph, `${id}-contributions`, 'float32', cellCount)
         : undefined;
     const weightContributions =
-      momentPath && needsWeightSums
+      momentPath && needsWeightSum
         ? createTransientView(graph, `${id}-weight-contributions`, 'float32', cellCount)
         : undefined;
     // The fused pass also raises the overflow flag, so the mask kernel only does when it is absent.
@@ -1082,15 +1167,15 @@ ${weighted && part.contributions ? getCellWeightWGSL(width, height, props.parame
 
     // Sorted sums find segment sizes by binary search, so cell counts are only built on request;
     // means still need value counts.
-    const cellCountsView = output.cellCounts;
-    const valueCountsView =
-      output.valueCounts ??
-      (needsValueCounts
+    const cellCountView = output.cellCount;
+    const validCountView =
+      output.validCount ??
+      (needsValidCount
         ? createTransientView(graph, `${id}-value-counts`, 'uint32', zoneCapacity)
         : undefined);
-    const countViews: Record<string, GraphDataView<'uint32'> | undefined> = {
-      cellCounts: cellCountsView,
-      valueCounts: valueCountsView
+    const countViews = {
+      cellCount: cellCountView,
+      validCount: validCountView
     };
     if (fused) {
       nodes.push(
@@ -1102,21 +1187,21 @@ ${weighted && part.contributions ? getCellWeightWGSL(width, height, props.parame
           zoneCapacity,
           ignoredZone,
           cellCount,
-          cellCounts: cellCountsView,
-          valueCounts: valueCountsView,
-          minimums: output.minimums,
-          maximums: output.maximums,
+          cellCountView,
+          validCountView,
+          minimum: output.minimum,
+          maximum: output.maximum,
           overflow
         })
       );
     } else if (sortedSums || momentPath) {
-      for (const name of ['cellCounts', 'valueCounts'] as const) {
+      for (const name of ['cellCount', 'validCount'] as const) {
         if (!output[name] && countViews[name]) {
           nodes.push(
             ...new GPUGroupAggregation({
-              id: `${id}-${name}`,
+              id: `${id}-${COLUMN_IDS[name]}`,
               keys: zones,
-              mask: name === 'cellCounts' ? zoneMask! : valueMask!,
+              mask: name === 'cellCount' ? zoneMask! : valueMask!,
               output: countViews[name]!,
               operation: 'count'
             }).getCommandNodes(graph)
@@ -1132,16 +1217,16 @@ ${weighted && part.contributions ? getCellWeightWGSL(width, height, props.parame
       if (!view) {
         continue;
       }
-      if ((sortedSums || momentPath) && (name === 'sums' || name === 'means')) {
+      if ((sortedSums || momentPath) && (name === 'sum' || name === 'mean')) {
         continue;
       }
-      if (fused && name !== 'sums' && name !== 'means') {
+      if (fused && name !== 'sum' && name !== 'mean') {
         continue;
       }
       const common = {
-        id: `${id}-${name}`,
+        id: `${id}-${COLUMN_IDS[name]}`,
         keys: zones,
-        mask: name === 'cellCounts' ? zoneMask! : valueMask!
+        mask: name === 'cellCount' ? zoneMask! : valueMask!
       };
       const aggregation =
         operation === 'count'
@@ -1169,9 +1254,9 @@ ${weighted && part.contributions ? getCellWeightWGSL(width, height, props.parame
       nodes.push(
         ...getRasterZonalMomentNodes(graph, id, props, {
           weighted,
-          needsMeans,
+          needsMean,
           needsVariance,
-          needsWeightSums,
+          needsWeightSum,
           sortedSums,
           canonicalValues,
           canonicalValidity,
@@ -1179,7 +1264,8 @@ ${weighted && part.contributions ? getCellWeightWGSL(width, height, props.parame
           sortRows,
           contributions: contributions!,
           weightContributions,
-          valueCounts: valueCountsView
+          validCount: validCountView,
+          weightDenominatorPlan: this.weightDenominatorPlan
         })
       );
     }
@@ -1190,7 +1276,8 @@ ${weighted && part.contributions ? getCellWeightWGSL(width, height, props.parame
         props.producerOverflow,
         output.status?.incomplete,
         output,
-        props.incompleteSources
+        props.incompleteSources,
+        COLUMN_IDS
       )
     );
     return nodes;
@@ -1249,6 +1336,16 @@ ${weighted && part.contributions ? getCellWeightWGSL(width, height, props.parame
         'reduce grid dimensions or zoneCapacity'
       );
   }
+}
+
+function needsRasterZonalValueColumn(
+  output: RasterZonalStatisticsColumns,
+  momentPath: boolean
+): boolean {
+  return (
+    momentPath ||
+    Boolean(output.validCount || output.sum || output.mean || output.minimum || output.maximum)
+  );
 }
 
 /** Reuse values only when conversion is unnecessary and no new input/output binding alias is introduced. */

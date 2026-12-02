@@ -331,7 +331,7 @@ async function runPipeline(
     periods,
     values: responses,
     mask,
-    output: {means: responseMeans}
+    output: {mean: responseMeans}
   });
   const covariateCube = new GPUValueCube({
     id: 'covariate-cube',
@@ -341,7 +341,7 @@ async function runPipeline(
     periods,
     values: covariates,
     mask,
-    output: {means: covariateMeans}
+    output: {mean: covariateMeans}
   });
 
   // 4. Emerging hot spots on the response cube: Gi*, Mann-Kendall trend, categories.
@@ -782,10 +782,10 @@ it('DPC-123 composes sliced nullable Arrow ingress through periods keys groups j
       }),
       new GPUGroupStatistics({
         keys: split(keys),
-        columns: [{values: split(values), statistics: ['mean'], output: {means: groupMeans}}],
+        columns: [{values: split(values), statistics: ['mean'], output: {mean: groupMeans}}],
         output: {
           keys: groupKeys,
-          counts: groupCounts,
+          rowCount: groupCounts,
           status: {count: groupCount, overflow: groupOverflow}
         }
       }),
@@ -800,7 +800,7 @@ it('DPC-123 composes sliced nullable Arrow ingress through periods keys groups j
         values,
         cellCount: 2,
         periodCount: 3,
-        output: {counts, sums, means, status: {invalidCount: invalidCube}}
+        output: {validCount: counts, sum: sums, mean: means, status: {invalidCount: invalidCube}}
       })
     );
     const missing = 0xffffffffffffffffn;

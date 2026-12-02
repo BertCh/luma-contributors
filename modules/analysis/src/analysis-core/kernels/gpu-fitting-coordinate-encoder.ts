@@ -43,6 +43,7 @@ import {IS_FINITE_VALUE_WGSL} from './wgsl-common';
 import {FITTING_SPHERICAL_HARMONIC_WGSL} from './fitting-coordinate-encoding-wgsl';
 import {
   captureConstructionFields,
+  isRootObjectPrototype,
   snapshotConstructionSpatialContext
 } from './construction-snapshot';
 
@@ -204,7 +205,7 @@ export class GPUFittingCoordinateEncoder<
     const suppliedKeys = new Set<PropertyKey>();
     // Inspect names, never getter values: class accessors are non-enumerable.
     let prototype: object | null = source;
-    while (prototype !== null && prototype !== Object.prototype) {
+    while (prototype !== null && !isRootObjectPrototype(prototype)) {
       for (const key of Reflect.ownKeys(prototype)) {
         if (prototype !== source && key === 'constructor') continue;
         suppliedKeys.add(key);

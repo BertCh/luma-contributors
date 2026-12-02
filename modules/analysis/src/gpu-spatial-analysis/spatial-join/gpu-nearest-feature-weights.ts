@@ -123,16 +123,17 @@ export type GPUNearestFeatureWeightsProps = {
   excludeSelf?: boolean;
   /**
    * Weight rule. `'binary'`: 1 per neighbor (libpysal `KNN` default). `'inverse-distance'`:
-   * `1 / max(d, distanceFloor)^power`. Defaults to `'binary'`.
+   * `1 / max(d, distanceFloor)^power`. If the weight overflows float32, its slot receives zero.
+   * A subnormal weight may flush to zero on the device.
+   * Defaults to `'binary'`.
    */
   weightType?: 'binary' | 'inverse-distance';
   /** Exponent of the inverse-distance rule. A positive finite number. Defaults to 1. */
   power?: number;
   /**
-   * Lower bound on the distance in the inverse-distance rule, so coincident features get a finite
-   * weight (libpysal would divide by zero). A positive finite number. Defaults to `1e-6`, the
-   * default of `GPUNeighborSearch` inverse-distance weights too: coincident features weigh
-   * `1e6^power`.
+   * Lower bound on the distance in the inverse-distance rule to avoid dividing by zero.
+   * A positive finite number. Defaults to `1e-6`, the default of `GPUNeighborSearch`
+   * inverse-distance weights too.
    */
   distanceFloor?: number;
   /**
@@ -451,11 +452,12 @@ export class GPUNearestFeatureWeights implements GPUCommandNodeProducer {
     const counts = createTransientView(graph, `${id}-counts`, 'uint32', rows);
     const starts = createTransientView(graph, `${id}-starts`, 'uint32', rows);
     const inverse = (props.weightType ?? 'binary') === 'inverse-distance';
+    const power = Math.fround(props.power ?? 1);
     const declarations = `const SLOTS: u32 = ${slotCapacity}u;
 const KEEP: u32 = ${neighborCount}u;
 const EXCLUDE_SELF: bool = ${props.excludeSelf === true};
 const NO_FEATURE: u32 = ${GPU_SPATIAL_JOIN_NO_FEATURE}u;
-const POWER: f32 = ${getWGSLFloatLiteral(props.power ?? 1)};
+const POWER: f32 = ${getWGSLFloatLiteral(power)};
 const FLOOR: f32 = ${getWGSLFloatLiteral(props.distanceFloor ?? GPU_INVERSE_DISTANCE_DEFAULT_DISTANCE_FLOOR)};`;
     const inputBindings = [
       {name: 'ids', view: props.neighborRows, type: 'u32' as const, access: 'read' as const},
@@ -605,7 +607,9 @@ const CAPACITY: u32 = ${capacity}u;`,
           : [])
       ],
       invocationCount: keptScratch ? scratchRows : rows,
-      declarations,
+      declarations: inverse
+        ? `${declarations}\n${getInverseDistanceWeightWGSL(power)}`
+        : declarations,
       body: `${keptScratch ? '' : `var keptIds: array<u32, ${NEAREST_PRIVATE_NEIGHBOR_CAPACITY}>;\n  var keptDistances: array<f32, ${NEAREST_PRIVATE_NEIGHBOR_CAPACITY}>;`}
   ${visit(`var position = kept;
     let distance = ${props.neighborDistances ? 'slotDistances[slotDistancesOffset + index * SLOTS + slot]' : '0.0'};
@@ -624,7 +628,7 @@ const CAPACITY: u32 = ${capacity}u;`,
     neighbors[neighborsOffset + outSlot] = ${readId('position')};
     ${
       inverse
-        ? `let safeDistance = max(${readDistance('position')}, FLOOR);\n    let weight = 1.0 / pow(safeDistance, POWER);\n    values[valuesOffset + outSlot] = select(0.0, weight, weight < 3.0e38);`
+        ? `values[valuesOffset + outSlot] = inverseDistanceWeight(${readDistance('position')});`
         : 'values[valuesOffset + outSlot] = 1.0;'
     }
     ${weights.distances ? `outDistances[outDistancesOffset + outSlot] = ${readDistance('position')};` : ''}
@@ -661,4 +665,62 @@ const CAPACITY: u32 = ${capacity}u;`,
     }
     return nodes;
   }
+}
+
+function getInverseDistanceWeightWGSL(power: number): string {
+  // Switch before the positive power approaches the subnormal range. Compute the bounds
+  // once using the same stored power as WGSL. Positive f32 distance words sort numerically.
+  const overflowMidpoint = 2 ** 128 - 2 ** 103;
+  const limits = Float32Array.of(
+    2 ** (-125 / power),
+    overflowMidpoint ** (-1 / power),
+    overflowMidpoint ** (1 / power)
+  );
+  const [exceptionalDistance, roundedLimit, roundedLargeDistance] = new Uint32Array(limits.buffer);
+  // The rounded limit can fall on either side of the last finite result.
+  const minimumFiniteDistance =
+    roundedLimit + Number(!Number.isFinite(Math.fround(limits[1] ** -power)));
+  const minimumOverflowingDenominatorDistance =
+    roundedLargeDistance + Number(Number.isFinite(Math.fround(limits[2] ** power)));
+  // A subnormal distance has a finite weight only when power < 128 / 149, where the scale
+  // 2^(63 * power - 64) is a normal float32. Emit that branch only when it is reachable, so a
+  // large power never forms an unrepresentable constant expression.
+  const subnormalBranch =
+    minimumFiniteDistance < 0x00800000
+      ? `
+  if (distanceBits < 0x00800000u) {
+    // Recover the significand of a subnormal distance without using a subnormal operand.
+    base = f32(distanceBits) * 1.1920928955078125e-7; // 2^-23
+    scale = ${getWGSLFloatLiteral(Math.fround(2 ** (63 * power - 64)))};
+  }`
+      : '';
+  return `fn inverseDistanceWeight(distance: f32) -> f32 {
+  let inputBits = bitcast<u32>(distance);
+  let distanceBits = max(bitcast<u32>(FLOOR), select(inputBits, 0u, inputBits >= 0x80000000u));
+  let distanceIsNaN = (inputBits & 0x7fffffffu) > 0x7f800000u;
+  if (distanceBits >= ${minimumOverflowingDenominatorDistance}u && distanceBits < 0x7f800000u &&
+      !distanceIsNaN) {
+    // The denominator would overflow, but its reciprocal can still round to a nonzero weight.
+    // Keep the half-power and the square of its significand in the normal range.
+    let inverseRoot = pow(bitcast<f32>(distanceBits), -0.5 * POWER);
+    let rootBits = bitcast<u32>(inverseRoot);
+    // Squaring 2^-75 ties to zero.
+    if (rootBits <= 0x1a000000u || rootBits >= 0x7f800000u) { return 0.0; }
+    let rootParts = frexp(inverseRoot);
+    return ldexp(rootParts.fract * rootParts.fract, 2i * rootParts.exp);
+  }
+  if (distanceBits > ${exceptionalDistance}u || distanceBits >= 0x3f800000u ||
+      distanceIsNaN) {
+    let safeDistance = max(distance, FLOOR);
+    let weight = 1.0 / pow(safeDistance, POWER);
+    return select(0.0, weight, bitcast<u32>(weight) < 0x7f800000u);
+  }
+  if (distanceBits < ${minimumFiniteDistance}u) { return 0.0; }
+  // Compute the inverse power at half the exponent, then square at a scale where
+  // rounding in pow cannot overflow. The distance bound above already ruled out overflow.
+  var base = bitcast<f32>(distanceBits);
+  var scale = 5.421010862427522e-20; // 2^-64${subnormalBranch}
+  let scaledRoot = pow(base, -0.5 * POWER) * scale;
+  return ldexp(min(scaledRoot * scaledRoot, 0.9999999403953552), 128);
+}`;
 }

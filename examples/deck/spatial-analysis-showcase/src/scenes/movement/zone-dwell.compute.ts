@@ -609,10 +609,10 @@ export async function createZoneDwell(
           eventOverflow: view('event-list-overflow', eventListOverflow, 'uint32', 1)
         },
         table: {
-          counts: view('zone-counts', zoneTable.counts, 'uint32', zoneCount),
-          sumValues: view('zone-sums', zoneTable.sums, 'float32', zoneCount),
-          means: view('zone-means', zoneTable.means, 'float32', zoneCount),
-          maximums: view('zone-maximums', zoneTable.maximums, 'float32', zoneCount)
+          rowCount: view('zone-counts', zoneTable.counts, 'uint32', zoneCount),
+          sum: view('zone-sums', zoneTable.sums, 'float32', zoneCount),
+          mean: view('zone-means', zoneTable.means, 'float32', zoneCount),
+          maximum: view('zone-maximums', zoneTable.maximums, 'float32', zoneCount)
         }
       },
       scratch: {
@@ -716,10 +716,10 @@ export async function createZoneDwell(
         },
         status: {joinOverflow: view('join-overflow', joinOverflow, 'uint32', 1)},
         table: {
-          counts: view('zone-counts', zoneTable.counts, 'uint32', zoneCount),
-          sumValues: view('zone-sums', zoneTable.sums, 'float32', zoneCount),
-          means: view('zone-means', zoneTable.means, 'float32', zoneCount),
-          maximums: view('zone-maximums', zoneTable.maximums, 'float32', zoneCount)
+          rowCount: view('zone-counts', zoneTable.counts, 'uint32', zoneCount),
+          sum: view('zone-sums', zoneTable.sums, 'float32', zoneCount),
+          mean: view('zone-means', zoneTable.means, 'float32', zoneCount),
+          maximum: view('zone-maximums', zoneTable.maximums, 'float32', zoneCount)
         }
       },
       scratch: {stopZones: view('stop-zones', stopZones, 'uint32', STOP_CAPACITY)}

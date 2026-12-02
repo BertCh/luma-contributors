@@ -103,16 +103,10 @@ export function validateGroupConvexHullScratch(
   }
 }
 
-/**
- * Legacy overflow bit for the per-group limit.
- * @deprecated Read `output.status.groupOverflow`; `output.status.overflow` is now boolean.
- */
-export const GPU_GROUP_CONVEX_HULL_GROUP_OVERFLOW = 1;
-/**
- * Legacy overflow bit for total vertex capacity.
- * @deprecated Read `output.status.vertexOverflow`; `output.status.overflow` is now boolean.
- */
-export const GPU_GROUP_CONVEX_HULL_TOTAL_OVERFLOW = 2;
+/** Bit in the private hull failure word. */
+const GPU_GROUP_CONVEX_HULL_GROUP_OVERFLOW = 1;
+/** Bit in the private hull failure word. */
+const GPU_GROUP_CONVEX_HULL_TOTAL_OVERFLOW = 2;
 
 /**
  * Caller-owned outputs of {@link GPUGroupConvexHull}. Every output is rewritten on every encoding.

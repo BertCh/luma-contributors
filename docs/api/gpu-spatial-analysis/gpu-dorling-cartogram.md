@@ -21,6 +21,8 @@ Construct a new contributor to change those choices. Graph-view identities are r
 writing new centers or values into the original input buffers is visible when the compiled
 graph is resubmitted.
 
+Graph inspection can expose the row-tile kernels' binding layouts, workgroup sizes, and WGSL source.
+
 Each synchronous iteration sums half-penetration forces over exact spatial neighbors (a shared
 neighbor grid from 32,768 rows by default, or all other circles with `neighborGrid: false`), averages by overlapping neighbor count, and attracts the circle toward its original
 center by `attraction * (origin - center)`. `attraction` defaults to 0.01 and accepts 0..1.

@@ -40,7 +40,7 @@ type DrainageInput = {
   directions: Uint32Array;
   streams: Uint32Array;
   pourPoints?: Uint32Array;
-  maxIterations?: number;
+  maximumIterations?: number;
   maxOrderIterations?: number;
 };
 
@@ -92,7 +92,7 @@ async function runDrainage(device: Device, input: DrainageInput) {
           iterationLimitReached: view('handLimit', 'uint32', 1)
         }
       },
-      maximumIterations: input.maxIterations
+      maximumIterations: input.maximumIterations
     })
   );
   graph.add(
@@ -107,7 +107,7 @@ async function runDrainage(device: Device, input: DrainageInput) {
           iterationLimitReached: view('basinsLimit', 'uint32', 1)
         }
       },
-      maximumIterations: input.maxIterations
+      maximumIterations: input.maximumIterations
     })
   );
   if (input.pourPoints) {
@@ -130,7 +130,7 @@ async function runDrainage(device: Device, input: DrainageInput) {
             iterationLimitReached: view('pourLimit', 'uint32', 1)
           }
         },
-        maximumIterations: input.maxIterations
+        maximumIterations: input.maximumIterations
       })
     );
   }
@@ -311,7 +311,7 @@ it('a 1x3000 strip needs about 12 doubling rounds', async () => {
   );
   expect(result.orderConverged).toBe(1);
 
-  const limited = await runDrainage(device, {...input, maxIterations: 2});
+  const limited = await runDrainage(device, {...input, maximumIterations: 2});
   expect(limited.handConverged).toBe(0);
   expect(limited.basinsConverged).toBe(0);
   // iterationLimitReached is the named complement of converged.

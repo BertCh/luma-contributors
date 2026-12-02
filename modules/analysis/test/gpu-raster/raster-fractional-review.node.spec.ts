@@ -51,7 +51,7 @@ function fixture() {
     quantity: 'extensive' as const,
     output: {
       totals: floats(),
-      means: floats(),
+      mean: floats(),
       coveredArea: floats(),
       validArea: floats(),
       validity: integers()
@@ -82,12 +82,12 @@ function fixture() {
     zoneCount: 1,
     probabilities: floats(),
     output: {
-      means: floats(),
-      populationVariances: floats(),
-      sampleVariances: floats(),
+      mean: floats(),
+      populationVariance: floats(),
+      sampleVariance: floats(),
       effectiveSampleSizes: floats(),
-      weightSums: floats(),
-      squaredWeightSums: floats(),
+      weightSum: floats(),
+      squaredWeightSum: floats(),
       coveredArea: floats(),
       validArea: floats(),
       quantiles: floats(),

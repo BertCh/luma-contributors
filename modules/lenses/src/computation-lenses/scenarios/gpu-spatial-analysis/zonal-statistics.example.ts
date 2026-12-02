@@ -27,24 +27,24 @@ export async function runExample(device: Device, input: ZonalStatisticsInput) {
   const usage = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST;
   const createFloat = (name: string) =>
     createTransientView(graph, name, 'float32', zoneCount, usage);
-  const counts = createTransientView(graph, 'counts', 'uint32', zoneCount, usage);
-  const valueCounts = createTransientView(graph, 'valueCounts', 'uint32', zoneCount, usage);
-  const sums = createFloat('sums');
-  const means = createFloat('means');
-  const standardDeviations = createFloat('standardDeviations');
+  const pointCount = createTransientView(graph, 'counts', 'uint32', zoneCount, usage);
+  const validCount = createTransientView(graph, 'valueCounts', 'uint32', zoneCount, usage);
+  const sum = createFloat('sums');
+  const mean = createFloat('means');
+  const standardDeviation = createFloat('standardDeviations');
   // #region example
   // Each tract is a row assigned to its community area; values are summed per zone.
   graph.add(
     new GPUZonalStatistics({
       features: {kind: 'feature-rows', pointFeatureRows, featureCount: zoneCount},
       values,
-      output: {counts, valueCounts, sums, means, standardDeviations}
+      output: {pointCount, validCount, sum, mean, standardDeviation}
     })
   );
   // #endregion example
   return {
     graph,
     encodeOptions: {parameters: undefined},
-    views: {pointFeatureRows, values, counts, valueCounts, sums, means, standardDeviations}
+    views: {pointFeatureRows, values, pointCount, validCount, sum, mean, standardDeviation}
   };
 }

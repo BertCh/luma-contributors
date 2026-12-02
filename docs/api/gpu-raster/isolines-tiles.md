@@ -8,10 +8,10 @@ Omitting `tile` retains the single-raster behavior described in
 ## Cell ownership and halo samples
 
 Marching cell `(column, row)` reads samples `(column, row)`, `(column + 1, row)`,
-`(column + 1, row + 1)` and `(column, row + 1)`. Own the cell by its lower-left sample,
+`(column + 1, row + 1)` and `(column, row + 1)`. Own the cell by its minimum column and row sample,
 using the **half-open** local rectangle `ownedCells = [minColumn, minRow, maxColumn, maxRow]`.
-The upper bounds are excluded. A cell on a core's right/top boundary belongs to the next
-core. The owning core must include the right/top samples in its halo. Extra halo cells
+The upper bounds are excluded. A cell on a core's higher-column or higher-row boundary belongs to the next
+core. The owning core must include samples at `column + 1` and `row + 1` in its halo. Extra halo cells
 emit nothing. Partition the domain's `(domainWidth - 1) × (domainHeight - 1)` marching cells
 exactly once. Overlap or gaps between ownership rectangles are the caller's responsibility;
 contributors process tiles independently and do not inspect other tiles on the CPU.
@@ -43,19 +43,16 @@ samples as if they were real samples. No-data and `mask` apply to all four sampl
 cell. An empty ownership rectangle is valid and publishes zero counts and zero overflow.
 
 `grid` is the **tile** grid. Build `getGPUIsolinesParameterValues(settings, domainGrid)` using
-the **domain** dimensions and extent, then reuse identical parameters, active levels and
+the **domain** dimensions and affine, then reuse identical parameters, active levels and
 `localOrigin` across every tile. The packer chooses shared float32-exact integer sample anchors
 near an explicit origin. Tile offsets are added and these anchors are subtracted in integer
 arithmetic **before** conversion to float32 and interpolation. This preserves small relative
 coordinates even when a domain sample offset exceeds 2^24. Seam crossings therefore use
 identical samples and the same expression, including at a four-tile corner. Packing a separate
-extent or origin for each tile loses this guarantee.
+affine or origin for each tile loses this guarantee.
 
-The eight-word parameter layout is now `[levelCount, anchorX, anchorY, cellWidth, cellHeight,
-columnAnchor, rowAnchor, 0]`. The previously reserved words 5 and 6 hold the sample anchors;
-`anchorX` and `anchorY` are their world positions relative to `localOrigin`, calculated in
-float64 by the packer. Without an explicit origin the anchors remain zero, so legacy manually
-packed parameters with zero reserved words retain their interpretation. Anchors are rounded
+Sample anchor positions are relative to `localOrigin` and calculated in float64. Without an
+explicit origin the anchors remain zero. Anchors are rounded
 from in-domain coordinates to float32-exact integers; at very large indices the anchor may be
 several samples from the requested origin. Rounding follows the small distances from that
 anchor and its world residual, rather than the absolute domain index. For example a 2×2 tile
@@ -92,11 +89,10 @@ float64 with one output rounding; its documented near-tie differences still appl
 
 ## External vector overlays
 
-The output is in the domain extent's coordinate frame, relative to the shared `localOrigin`.
-Subtract that origin from external polygon/line vertices before upload. Use a common planar
-projection; this is not a geographic intersection or reprojection API. Row zero is at `minY`
-and rows advance toward larger y. The existing grid-affine/north-up limitation remains: reverse
-north-up sample rows (and masks) before contouring, rather than mirroring only the contours.
+The output uses the domain affine's world frame, relative to the shared `localOrigin`.
+Subtract that origin from external polygon and line vertices before upload and use a common
+planar projection. Keep raster samples and masks in their native order. The affine places row
+zero and maps tile offsets in sample index space, including for rotated or reflected grids.
 
 Use existing `GPUSegmentIntersection` for line/polygon-boundary intersections, or existing
 line noding/clipping contributors for further overlay steps. Contour segments are packed
@@ -136,7 +132,7 @@ arrays work. It validates whole elements, scalar status words, live counts, incr
 vertex offsets and level indices before returning geometry. Only `polylineCount` lines and
 `vertexCount` XY rows are readable; allocated tails are ignored. `levelIndex` indexes the supplied
 `levels`; `levelValue` is that level's raster-value unit. `closed` identifies a ring, whose final
-vertex repeats its first. Coordinates include `localOrigin` in the extent's world units and are
+vertex repeats its first. Coordinates include `localOrigin` in the grid affine's world units and are
 not reprojected.
 
 `segmentComplete` means no raw segments were dropped. `polylineComplete` reflects the combined
@@ -169,7 +165,7 @@ const input = {
   values: Float32Array.of(0, 1, 2, 0, 1, 2, 0, 1, 2),
   levels: Float32Array.of(0.5, 1.5),
   parameters: getGPUIsolinesParameterValues({
-    levelCount: 2, extent: [500000, 4600000, 500003, 4600003], localOrigin
+    levelCount: 2, localOrigin
   }, grid)
 };
 const result = computeIsolinesOnCPU(input, {grid, segmentCapacity: 8, vertexCapacity: 12});

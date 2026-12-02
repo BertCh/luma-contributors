@@ -16,6 +16,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
@@ -39,6 +40,7 @@ import {
 } from './line-smooth-kernels';
 import type {GPULineGeometryOutput} from './line-segmentize-types';
 import {
+  captureLineGeometryOutput,
   createLineGeometryCountNode,
   getLineGeometryOutputViews,
   validateLineGeometryOutput
@@ -155,6 +157,22 @@ export class GPULineSmooth implements GPUCommandNodeProducer {
   readonly closed: boolean;
 
   constructor(props: GPULineSmoothProps) {
+    const fields = captureConstructionFields(props, [
+      'id',
+      'positions',
+      'lineOffsets',
+      'spatialContext',
+      'iterationCount',
+      'closed',
+      'parameters',
+      'output'
+    ]);
+    props = Object.freeze({
+      ...fields,
+      output: captureLineGeometryOutput(fields.id ?? 'line-smooth', fields.output, {
+        writesApproximation: false
+      })
+    });
     this.id = props.id ?? 'line-smooth';
     this.props = props;
     this.closed = props.closed ?? false;

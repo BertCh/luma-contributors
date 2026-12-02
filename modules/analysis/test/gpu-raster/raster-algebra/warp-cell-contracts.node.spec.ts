@@ -94,7 +94,7 @@ it('W3-10 accepts every minimal terminal selection and rejects empty selections 
     {majority: float},
     {minority: float},
     {variety: integer},
-    {counts: integer}
+    {validCount: integer}
   ];
   // @ts-expect-error at least one terminal is required
   const emptyReclassify: GPURasterReclassifyOutput = {};
@@ -161,33 +161,34 @@ it('PCK-07/16 rejects collapsed ramps and leaves a good packet untouched on any 
   expect(equal[15]).toBe(1); // deliberate equality retains the upper-step rule
 });
 
-it('NAM-05 packs strict exactly like propagate and rejects unknown policy words', () => {
-  expect(getGPURasterCellStatisticsParameterValues({noDataPolicy: 'strict'})).toEqual(
-    getGPURasterCellStatisticsParameterValues({noDataPolicy: 'propagate'})
-  );
-  expect(() =>
-    getGPURasterCellStatisticsParameterValues({noDataPolicy: 'typo' as 'ignore'})
-  ).toThrow(/ignore.*propagate.*strict/);
+it('F8 packs canonical raster algebra options and rejects unsupported policies', () => {
+  const overlaySettings = {layers: [{weight: 1}]};
+  expect(getGPURasterCellStatisticsParameterValues({noDataPolicy: 'propagate'})[0]).toBe(1);
+  expect(getGPURasterCellStatisticsParameterValues({noDataPolicy: 'ignore'})[0]).toBe(0);
   expect(
-    getGPUWeightedOverlayParameterValues({
-      layers: [{weight: 1}],
-      normalizeWeights: false,
-      noDataPolicy: 'strict'
-    })
-  ).toEqual(
-    getGPUWeightedOverlayParameterValues({
-      layers: [{weight: 1}],
-      normalizeWeights: false,
-      noDataPolicy: 'propagate'
-    })
-  );
-  expect(() =>
-    getGPUWeightedOverlayParameterValues({
-      layers: [{weight: 1}],
-      normalizeWeights: false,
-      noDataPolicy: 'typo' as 'ignore'
-    })
-  ).toThrow(/propagate.*strict.*ignore/);
+    getGPUWeightedOverlayParameterValues({...overlaySettings, noDataPolicy: 'propagate'})[1]
+  ).toBe(0);
+  expect(
+    getGPUWeightedOverlayParameterValues({...overlaySettings, noDataPolicy: 'ignore'})[1]
+  ).toBe(1);
+  for (const invalidPolicy of ['strict', 'typo']) {
+    expect(() =>
+      getGPURasterCellStatisticsParameterValues({noDataPolicy: invalidPolicy as never})
+    ).toThrow(
+      `getGPURasterCellStatisticsParameterValues noDataPolicy must be ignore, propagate (got ${invalidPolicy})`
+    );
+    expect(() =>
+      getGPUWeightedOverlayParameterValues({
+        ...overlaySettings,
+        noDataPolicy: invalidPolicy as never
+      })
+    ).toThrow(
+      `getGPUWeightedOverlayParameterValues noDataPolicy must be propagate, ignore (got ${invalidPolicy})`
+    );
+  }
+});
+
+it('NAM-05 rejects unsupported layer modes and interval closures', () => {
   expect(() =>
     getGPUWeightedOverlayParameterValues({layers: [{weight: 1, mode: 'typo' as 'linear'}]})
   ).toThrow(/mode.*linear.*table.*typo/);

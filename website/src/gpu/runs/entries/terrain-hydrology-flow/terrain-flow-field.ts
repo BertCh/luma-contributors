@@ -12,6 +12,8 @@ import {
   getGPULineIntegralConvolutionParameterValues,
   getGPULineIntegralConvolutionUint32ParameterValues,
   GPULineIntegralConvolution,
+  GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH,
+  GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH,
   makeGPURasterBand,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
@@ -27,7 +29,7 @@ export default defineOperationRun({
   caption: 'Wind bends around ridges and speeds over summits; noise is streaked along the vectors.',
   createInputs: context => {
     const terrain = createTerrainInputs(context);
-    // Row 0 has the smallest y here, so the vectors, the noise and the raster share one frame.
+    // The terrain producer and LIC share raster-local axes: east and increasing image rows.
     const grid = makeGPURasterMetadata({
       width: terrain.columns,
       height: terrain.rows,
@@ -50,8 +52,22 @@ export default defineOperationRun({
       })
     );
     const outputCount = cellCount * OUTPUT_SCALE * OUTPUT_SCALE;
-    const licParameters = builder.allocate('lic-parameters', 'float32', 12);
-    const licWords = builder.allocate('lic-words', 'uint32', 4);
+    const licParameters = builder.allocate(
+      'lic-parameters',
+      'float32',
+      GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH
+    );
+    const licWords = builder.allocate(
+      'lic-words',
+      'uint32',
+      GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH
+    );
+    const outputGrid = makeGPURasterMetadata({
+      width: columns * OUTPUT_SCALE,
+      height: rows * OUTPUT_SCALE,
+      cellSize: cellSize / OUTPUT_SCALE,
+      rowDirection: 'north'
+    });
     const values = builder.allocate('values', 'float32', outputCount);
     const speeds = builder.allocate('speeds', 'float32', outputCount);
     builder.graph.add(
@@ -59,10 +75,7 @@ export default defineOperationRun({
         velocities: velocities.view,
         fieldWidth: columns,
         fieldHeight: rows,
-        grid: makeGPURasterMetadata({
-          width: columns * OUTPUT_SCALE,
-          height: rows * OUTPUT_SCALE
-        }),
+        grid: outputGrid,
         stepCount: 20,
         parameters: licParameters.view,
         uint32Parameters: licWords.view,
@@ -72,25 +85,22 @@ export default defineOperationRun({
     return {
       outputs: {elevation, values, speeds},
       update: current => {
-        const angle = (current.windDirection * Math.PI) / 180;
+        const angle = (current['windDirection'] * Math.PI) / 180;
         flowFieldParameters.write(
           getGPUTerrainFlowFieldParameterValues(
             {
-              wind: [Math.cos(angle), Math.sin(angle)],
-              verticalExaggeration: current.verticalExaggeration
+              // The control uses north-up angles. The terrain producer's row axis points south.
+              wind: [Math.cos(angle), -Math.sin(angle)],
+              verticalExaggeration: current['verticalExaggeration']
             },
             grid
           )
         );
         const settings = {
           fieldPlacement: {origin: [0, 0], cellSize: [cellSize, cellSize]} as const,
-          outputPlacement: {
-            origin: [0, 0],
-            cellSize: [cellSize / OUTPUT_SCALE, cellSize / OUTPUT_SCALE]
-          } as const,
           stepLength: 0.5
         };
-        licParameters.write(getGPULineIntegralConvolutionParameterValues(settings));
+        licParameters.write(getGPULineIntegralConvolutionParameterValues(settings, outputGrid));
         licWords.write(getGPULineIntegralConvolutionUint32ParameterValues({seed: 0}));
       }
     };
@@ -103,7 +113,7 @@ export default defineOperationRun({
     convention: 'math',
     distance: {parameter: 'verticalExaggeration'},
     readout: values =>
-      `wind ${values.windDirection} deg · verticalExaggeration ${values.verticalExaggeration}`
+      `wind ${values['windDirection']} deg · verticalExaggeration ${values['verticalExaggeration']}`
   }),
   draw: ({inputs, outputs}) => [
     getTerrainContextLayer(inputs, outputs.elevation),

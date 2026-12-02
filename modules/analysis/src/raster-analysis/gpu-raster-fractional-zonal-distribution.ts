@@ -7,6 +7,8 @@ import {
   snapshotRasterFractionalDistributionOutput,
   snapshotRasterFractionalDistributionCoverage
 } from './raster-zonal-statistics/raster-fractional-distribution-options';
+import {RASTER_WEIGHT_PAIRS_WGSL} from './raster-zonal-statistics/raster-zonal-weight-denominators';
+import {snapshotRasterGrid} from './raster-grid/raster-construction-snapshot';
 import {
   createTransientView,
   getViewBindingRange,
@@ -76,14 +78,15 @@ export const GPU_RASTER_FRACTIONAL_ZONAL_DISTRIBUTION_STATUS = {
 } as const;
 
 export type GPURasterFractionalZonalDistributionOutput = {
-  means: GraphDataView<'float32'>;
-  populationVariances: GraphDataView<'float32'>;
+  mean: GraphDataView<'float32'>;
+  /** Weighted population variance, M2 / W, where W is the sum of valid weights. */
+  populationVariance: GraphDataView<'float32'>;
   /** Reliability-weighted sample variance, M2 / (W - W2 / W). */
-  sampleVariances: GraphDataView<'float32'>;
+  sampleVariance: GraphDataView<'float32'>;
   /** Kish support W * W / W2; each distinct source cell is one observation. */
   effectiveSampleSizes: GraphDataView<'float32'>;
-  weightSums: GraphDataView<'float32'>;
-  squaredWeightSums: GraphDataView<'float32'>;
+  weightSum: GraphDataView<'float32'>;
+  squaredWeightSum: GraphDataView<'float32'>;
   coveredArea: GraphDataView<'float32'>;
   validArea: GraphDataView<'float32'>;
   /** Zone-major rows: zone * probabilities.length + probability index. */
@@ -141,7 +144,7 @@ const MAXIMUM_ZONES = 65536;
 
 const OPERATION = 'GPURasterFractionalZonalDistribution';
 const RECORD_WORDS = 7;
-const SUMMARY_WORDS = 11;
+const SUMMARY_WORDS = 12;
 /** The published automatic sort uses local bitonic sorting through 256 rows, radix above it. */
 const LOCAL_SORT_MAXIMUM_TUPLES = 256;
 const NUMBER_SOURCE = `${IS_FINITE_VALUE_WGSL}
@@ -175,6 +178,7 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
     ]);
     const props = Object.freeze({
       ...captured,
+      grid: snapshotRasterGrid(captured.grid),
       input: snapshotRasterBand(captured.input),
       output: snapshotRasterFractionalDistributionOutput(captured.output),
       coverage: snapshotRasterFractionalDistributionCoverage(captured.coverage)
@@ -204,14 +208,14 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
     validateRasterFractionalWritableViews(this.id, props.output, getInputViews(props), [
       [props.output.quantiles, props.output.quantileValidity, props.probabilities],
       [
-        props.output.means,
-        props.output.populationVariances,
-        props.output.sampleVariances,
+        props.output.mean,
+        props.output.populationVariance,
+        props.output.sampleVariance,
         props.output.effectiveSampleSizes
       ],
       [
-        props.output.weightSums,
-        props.output.squaredWeightSums,
+        props.output.weightSum,
+        props.output.squaredWeightSum,
         props.output.coveredArea,
         props.output.validArea
       ],
@@ -596,9 +600,105 @@ records[base + 5u] = bitcast<u32>(weight); records[base + 6u] = bitcast<u32>(are
           {name: 'control', view: control, type: 'u32', access: 'read'},
           {name: 'zoneValidity', view: coverage.zoneValidity, type: 'u32', access: 'read'},
           {name: 'centeredValues', view: centeredValues, type: 'f32', access: 'read'},
-          {name: 'summary', view: summary, type: 'f32', access: 'read_write'}
+          {name: 'summary', view: summary, type: 'u32', access: 'read_write'}
         ],
-        declarations: NUMBER_SOURCE,
+        declarations: `${NUMBER_SOURCE}${RASTER_WEIGHT_PAIRS_WGSL}
+struct MomentScale {
+  fraction: f32,
+  exponent: i32,
+}
+fn getMomentScale(value: f32) -> MomentScale {
+  let bits = bitcast<u32>(value) & 0x7fffffffu;
+  let biasedExponent = bits >> 23u;
+  let significand = bits & 0x007fffffu;
+  if (biasedExponent != 0u) {
+    return MomentScale(bitcast<f32>(significand | 0x3f800000u), i32(biasedExponent) - 127i);
+  }
+  if (significand == 0u) { return MomentScale(0.0, -512i); }
+  let shift = countLeadingZeros(significand) - 8u;
+  let normalized = (significand << shift) & 0x007fffffu;
+  return MomentScale(bitcast<f32>(normalized | 0x3f800000u), -126i - i32(shift));
+}
+fn getWeightedMoment(weight: f32, difference: f32, squared: bool) -> MomentScale {
+  if (!isFiniteValue(difference)) { return MomentScale(abs(difference), 0i); }
+  let differenceParts = getMomentScale(difference);
+  if (differenceParts.fraction == 0.0) { return differenceParts; }
+  let weightParts = getMomentScale(weight);
+  let fraction = weightParts.fraction * differenceParts.fraction * select(1.0, differenceParts.fraction, squared);
+  let exponent = weightParts.exponent + differenceParts.exponent + select(0i, differenceParts.exponent, squared);
+  let signBits = select(0u, bitcast<u32>(difference) & 0x80000000u, !squared);
+  return MomentScale(bitcast<f32>(bitcast<u32>(fraction) | signBits), exponent);
+}
+fn reduceScaledMoment(start: u32, end: u32, centeredMean: f32, squared: bool) -> MomentScale {
+  var exponent = -512i; // Below the exponent of any three nonzero float32 factors.
+  var partials: array<f32, 256>;
+  // Find a shared scale, then sum in the same stripes and tree as the ordinary reduction.
+  for (var reductionPass = 0u; reductionPass < 2u; reductionPass++) {
+    for (var cursor = start; cursor < end; cursor++) {
+      let originalIndex = indices[indicesOffset + cursor];
+      let record = recordsOffset + originalIndex * ${RECORD_WORDS}u;
+      let observationWeight = bitcast<f32>(records[record + 5u]);
+      if (records[record + 4u] != 1u || observationWeight <= 0.0) { continue; }
+      var difference = centeredValues[centeredValuesOffset + originalIndex];
+      if (squared) { difference -= centeredMean; }
+      let term = getWeightedMoment(observationWeight, difference, squared);
+      if (!isFiniteValue(term.fraction)) { return term; }
+      if (term.fraction == 0.0) { continue; }
+      if (reductionPass == 0u) {
+        exponent = max(exponent, term.exponent);
+      } else {
+        let exponentGap = term.exponent - exponent;
+        // Even combined, terms this far below the largest cannot affect the reduced float32.
+        if (exponentGap < -126i) { continue; }
+        let scale = bitcast<f32>(u32(exponentGap + 127i) << 23u);
+        partials[(cursor - start) % 256u] += term.fraction * scale;
+      }
+    }
+  }
+  for (var stride = 128u; stride > 0u; stride /= 2u) {
+    for (var partial = 0u; partial < stride; partial++) {
+      partials[partial] += partials[partial + stride];
+    }
+  }
+  return MomentScale(partials[0], exponent);
+}
+fn divideScaledMoment(moment: MomentScale, divisor: f32) -> f32 {
+  if (moment.fraction == 0.0 || !isFiniteValue(moment.fraction)) { return moment.fraction; }
+  let signBits = bitcast<u32>(moment.fraction) & 0x80000000u;
+  let numerator = getMomentScale(moment.fraction);
+  let denominator = getMomentScale(divisor);
+  let exponent = moment.exponent + numerator.exponent - denominator.exponent;
+  if (exponent < -150i) { return bitcast<f32>(signBits); }
+  if (exponent < -126i || (exponent == -126i && numerator.fraction < denominator.fraction)) {
+    // Divide in units of 2^-149. An integer remainder rounds ties to even without double
+    // rounding the quotient or asking the device to perform subnormal arithmetic.
+    let unitsExponent = exponent + 149i;
+    let dividend = (bitcast<u32>(numerator.fraction) & 0x007fffffu) | 0x00800000u;
+    let divisorBits = (bitcast<u32>(denominator.fraction) & 0x007fffffu) | 0x00800000u;
+    let scaledDivisor = divisorBits << u32(max(0i, -unitsExponent));
+    var quotient = dividend / scaledDivisor;
+    var remainder = dividend % scaledDivisor;
+    for (var bit = 0i; bit < unitsExponent; bit++) {
+      quotient <<= 1u;
+      remainder <<= 1u;
+      if (remainder >= scaledDivisor) {
+        quotient += 1u;
+        remainder -= scaledDivisor;
+      }
+    }
+    let twiceRemainder = 2u * remainder;
+    let roundUp = twiceRemainder > scaledDivisor || (twiceRemainder == scaledDivisor && (quotient & 1u) != 0u);
+    return bitcast<f32>(signBits | (quotient + select(0u, 1u, roundUp)));
+  }
+  let ratio = getMomentScale(numerator.fraction / denominator.fraction);
+  let resultExponent = exponent + ratio.exponent;
+  if (resultExponent > 127i) {
+    var infinityBits = 0x7f800000u;
+    return bitcast<f32>(signBits | infinityBits);
+  }
+  let significand = bitcast<u32>(ratio.fraction) & 0x007fffffu;
+  return bitcast<f32>(signBits | significand | (u32(resultExponent + 127i) << 23u));
+}`,
         body: `let start = offsets[offsetsOffset + index]; let end = offsets[offsetsOffset + index + 1u];
   var status = select(1u, 0u, control[controlOffset + 1u] != 0u && zoneValidity[zoneValidityOffset + index] != 0u);
   if (control[controlOffset + 2u] != 0u) { status |= 2u; }
@@ -625,36 +725,91 @@ records[base + 5u] = bitcast<u32>(weight); records[base + 6u] = bitcast<u32>(are
   centeredSum = centeredPartials[0]; covered = supportPartials[0].x; validArea = supportPartials[0].y; weight = supportPartials[0].z; squaredWeight = supportPartials[0].w;
   var centeredMean = 0.0; var mean = missingValue(index); var populationVariance = missingValue(index); var sampleVariance = missingValue(index); var effectiveSupport = 0.0;
   if (weight > 0.0) { centeredMean = centeredSum / weight; mean = anchor + centeredMean; }
-  var secondMoment = 0.0; var momentPartials: array<f32, 256>;
+  var denominator = 0.0;
+  if (weight > 0.0) { denominator = weight - squaredWeight / weight; }
+  let usePairs = validCellCount >= 2u && needsWeightPairs(weight, squaredWeight, denominator);
+  let weightSquare = weight * weight;
+  let scaleEffectiveSupport = weight > 0.0 && isFiniteValue(weight) &&
+    (!isFiniteValue(weightSquare) || bitcast<u32>(squaredWeight) < 0x00800000u);
+  var momentPartials: array<f32, 256>;
+  var momentUnderflow = false;
+  // Reuse the support scratch for pair weight/denominator and normalized squared weights.
+  if (usePairs || scaleEffectiveSupport) {
+    for (var partial = 0u; partial < 256u; partial++) { supportPartials[partial] = vec4<f32>(0.0); }
+  }
   for (var cursor = start; cursor < end; cursor++) {
     let base = recordsOffset + indices[indicesOffset + cursor] * ${RECORD_WORDS}u;
-    if (records[base + 4u] != 1u || bitcast<f32>(records[base + 5u]) <= 0.0) { continue; }
+    let observationWeight = bitcast<f32>(records[base + 5u]);
+    if (records[base + 4u] != 1u || observationWeight <= 0.0) { continue; }
     let difference = centeredValues[centeredValuesOffset + indices[indicesOffset + cursor]] - centeredMean;
-    momentPartials[(cursor - start) % 256u] += bitcast<f32>(records[base + 5u]) * difference * difference;
+    let partial = (cursor - start) % 256u;
+    momentPartials[partial] += observationWeight * difference * difference;
+    let weightedDifference = observationWeight * difference;
+    let moment = weightedDifference * difference;
+    if ((bitcast<u32>(difference) & 0x7fffffffu) != 0u &&
+        ((bitcast<u32>(weightedDifference) & 0x7fffffffu) < 0x00800000u || bitcast<u32>(moment) < 0x00800000u)) {
+      momentUnderflow = true;
+    }
+    if (usePairs) {
+      let previous = WeightPairs(supportPartials[partial].x, supportPartials[partial].y);
+      let merged = mergeWeightPairs(previous, WeightPairs(observationWeight, 0.0), weight);
+      supportPartials[partial].x = merged.weight;
+      supportPartials[partial].y = merged.denominator;
+    }
+    if (scaleEffectiveSupport) {
+      let relativeWeight = observationWeight / weight;
+      supportPartials[partial].z += relativeWeight * relativeWeight;
+    }
   }
-  for (var stride = 128u; stride > 0u; stride /= 2u) { for (var partial = 0u; partial < stride; partial++) { momentPartials[partial] += momentPartials[partial + stride]; } }
-  secondMoment = momentPartials[0];
-  var denominator = 0.0;
+  for (var stride = 128u; stride > 0u; stride /= 2u) {
+    for (var partial = 0u; partial < stride; partial++) {
+      momentPartials[partial] += momentPartials[partial + stride];
+      if (usePairs) {
+        let first = supportPartials[partial];
+        let second = supportPartials[partial + stride];
+        let merged = mergeWeightPairs(WeightPairs(first.x, first.y), WeightPairs(second.x, second.y), weight);
+        supportPartials[partial].x = merged.weight;
+        supportPartials[partial].y = merged.denominator;
+      }
+      if (scaleEffectiveSupport) {
+        supportPartials[partial].z += supportPartials[partial + stride].z;
+      }
+    }
+  }
+  let secondMoment = momentPartials[0];
   if (weight > 0.0) {
-    populationVariance = secondMoment / weight; effectiveSupport = weight * weight / squaredWeight;
-    denominator = weight - squaredWeight / weight;
-    if (validCellCount >= 2u && denominator > 0.0) { sampleVariance = secondMoment / denominator; }
-    if (!isFiniteValue(mean) || !isFiniteValue(populationVariance) || !isFiniteValue(effectiveSupport) || (validCellCount >= 2u && denominator > 0.0 && !isFiniteValue(sampleVariance))) { status |= 16u; }
+    populationVariance = secondMoment / weight;
+    if (scaleEffectiveSupport) { effectiveSupport = 1.0 / supportPartials[0].z; }
+    else { effectiveSupport = weightSquare / squaredWeight; }
+    if (usePairs) { denominator = supportPartials[0].y; }
+    let hasSampleSupport = validCellCount >= 2u && denominator > 0.0;
+    if (hasSampleSupport) { sampleVariance = secondMoment / denominator; }
+    if (momentUnderflow && isFiniteValue(weight)) {
+      let scaledMoment = reduceScaledMoment(start, end, centeredMean, true);
+      populationVariance = divideScaledMoment(scaledMoment, weight);
+      if (hasSampleSupport && isFiniteValue(denominator)) {
+        sampleVariance = divideScaledMoment(scaledMoment, denominator);
+      }
+    }
+    if (!isFiniteValue(mean) || !isFiniteValue(populationVariance) || !isFiniteValue(effectiveSupport) || !isFiniteValue(weight) || !isFiniteValue(squaredWeight) || (validCellCount >= 2u && denominator > 0.0 && !isFiniteValue(sampleVariance))) { status |= 16u; }
   } else { status |= 4u; }
   if (validCellCount < 2u || denominator <= 0.0) { status |= 8u; }
   if (!isFiniteValue(covered) || !isFiniteValue(validArea)) { status |= 16u; }
   let complete = (status & 3u) == 0u;
   let valid = (status & 23u) == 0u;
   let base = summaryOffset + index * ${SUMMARY_WORDS}u;
-  summary[base] = select(missingValue(index), mean, valid);
-  summary[base + 1u] = select(missingValue(index), populationVariance, valid);
-  summary[base + 2u] = select(missingValue(index), sampleVariance, valid);
-  summary[base + 3u] = select(missingValue(index), effectiveSupport, complete && (status & 16u) == 0u);
-  summary[base + 4u] = select(missingValue(index), weight, complete);
-  summary[base + 5u] = select(missingValue(index), squaredWeight, complete);
-  summary[base + 6u] = select(missingValue(index), covered, complete);
-  summary[base + 7u] = select(missingValue(index), validArea, complete);
-  summary[base + 8u] = f32(valid); summary[base + 9u] = f32(status); summary[base + 10u] = f32(uniqueCount);`
+  let missing = bitcast<u32>(missingValue(index));
+  // Publish the float32 words verbatim, including any subnormal variances.
+  summary[base] = select(missing, bitcast<u32>(mean), valid);
+  summary[base + 1u] = select(missing, bitcast<u32>(populationVariance), valid);
+  summary[base + 2u] = select(missing, bitcast<u32>(sampleVariance), valid);
+  summary[base + 3u] = select(missing, bitcast<u32>(effectiveSupport), complete && (status & 16u) == 0u);
+  summary[base + 4u] = select(missing, bitcast<u32>(weight), complete);
+  summary[base + 5u] = select(missing, bitcast<u32>(squaredWeight), complete);
+  summary[base + 6u] = select(missing, bitcast<u32>(covered), complete);
+  summary[base + 7u] = select(missing, bitcast<u32>(validArea), complete);
+  summary[base + 8u] = bitcast<u32>(f32(valid)); summary[base + 9u] = bitcast<u32>(f32(status));
+  summary[base + 10u] = bitcast<u32>(f32(uniqueCount)); summary[base + 11u] = bitcast<u32>(previousValue);`
       }),
       createWGSLKernelNode(graph, {
         id: `${id}-quantiles`,
@@ -674,7 +829,7 @@ records[base + 5u] = bitcast<u32>(weight); records[base + 6u] = bitcast<u32>(are
   let base = summaryOffset + zone * ${SUMMARY_WORDS}u;
   let valid = summary[base + 8u] != 0.0 && isFiniteValue(probability) && probability >= 0.0 && probability <= 1.0;
   var result = missingValue(index);
-  if (valid) {
+  ${props.quantileMethod === 'inverse-cdf' ? 'if (valid && probability == 1.0) { result = summary[base + 11u]; } else' : ''} if (valid) {
     let distinctCount = summary[base + 10u]; let totalWeight = summary[base + 4u];
     let quantilePosition = probability * (distinctCount - 1.0) * totalWeight;
     var cursor = offsets[offsetsOffset + zone]; let end = offsets[offsetsOffset + zone + 1u];
@@ -702,12 +857,12 @@ records[base + 5u] = bitcast<u32>(weight); records[base + 6u] = bitcast<u32>(are
       })
     ];
     const columns = [
-      output.means,
-      output.populationVariances,
-      output.sampleVariances,
+      output.mean,
+      output.populationVariance,
+      output.sampleVariance,
       output.effectiveSampleSizes,
-      output.weightSums,
-      output.squaredWeightSums,
+      output.weightSum,
+      output.squaredWeightSum,
       output.coveredArea,
       output.validArea
     ];
@@ -719,11 +874,11 @@ records[base + 5u] = bitcast<u32>(weight); records[base + 6u] = bitcast<u32>(are
           operation: OPERATION,
           invocationCount: zoneCount,
           bindings: [
-            {name: 'summary', view: summary, type: 'f32', access: 'read'},
+            {name: 'summary', view: summary, type: 'u32', access: 'read'},
             ...selected.map((view, column) => ({
               name: `column${column}`,
               view,
-              type: 'f32' as const,
+              type: 'u32' as const,
               access: 'read_write' as const
             }))
           ],

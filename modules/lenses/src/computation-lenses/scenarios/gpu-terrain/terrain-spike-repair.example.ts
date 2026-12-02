@@ -35,7 +35,7 @@ export async function runExample(device: Device, input: TerrainSpikeRepairExampl
     maximumComponentIterations: 32,
     output: {
       values: repairedElevation,
-      outputValidity: repairValidity,
+      validity: repairValidity,
       labels: repairLabels,
       statistics: repairStatistics
     }

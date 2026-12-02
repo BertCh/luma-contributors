@@ -9,10 +9,10 @@ import {addKernelPass} from '../../engine/mode-kernels';
 export function addShowcaseCellTableColumnsNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  table: Pick<GPUCellTable, 'counts' | 'sumValues' | 'status'>,
+  table: Pick<GPUCellTable, 'rowCount' | 'sum' | 'status'>,
   output: {values: GraphDataView<'float32'>; mask: GraphDataView<'uint32'>}
 ): void {
-  const sumValues = table.sumValues;
+  const sumValues = table.sum;
   const lossViews = [
     table.status.overflow,
     table.status.candidateOverflow,
@@ -20,9 +20,9 @@ export function addShowcaseCellTableColumnsNode<Parameters>(
   ].filter((view): view is GraphDataView<'uint32'> => Boolean(view));
   addKernelPass(graph, {
     id: `${id}-cell-table-columns`,
-    invocationCount: table.counts.length,
+    invocationCount: table.rowCount.length,
     bindings: [
-      {name: 'counts', view: table.counts, type: 'u32', access: 'read'},
+      {name: 'counts', view: table.rowCount, type: 'u32', access: 'read'},
       {name: 'rowCount', view: table.status.count, type: 'u32', access: 'read'},
       ...(sumValues
         ? [{name: 'sumValues', view: sumValues, type: 'f32', access: 'read'} as const]

@@ -69,14 +69,13 @@ checks, scale and offset before copying. Missing coverage and invalid samples pr
 validity zero and NaN values. Invalid higher-priority samples do not fall back to older tiles.
 
 Bilinear interpolation resolves all four taps from the assembled mosaic, so taps can cross both
-horizontal and vertical tile boundaries. Only positive-weight taps matter. `strict` requires every
-such tap; `renormalize` divides by the sum of available valid weights.
+horizontal and vertical tile boundaries. `'propagate'` requires every positive-weight tap to be
+valid. `'renormalize'` divides by the sum of available valid weights.
 Both direct and tiled reprojection accept only `method: 'nearest' | 'bilinear'` (default
-`'bilinear'`) and `noDataPolicy: 'propagate' | 'strict' | 'renormalize'` (default `'propagate'`).
-`'strict'` is the deprecated spelling of `'propagate'`; both require all positive-weight taps.
-Unknown method or policy values reject at construction. Missing outer support remains
-nodata under strict sampling; there is no implicit edge clamp. Include an interpolation halo of one
-source pixel beyond the required sample centers when dividing work into independent windows.
+`'bilinear'`) and `noDataPolicy: 'propagate' | 'renormalize'` (default `'propagate'`).
+Unknown method or policy values reject at construction. With `'propagate'`, missing outer
+support yields nodata. Include an interpolation halo of one source pixel beyond the required
+sample centers when dividing work into independent windows.
 Nearest sampling compares the fractional coordinate to 0.5 before incrementing the integer part.
 Exact half-cell ties select the higher index; representable coordinates just below a tie select
 the lower index without rounding an added 0.5.
@@ -140,7 +139,7 @@ projection resources. Borrowed input buffers remain caller-owned.
 
 `test/oracles/raster-tile-reprojection.py` generates the checked-in JSON using NumPy 2.2.6 and
 Rasterio 1.4.3 / GDAL 3.9.3. Rasterio directly checks interior horizontal and corner-seam bilinear
-samples. Strict missing-support edges, renormalization, and nodata-overwriting overlap priority are
+samples. Missing-support propagation, renormalization, and nodata-overwriting overlap priority are
 explicit NumPy compositions; they are not claims of matching GDAL's edge-clamping behavior.
 
 The focused tests cover shader parsing and eight-storage-binding limits with 32 source tiles, real

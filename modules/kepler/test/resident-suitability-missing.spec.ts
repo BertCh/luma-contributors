@@ -39,8 +39,8 @@ const baseOperation: ResidentSuitabilityOperation = {
 };
 
 function importSource(session: KeplerComputeSession) {
-  const table = arrow.tableFromArrays({
-    id: Int32Array.from({length: cost.length}, (_, index) => index),
+  const table = new arrow.Table({
+    id: arrow.makeVector(Int32Array.from({length: cost.length}, (_, index) => index)),
     cost: arrow.vectorFromArray(cost, new arrow.Float32()),
     access: arrow.vectorFromArray(access, new arrow.Float32()),
     comfort: arrow.vectorFromArray(comfort, new arrow.Float32())

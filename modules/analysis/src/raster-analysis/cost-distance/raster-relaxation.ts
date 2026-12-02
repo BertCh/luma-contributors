@@ -66,7 +66,7 @@ export type RasterIterationState<Parameters> = {
   /**
    * Status word that holds the iteration count at which the current execution stops. Set only for
    * continued relaxations, whose cumulative `iterationCount` carries over between executions, so
-   * `maxIterations` is a budget per execution and not a bound on the count.
+   * `maximumIterations` is a budget per execution and not a bound on the count.
    */
   limitWord?: number;
 };
@@ -146,7 +146,7 @@ export function createRasterIterationResetNode<Parameters>(
 /**
  * Returns a one-thread gate that runs after each gated iteration: it counts the iteration, clears
  * the change flag, and zeroes the indirect dispatch once an iteration changed nothing (converged)
- * or `maxIterations` iterations ran. The WGSL source does not depend on the iteration index, so
+ * or `maximumIterations` iterations ran. The WGSL source does not depend on the iteration index, so
  * every gate shares one shader.
  *
  * @internal
@@ -157,7 +157,7 @@ export function createRasterIterationGateNode<Parameters>(
     id: string;
     operation: string;
     state: RasterIterationState<Parameters>;
-    maxIterations: number;
+    maximumIterations: number;
   }
 ): GPUCommandNode<Parameters> {
   return createWGSLKernelNode<Parameters>(graph, {
@@ -180,7 +180,7 @@ export function createRasterIterationGateNode<Parameters>(
     ${props.state.gate.disarmWGSL}
     return;
   }
-  if (iterationCount >= ${props.maxIterations}u) {
+  if (iterationCount >= ${props.maximumIterations}u) {
     status[statusOffset + 1u] = 0u;
     ${props.state.gate.disarmWGSL}
   }`
@@ -272,7 +272,7 @@ export function createRasterGateSlotTable<Parameters>(
  * Iteration `k` of the group records a change with `atomicOr(&status[0], 1u << k)`, reading `k`
  * from its slot word. The gate reads the group size from `groupSize` (a slot-table word), counts
  * the iterations up to and including the first unchanged one (or the whole group), publishes
- * convergence, and zeroes the indirect dispatch once converged or `maxIterations` ran. Iterations
+ * convergence, and zeroes the indirect dispatch once converged or `maximumIterations` ran. Iterations
  * of a group that follow a converged one only re-run an idempotent fixpoint step, so results and
  * counts match one gate per iteration while the graph needs one gate node per group. The WGSL
  * depends on neither the group index nor its size, so every gate of a loop shares one pipeline.
@@ -285,7 +285,7 @@ export function createRasterIterationGroupGateNode<Parameters>(
     id: string;
     operation: string;
     state: RasterIterationState<Parameters>;
-    maxIterations: number;
+    maximumIterations: number;
     /** One-word view holding the number of iterations in this group, see {@link RasterGateSlotTable}. */
     groupSize: GraphDataView<'uint32'>;
   }
@@ -323,7 +323,7 @@ export function createRasterIterationGroupGateNode<Parameters>(
   }
   if (iterationCount >= ${
     props.state.limitWord === undefined
-      ? `${props.maxIterations}u`
+      ? `${props.maximumIterations}u`
       : `status[statusOffset + ${props.state.limitWord}u]`
   }) {
     status[statusOffset + 1u] = 0u;
@@ -357,12 +357,12 @@ export type RasterGatedRound<Parameters> = {
 };
 
 /**
- * Unrolls `maxIterations` gated iterations with one gate node per `groupSize` iterations.
+ * Unrolls `maximumIterations` gated iterations with one gate node per `groupSize` iterations.
  *
  * `createRound` builds each iteration's kernel, must declare `slotBinding`, and must run
  * `markChangedWGSL` whenever the iteration changed anything. The first node,
- * `${gateId}-slots-write`, writes the gate slot table, so the node count is `1 + maxIterations + ceil(maxIterations / groupSize)` instead of
- * `2 * maxIterations`. The group position comes from a slot word, so rounds with the same kernel
+ * `${gateId}-slots-write`, writes the gate slot table, so the node count is `1 + maximumIterations + ceil(maximumIterations / groupSize)` instead of
+ * `2 * maximumIterations`. The group position comes from a slot word, so rounds with the same kernel
  * variant share one pipeline whatever their index.
  *
  * @internal
@@ -376,7 +376,7 @@ export function createRasterGatedLoopNodes<Parameters>(
     gateId?: string;
     operation: string;
     state: RasterIterationState<Parameters>;
-    maxIterations: number;
+    maximumIterations: number;
     groupSize?: number;
     createRound: (round: RasterGatedRound<Parameters>) => GPUCommandNode<Parameters>;
   }
@@ -384,7 +384,7 @@ export function createRasterGatedLoopNodes<Parameters>(
   const groupSize = Math.min(
     props.groupSize ?? RASTER_GATE_INTERVAL,
     RASTER_GATE_MAXIMUM_GROUP_SIZE,
-    Math.max(props.maxIterations, 1)
+    Math.max(props.maximumIterations, 1)
   );
   const gateId = props.gateId ?? `${props.id}-gate`;
   const slotTable = createRasterGateSlotTable<Parameters>(graph, {
@@ -393,8 +393,8 @@ export function createRasterGatedLoopNodes<Parameters>(
     groupSize
   });
   const nodes: GPUCommandNode<Parameters>[] = [slotTable.writeNode];
-  for (let start = 0; start < props.maxIterations; start += groupSize) {
-    const size = Math.min(groupSize, props.maxIterations - start);
+  for (let start = 0; start < props.maximumIterations; start += groupSize) {
+    const size = Math.min(groupSize, props.maximumIterations - start);
     for (let groupOffset = 0; groupOffset < size; groupOffset++) {
       const iteration = start + groupOffset;
       const nodeId = `${props.id}-${iteration}`;
@@ -424,7 +424,7 @@ export function createRasterGatedLoopNodes<Parameters>(
         id: `${gateId}-${start}`,
         operation: props.operation,
         state: props.state,
-        maxIterations: props.maxIterations,
+        maximumIterations: props.maximumIterations,
         groupSize: slotTable.getSlot(size)
       })
     );
@@ -571,7 +571,7 @@ export type RasterTiledRelaxationProps = {
    * Unrolled iterations per execution. With `continuation` this is a budget per submission and
    * the iteration count accumulates across executions.
    */
-  maxIterations: number;
+  maximumIterations: number;
   /**
    * Opt-in continuation. An execution then resumes the previous one (no reset, no consumer
    * initialization) when the state says that one stopped unconverged and its restart word is 0,
@@ -722,7 +722,7 @@ function createContinuedRelaxation<Parameters>(
   state[stateOffset + 1u] = 1u;
   state[stateOffset + 3u] = 0u;
   if (!canResume) { state[stateOffset + 2u] = 0u; }
-  state[stateOffset + ${CONTINUATION_LIMIT_WORD}u] = state[stateOffset + 2u] + ${props.maxIterations}u;
+  state[stateOffset + ${CONTINUATION_LIMIT_WORD}u] = state[stateOffset + 2u] + ${props.maximumIterations}u;
   ${state.gate.armWGSL}`
     }),
     createWGSLKernelNode<Parameters>(graph, {
@@ -753,7 +753,7 @@ fn getRelaxationTile(cell: u32) -> u32 {
 }
 
 /**
- * Returns `maxIterations` pairs of GPU-gated tiled relaxation and gate nodes.
+ * Returns `maximumIterations` pairs of GPU-gated tiled relaxation and gate nodes.
  *
  * Each relaxation computes, for every valid cell `c` of an active tile,
  * `value[c] = min(value[c], min over valid D8 neighbors n of getRelaxationCandidate(...))`.
@@ -1042,7 +1042,7 @@ settledAt[settledAtOffset + index] = 0u;`,
       gateId: `${props.id}-relax-gate`,
       operation: props.operation,
       state,
-      maxIterations: props.maxIterations,
+      maximumIterations: props.maximumIterations,
       groupSize: props.gateInterval,
       createRound: ({nodeId, iteration, slotBinding, condition, extraResources}) => {
         // After the plain phase the schedule cycles tiled, right, left, down, up.

@@ -66,7 +66,7 @@ it('R1 writes exact unresolved words only inside an offset accumulation view', a
         width: 2,
         height: 1,
         cellSizeMode: 'uniform',
-        maxIterations: 1,
+        maximumIterations: 1,
         elevation,
         receivers,
         accumulation,

@@ -32,8 +32,8 @@ export function getIsochronesEncodedInitialValue(mode: GPUNetworkIsochronesMode)
 }
 
 /**
- * Writes the {@link GPUIsobands} parameter view from the isochrone parameters (cell sizes from the
- * extent and the raster size). @internal
+ * Packs the world affine of the point grid into the isoband parameters. The frame extent gives
+ * the outer edges, so the affine origin is the center of the first pixel. @internal
  */
 export function createIsochronesBandParametersNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -56,18 +56,22 @@ export function createIsochronesBandParametersNode<Parameters>(
     invocationCount: 1,
     declarations: `const WIDTH: f32 = ${props.width}.0;
 const HEIGHT: f32 = ${props.height}.0;`,
-    body: `bandParams[bandParamsOffset] = params[paramsOffset];
+    body: `let columnStep = (params[paramsOffset + 3u] - params[paramsOffset + 1u]) / WIDTH;
+  let rowStep = (params[paramsOffset + 4u] - params[paramsOffset + 2u]) / HEIGHT;
+  bandParams[bandParamsOffset] = params[paramsOffset];
   bandParams[bandParamsOffset + 1u] = params[paramsOffset + 7u];
   bandParams[bandParamsOffset + 2u] = params[paramsOffset + 8u];
-  bandParams[bandParamsOffset + 3u] = 0.0;
-  bandParams[bandParamsOffset + 4u] = params[paramsOffset + 1u];
-  bandParams[bandParamsOffset + 5u] = params[paramsOffset + 2u];
-  bandParams[bandParamsOffset + 6u] = params[paramsOffset + 3u];
-  bandParams[bandParamsOffset + 7u] = params[paramsOffset + 4u];
-  bandParams[bandParamsOffset + 8u] = (params[paramsOffset + 3u] - params[paramsOffset + 1u]) / WIDTH;
-  bandParams[bandParamsOffset + 9u] = (params[paramsOffset + 4u] - params[paramsOffset + 2u]) / HEIGHT;
+  // Match the splat: combine the half-cell shift with the index before adding the origin.
+  bandParams[bandParamsOffset + 3u] = params[paramsOffset + 1u];
+  bandParams[bandParamsOffset + 4u] = params[paramsOffset + 2u];
+  bandParams[bandParamsOffset + 5u] = columnStep;
+  bandParams[bandParamsOffset + 6u] = 0.0;
+  bandParams[bandParamsOffset + 7u] = 0.0;
+  bandParams[bandParamsOffset + 8u] = rowStep;
+  bandParams[bandParamsOffset + 9u] = 0.0;
   bandParams[bandParamsOffset + 10u] = 0.0;
-  bandParams[bandParamsOffset + 11u] = 0.0;`
+  bandParams[bandParamsOffset + 11u] = 0.5;
+  bandParams[bandParamsOffset + 12u] = 0.0;`
   });
 }
 

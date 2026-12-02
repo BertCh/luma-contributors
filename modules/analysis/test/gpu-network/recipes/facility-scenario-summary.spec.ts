@@ -6,9 +6,150 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {addFacilityScenarioRecipe} from '../../../src/gpu-network/recipes/network-scenarios-recipe';
 import {getGPUNetworkAccessibilityParameterValues} from '../../../src/gpu-network/network-accessibility/index';
+import {GPUNetworkCostMatrix} from '../../../src/gpu-network/network-accessibility/gpu-network-cost-matrix';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {RecipeTestFixture} from '../../gpu-spatial-analysis/recipes/recipe-harness';
+
+it.each([
+  1, 8
+])('uses route evidence to classify demand (%d routing rounds)', async maximumIterations => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = new RecipeTestFixture(device, 'facility-route-evidence');
+  try {
+    const exhausted = maximumIterations === 1;
+    const demandNodes = exhausted ? Uint32Array.of(2) : Uint32Array.of(1, 2, 3);
+    const demandCount = demandNodes.length;
+    const horizon = fixture.output('horizon', 'float32', 1);
+    const converged = fixture.output('converged', 'uint32', 1);
+    const costs = fixture.output('costs', 'float32', demandCount);
+    const matrix = new GPUNetworkCostMatrix({
+      // Reverse CSR for demand-to-facility trips. Node 3 is disconnected.
+      topology: {
+        offsets: fixture.input('offsets', Uint32Array.of(0, 1, 2, 2, 2), 'uint32', 5),
+        neighbors: fixture.input('neighbors', Uint32Array.of(1, 2), 'uint32', 2),
+        weights: fixture.input('weights', Float32Array.of(2, 3), 'float32', 2)
+      },
+      direction: 'target-to-start',
+      startNodes: fixture.input('facility-node', Uint32Array.of(0), 'uint32', 1),
+      targetNodes: fixture.input('demand-nodes', demandNodes, 'uint32', demandCount),
+      maximumIterations,
+      localIterations: 1,
+      costLimit: horizon.view,
+      output: {costs: costs.view, status: {converged: converged.view}}
+    });
+    fixture.graph.add(matrix);
+    const parameters = fixture.output('parameters', 'float32', 4);
+    const accessibility = fixture.output('accessibility', 'float32', demandCount);
+    const nearestCosts = fixture.output('nearest-costs', 'float32', demandCount);
+    const nearestFacilities = fixture.output('nearest-facilities', 'uint32', demandCount);
+    const mask = fixture.output('mask', 'uint32', 1);
+    const covered = fixture.output('covered', 'float32', 1);
+    const uncovered = fixture.output('uncovered', 'float32', 1);
+    const unknown = fixture.output('unknown', 'float32', 1);
+    const complete = fixture.output('complete', 'uint32', 1);
+    addFacilityScenarioRecipe(fixture.graph, {
+      matrix: matrix.result,
+      demand: fixture.input(
+        'demand',
+        exhausted ? Float32Array.of(7) : Float32Array.of(2, 3, 5),
+        'float32',
+        demandCount
+      ),
+      supply: fixture.input('supply', Float32Array.of(1), 'float32', 1),
+      facilityMask: mask.view,
+      parameters: parameters.view,
+      outputs: {
+        accessibility: accessibility.view,
+        nearestCosts: nearestCosts.view,
+        nearestFacilities: nearestFacilities.view,
+        coveredDemand: covered.view,
+        uncoveredDemand: uncovered.view,
+        unknownDemand: unknown.view,
+        complete: complete.view
+      }
+    });
+    const scenarios = exhausted
+      ? [
+          {
+            horizon: 6,
+            threshold: 1,
+            open: 1,
+            converged: 0,
+            complete: 0,
+            nearest: [NaN],
+            totals: [0, 0, 7]
+          },
+          {
+            horizon: 6,
+            threshold: 1,
+            open: 0,
+            converged: 0,
+            complete: 0,
+            nearest: [Infinity],
+            totals: [0, 7, 0]
+          }
+        ]
+      : [
+          {
+            horizon: 2,
+            threshold: 6,
+            open: 1,
+            converged: 1,
+            complete: 0,
+            nearest: [2, NaN, NaN],
+            totals: [2, 0, 8]
+          },
+          {
+            horizon: 2,
+            threshold: 2,
+            open: 1,
+            converged: 1,
+            complete: 1,
+            nearest: [2, NaN, NaN],
+            totals: [2, 8, 0]
+          },
+          {
+            horizon: Infinity,
+            threshold: 6,
+            open: 1,
+            converged: 1,
+            complete: 1,
+            nearest: [2, 5, Infinity],
+            totals: [5, 5, 0]
+          }
+        ];
+    for (const scenario of scenarios) {
+      horizon.buffer.write(Float32Array.of(scenario.horizon));
+      mask.buffer.write(Uint32Array.of(scenario.open));
+      parameters.buffer.write(
+        getGPUNetworkAccessibilityParameterValues({threshold: scenario.threshold})
+      );
+      fixture.run();
+      expect(await fixture.readUint32(converged, 1)).toEqual([scenario.converged]);
+      expect(await fixture.readUint32(complete, 1)).toEqual([scenario.complete]);
+      expect(await fixture.readFloat32(nearestCosts, demandCount)).toEqual(scenario.nearest);
+      expect(await fixture.readUint32(nearestFacilities, demandCount)).toEqual(
+        scenario.nearest.map(cost => (Number.isFinite(cost) ? 0 : 0xffffffff))
+      );
+      expect(
+        (
+          await Promise.all(
+            [covered, uncovered, unknown].map(total => fixture.readFloat32(total, 1))
+          )
+        ).flat()
+      ).toEqual(scenario.totals);
+      if (scenario.converged) {
+        expect(await fixture.readFloat32(accessibility, demandCount)).toEqual(
+          scenario.nearest.map(cost => Number(Number.isFinite(cost) && cost <= scenario.threshold))
+        );
+      }
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
 
 it('parallel facility summaries match a float64 demand oracle across partial groups and live masks', async () => {
   const device = await getWebGPUTestDevice();

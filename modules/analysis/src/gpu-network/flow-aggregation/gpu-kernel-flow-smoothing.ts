@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateNetworkViewBindings,
   validateNetworkOutputsDisjointFromInputs,
@@ -34,6 +37,109 @@ import {getMovementDistanceWGSL} from '../../gpu-spatial-analysis/trajectory-sta
 
 const OPERATION = 'GPUKernelFlowSmoothing';
 
+// In units of 2^-149, a finite float32 has at most 277 bits. Each sign's sum of up to
+// 1024 weights and one threshold fits in nine uint32 words (288 bits).
+const EXACT_NEIGHBORHOOD_WEIGHT_WGSL = /* wgsl */ `
+fn addWeight(total: ptr<function, array<u32, 9>>, magnitude: u32) {
+  let exponent = magnitude >> 23u;
+  let significand = (magnitude & 0x7fffffu) | select(0u, 0x800000u, exponent != 0u);
+  let shift = max(exponent, 1u) - 1u;
+  let word = shift / 32u;
+  let offset = shift % 32u;
+  let low = significand << offset;
+  let high = select(0u, significand >> ((32u - offset) % 32u), offset != 0u);
+  let previousLow = (*total)[word];
+  (*total)[word] = previousLow + low;
+  var addend = high + u32((*total)[word] < previousLow);
+  for (var nextWord = word + 1u; nextWord < 9u && addend != 0u; nextWord++) {
+    let previous = (*total)[nextWord];
+    (*total)[nextWord] = previous + addend;
+    addend = u32((*total)[nextWord] < previous);
+  }
+}
+
+fn meetsExactSize(center: u32, radius: f32, sizeBits: u32, approximateResult: bool) -> bool {
+  let sizeMagnitude = sizeBits & 0x7fffffffu;
+  if (sizeMagnitude >= 0x7f800000u) { return approximateResult; }
+  var positive: array<u32, 9>;
+  var negative: array<u32, 9>;
+  // Compare sum(weights) - size to zero.
+  if (sizeBits >> 31u == 0u) {
+    addWeight(&negative, sizeMagnitude);
+  } else {
+    addWeight(&positive, sizeMagnitude);
+  }
+  for (var zone = 0u; zone < ZONE_COUNT; zone++) {
+    if (rowDistance(center, zone) <= radius) {
+      let bits = locationWeights[locationWeightsOffset + zone];
+      let magnitude = bits & 0x7fffffffu;
+      if (magnitude >= 0x7f800000u) { return approximateResult; }
+      if (bits >> 31u == 0u) {
+        addWeight(&positive, magnitude);
+      } else {
+        addWeight(&negative, magnitude);
+      }
+    }
+  }
+  for (var remaining = 9u; remaining > 0u; remaining--) {
+    let word = remaining - 1u;
+    if (positive[word] != negative[word]) { return positive[word] > negative[word]; }
+  }
+  return true;
+}
+`;
+
+function getFlowWeightedMeanWGSL(weightRow: string, value: string, output: string) {
+  return /* wgsl */ `
+  const MAXIMUM_FLOAT: f32 = 0x1.fffffep127;
+  // A power of two preserves large significands and leaves room for 1024 terms.
+  const SCALE_DOWN: f32 = 0x1p-11;
+  const SCALE_UP: f32 = 0x1p11;
+  const SCALED_LIMIT: f32 = MAXIMUM_FLOAT * SCALE_DOWN;
+  let origin = index / ZONE_COUNT;
+  let destination = index % ZONE_COUNT;
+  var sum = 0.0;
+  var total = 0.0;
+  var valueScale = 1.0;
+  for (var neighbour = 0u; neighbour < ZONE_COUNT; neighbour = neighbour + 1u) {
+    let weight = kernelWeights[kernelWeightsOffset + ${weightRow} * ZONE_COUNT + neighbour];
+    total = total + weight;
+    if (weight != 0.0) {
+      let value = ${value};
+      // Weights are at most one. Overflow requires a large same-sign weighted addition.
+      if (valueScale == 1.0 && max(abs(sum), abs(value)) >= 0x1p127) {
+        let weightedValue = weight * value;
+        let largerMagnitude = max(abs(sum), abs(weightedValue));
+        let sameSign = (sum > 0.0 && weightedValue > 0.0) ||
+          (sum < 0.0 && weightedValue < 0.0);
+        // Subtracting the larger magnitude from the limit is exact in this range.
+        // Include equality to cover rounding if the multiply and add are fused.
+        if (sameSign && largerMagnitude >= 0x1p127 && largerMagnitude <= MAXIMUM_FLOAT &&
+            min(abs(sum), abs(weightedValue)) >= MAXIMUM_FLOAT - largerMagnitude) {
+          valueScale = SCALE_DOWN;
+          sum = sum * valueScale;
+        }
+      }
+      if (valueScale == 1.0) {
+        sum = sum + weight * value;
+      } else {
+        sum = sum + weight * (value * valueScale);
+        // Once the numerator fits again, keep subsequent small terms at full precision.
+        if (abs(sum) <= SCALED_LIMIT) {
+          sum = sum * SCALE_UP;
+          valueScale = 1.0;
+        }
+      }
+    }
+  }
+  var mean = sum / total;
+  if (valueScale != 1.0 && (bitcast<u32>(mean) & 0x7fffffffu) < 0x7f800000u) {
+    // Rounding in the quotient can overshoot the largest representable finite mean.
+    mean = clamp(mean, -SCALED_LIMIT, SCALED_LIMIT) * SCALE_UP;
+  }
+  ${output} = mean;`;
+}
+
 /**
  * Largest accepted zone count. The contributor is registered with `tier: 'reference'`: the
  * neighbourhood radius of a zone compares every zone with every other (`zoneCount^2` per zone) and
@@ -49,8 +155,8 @@ export const GPU_KERNEL_FLOW_SMOOTHING_PARAMETER_LENGTH = 4;
 export type GPUKernelFlowSmoothingSettings = {
   /**
    * Weighted size `p` of a zone's neighbourhood, in the unit of `locationWeights`: the nearest
-   * zones are taken until their weights sum to at least `p`. A value of 0 or less keeps only the
-   * zone itself (and zones at distance 0), which reproduces the input.
+   * zones are taken until their weights sum to at least `p`. A value of 0 or less reproduces the
+   * input for distinct centroids. Coincident zones receive equal kernel weight under the tie rule.
    */
   neighborhoodSize: number;
   /**
@@ -115,6 +221,8 @@ export type GPUKernelFlowSmoothingFlows =
         candidateOverflow?: GraphDataView<'uint32'>;
         /** GPUFlowAggregation's original candidate-loss spelling. */
         pairOverflow?: GraphDataView<'uint32'>;
+        /** Optional one-row certificate; zero means that the producer did not certify its result. */
+        complete?: GraphDataView<'uint32'>;
         /** Explicit guarantee for producers whose candidate construction cannot lose rows. */
         completeness?: 'no-candidate-loss';
       };
@@ -175,8 +283,8 @@ export type GPUKernelFlowSmoothingProps = {
  * The weighting is separable, so it is computed as two passes (rows, then columns).
  * The neighbourhood size, the kernel and the bandwidth ratio are this contributor's own choices.
  * Tests use a binary64 reference written from the definition above, a three-zone case worked by
- * hand, and closed-form limits (identity for a zero-size neighbourhood, the global mean for a
- * very wide kernel). Flow selection (removing duplicates) is not provided.
+ * hand, and closed-form limits (identity for a zero-size neighbourhood with distinct centroids,
+ * the global mean for a very wide kernel). Flow selection (removing duplicates) is not provided.
  *
  * Tier: reference, see {@link GPU_KERNEL_FLOW_SMOOTHING_MAXIMUM_ZONES}.
  */
@@ -258,9 +366,14 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
           "flows.status.completeness must be 'no-candidate-loss'"
         );
       }
-      for (const view of getSmoothingPairEvidence(flows)) {
-        validateSinglePackedView(view, ['uint32'], `${id} flows count/status`);
-        validateRequirement(id, view.length >= 1, 'flows count/status must have at least 1 row');
+      for (const [name, view] of getSmoothingPairEvidence(flows)) {
+        const path: string = flows.status ? `flows.status.${name}` : 'flows.count';
+        validateSinglePackedView(view, ['uint32'], {id, contributor: OPERATION}, path);
+        if (flows.status) {
+          validateViewLength(id, path, view, 1);
+        } else {
+          validateRequirement(id, view.length >= 1, 'flows.count must have at least 1 uint32 row');
+        }
       }
       validateViewLength(
         id,
@@ -272,7 +385,7 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
       validateRequirement(
         id,
         Boolean(flows.status?.count ?? flows.count),
-        'flows.count must contain one uint32 row'
+        'flows.count must have at least 1 uint32 row'
       );
     }
     validateSinglePackedView(output.smoothed, ['float32'], `${id} output.smoothed`);
@@ -303,12 +416,15 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
               flows.originZoneIds,
               flows.destinationZoneIds,
               flows.weights,
-              ...getSmoothingPairEvidence(flows)
+              ...getSmoothingPairEvidence(flows).map(([, view]) => view)
             ])
       ]
     );
     this.id = id;
-    this.props = props;
+    this.props = Object.freeze({
+      ...props,
+      ...(props.spatialContext ? {spatialContext: this.spatialContext} : {})
+    });
   }
 
   getCommandNodes<Parameters>(
@@ -332,7 +448,7 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
               flows.originZoneIds,
               flows.destinationZoneIds,
               flows.weights,
-              ...getSmoothingPairEvidence(flows)
+              ...getSmoothingPairEvidence(flows).map(([, view]) => view)
             ])
       ],
       {
@@ -402,26 +518,46 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
         invocationCount: zoneCount,
         bindings: [
           {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
-          {name: 'locationWeights', view: props.locationWeights, type: 'f32', access: 'read'},
-          {name: 'parameters', view: props.parameters, type: 'f32', access: 'read'},
+          {name: 'locationWeights', view: props.locationWeights, type: 'u32', access: 'read'},
+          {name: 'parameters', view: props.parameters, type: 'u32', access: 'read'},
           {name: 'radii', view: radii, type: 'f32', access: 'read_write'}
         ],
         declarations: `${distanceSource}
-const ZONE_COUNT: u32 = ${zoneCount}u;`,
+const ZONE_COUNT: u32 = ${zoneCount}u;
+${EXACT_NEIGHBORHOOD_WEIGHT_WGSL}`,
         body: /* wgsl */ `
-  let size = parameters[parametersOffset];
+  let sizeBits = parameters[parametersOffset];
+  let size = bitcast<f32>(sizeBits);
   var best = -1.0;
   var farthest = 0.0;
   for (var candidate = 0u; candidate < ZONE_COUNT; candidate = candidate + 1u) {
     let radius = rowDistance(index, candidate);
     farthest = max(farthest, radius);
+    if (best >= 0.0 && radius >= best) { continue; }
     var weight = 0.0;
+    var absoluteWeight = 0.0;
+    var needsExactSum = false;
     for (var zone = 0u; zone < ZONE_COUNT; zone = zone + 1u) {
       if (rowDistance(index, zone) <= radius) {
-        weight = weight + locationWeights[locationWeightsOffset + zone];
+        let bits = locationWeights[locationWeightsOffset + zone];
+        let magnitude = bits & 0x7fffffffu;
+        if (magnitude > bitcast<u32>(0x1p127 / f32(ZONE_COUNT)) && magnitude < 0x7f800000u) {
+          needsExactSum = true;
+          break;
+        }
+        let value = bitcast<f32>(bits);
+        weight = weight + value;
+        absoluteWeight = absoluteWeight + abs(value);
       }
     }
-    if (weight >= size && (best < 0.0 || radius < best)) {
+    // Allow for accumulated rounding, the rounded comparison difference and subnormal flushing.
+    // Halve the distance to the threshold and the bound so the difference cannot overflow.
+    let roundingBound = f32(ZONE_COUNT) * (0x1p-22 * absoluteWeight + 0x1p-125);
+    var meetsSize = weight >= size;
+    if (needsExactSum || abs(0.5 * weight - 0.5 * size) <= 0.5 * roundingBound) {
+      meetsSize = meetsExactSize(index, radius, sizeBits, meetsSize);
+    }
+    if (meetsSize && (best < 0.0 || radius < best)) {
       best = radius;
     }
   }
@@ -476,19 +612,11 @@ const RADIUS_MEMBERSHIP_MARGIN: f32 = 1.000001;`,
           {name: 'rowSmoothed', view: rowSmoothed, type: 'f32', access: 'read_write'}
         ],
         declarations: `const ZONE_COUNT: u32 = ${zoneCount}u;`,
-        body: /* wgsl */ `
-  let origin = index / ZONE_COUNT;
-  let destination = index % ZONE_COUNT;
-  var sum = 0.0;
-  var total = 0.0;
-  for (var neighbour = 0u; neighbour < ZONE_COUNT; neighbour = neighbour + 1u) {
-    let weight = kernelWeights[kernelWeightsOffset + origin * ZONE_COUNT + neighbour];
-    total = total + weight;
-    if (weight != 0.0) {
-      sum = sum + weight * matrix[matrixOffset + neighbour * ZONE_COUNT + destination];
-    }
-  }
-  rowSmoothed[rowSmoothedOffset + index] = sum / total;`
+        body: getFlowWeightedMeanWGSL(
+          'origin',
+          'matrix[matrixOffset + neighbour * ZONE_COUNT + destination]',
+          'rowSmoothed[rowSmoothedOffset + index]'
+        )
       }),
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-columns`,
@@ -501,26 +629,33 @@ const RADIUS_MEMBERSHIP_MARGIN: f32 = 1.000001;`,
           {name: 'smoothed', view: output.smoothed, type: 'f32', access: 'read_write'}
         ],
         declarations: `const ZONE_COUNT: u32 = ${zoneCount}u;`,
-        body: /* wgsl */ `
-  let origin = index / ZONE_COUNT;
-  let destination = index % ZONE_COUNT;
-  var sum = 0.0;
-  var total = 0.0;
-  for (var neighbour = 0u; neighbour < ZONE_COUNT; neighbour = neighbour + 1u) {
-    let weight = kernelWeights[kernelWeightsOffset + destination * ZONE_COUNT + neighbour];
-    total = total + weight;
-    if (weight != 0.0) {
-      sum = sum + weight * rowSmoothed[rowSmoothedOffset + origin * ZONE_COUNT + neighbour];
-    }
-  }
-  smoothed[smoothedOffset + index] = sum / total;`
+        body: getFlowWeightedMeanWGSL(
+          'destination',
+          'rowSmoothed[rowSmoothedOffset + origin * ZONE_COUNT + neighbour]',
+          'smoothed[smoothedOffset + index]'
+        )
       })
     );
     const evidence = flows.kind === 'pairs' ? getSmoothingPairEvidence(flows) : [];
     const completeExpression =
       flows.kind === 'matrix'
         ? 'true'
-        : `count[countOffset] <= ${flows.originZoneIds.length}u${flows.status ? ' && overflow[overflowOffset] == 0u' : ''}${flows.status?.candidateOverflow ? ' && candidateOverflow[candidateOverflowOffset] == 0u' : ''}${flows.status?.pairOverflow ? ' && pairOverflow[pairOverflowOffset] == 0u' : ''}${flows.status && !flows.status.candidateOverflow && !flows.status.pairOverflow && flows.status.completeness !== 'no-candidate-loss' ? ' && false' : ''}`;
+        : [
+            `count[countOffset] <= ${flows.originZoneIds.length}u`,
+            ...evidence.flatMap(([name]) =>
+              name === 'count'
+                ? []
+                : name === 'complete'
+                  ? ['inputComplete[inputCompleteOffset] != 0u']
+                  : [`${name}[${name}Offset] == 0u`]
+            ),
+            ...(flows.status &&
+            !flows.status.candidateOverflow &&
+            !flows.status.pairOverflow &&
+            flows.status.completeness !== 'no-candidate-loss'
+              ? ['false']
+              : [])
+          ].join(' && ');
     if (output.status || flows.kind === 'pairs')
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
@@ -529,15 +664,8 @@ const RADIUS_MEMBERSHIP_MARGIN: f32 = 1.000001;`,
           variant: 'completeness',
           invocationCount: output.status ? 1 : matrixLength,
           bindings: [
-            ...evidence.map((view, index) => ({
-              name: [
-                'count',
-                'overflow',
-                ...(flows.kind === 'pairs' && flows.status?.candidateOverflow
-                  ? ['candidateOverflow']
-                  : []),
-                ...(flows.kind === 'pairs' && flows.status?.pairOverflow ? ['pairOverflow'] : [])
-              ][index],
+            ...evidence.map(([name, view]) => ({
+              name: name === 'complete' ? 'inputComplete' : name,
               view,
               type: 'u32' as const,
               access: 'read' as const
@@ -571,18 +699,16 @@ ${output.status ? 'if (index == 0u) { complete[completeOffset] = select(0u, 1u, 
   }
 }
 
-function getSmoothingPairEvidence(
-  flows: Extract<GPUKernelFlowSmoothingFlows, {kind: 'pairs'}>
-): GraphDataView<'uint32'>[] {
+function getSmoothingPairEvidence(flows: Extract<GPUKernelFlowSmoothingFlows, {kind: 'pairs'}>) {
   if (flows.status)
-    return [
-      flows.status.count,
-      flows.status.overflow,
-      ...(flows.status.candidateOverflow ? [flows.status.candidateOverflow] : []),
-      ...(flows.status.pairOverflow ? [flows.status.pairOverflow] : [])
-    ];
+    return (['count', 'overflow', 'candidateOverflow', 'pairOverflow', 'complete'] as const)
+      .map(name => [name, flows.status?.[name]] as const)
+      .filter(
+        (entry): entry is readonly [(typeof entry)[0], GraphDataView<'uint32'>] =>
+          entry[1] !== undefined
+      );
   const count = flows.count;
-  return count ? [count] : [];
+  return count ? [['count', count] as const] : [];
 }
 
 function snapshotKernelFlowSmoothingProps(originalProps: GPUKernelFlowSmoothingProps) {
@@ -620,9 +746,9 @@ function snapshotKernelFlowSmoothingProps(originalProps: GPUKernelFlowSmoothingP
     'radii',
     'status'
   ]);
-  return {
+  return Object.freeze({
     ...settings,
-    flows: {
+    flows: Object.freeze({
       ...flowSettings,
       ...(flowSettings.kind === 'pairs' &&
       flowSettings.status &&
@@ -633,16 +759,23 @@ function snapshotKernelFlowSmoothingProps(originalProps: GPUKernelFlowSmoothingP
               'overflow',
               'candidateOverflow',
               'pairOverflow',
+              'complete',
               'completeness'
             ])
           }
         : {})
-    },
-    output: {
+    }),
+    output: Object.freeze({
       ...outputSettings,
       ...(outputSettings.status
-        ? {status: captureConstructionFields(outputSettings.status, ['complete'])}
+        ? {
+            status: captureWritableStatusFields(
+              settings.id ?? 'kernel-flow-smoothing',
+              outputSettings.status,
+              ['complete']
+            )
+          }
         : {})
-    }
-  };
+    })
+  });
 }

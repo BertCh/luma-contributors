@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-network.subgraph-filter.range</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{live}{m}\\leftarrow\\term{live}{m}\\land\\bigl(\\term{parameters}{p}[\\term{base}{b}]\\le\\term{value}{x}&lt;\\term{parameters}{p}[\\term{base}{b}+1]\\bigr)</pre><p class=\"lens-ascii\">For every enabled range, live = live &amp;&amp; value &gt;= parameters[base] &amp;&amp; value &lt; parameters[base + 1]: half-open, so the maximum itself is excluded, and a NaN value never passes. A disabled range (parameters[base + 2] == 0) is skipped. The mask starts at 1 (or at the caller mask), so the result is the AND of all ranges; an edge slot is finally kept only when both of its endpoints are live, and dropIsolated also removes nodes left without a live slot. Integer and comparison arithmetic only, so the result is exact.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-value=\"live\">slot is kept · output · live</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-value=\"parameters\">range bounds · parameter · parameters</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-value=\"base\">range record offset · intermediate · base</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-value=\"value\">column value · input · value</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-network.subgraph-filter.range</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{live}{m}\\leftarrow\\term{live}{m}\\land\\bigl(\\term{parameters}{p}[\\term{base}{b}]\\le\\term{value}{x}&lt;\\term{parameters}{p}[\\term{base}{b}+1]\\bigr)</pre><p class=\"lens-ascii\">For every enabled range, live = live &amp;&amp; value &gt;= parameters[base] &amp;&amp; value &lt; parameters[base + 1]: half-open, so the maximum itself is excluded, and a NaN value never passes. A disabled range (parameters[base + 2] == 0) is skipped. The mask starts at 1 (or at the caller mask), so the result is the AND of all ranges; an edge slot is finally kept only when both of its endpoints are live, and dropIsolated also removes nodes left without a live slot. Integer and comparison arithmetic only, so the result is exact.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-value=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-symbol-id=\"live\">slot is kept · output · live</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-value=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-symbol-id=\"parameters\">range bounds · parameter · parameters</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-value=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-symbol-id=\"base\">range record offset · intermediate · base</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-value=\"gpu-network.network-subgraph-filter-compiled:network-subgraph-filter-edge-columns-0\" data-symbol-id=\"value\">column value · input · value</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -69,8 +69,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:18.567Z",
-    "runId": "run-b81d7daa",
+    "date": "2026-12-02T09:39:42.356Z",
+    "runId": "run-3d039fea",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -78,7 +78,7 @@
     ]
   },
   "state": {
-    "runId": "run-b81d7daa",
+    "runId": "run-3d039fea",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

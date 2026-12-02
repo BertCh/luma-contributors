@@ -17,13 +17,18 @@ import {
   validateGraphOutputsDisjointFromInputs,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {IS_NAN_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {IS_FINITE_VALUE_WGSL, IS_NAN_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
 import {getNextPowerOfTwo} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateDisjointWritableViews,
+  validateGraphChunkBindingRanges
+} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {validateSegmentBVHScratch} from '../segment-intersection/segment-storage-validation';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,
@@ -39,10 +44,39 @@ const SPATIAL_CONTEXT_SUPPORT = Object.freeze({
 /** Reference count above which the global mode searches a BVH instead of scanning every row. */
 const BVH_MINIMUM_REFERENCES = 64;
 
-import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {validateSegmentBVHScratch} from '../segment-intersection/segment-storage-validation';
-
 const OPERATION = 'GPUVertexSnap';
+
+const SQUARED_DISTANCE_WGSL = /* wgsl */ `
+${IS_FINITE_VALUE_WGSL}
+// Compare (magnitude band, squared distance) lexicographically. Bands are split at
+// Euclidean lengths 2^-63 and 2^63. Test the squared length, since both components
+// can contribute at a boundary. Power-of-two scaling keeps extreme squares in range.
+fn squaredDistance(delta: vec2f) -> vec2f {
+  if (!isFiniteValue(delta.x) || !isFiniteValue(delta.y)) {
+    return vec2f(3.0, 0.0);
+  }
+  let largest = max(abs(delta.x), abs(delta.y));
+  if (largest < ${2 ** -63}) {
+    let scaled = delta * ${2 ** 96};
+    let square = dot(scaled, scaled);
+    if (square < ${(2 ** 66).toExponential()}) {
+      return vec2f(0.0, square);
+    }
+  }
+  if (largest >= ${(2 ** 62).toExponential()}) {
+    let scaled = delta * ${2 ** -96};
+    let square = dot(scaled, scaled);
+    if (square >= ${2 ** -66}) {
+      return vec2f(2.0, square);
+    }
+  }
+  return vec2f(1.0, dot(delta, delta));
+}
+
+fn distanceLess(first: vec2f, second: vec2f) -> bool {
+  return first.x < second.x || (first.x == second.x && first.y < second.y);
+}
+`;
 
 /** Number of float32 elements in a {@link GPUVertexSnap} parameter buffer. */
 export const GPU_VERTEX_SNAP_PARAMETER_LENGTH = 4;
@@ -61,7 +95,7 @@ export type GPUVertexSnapParameters = {
  *
  * @param parameters Parameters to encode.
  * @param target Optional destination of at least 4 elements.
- * @throws If the tolerance is negative or not finite, or `target` is too short.
+ * @throws If the tolerance is negative or rounds to a nonfinite float32, or `target` is too short.
  */
 export function getGPUVertexSnapParameterValues(
   parameters: GPUVertexSnapParameters,
@@ -70,10 +104,15 @@ export function getGPUVertexSnapParameterValues(
   if (target.length < GPU_VERTEX_SNAP_PARAMETER_LENGTH) {
     throw new Error(`Vertex snap target must hold ${GPU_VERTEX_SNAP_PARAMETER_LENGTH} elements`);
   }
-  if (!Number.isFinite(parameters.tolerance) || parameters.tolerance < 0) {
+  const {tolerance} = parameters;
+  if (!Number.isFinite(tolerance) || tolerance < 0) {
     throw new Error('Vertex snap tolerance must be a non-negative finite number');
   }
-  target.set([parameters.tolerance, 0, 0, 0]);
+  const packedTolerance = Math.fround(tolerance);
+  if (!Number.isFinite(packedTolerance)) {
+    throw new Error('Vertex snap tolerance must be finite in float32');
+  }
+  target.set([packedTolerance, 0, 0, 0]);
   return target;
 }
 
@@ -141,8 +180,8 @@ export type GPUVertexSnapProps = {
  * result is identical to a linear scan (box distances are exact lower bounds in f32, and ties
  * keep the lowest row). Pairwise mode and small reference sets scan the vertex's reference range
  * linearly, `O(vertices * references per feature)`. No atomics, deterministic. The
- * tolerance is read per frame. Precision: f32 squared distances (relative error about `1e-7`
- * around the tolerance boundary).
+ * tolerance is read per frame. Precision: f32 squared distances, scaled at extreme magnitudes
+ * (relative error about `1e-7` around the tolerance boundary).
  */
 export class GPUVertexSnap implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
@@ -211,6 +250,14 @@ export class GPUVertexSnap implements GPUCommandNodeProducer {
       if (props.output.referenceRows.length !== props.positions.length) {
         throw new Error(`${id} output.referenceRows must hold ${props.positions.length} rows`);
       }
+      validateDisjointWritableViews(
+        id,
+        {
+          'output.positions': props.output.positions,
+          'output.referenceRows': props.output.referenceRows
+        },
+        {strictAlignedBindings: true}
+      );
     }
     validateGraphOutputsDisjointFromInputs(
       id,
@@ -303,15 +350,16 @@ const FEATURE_COUNT: u32 = ${props.featureOffsets ? props.featureOffsets.length 
 const REFERENCE_COUNT: u32 = ${props.referencePositions.length}u;
 const NO_REFERENCE: u32 = 0xffffffffu;
 ${IS_NAN_BITS_WGSL}
+${SQUARED_DISTANCE_WGSL}
 ${
   useBVH
     ? `const INTERNAL_NODE_COUNT: u32 = ${bvhInternalNodeCount}u;
-fn boxDistanceSquared(node: u32, point: vec2f) -> f32 {
+fn boxDistanceSquared(node: u32, point: vec2f) -> vec2f {
   let component = node * 2u;
   let minimum = vec2f(nodeMinima[nodeMinimaOffset + component], nodeMinima[nodeMinimaOffset + component + 1u]);
   let maximum = vec2f(nodeMaxima[nodeMaximaOffset + component], nodeMaxima[nodeMaximaOffset + component + 1u]);
   let gap = max(max(minimum - point, point - maximum), vec2f(0.0));
-  return dot(gap, gap);
+  return squaredDistance(gap);
 }`
     : ''
 }
@@ -338,7 +386,7 @@ fn findFeature(row: u32) -> u32 {
     : ''
 }`,
         body: /* wgsl */ `let tolerance = max(parameters[parametersOffset], 0.0);
-  let toleranceSquared = tolerance * tolerance;
+  let toleranceSquared = squaredDistance(vec2f(tolerance, 0.0));
   let vertex = vec2<f32>(positions[positionsOffset + 2u * index], positions[positionsOffset + 2u * index + 1u]);
   var referenceStart = 0u;
   var referenceEnd = REFERENCE_COUNT;
@@ -361,14 +409,14 @@ fn findFeature(row: u32) -> u32 {
   // any vertex inside it, so pruning on '>' keeps equal-distance rows and the lowest row wins ties.
   if (!isNanBits(vertex.x) && !isNanBits(vertex.y)) {
     var stack: array<u32, 64>;
-    var stackLower: array<f32, 64>;
+    var stackLower: array<vec2f, 64>;
     var depth = 1u;
     stack[0] = 0u;
     stackLower[0] = boxDistanceSquared(0u, vertex);
     loop {
       if (depth == 0u) { break; }
       depth = depth - 1u;
-      if (stackLower[depth] > bestDistance) { continue; }
+      if (distanceLess(bestDistance, stackLower[depth])) { continue; }
       let node = stack[depth];
       if (node < INTERNAL_NODE_COUNT) {
         let first = node * 2u + 1u;
@@ -376,21 +424,21 @@ fn findFeature(row: u32) -> u32 {
         let firstLower = boxDistanceSquared(first, vertex);
         let secondLower = boxDistanceSquared(second, vertex);
         // Push the farther child first so the nearer one is popped next.
-        if (firstLower <= secondLower) {
-          if (secondLower <= bestDistance) { stack[depth] = second; stackLower[depth] = secondLower; depth = depth + 1u; }
-          if (firstLower <= bestDistance) { stack[depth] = first; stackLower[depth] = firstLower; depth = depth + 1u; }
+        if (!distanceLess(secondLower, firstLower)) {
+          if (!distanceLess(bestDistance, secondLower)) { stack[depth] = second; stackLower[depth] = secondLower; depth = depth + 1u; }
+          if (!distanceLess(bestDistance, firstLower)) { stack[depth] = first; stackLower[depth] = firstLower; depth = depth + 1u; }
         } else {
-          if (firstLower <= bestDistance) { stack[depth] = first; stackLower[depth] = firstLower; depth = depth + 1u; }
-          if (secondLower <= bestDistance) { stack[depth] = second; stackLower[depth] = secondLower; depth = depth + 1u; }
+          if (!distanceLess(bestDistance, firstLower)) { stack[depth] = first; stackLower[depth] = firstLower; depth = depth + 1u; }
+          if (!distanceLess(bestDistance, secondLower)) { stack[depth] = second; stackLower[depth] = secondLower; depth = depth + 1u; }
         }
         continue;
       }
       let row = leafIds[leafIdsOffset + node - INTERNAL_NODE_COUNT];
       if (row >= REFERENCE_COUNT) { continue; }
       let reference = vec2<f32>(referencePositions[referencePositionsOffset + 2u * row], referencePositions[referencePositionsOffset + 2u * row + 1u]);
-      let delta = reference - vertex;
-      let distanceSquared = dot(delta, delta);
-      if (distanceSquared < bestDistance || (distanceSquared == bestDistance && bestRow != NO_REFERENCE && row < bestRow)) {
+      let distanceSquared = squaredDistance(reference - vertex);
+      if (distanceLess(distanceSquared, bestDistance) ||
+          (all(distanceSquared == bestDistance) && bestRow != NO_REFERENCE && row < bestRow)) {
         bestDistance = distanceSquared;
         bestRow = row;
       }
@@ -398,10 +446,9 @@ fn findFeature(row: u32) -> u32 {
   }`
       : `for (var row = referenceStart; row < referenceEnd; row++) {
     let reference = vec2<f32>(referencePositions[referencePositionsOffset + 2u * row], referencePositions[referencePositionsOffset + 2u * row + 1u]);
-    let delta = reference - vertex;
-    let distanceSquared = dot(delta, delta);
+    let distanceSquared = squaredDistance(reference - vertex);
     // Strictly closer than the tolerance and strictly better than the best so far: ties keep the lowest row.
-    if (distanceSquared < bestDistance) {
+    if (distanceLess(distanceSquared, bestDistance)) {
       bestDistance = distanceSquared;
       bestRow = row;
     }

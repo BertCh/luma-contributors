@@ -49,7 +49,7 @@ function fixture(script: string) {
   directories.push(directory);
   mkdirSync(join(directory, 'scripts'));
   copyFileSync(join(ROOT, 'scripts', script), join(directory, 'scripts', script));
-  if (script === 'verify.mjs') {
+  if (script === 'verify.mjs' || script === 'typecheck-tests.mjs') {
     const selectionDirectory = 'scripts/test-selection';
     mkdirSync(join(directory, selectionDirectory));
     for (const file of readdirSync(join(ROOT, selectionDirectory)).filter(file =>

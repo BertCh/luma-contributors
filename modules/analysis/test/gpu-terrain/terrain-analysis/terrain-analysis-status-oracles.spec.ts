@@ -151,7 +151,7 @@ for (const algorithm of ['march', 'sweep'] as const) {
           storage: {kind: 'buffer', values: elevation.view}
         },
         parameters: fixture.input('float32', getGPUTerrainHorizonParameterValues({}, grid)).view,
-        output: {outputValidity: validity.view}
+        output: {validity: validity.view}
       })
     );
     const compiled = fixture.graph.compile();

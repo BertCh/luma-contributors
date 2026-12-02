@@ -23,7 +23,7 @@ export type TiledRelaxationEmulatorInput = {
   /** Edge cost from the neighbor in `direction` (D8 index) of `cell` into `cell`. */
   getEdgeCost: (cell: number, direction: number) => number;
   /** Unrolled gated iterations. */
-  maxIterations: number;
+  maximumIterations: number;
   /** Iteration at which directional tile sweeps start; undefined keeps plain tiled passes. */
   sweepAfterIteration?: number;
   /** Every tile starts active (the tie phase) or none (seed kernels mark tiles). */
@@ -34,7 +34,7 @@ export type TiledRelaxationEmulatorInput = {
   reversePlainWorkgroups?: boolean;
   /**
    * Continuation state of a previous execution, updated in place: the tile stamps and the
-   * cumulative iteration count. `maxIterations` is then the budget of this execution, the schedule
+   * cumulative iteration count. `maximumIterations` is then the budget of this execution, the schedule
    * and the stamps follow the cumulative count, and the returned `iterationCount` is cumulative.
    */
   state?: {stamps: Uint32Array; iterationCount: number};
@@ -136,7 +136,7 @@ export function emulateTiledRelaxation(input: TiledRelaxationEmulatorInput): {
 
   for (
     let iteration = firstIteration;
-    iteration < firstIteration + input.maxIterations;
+    iteration < firstIteration + input.maximumIterations;
     iteration++
   ) {
     const cycle =
@@ -188,8 +188,8 @@ export function emulateTiledRelaxation(input: TiledRelaxationEmulatorInput): {
       return {converged: true, iterationCount: iteration + 1};
     }
   }
-  if (input.state) input.state.iterationCount = firstIteration + input.maxIterations;
-  return {converged: false, iterationCount: firstIteration + input.maxIterations};
+  if (input.state) input.state.iterationCount = firstIteration + input.maximumIterations;
+  return {converged: false, iterationCount: firstIteration + input.maximumIterations};
 }
 
 /** Returns the D8 neighbor of `cell` in `direction`, or -1 outside the grid. */

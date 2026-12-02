@@ -692,7 +692,7 @@ ${GET_QUIET_NAN_WGSL}`,
       width,
       height,
       cellSizeMode,
-      maxIterations: maximumIterations,
+      maximumIterations: maximumIterations,
       continuation: continuation && {
         state: continuation.state,
         // Slot 0 is the engine's tile reset; these are the initialize and seed kernels.
@@ -945,7 +945,7 @@ const UNRESOLVED: u32 = ${GPU_COST_DISTANCE_UNRESOLVED}u;`,
 
   /**
    * Returns the nodes that mark every passable cost NaN when the cost relaxation stopped at
-   * `maxIterations` (library rule 9): a one-thread node arms an indirect dispatch only in that
+   * `maximumIterations` (library rule 9): a one-thread node arms an indirect dispatch only in that
    * case, so a converged run pays one tiny dispatch, not a pass over the grid.
    */
   private getUnresolvedCostNodes<Parameters>(
@@ -1094,7 +1094,7 @@ ${STRICT_PREDECESSOR_WGSL}`,
       width,
       height,
       cellSizeMode,
-      maxIterations: maximumTieIterations
+      maximumIterations: maximumTieIterations
     };
     const {relaxation: tieRelaxation, resetNodes} = createRasterTiledRelaxation<Parameters>(
       graph,

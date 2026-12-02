@@ -385,7 +385,7 @@ graph.add(new GPURasterZonalStatistics({
   grid, zones, zoneCapacity,
   values: makeGPURasterBand(opacity, grid, {validity}),
   incompleteSources: [coverage.status.candidateOverflow, coverage.status.precisionCullCount],
-  output: {means: opacityMeans, status: {incomplete}}
+  output: {mean: opacityMeans, status: {incomplete}}
 }));
 ```
 
@@ -730,9 +730,10 @@ Perspective and orthographic frames use front-to-back weights `w = T * alpha`, w
 transmittance `T = 1` and an early stop below `1e-4`. Slice frames use `w = alpha` and visit the
 entire bounded tile list. All alphas are capped at `0.99`. Validity requires a positive-weight
 visit and compares accumulated opacity with `minimumOpacity` using two-word transparency. The
-float32 attribute sum is `sum(w * attribute)` over finite tuples. Opacity normalization divides by
-those tuples' `sum(w)`. Semantic confidence is the fraction of all weight contributed by the
-dominant row's class.
+float32 attribute sum is `sum(w * attribute)` over finite tuples. The accumulator scales very
+large attributes before weighting so small normal weights can still contribute. Opacity
+normalization divides by those tuples' `sum(w)`. Semantic confidence is the fraction of all
+weight contributed by the dominant row's class.
 
 For slice density, `GPUSplatCoverage.output.alphaSum` sums capped alphas.
 `GPUSplatCrossSection.output.fieldDensity` sums uncapped Gaussian values and its
@@ -1405,7 +1406,9 @@ For a listed Gaussian, the slice frame supplies conic quadratic `Q` and amplitud
 for the Gaussian's distance from the plane. A row contributes when `min(0.99, a) >= minimumAlpha`,
 where `a = A * exp(-Q / 2)`. The walk visits the full bounded tile prefix. The deterministic frame
 order makes the float32 accumulation reproducible for a fixed frame. The density and colour sums
-collect rounding errors recovered from the float32 encodings.
+collect rounding errors recovered from the float32 encodings. Very large colour components are
+scaled before applying the Gaussian weight. The kernel divides the scaled numerator by density
+before restoring the scale.
 
 | Prop | Timing | Meaning |
 | --- | --- | --- |
@@ -1934,7 +1937,7 @@ along the vertical ray and approaches the local plane elevation for thin splats.
 | `splatDepth` | Compile-time `'ray-maximum'` (default) or `'center'`. |
 | `parameters` | Packed `[minimumAlpha, minimumOpacity, firstSurfaceOpacity]` from `getGPUSplatElevationProfileParameterValues`. Takes precedence over literals. |
 | `minimumAlpha`, `minimumOpacity`, `firstSurfaceOpacity` | Unit-interval thresholds with defaults `1 / 255`, `1 / 255`, `0.5`. Literal values initialize a settings view. Use `parameters` for live changes. |
-| `gridBounds` | Optional packed `[west, north, east, south]` from `getGPUSplatElevationProfileGridBounds(grid)`. Preserves the authored half-open extent for float32 stations. Upload it alongside camera parameters when the grid moves. |
+| `gridBounds` | Optional packed `[west, north, east, south]` from `getGPUSplatElevationProfileGridBounds(grid)`. Preserves the authored half-open extent for float32 stations. Far edges use the exact binary values of the supplied origin and cell size before directed float32 rounding. Upload it alongside camera parameters when the grid moves. |
 | `maximumTileSplats` | Compile-time number of listed splats inspected per queried tile. Defaults to 4096. |
 | `spatialContext` | Optional local Cartesian declaration with a native planar metric. |
 | `output`, `id` | Caller-owned views in separate buffers and an optional graph node ID prefix. |
@@ -2475,7 +2478,7 @@ opacity is `min(1, sum(w) / fittedVolume)`. Geometry is fitted in float32.
 | --- | --- |
 | `positions`, `scales`, `rotations`, `opacities` | Compact Gaussian columns in scene format. Merged scales are ascending and merged quaternions are unit `[w, x, y, z]` with nonnegative `w`. Copied live rows preserve their original bits. Inactive positions are overwritten with NaN xyz on every submission. |
 | `colors?`, `semanticIds?` | Present exactly when supplied in the scene. Colour is mass-weighted in the source RGBA format. Class comes from the source with the largest exact mass product, with ties to the lowest input row. |
-| `sourceCounts` | Number of source rows represented by each compact row. |
+| `sourceCounts` | Number of source rows represented by each compact row. Use for explicitly source-count-weighted measures of the representatives. |
 | `rowStatus` | Opacity saturation 1, scale flooring 2, equal weights for zero mass 4, numerical approximation 8, and colour approximation 16. Copied rows have zero flags. |
 | `mask` | Required uint32 scene column of length `outputCapacity`. Every replay writes one inside the live prefix and zero in the tail. |
 | `outputRows?` | Full source-to-destination uint32 map with `0xffffffff` for unmapped rows. |
@@ -2530,7 +2533,8 @@ Alternatively pass `groupIds: clusteringOutput.labels` and `groupStatus: cluster
 with the clustered scene. Pass `scene: output` directly to `GPUSplatFrame`,
 `GPUSplatToPointCloud`, `GPUSplatVoxelMerge` and other scene consumers. The output mask keeps only
 the current live prefix on every replay. `GPUSplatFrame` and `GPUSplatToDSM` can turn the
-simplified scene into a terrain analysis input.
+simplified scene into a terrain analysis input. Each eligible representative counts once in
+downstream scene statistics.
 
 {/* parameters: GPUSplatSimplify generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -2552,12 +2556,22 @@ Parameter-buffer settings packed by `getGPUSplatSimplifyParameterValues`:
 
 ## Gaussian analysis
 
+### Population of downstream statistics
+
+Downstream statistics describe the retained scene rows that meet the consumer's eligibility rules.
+An emitted simplify representative counts once, and a masked or capacity-dropped row is excluded.
+`sourceCounts` supplies weights for explicitly weighted measures of the representatives. Those
+counts alone cannot reconstruct arbitrary statistics over the original shapes. Claims about the
+original population require upstream loss and approximation evidence and a method that preserves
+the statistic being reported.
+
 ### `GPUSplatShapeStatistics`
 
 Describe the shape and size of each Gaussian directly in the scene. Use the row flags to identify
 thin needles, oversized splats, near-transparent splats, and axes whose normal direction is
 ambiguous. With one-sigma lengths `s1 ≥ s2 ≥ s3`, the shape triplet is `((s1−s2)/s1, (s2−s3)/s1,
-s3/s1)`. The results use float32 in a local Cartesian frame.
+s3/s1)`. The results use float32 in a local Cartesian frame. Shape descriptors and measures
+are computed once per retained, eligible scene row, including each eligible simplify representative.
 
 | Prop | Timing | Meaning |
 | --- | --- | --- |
@@ -3672,6 +3686,9 @@ graph.add(solar);
 Generate the schedule with `getSplatSunDirections` from UTC instants and upload it as float32x4.
 Its vectors are east, north, up. Rotate them into the local scene axes where needed, with scene +z
 aligned to up. Reuse the graph by writing new directions and parameter bytes before submission.
+For a daily result, sample a 24-hour interval. With `incidence: 'none'`, `exposures` measures
+transmittance-weighted hours, and `sunlitWeights` counts the hours meeting the sunlit threshold.
+During polar night the schedule has zero rows and valid targets report zero hours.
 Consumers with grid-ordered targets can use the result and validity as a raster band for raster
 zonal statistics.
 
@@ -4182,6 +4199,12 @@ vertical registration standard deviation of 0.03 m gives a detection level of 0.
 Only significant comparable cells contribute. Compare against a design raster by giving it
 the same grid, vertical datum, validity and a suitable uncertainty model.
 
+For site grading, use the classified DTM as `before` and the co-registered design surface as
+`after`. Set `cellArea` to the area of one grid cell in squared scene units. Pass the DTM's
+ground-support validity so cells without ground contribute to neither volume. With zero
+uncertainty and a zero detection floor, every comparable nonzero elevation difference contributes
+to its signed cut or fill total.
+
 ### DSM to terrain derivatives
 
 Configure `GPUSplatToDSM` with `elevationRaster: {grid: splatGrid}` using the same grid as the
@@ -4206,7 +4229,7 @@ declare const derivativeParameters: GraphDataView<'float32'>;
 declare const slope: GraphDataView<'float32'>;
 declare const aspect: GraphDataView<'float32'>;
 declare const hillshade: GraphDataView<'float32'>;
-declare const outputValidity: GraphDataView<'uint32'>;
+declare const validity: GraphDataView<'uint32'>;
 
 const elevation = dsm.outputElevation;
 if (!elevation) throw new Error('DSM elevation raster is required');
@@ -4214,7 +4237,7 @@ graph.add(new GPUTerrainDerivatives({
   grid: elevation.grid,
   elevation: elevation.band,
   parameters: derivativeParameters,
-  output: {slope, aspect, hillshade, outputValidity}
+  output: {slope, aspect, hillshade, validity}
 }));
 ```
 
@@ -4447,11 +4470,12 @@ viewshed emits per-target `output.targetStatus` and scalar `output.status.visibl
 Use `getSplatSliceCamera` on the horizontal plane with east columns and north-increasing rows.
 Wrap `GPUSplatCrossSection.output.fieldDensity` as a float32 buffer band with `output.validity`.
 Pass that band to `GPUIsolines.values` and `GPURasterZonalStatistics.values`, with the same width,
-height and cell size. For isolines, supply the **outer** extent `[west, south, east, north]` to
-the parameter packer. `GPUIsolines` always puts row zero at the southern edge plus half a cell and
-does not use `grid.affine` for sample placement. For a north-up DSM or a south-increasing slice,
-reverse rows before passing the samples or choose a slice orientation compatible with the isoline
-extent. The zonal `zones` view must index cells in the same order as density, with `0xffffffff`
+height and cell size. For isolines, pack the parameters from the slice's own grid with
+`getGPUIsolinesParameterValues({levelCount}, grid)` and pass density, validity and zones in their
+native row order. Do not reverse rows. The grid affine places every sample: an area-pixel grid
+adds half a step along both affine axes, a point-pixel grid uses the integer sample indices
+directly, and a negative row step (north-up DSM) or positive row step (north-increasing slice)
+both place contours correctly. The zonal `zones` view must index cells in the same order as density, with `0xffffffff`
 for no zone. Pass the slice `output.status.candidateOverflow` to `producerOverflow` and allocate
 `output.status.incomplete` to suppress incomplete zonal means. An empty complete zone yields count
 zero and NaN mean. The segment output has a count and an output-capacity overflow flag, with slice
@@ -4582,5 +4606,6 @@ to camera, grid and query coordinates before packing their float32 views.
   between two inputs is read twice.
 
 This release uses base colour and one resident packed scene. View-dependent colour from
-spherical harmonics, chunked or paged analysis, lens scenarios and website catalog pages
-are outside the family. Rendering uses the prepared batches in `@luma.gl/engine/splats`.
+spherical harmonics, chunked or paged analysis, and lens scenarios are outside the family.
+The website catalog includes 33 splat entries. Recorded graph coverage is a separate deliverable.
+Rendering uses the prepared batches in `@luma.gl/engine/splats`.

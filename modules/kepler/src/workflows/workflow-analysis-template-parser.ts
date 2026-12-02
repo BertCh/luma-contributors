@@ -181,9 +181,8 @@ function readCondition(value: unknown, path: string): void {
     branches.forEach((branch, index) => readCondition(branch, `${path}.anyOf[${index}]`));
     return;
   }
-  const parameterKey = 'parameter' in condition ? 'parameter' : 'whenParameter';
-  record(condition, path, [parameterKey, 'equals']);
-  text(condition[parameterKey], `${path}.${parameterKey}`);
+  record(condition, path, ['parameter', 'equals']);
+  text(condition['parameter'], `${path}.parameter`);
   const equals = list(condition['equals'], `${path}.equals`);
   if (!equals.length) reject(`${path}.equals`, 'must contain a value');
   for (const item of equals) {
@@ -608,8 +607,7 @@ export function validateWorkflowAnalysisTemplate(
           // Conditional roles use the target operation's parameter vocabulary; every branch of an
           // any-of condition names a parameter of that operation.
           for (const comparison of getGPUAnalysisParameterComparisons(field.required)) {
-            const conditionParameter =
-              'parameter' in comparison ? comparison.parameter : comparison.whenParameter;
+            const conditionParameter = comparison.parameter;
             const controllingParameter = operation.parameters.find(
               parameter => parameter.name === conditionParameter
             );

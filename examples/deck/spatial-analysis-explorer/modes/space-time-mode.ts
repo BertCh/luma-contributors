@@ -403,9 +403,9 @@ export const spaceTimeMode: SpatialAnalysisModeDefinition = {
         cellCount,
         bucketCount: SLICE_COUNT,
         output: {
-          counts: countsView,
-          minimums: importGraphBuffer(graph, 'minimum', minimumBuffer, 'float32', binCount),
-          maximums: maximumView,
+          validCount: countsView,
+          minimum: importGraphBuffer(graph, 'minimum', minimumBuffer, 'float32', binCount),
+          maximum: maximumView,
           first: importGraphBuffer(graph, 'first', firstBuffer, 'float32', binCount),
           last: importGraphBuffer(graph, 'last', lastBuffer, 'float32', binCount),
           occupiedSlots: {

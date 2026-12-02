@@ -432,10 +432,10 @@ export async function createCalendarPatterns(
             values: hourFloat,
             statistics: hourStatistics,
             output: {
-              counts: v('hour-counts', hourCountsBuffer, 'uint32', AREA_COUNT),
-              means: v('hour-means', hourMeansBuffer, 'float32', AREA_COUNT),
-              medians: v('hour-medians', hourMediansBuffer, 'float32', AREA_COUNT),
-              standardDeviations: v('hour-deviations', hourDeviationsBuffer, 'float32', AREA_COUNT),
+              validCount: v('hour-counts', hourCountsBuffer, 'uint32', AREA_COUNT),
+              mean: v('hour-means', hourMeansBuffer, 'float32', AREA_COUNT),
+              median: v('hour-medians', hourMediansBuffer, 'float32', AREA_COUNT),
+              standardDeviation: v('hour-deviations', hourDeviationsBuffer, 'float32', AREA_COUNT),
               quantiles: v('hour-percentiles', hourPercentilesBuffer, 'float32', AREA_COUNT),
               modes: v('hour-modes', hourModesBuffer, 'float32', AREA_COUNT)
             }
@@ -443,24 +443,24 @@ export async function createCalendarPatterns(
           {
             values: dayFloat,
             statistics: ['uniqueCount'],
-            output: {uniqueCounts: v('active-days', activeDaysBuffer, 'uint32', AREA_COUNT)}
+            output: {uniqueCount: v('active-days', activeDaysBuffer, 'uint32', AREA_COUNT)}
           },
           {
             values: v('researchGrade', researchGradeBuffer, 'float32', eventCount),
             statistics: ['mean'],
             output: {
-              means: v('research-grade-means', researchGradeMeansBuffer, 'float32', AREA_COUNT)
+              mean: v('research-grade-means', researchGradeMeansBuffer, 'float32', AREA_COUNT)
             }
           },
           {
             values: v('introduced', introducedBuffer, 'float32', eventCount),
             statistics: ['mean'],
-            output: {means: v('introduced-means', introducedMeansBuffer, 'float32', AREA_COUNT)}
+            output: {mean: v('introduced-means', introducedMeansBuffer, 'float32', AREA_COUNT)}
           }
         ],
         output: {
           keys: v('group-keys', groupKeysBuffer, 'uint32', AREA_COUNT),
-          counts: v('group-counts', groupCountsBuffer, 'uint32', AREA_COUNT),
+          rowCount: v('group-counts', groupCountsBuffer, 'uint32', AREA_COUNT),
           status: {
             count: v('group-count', groupCountBuffer, 'uint32', 1),
             overflow: v('group-overflow', groupOverflowBuffer, 'uint32', 1)

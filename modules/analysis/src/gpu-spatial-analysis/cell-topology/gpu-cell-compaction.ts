@@ -564,7 +564,7 @@ ${familyWGSL}`,
             sumScale: 65536,
             output: {
               cells: uniqueView,
-              counts: u32('unique-counts'),
+              rowCount: u32('unique-counts'),
               status: {count: uniqueCount, overflow: u32('unique-overflow', 1)}
             }
           }))

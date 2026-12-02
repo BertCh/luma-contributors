@@ -22,6 +22,7 @@ import centreAmbiguities from '../oracles/fixtures/parity-wp4-polygon-centres.js
 import {buildIsobandTrianglesOnCPU, computeBandClassesOnCPU} from './isolines/isobands-oracle';
 import {arithmeticOnCPU} from './raster-algebra/raster-algebra-oracle';
 import {computeRasterExtremaPyramid} from './raster-pyramid/raster-pyramid-oracle';
+import {makeContourTestGrid} from './isolines/isolines-oracle';
 
 it('WP4 round4 independent references retain versions, raw-source hashes and byte limits', () => {
   for (const fixture of roundFourFixtures) {
@@ -84,11 +85,10 @@ for (const scene of isobandCases) {
     const parameters = getGPUIsobandsParameterValues(
       {
         breakCount: scene.breaks.length,
-        extent: [0, 0, scene.width, scene.height],
         firstBand: scene.firstBand,
         lastBand: scene.lastBand
       },
-      grid
+      makeContourTestGrid(grid, [0, 0, scene.width, scene.height])
     );
     const actual = buildIsobandTrianglesOnCPU(input, parameters, scene.breaks.length);
     compareRoundFour(

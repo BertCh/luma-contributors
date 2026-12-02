@@ -50,7 +50,7 @@ type ReachabilityOptions = {
   sourceCosts?: number[];
   sourceCount?: number;
   thresholds?: number[];
-  maxIterations?: number;
+  maximumIterations?: number;
   localIterations?: number;
   maxTieIterations?: number;
   activeIterations?: number;
@@ -184,7 +184,7 @@ function createReachabilityFixture(
     startNodes: sources.importToGraph(graph),
     startCosts: sourceCosts?.importToGraph(graph),
     startCount: sourceCount?.importToGraph(graph),
-    maximumIterations: options.maxIterations ?? 16,
+    maximumIterations: options.maximumIterations ?? 16,
     localIterations: options.localIterations,
     maximumTieIterations: options.maxTieIterations,
     activeIterations: activeIterations?.importToGraph(graph),
@@ -361,7 +361,7 @@ it('GPUNetworkReachability honors a per-frame cost limit on a random network', a
   const fixture = createReachabilityFixture(device, csr, nodeCount, {
     sources: [0, 1000],
     thresholds: [5, 10, 20],
-    maxIterations: 256,
+    maximumIterations: 256,
     costLimit: 10
   });
   fixture.graph.add(new GPUNetworkReachability(fixture.props));
@@ -397,7 +397,7 @@ it('GPUNetworkReachability reports convergence against the iteration bound', asy
   const expected = Array.from(dijkstra(path, 20, [{node: 0, cost: 0}]));
   const fixture = createReachabilityFixture(device, path, 20, {
     sources: [0],
-    maxIterations: 32,
+    maximumIterations: 32,
     localIterations: 1,
     activeIterations: 2
   });
@@ -433,7 +433,7 @@ it('GPUNetworkReachability reports convergence against the iteration bound', asy
 
   const bounded = createReachabilityFixture(device, path, 20, {
     sources: [0],
-    maxIterations: 3,
+    maximumIterations: 3,
     localIterations: 1
   });
   bounded.graph.add(new GPUNetworkReachability(bounded.props));
@@ -451,14 +451,14 @@ it('GPUNetworkReachability publishes iterationLimitReached beside converged, and
   const pathEdges: NetworkEdge[] = Array.from({length: 19}, (_, node) => [node, node + 1, 1]);
   const path = buildCSR(20, pathEdges);
   for (const withConverged of [true, false]) {
-    for (const [maxIterations, limitReached] of [
+    for (const [maximumIterations, limitReached] of [
       [3, 1],
       [32, 0]
     ] as const) {
       const fixture = createReachabilityFixture(device, path, 20, {
-        id: `limit-${withConverged}-${maxIterations}`,
+        id: `limit-${withConverged}-${maximumIterations}`,
         sources: [0],
-        maxIterations,
+        maximumIterations,
         localIterations: 1
       });
       const limitBuffer = createOutputBuffer(device, 1);
@@ -473,7 +473,7 @@ it('GPUNetworkReachability publishes iterationLimitReached beside converged, and
               ...(withConverged ? {converged} : {}),
               iterationLimitReached: importGraphBuffer(
                 fixture.graph,
-                `limit-reached-${withConverged}-${maxIterations}`,
+                `limit-reached-${withConverged}-${maximumIterations}`,
                 limitBuffer,
                 'uint32',
                 1
@@ -559,7 +559,7 @@ it('GPUNetworkReachability handles high degree, invalid data, and fractional wei
   const fractionalCSR = buildCSR(nodeCount, fractional);
   const fractionalFixture = createReachabilityFixture(device, fractionalCSR, nodeCount, {
     sources: [0, 1000],
-    maxIterations: 256
+    maximumIterations: 256
   });
   fractionalFixture.graph.add(new GPUNetworkReachability(fractionalFixture.props));
   compiled = fractionalFixture.graph.compile();
@@ -651,7 +651,7 @@ type ParityCase = {
   edges: NetworkEdge[];
   sources: number[];
   /** Rounds that converge for every value in `localIterationValues`. */
-  maxIterations: number;
+  maximumIterations: number;
   localIterationValues?: number[];
 };
 
@@ -667,35 +667,35 @@ function createParityCases(): ParityCase[] {
       nodeCount: 1500,
       edges: createRandomNetwork(3, 1500, 6000),
       sources: [0, 700],
-      maxIterations: 256
+      maximumIterations: 256
     },
     {
       name: 'cyclic',
       nodeCount: 8,
       edges: F1_EDGES,
       sources: [0, 5],
-      maxIterations: 16
+      maximumIterations: 16
     },
     {
       name: 'disconnected',
       nodeCount: 600,
       edges: createRandomNetwork(5, 300, 1200),
       sources: [1, 2],
-      maxIterations: 128
+      maximumIterations: 128
     },
     {
       name: 'high-degree',
       nodeCount: 702,
       edges: starEdges,
       sources: [0],
-      maxIterations: 16
+      maximumIterations: 16
     },
     {
       name: 'long chain',
       nodeCount: 2000,
       edges: createPathNetwork(2000),
       sources: [0],
-      maxIterations: 130,
+      maximumIterations: 130,
       localIterationValues: [16, 64]
     },
     {
@@ -703,7 +703,7 @@ function createParityCases(): ParityCase[] {
       nodeCount: 100,
       edges: createPathNetwork(100),
       sources: [0],
-      maxIterations: 110,
+      maximumIterations: 110,
       localIterationValues: [1, 2]
     },
     {
@@ -711,7 +711,7 @@ function createParityCases(): ParityCase[] {
       nodeCount: 576,
       edges: grid,
       sources: [0, 575],
-      maxIterations: 256
+      maximumIterations: 256
     }
   ];
 }
@@ -736,7 +736,7 @@ it('GPUNetworkReachability matches Dijkstra for every localIterations on varied 
     for (const localIterations of testCase.localIterationValues ?? LOCAL_ITERATION_VALUES) {
       const fixture = createReachabilityFixture(device, csr, testCase.nodeCount, {
         sources: testCase.sources,
-        maxIterations: testCase.maxIterations,
+        maximumIterations: testCase.maximumIterations,
         localIterations
       });
       fixture.graph.add(new GPUNetworkReachability(fixture.props));
@@ -763,7 +763,7 @@ it('GPUNetworkReachability needs about ceil(hops / localIterations) rounds on a 
   for (const localIterations of [1, 8, 64]) {
     const fixture = createReachabilityFixture(device, path, nodeCount, {
       sources: [0],
-      maxIterations: Math.ceil((nodeCount - 1) / localIterations) + 3,
+      maximumIterations: Math.ceil((nodeCount - 1) / localIterations) + 3,
       localIterations
     });
     fixture.graph.add(new GPUNetworkReachability(fixture.props));
@@ -789,26 +789,26 @@ it('GPUNetworkReachability reports a truncated chain as not converged with exact
   const nodeCount = 400;
   const path = buildCSR(nodeCount, createPathNetwork(nodeCount));
   const expected = Array.from(dijkstra(path, nodeCount, [{node: 0, cost: 0}]));
-  for (const [localIterations, maxIterations] of [
+  for (const [localIterations, maximumIterations] of [
     [1, 10],
     [8, 10],
     [4, 3]
   ]) {
     const fixture = createReachabilityFixture(device, path, nodeCount, {
       sources: [0],
-      maxIterations,
+      maximumIterations,
       localIterations
     });
     fixture.graph.add(new GPUNetworkReachability(fixture.props));
     const compiled = fixture.graph.compile();
     submitGraph(device, compiled, undefined);
     expect(await readUint32(fixture.convergedBuffer, 1)).toEqual([0]);
-    expect(await readUint32(fixture.iterationCountBuffer, 1)).toEqual([maxIterations]);
+    expect(await readUint32(fixture.iterationCountBuffer, 1)).toEqual([maximumIterations]);
     const costs = await readCosts(fixture);
     const reached = costs.filter(cost => Number.isFinite(cost)).length;
     // Every round covers at most localIterations hops, and some progress was made.
     expect(reached).toBeGreaterThan(1);
-    expect(reached).toBeLessThanOrEqual(maxIterations * localIterations + 1);
+    expect(reached).toBeLessThanOrEqual(maximumIterations * localIterations + 1);
     for (const [node, cost] of costs.entries()) {
       if (Number.isFinite(cost)) {
         expect(cost).toBe(expected[node]);
@@ -827,7 +827,7 @@ it('GPUNetworkReachability changes limit and cost limit per frame without recomp
   const expected = Array.from(dijkstra(path, nodeCount, [{node: 0, cost: 0}]));
   const fixture = createReachabilityFixture(device, path, nodeCount, {
     sources: [0],
-    maxIterations: 128,
+    maximumIterations: 128,
     localIterations: 4,
     activeIterations: 3,
     costLimit: 100
@@ -887,7 +887,7 @@ it('GPUNetworkReachability honors sourceCount and sourceCosts with local hops', 
     sources: [10, 20, 30],
     sourceCosts: [0, 3, 1.5],
     sourceCount: 2,
-    maxIterations: 128,
+    maximumIterations: 128,
     localIterations: 16
   });
   fixture.graph.add(new GPUNetworkReachability(fixture.props));
@@ -924,7 +924,7 @@ it('GPUNetworkReachability bakes a numeric startCount identical to a one-row vie
   const fixture = createReachabilityFixture(device, csr, nodeCount, {
     sources: [10, 20, 30],
     sourceCosts: [0, 3, 1.5],
-    maxIterations: 128,
+    maximumIterations: 128,
     localIterations: 16
   });
   fixture.graph.add(new GPUNetworkReachability({...fixture.props, startCount: 2}));
@@ -952,14 +952,14 @@ it('GPUNetworkReachability keeps two instances with different local hops indepen
     device,
     csr,
     nodeCount,
-    {id: 'first', sources: [0], maxIterations: 128, localIterations: 1},
+    {id: 'first', sources: [0], maximumIterations: 128, localIterations: 1},
     graph
   );
   const second = createReachabilityFixture(
     device,
     csr,
     nodeCount,
-    {id: 'second', sources: [5, 6], maxIterations: 64, localIterations: 16},
+    {id: 'second', sources: [5, 6], maximumIterations: 64, localIterations: 16},
     graph
   );
   graph.add(new GPUNetworkReachability(first.props));
@@ -990,7 +990,7 @@ type TieCase = {
   sourceCosts?: number[];
   sourceCount?: number;
   costLimit?: number;
-  maxIterations?: number;
+  maximumIterations?: number;
 };
 
 /** Host copy of the seed kernel's acceptance rules, for the oracle and the independent walk check. */
@@ -1019,7 +1019,7 @@ async function expectTieParity(
     sourceCosts: testCase.sourceCosts,
     sourceCount: testCase.sourceCount,
     costLimit: testCase.costLimit,
-    maxIterations: localIterations === 1 ? (testCase.maxIterations ?? 24) : 24,
+    maximumIterations: localIterations === 1 ? (testCase.maximumIterations ?? 24) : 24,
     localIterations,
     maxTieIterations
   });
@@ -1099,7 +1099,7 @@ function createTieCases(): TieCase[] {
       nodeCount: 101,
       edges: zeroChain(100),
       sources: [0],
-      maxIterations: 110
+      maximumIterations: 110
     },
     {
       name: 'zero chain behind a positive entry',
@@ -1109,7 +1109,7 @@ function createTieCases(): TieCase[] {
         ...zeroChain(58).map(([a, b, w]) => [a + 1, b + 1, w] as NetworkEdge)
       ],
       sources: [0],
-      maxIterations: 70
+      maximumIterations: 70
     },
     {
       name: 'negative zero weights',
@@ -1231,7 +1231,7 @@ function createTieCases(): TieCase[] {
       nodeCount: 1200,
       edges: createRandomZeroNetwork(seed, 1200, 4800, 0.3),
       sources: [0, 600],
-      maxIterations: 64
+      maximumIterations: 64
     }))
   ];
 }
@@ -1300,7 +1300,7 @@ it('GPUNetworkReachability counts reached nodes a truncated tie phase left witho
   ] as const) {
     const fixture = createReachabilityFixture(device, csr, 21, {
       sources: [0],
-      maxIterations: 24,
+      maximumIterations: 24,
       localIterations: 1,
       maxTieIterations,
       withUnresolvedCount: true
@@ -1336,7 +1336,7 @@ it('GPUNetworkReachability recomputes ties when weights change without recompili
   const base = frames[0];
   const fixture = createReachabilityFixture(device, base, nodeCount, {
     sources,
-    maxIterations: 64,
+    maximumIterations: 64,
     localIterations: 4,
     maxTieIterations: 32
   });
@@ -1439,7 +1439,7 @@ it('GPUNetworkReachability counts reached edges exactly and relaxations without 
       const label = `${scene.name} localIterations ${localIterations}`;
       const options = {
         sources: scene.sources,
-        maxIterations: 64,
+        maximumIterations: 64,
         localIterations
       };
       const plain = createReachabilityFixture(device, csr, scene.nodeCount, options);

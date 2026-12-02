@@ -22,7 +22,7 @@ const DISPLAY_LIMITS = [485, 100, 1685, 7750];
 
 type Inputs = ReturnType<typeof createInputs>;
 type Outputs = ReturnType<typeof uploadTractGeometry> &
-  Record<'means' | 'medians' | 'standardDeviations' | 'maximums' | 'rows' | 'members', RunBuffer>;
+  Record<'mean' | 'median' | 'standardDeviation' | 'maximum' | 'rows' | 'members', RunBuffer>;
 
 function getMaskBounds(inputs: Pick<Inputs, 'world'>, share: number) {
   return getBoxMaskBounds(inputs.world.width, inputs.world.height, share);
@@ -61,16 +61,16 @@ export default defineOperationRun<Inputs, Outputs>({
             values: column.view,
             statistics: ['mean', 'median', 'standardDeviation', 'maximum'],
             output: {
-              means: means.view,
-              medians: medians.view,
-              standardDeviations: standardDeviations.view,
-              maximums: maximums.view
+              mean: means.view,
+              median: medians.view,
+              standardDeviation: standardDeviations.view,
+              maximum: maximums.view
             }
           }
         ],
         output: {
           keys: builder.allocate('group-keys', 'uint32', tracts.count).view,
-          counts: builder.allocate('group-counts', 'uint32', tracts.count).view,
+          rowCount: builder.allocate('group-counts', 'uint32', tracts.count).view,
           status: {
             count: builder.allocate('group-count', 'uint32', 1).view,
             overflow: builder.allocate('group-overflow', 'uint32', 1).view
@@ -81,10 +81,10 @@ export default defineOperationRun<Inputs, Outputs>({
     return {
       outputs: {
         ...uploadTractGeometry(builder, tracts),
-        means,
-        medians,
-        standardDeviations,
-        maximums,
+        mean: means,
+        median: medians,
+        standardDeviation: standardDeviations,
+        maximum: maximums,
         rows: builder.upload('rows', 'float32x2', inputs.positions),
         members: builder.allocate('members', 'float32x2', inputs.jobs.length)
       },
@@ -122,9 +122,7 @@ export default defineOperationRun<Inputs, Outputs>({
       const rows = inputs.probe.members[tract].filter(row => kept[row]);
       const count = writeRowPositions(outputs.members, inputs.positions, rows);
       const statistic = peek(
-        [outputs.means, outputs.medians, outputs.standardDeviations, outputs.maximums][
-          values.statistic
-        ]
+        [outputs.mean, outputs.median, outputs.standardDeviation, outputs.maximum][values.statistic]
       )?.[tract];
       return {
         focus: count,
@@ -141,7 +139,7 @@ export default defineOperationRun<Inputs, Outputs>({
       positions: outputs.vertices,
       indices: outputs.indices,
       owners: outputs.owners,
-      values: [outputs.means, outputs.medians, outputs.standardDeviations, outputs.maximums][
+      values: [outputs.mean, outputs.median, outputs.standardDeviation, outputs.maximum][
         values.statistic
       ],
       triangleCount: inputs.tracts.triangleCount,

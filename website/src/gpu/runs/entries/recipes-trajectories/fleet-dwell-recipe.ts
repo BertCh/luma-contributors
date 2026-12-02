@@ -63,7 +63,7 @@ export default defineOperationRun({
       },
       output: {
         stops: {centroids: centroids.view, durations: durations.view},
-        table: {sumValues: zoneTotals.view}
+        table: {sum: zoneTotals.view}
       }
     });
     return {

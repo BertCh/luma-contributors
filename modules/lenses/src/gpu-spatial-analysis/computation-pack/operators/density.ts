@@ -164,7 +164,7 @@ export const DENSITY_OPERATORS: SpatialFamilyOperators = {
       rainfall: 'rate',
       variance: 'score',
       invalidCount: 'count',
-      uncertainCount: 'count'
+      unresolvedCount: 'count'
     },
     stages: ['neighbourhood', 'operator', 'inference'],
     datumKinds: [{kind: 'cell', label: 'rainfall cell', indexSpace: '2d'}],

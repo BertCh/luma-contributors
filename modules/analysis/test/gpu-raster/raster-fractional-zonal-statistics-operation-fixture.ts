@@ -31,7 +31,7 @@ export const STATISTICS_PROPS: RasterFractionalZonalStatisticsOperationProps = {
   },
   output: {
     totals: 'totals',
-    means: 'means',
+    mean: 'means',
     coveredArea: 'coveredArea',
     validArea: 'validArea',
     validity: 'validity'

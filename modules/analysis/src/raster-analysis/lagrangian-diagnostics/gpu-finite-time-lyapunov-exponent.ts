@@ -13,10 +13,15 @@ import {
   validateFiniteNumber,
   validateGPUStorageBindingByteLength,
   validateGraphViewsBelongToGraph,
+  validateNonZeroFiniteNumber,
   validateSinglePackedView,
   validateRequirement,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  captureConstructionFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
@@ -52,6 +57,7 @@ export type GPUFiniteTimeLyapunovExponentSettings = {
  * Packs the float parameters of {@link GPUFiniteTimeLyapunovExponent}.
  *
  * Layout: `[seedSpacingX, seedSpacingY, integrationTime, 0]` as float32.
+ * The integration time must remain finite and nonzero after rounding to float32.
  *
  * @param settings Per-frame settings.
  * @param target Optional destination of at least 4 elements.
@@ -65,11 +71,11 @@ export function getGPUFiniteTimeLyapunovExponentParameterValues(
       `${OPERATION} parameter target must hold ${GPU_FINITE_TIME_LYAPUNOV_EXPONENT_PARAMETER_LENGTH} elements`
     );
   }
-  validateFiniteNumber(OPERATION, 'seedSpacingX', settings.seedSpacingX, Number.MIN_VALUE);
-  validateFiniteNumber(OPERATION, 'seedSpacingY', settings.seedSpacingY, Number.MIN_VALUE);
-  validateFiniteNumber(OPERATION, 'integrationTime', settings.integrationTime);
-  validateRequirement(OPERATION, settings.integrationTime !== 0, 'integrationTime must not be 0');
-  target.set([settings.seedSpacingX, settings.seedSpacingY, settings.integrationTime, 0]);
+  const {seedSpacingX, seedSpacingY, integrationTime} = settings;
+  validateFiniteNumber(OPERATION, 'seedSpacingX', seedSpacingX, Number.MIN_VALUE);
+  validateFiniteNumber(OPERATION, 'seedSpacingY', seedSpacingY, Number.MIN_VALUE);
+  validateNonZeroFiniteNumber(OPERATION, 'integrationTime', integrationTime);
+  target.set([seedSpacingX, seedSpacingY, integrationTime, 0]);
   return target;
 }
 
@@ -128,7 +134,23 @@ export class GPUFiniteTimeLyapunovExponent implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: Readonly<GPUFiniteTimeLyapunovExponentProps>;
 
-  constructor(props: GPUFiniteTimeLyapunovExponentProps) {
+  constructor(inputProps: GPUFiniteTimeLyapunovExponentProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'spatialContext',
+      'validity',
+      'positions',
+      'seedWidth',
+      'seedHeight',
+      'parameters',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      spatialContext:
+        captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
+      output: captureConstructionFields(captured.output, ['ftle', 'validity'])
+    });
     const id = props.id ?? 'finite-time-lyapunov-exponent';
     resolveLagrangianSpatialContext(id, props.spatialContext);
     validateCapacity(
@@ -227,6 +249,11 @@ export class GPUFiniteTimeLyapunovExponent implements GPUCommandNodeProducer {
 ${projection?.declarations ?? ''}
 const SEED_WIDTH: u32 = ${seedWidth}u;
 const SEED_HEIGHT: u32 = ${seedHeight}u;
+// Keep the dominant fourth-power terms in range even for strongly anisotropic maps.
+const MAXIMUM_UNSCALED_GRADIENT: f32 = 1073741824.0;
+const MINIMUM_UNSCALED_GRADIENT: f32 = 9.313225746154785e-10;
+// Capping the divisor at 2^126 keeps its reciprocal normal.
+const MAXIMUM_GRADIENT_SCALE: f32 = 8.507059173023462e37;
 fn readPosition(column: u32, row: u32) -> vec2<f32> {
   let base = positionsOffset + 2u * (row * SEED_WIDTH + column);
   ${props.validity ? 'if (validity[validityOffset + row * SEED_WIDTH + column] == 0u) { return vec2<f32>(getNaN()); }' : ''}
@@ -242,6 +269,14 @@ fn readPosition(column: u32, row: u32) -> vec2<f32> {
 fn isNanPosition(value: vec2<f32>) -> bool {
   return (bitcast<u32>(value.x) & 0x7fffffffu) >= 0x7f800000u ||
     (bitcast<u32>(value.y) & 0x7fffffffu) >= 0x7f800000u;
+}
+fn getLargestTensorEigenvalue(gradientX: vec2<f32>, gradientY: vec2<f32>) -> f32 {
+  let columnSquare = dot(gradientX, gradientX);
+  let crossProduct = dot(gradientX, gradientY);
+  let rowSquare = dot(gradientY, gradientY);
+  let difference = columnSquare - rowSquare;
+  return 0.5 * (columnSquare + rowSquare) +
+    sqrt(0.25 * difference * difference + crossProduct * crossProduct);
 }`,
         body: /* wgsl */ `
   let column = index % SEED_WIDTH;
@@ -262,11 +297,20 @@ fn isNanPosition(value: vec2<f32>) -> bool {
     let time = abs(parameters[parametersOffset + 2u]);
     let gradientX = (east - west) / (f32(column1 - column0) * spacingX);
     let gradientY = (north - south) / (f32(row1 - row0) * spacingY);
-    let a = dot(gradientX, gradientX);
-    let b = dot(gradientX, gradientY);
-    let d = dot(gradientY, gradientY);
-    let largest = 0.5 * (a + d) + sqrt(0.25 * (a - d) * (a - d) + b * b);
-    exponent = 0.5 * log(largest) / time;
+    let gradientMagnitudes = max(abs(gradientX), abs(gradientY));
+    let maximumGradient = max(gradientMagnitudes.x, gradientMagnitudes.y);
+    if (maximumGradient > MAXIMUM_UNSCALED_GRADIENT) {
+      let scale = min(maximumGradient, MAXIMUM_GRADIENT_SCALE);
+      let largest = getLargestTensorEigenvalue(gradientX / scale, gradientY / scale);
+      exponent = (0.5 * log(largest) + log(scale)) / time;
+    } else if (maximumGradient > 0.0 && maximumGradient < MINIMUM_UNSCALED_GRADIENT) {
+      let scale = ldexp(1.0, min(-frexp(maximumGradient).exp, 126i));
+      let largest = getLargestTensorEigenvalue(gradientX * scale, gradientY * scale);
+      exponent = (0.5 * log(largest) - log(scale)) / time;
+    } else {
+      let largest = getLargestTensorEigenvalue(gradientX, gradientY);
+      exponent = 0.5 * log(largest) / time;
+    }
   }
   ftle[ftleOffset + index] = exponent;
   ${props.output.validity ? 'outputValidity[outputValidityOffset + index] = select(1u, 0u, (bitcast<u32>(exponent) & 0x7fffffffu) >= 0x7f800000u);' : ''}`

@@ -3,7 +3,33 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 // Public helpers shared by the sibling packages (lenses, kepler).
-export * from './graph-support/index';
+export {
+  MAXIMUM_ARROW_ANALYTICS_CATEGORY_COUNT,
+  MAXIMUM_ARROW_ANALYTICS_DICTIONARY_BYTE_LENGTH,
+  MAXIMUM_ARROW_ANALYTICS_SCALAR_ROW_COUNT,
+  convertWideNumericValue,
+  convertWideNumericVector,
+  getGPUTemporalContextFromPreparedArrowColumn,
+  isWideNumericType,
+  makeGPUTimeVectorFromPreparedArrowColumn,
+  prepareArrowBatchesForGPUAnalytics,
+  prepareArrowKeyPairForGPUAnalytics,
+  prepareArrowMeasureColumnsForGPUAnalytics,
+  prepareArrowTableForGPUAnalytics
+} from './graph-support/index';
+export type {
+  ArrowAnalyticsColumnConversion,
+  ArrowAnalyticsFloat64Policy,
+  ArrowAnalyticsTimeUnit,
+  GPUTimeVectorFromPreparedArrowColumn,
+  GPUTimeVectorWithTemporalContext,
+  PrepareArrowTableForGPUAnalyticsOptions,
+  PreparedArrowAnalyticsKeyColumn,
+  PreparedArrowAnalyticsKeyPair,
+  PreparedArrowAnalyticsMeasureColumn,
+  PreparedArrowAnalyticsTable,
+  PreparedArrowAnalyticsTimeColumn
+} from './graph-support/index';
 export {createWGSLKernelNode} from './kernels/wgsl-kernel-nodes';
 export type {
   WGSLKernelBinding,
@@ -14,7 +40,6 @@ export type {
 // Kernel facts for computation records (opt-in per graph; see computation-record).
 export {
   getWGSLKernelNodeRecord,
-  isRecordingWGSLKernelNodes,
   recordWGSLKernelNodes
 } from './kernels/wgsl-kernel-nodes';
 export type {
@@ -27,7 +52,195 @@ export {getGraphViewChunks} from './kernels/gpu-contributor-utils';
 // The contributor contract (dev-docs/contributor-contract.md): contracts, construction-time
 // validators and kernel helpers a contributor needs. This is the only entry point that exports
 // them; domain entry points export contributors.
-export * from './contracts/index';
+export {
+  GPU_DEFAULT_INFERENCE_ALTERNATIVE,
+  GPU_EARTH_AUTHALIC_RADIUS_METERS,
+  GPU_EARTH_MEAN_RADIUS_METERS,
+  GPU_ELLIPSOIDAL_VERTICAL_DATUM,
+  GPU_GREAT_CIRCLE_SPATIAL_CONTEXT,
+  GPU_IRREGULAR_TEMPORAL_AXIS,
+  GPU_LINEAR_EDGE_MODELS,
+  GPU_LOCAL_FRAME_KINDS,
+  GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT,
+  GPU_LONGITUDE_LATITUDE_SPATIAL_CONTEXT_SUPPORT,
+  GPU_MULTIPART_NO_FEATURE_ROW,
+  GPU_PLANAR_OR_GREAT_CIRCLE_METERS_SPATIAL_CONTEXT_SUPPORT,
+  GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
+  GPU_PLANAR_SPATIAL_CONTEXT,
+  GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
+  GPU_REGRESSION_PRECISION_CONDITION_LIMIT,
+  GPU_SHORT_LONGITUDE_LATITUDE_DISTANCE_FACTOR,
+  GPU_SINUSOIDAL_KILOMETERS_PER_DEGREE,
+  GPU_SPATIAL_ANALYSIS_CONTRACT_NAMES,
+  GPU_STUDY_WINDOW_FLAG_EMPTY,
+  GPU_STUDY_WINDOW_FLAG_ORIENTATION_UNCERTAIN,
+  GPU_STUDY_WINDOW_SUMMARY,
+  GPU_STUDY_WINDOW_SUMMARY_LENGTH,
+  GPU_WGS84_ELLIPSOID,
+  GPU_WGS84_FLATTENING,
+  GPU_WGS84_INVERSE_FLATTENING,
+  GPU_WGS84_SEMI_MAJOR_AXIS_METERS,
+  assertCompatibleGPUSpatialContexts,
+  assertCompatibleGPUTemporalContexts,
+  assertCompatibleGPUVerticalDatums,
+  createGPULocalFrame,
+  createGPULocalSpatialFrame,
+  createGPUMultipartRowOwnersNode,
+  createGPURegressionModelResult,
+  createGPUSpatialFrameFromCRS,
+  createGPUSpatialFrameFromIdentifier,
+  defineGPUSpatialParameterSchema,
+  getGPUAreaUnit,
+  getGPUAuthalicSphereRadius,
+  getGPUDatumKey,
+  getGPUEdgeModel,
+  getGPUEllipsoid,
+  getGPUGreatCircleRadius,
+  getGPULengthUnits,
+  getGPULongitudeLatitudeQuantum,
+  getGPUPartitionMemoryPlan,
+  getGPURegressionPredictorNames,
+  getGPUSpatialContextCompatibility,
+  getGPUSpatialFrameContextUnits,
+  getGPUSpatialFrameKind,
+  getGPUSphereRadius,
+  getGPUTemporalContextCompatibility,
+  getKnownGPUSpatialFrameUnit,
+  isGPUShortLongitudeLatitudeDistance,
+  packGPUSpatialParameterValues,
+  resolveGPUElevationVerticalDatum,
+  resolveGPUSecondarySpatialContext,
+  resolveGPUSpatialContext,
+  resolveGPUStudyWindow,
+  resolveGPUTemporalContext,
+  validateGPUCompactPairPort,
+  validateGPUFeatureGeometryPort,
+  validateGPUMultipartGeometryPort,
+  validateGPUPartitionDescriptor,
+  validateGPURecipeStatusPort,
+  validateGPUSpatialContext,
+  validateGPUSpatialParameterSchema,
+  validateGPUStatusPort,
+  validateGPUTemporalContext,
+  validateGPUTilePartitionDescriptor,
+  warnGPUShortLongitudeLatitudeDistance
+} from './contracts/index';
+export type {
+  GPUAnalyticAlternative,
+  GPUApproximationStatusPort,
+  GPUAreaModel,
+  GPUAreaUnit,
+  GPUBoundedResultStatusPort,
+  GPUCandidateStatusPort,
+  GPUCapacityPlan,
+  GPUCardinalityPort,
+  GPUCellTablePort,
+  GPUCircularStatisticsContract,
+  GPUClassifiedValuesPort,
+  GPUCompactOutput,
+  GPUCompactPairPort,
+  GPUCompletenessStatusPort,
+  GPUContributorCapacityPlan,
+  GPUFeatureGeometryPort,
+  GPUGeneratedGeometryPort,
+  GPUGeneratedGeometryStatusPort,
+  GPUInferenceAlternative,
+  GPUInferenceMetadata,
+  GPUInferenceResultPort,
+  GPUInvalidStatusPort,
+  GPUIterationStatusPort,
+  GPULengthModel,
+  GPULineGeometryFields,
+  GPULineGeometryPort,
+  GPULocalFrame,
+  GPULocalFrameKind,
+  GPULocalFrameProps,
+  GPULocalSpatialFrameProps,
+  GPULonLatPolygonStatusPort,
+  GPUMeasureDescription,
+  GPUMultipartGeometryPort,
+  GPUMultipartLineGeometryPort,
+  GPUMultipartPointGeometryPort,
+  GPUMultipleTestingMethod,
+  GPUNetworkAdjacency,
+  GPUNetworkTopology,
+  GPUNodedNetworkTopologyPort,
+  GPUOverflowStatusPort,
+  GPUPackedGeometryPort,
+  GPUPartitionDescriptor,
+  GPUPartitionMemoryPlan,
+  GPUPartitionRange,
+  GPUPermutationMetadata,
+  GPUPermutationStatisticAdapter,
+  GPUPointGeometryPort,
+  GPUPolygonGeometryFields,
+  GPUPolygonGeometryPort,
+  GPUPolygonStudyWindow,
+  GPUPolygonStudyWindowViews,
+  GPUQuantileLISAAlternative,
+  GPURecipeStageStatusPort,
+  GPURecipeStatusPort,
+  GPURectangleStudyWindow,
+  GPURegressionCoefficient,
+  GPURegressionCoefficientRole,
+  GPURegressionConditioning,
+  GPURegressionModelKind,
+  GPURegressionModelResult,
+  GPURegressionModelResultInput,
+  GPURegressionModelStatus,
+  GPURegressionRegularization,
+  GPURegressionStatisticKind,
+  GPURegressionTest,
+  GPURingCountStatusPort,
+  GPUSampledSurfacePort,
+  GPUSeamOwnership,
+  GPUSigmaSquaredConvention,
+  GPUSolverStatusPort,
+  GPUSpatialAnalysisContractName,
+  GPUSpatialContext,
+  GPUSpatialContextCompatibility,
+  GPUSpatialContextCompatibilityOptions,
+  GPUSpatialContextSupport,
+  GPUSpatialCoordinateSpace,
+  GPUSpatialEdgeModel,
+  GPUSpatialEllipsoid,
+  GPUSpatialFrame,
+  GPUSpatialFrameAnchor,
+  GPUSpatialFrameFromCRSOptions,
+  GPUSpatialFrameKind,
+  GPUSpatialFrameMetadata,
+  GPUSpatialFramePrecision,
+  GPUSpatialFrameUnit,
+  GPUSpatialMeasure,
+  GPUSpatialMetric,
+  GPUSpatialParameterArray,
+  GPUSpatialParameterField,
+  GPUSpatialParameterFormat,
+  GPUSpatialParameterSchema,
+  GPUSpatialParameterValues,
+  GPUSpatialUnit,
+  GPUSpatialWeightsPort,
+  GPUStatusScalar,
+  GPUStudyWindow,
+  GPUTemporalAxis,
+  GPUTemporalCalendarStep,
+  GPUTemporalCalendarUnit,
+  GPUTemporalContext,
+  GPUTemporalContextCompatibility,
+  GPUTemporalContextSupport,
+  GPUTemporalEncoding,
+  GPUTemporalEpoch,
+  GPUTerrainHeightReference,
+  GPUTilePartition,
+  GPUTilePartitionDescriptor,
+  GPUTrajectoryGeometryFields,
+  GPUTrajectoryGeometryPort,
+  GPUTrajectoryTimestampFormat,
+  GPUUint32Rows,
+  GPUUncertaintyStatusPort,
+  GPUVertexCountStatusPort,
+  GPUVerticalDatumMetadata
+} from './contracts/index';
 export type {
   GPUParameterBufferProps,
   GPUParameterFormat,
@@ -70,19 +283,62 @@ export {
   createFillNode,
   createPublishNode,
   createWGSLDispatchGate,
-  getWGSLFloatLiteral,
   getWGSLKernelBinding
 } from './kernels/wgsl-kernel-nodes';
 
 // Contributors as GPUGraph operations and helpers for CPU twins (contract section 14).
-export * from './operations/index';
+export {
+  GPUContributorOperation,
+  getCPUOperationFloat32Rows,
+  getCPUOperationInt32Rows,
+  getCPUOperationUint32Rows,
+  validateOperationGraphNames
+} from './operations/index';
+export type {
+  CPUOperationInputs,
+  GPUContributorOperationOutput,
+  GPUContributorOperationProps,
+  GPUContributorOperationViewGetter
+} from './operations/index';
 
 // Shared, bounded model-fitting kernels (LRN-02).
-export * from './kernels/gpu-fitting-gradient-sums';
-export * from './kernels/gpu-adam-step';
-export * from './kernels/adam-step-parameters';
-export * from './kernels/gpu-fitting-minibatch-order';
-export * from './kernels/gpu-fitting-coordinate-encoder';
+export {GPUFittingGradientSums} from './kernels/gpu-fitting-gradient-sums';
+export type {
+  GPUFittingGradientSumsOutput,
+  GPUFittingGradientSumsProps
+} from './kernels/gpu-fitting-gradient-sums';
+export {
+  GPUAdamStep,
+  GPU_ADAM_STEP_MAXIMUM_ITERATIONS
+} from './kernels/gpu-adam-step';
+export type {
+  GPUAdamStepOutput,
+  GPUAdamStepProps
+} from './kernels/gpu-adam-step';
+export {
+  GPU_ADAM_STEP_PARAMETER_LENGTH,
+  getGPUAdamStepParameterValues
+} from './kernels/adam-step-parameters';
+export type {GPUAdamStepSettings} from './kernels/adam-step-parameters';
+export {
+  GPUFittingMinibatchOrder,
+  getGPUFittingMinibatchOrderParameterValues
+} from './kernels/gpu-fitting-minibatch-order';
+export type {
+  GPUFittingMinibatchOrderOutput,
+  GPUFittingMinibatchOrderProps
+} from './kernels/gpu-fitting-minibatch-order';
+export {
+  GPUFittingCoordinateEncoder,
+  GPU_FITTING_MAXIMUM_COORDINATE_DIMENSIONS,
+  GPU_FITTING_MAXIMUM_FOURIER_PHASE,
+  GPU_FITTING_MAXIMUM_FREQUENCY_COUNT,
+  GPU_FITTING_MAXIMUM_HARMONIC_DEGREE
+} from './kernels/gpu-fitting-coordinate-encoder';
+export type {
+  GPUFittingCoordinateEncoderOutput,
+  GPUFittingCoordinateEncoderProps
+} from './kernels/gpu-fitting-coordinate-encoder';
 export {
   GPU_FITTING_MAXIMUM_BINDING_BYTES,
   GPU_FITTING_MAXIMUM_PARAMETER_COUNT,
@@ -97,10 +353,48 @@ export type {
   GPUResolvedRasterContext,
   GPURasterCellSizeMode
 } from './contracts/raster-grid';
-export * from './graph-support/device-limits';
+export {
+  ANALYSIS_DEFAULT_BUFFER_SIZE,
+  ANALYSIS_DEFAULT_COMPUTE_INVOCATIONS_PER_WORKGROUP,
+  ANALYSIS_DEFAULT_COMPUTE_WORKGROUP_STORAGE_SIZE,
+  ANALYSIS_DEFAULT_STORAGE_BUFFERS_PER_SHADER_STAGE,
+  ANALYSIS_DEFAULT_STORAGE_BUFFER_BINDING_SIZE,
+  ANALYSIS_TARGET_STORAGE_BUFFERS_PER_SHADER_STAGE,
+  getAnalysisMaximumRowCount,
+  getAnalysisRequiredLimits
+} from './graph-support/device-limits';
+export type {
+  AnalysisDeviceLimits,
+  AnalysisRequiredLimitsOptions
+} from './graph-support/device-limits';
 export {createGraphChunkGather} from './kernels/graph-chunk-gather';
-export * from './kernels/graph-chunk-dispatch';
-export * from './kernels/graph-chunk-groups';
+export {
+  GRAPH_CHUNK_MAXIMUM_ROW_COUNT,
+  GRAPH_CHUNK_PARAMETER_WORD_COUNT,
+  createGraphChunkDispatchParameters,
+  planGraphChunkDispatch,
+  validateDisjointWritableViews,
+  validateGraphChunkBindingRanges,
+  validateGraphChunkDispatchBindings
+} from './kernels/graph-chunk-dispatch';
+export type {
+  GraphChunkDispatch,
+  GraphChunkDispatchPlan,
+  GraphChunkDispatchViews
+} from './kernels/graph-chunk-dispatch';
+export {
+  GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET,
+  GRAPH_CHUNK_GROUP_MAXIMUM_STORAGE_BINDING_COUNT,
+  GRAPH_CHUNK_GROUP_PARAMETER_WORD_COUNT,
+  createGraphChunkGroupKernelNode,
+  planGraphChunkGroups,
+  sliceGraphChunkGroupView,
+  validateGraphChunkGroupKernelSupport
+} from './kernels/graph-chunk-groups';
+export type {
+  GraphChunkGroupField,
+  GraphChunkGroupKernelProps
+} from './kernels/graph-chunk-groups';
 
 export type {
   GPUAnalysisPackage,

@@ -4,9 +4,9 @@
   "rung": "result",
   "size": "full",
   "example": {
-    "code": "const [west, cell, pixel] = [field.affine[2], field.affine[0], grid.affine[0]];\nconst south = field.affine[5] - field.height * cell; // field rows start at the south edge\nparameters.write(\n  getGPULineIntegralConvolutionParameterValues({\n    fieldPlacement: {origin: [west, south], cellSize: [cell, cell]}, // degrees\n    outputPlacement: {origin: [west, south], cellSize: [pixel, pixel]},\n    stepLength: 0.5 // output pixels per step\n  })\n);\nwords.write(getGPULineIntegralConvolutionUint32ParameterValues({seed: 7})); // noise seed\ngraph.add(\n  new GPULineIntegralConvolution({\n    velocities, // degrees per hour\n    fieldWidth: field.width,\n    fieldHeight: field.height,\n    grid,\n    stepCount: 24, // 24 steps each way: 12 pixels\n    parameters: parameters.importToGraph(graph),\n    uint32Parameters: words.importToGraph(graph),\n    output: {values, speeds} // values in 0 to 1\n  })\n);",
+    "code": "const [west, cell] = [field.affine[2], field.affine[0]];\nconst south = field.affine[5] - field.height * cell; // field rows start at the south edge\nparameters.write(\n  getGPULineIntegralConvolutionParameterValues(\n    {\n      fieldPlacement: {origin: [west, south], cellSize: [cell, cell]}, // degrees\n      stepLength: 0.5 // output pixels per step\n    },\n    grid\n  )\n);\nwords.write(getGPULineIntegralConvolutionUint32ParameterValues({seed: 7})); // noise seed\ngraph.add(\n  new GPULineIntegralConvolution({\n    velocities, // degrees per hour\n    fieldWidth: field.width,\n    fieldHeight: field.height,\n    grid,\n    stepCount: 24, // 24 steps each way: 12 pixels\n    parameters: parameters.importToGraph(graph),\n    uint32Parameters: words.importToGraph(graph),\n    output: {values, speeds} // values in 0 to 1\n  })\n);",
     "language": "ts",
-    "lineCount": 22
+    "lineCount": 24
   },
   "scenarioId": "gpu-raster.line-integral-convolution",
   "viewId": "result-view",
@@ -24,8 +24,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:18.963Z",
-    "runId": "run-3e35d5cd",
+    "date": "2026-12-02T09:39:44.210Z",
+    "runId": "run-aef57673",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -33,7 +33,7 @@
     ]
   },
   "state": {
-    "runId": "run-3e35d5cd",
+    "runId": "run-aef57673",
     "rung": "result",
     "bindings": {},
     "clauses": [],

@@ -52,7 +52,7 @@ describe('realized view', () => {
     const context = makeContext({bindings: {entity: 1, iteration: 4}});
     expect(REALIZED_VIEW.satisfies(context)).toEqual({ok: true});
     const model = buildRealizedViewModel(context);
-    expect(model.loops[0]).toMatchObject({executedIterations: 2, gated: true});
+    expect(model.loops[0]).toMatchObject({iterationCount: 2, gated: true});
     expect(model.series[0].logScale).toBe(true);
     expect(model.keyFrames.map(frame => frame.iteration)).toEqual([0, 1, 2, 4, 8, 9]);
     expect(model.keyFrames.at(-1)?.provisional).toBe('final');
@@ -126,12 +126,12 @@ describe('realized view', () => {
       }
     ];
     let model = buildRealizedViewModel(context);
-    expect(model.loops[0].executedIterations).toBeUndefined();
+    expect(model.loops[0].iterationCount).toBeUndefined();
     expect(model.pinned?.settledAt).toHaveProperty('unknown');
     expect(model.pinned?.trajectory).toEqual([]);
     context.record.metrics = undefined;
     model = buildRealizedViewModel(context);
-    expect(model.loops[0].executedIterations).toBeUndefined();
+    expect(model.loops[0].iterationCount).toBeUndefined();
     context.record.captures = undefined;
     expect(REALIZED_VIEW.satisfies(context)).toEqual({
       ok: false,
@@ -162,7 +162,7 @@ describe('realized view', () => {
 test('reads a published GPU iteration counter as executed iterations of its loop', () => {
   const context = makeContext();
   context.record.metrics = undefined;
-  expect(buildRealizedViewModel(context).loops[0].executedIterations).toBeUndefined();
+  expect(buildRealizedViewModel(context).loops[0].iterationCount).toBeUndefined();
   context.record.captures = {
     ...context.record.captures!,
     snapshots: [
@@ -178,7 +178,7 @@ test('reads a published GPU iteration counter as executed iterations of its loop
     ]
   };
   const model = buildRealizedViewModel(context);
-  expect(model.loops.find(loop => loop.loopId === 'solve')?.executedIterations).toBe(7);
+  expect(model.loops.find(loop => loop.loopId === 'solve')?.iterationCount).toBe(7);
   expect(REALIZED_VIEW.describe(model, context).keyNumber).toEqual({
     label: 'iterations executed',
     value: 7
@@ -231,5 +231,5 @@ test.each([
     'relax-0': measurement,
     'relax-1': {cpuEncodeMs: 0, outcome: 'skipped'}
   };
-  expect(buildRealizedViewModel(context).loops[0].executedIterations).toBe(expected);
+  expect(buildRealizedViewModel(context).loops[0].iterationCount).toBe(expected);
 });

@@ -33,6 +33,7 @@ import {getGPUSpatialWeightsOrChunksViews} from './gpu-chunked-spatial-weights';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {
   validateCapacity,
+  validateFiniteNumber,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
   validateSinglePackedView,
@@ -486,11 +487,15 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
       case 'selfWeight':
         checkRows(props.weights, 'weights');
         if (typeof props.selfWeight === 'number') {
-          if (!(Number.isFinite(props.selfWeight) && props.selfWeight >= 0)) {
-            throw new Error(`${id} selfWeight must be a non-negative finite number`);
-          }
-        } else if (props.selfWeight.length !== outputRows) {
-          throw new Error(`${id} selfWeight view length must equal the row count`);
+          validateFiniteNumber(id, 'selfWeight', props.selfWeight);
+          validateRequirement(id, props.selfWeight >= 0, 'selfWeight must be >= 0');
+        } else {
+          validateSinglePackedView(props.selfWeight, ['float32'], `${id} selfWeight`);
+          validateRequirement(
+            id,
+            props.selfWeight.length === outputRows,
+            'selfWeight view length must equal the row count'
+          );
         }
         break;
       case 'subgraph':

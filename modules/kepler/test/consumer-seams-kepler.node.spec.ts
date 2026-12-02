@@ -123,7 +123,7 @@ test('SEAM-108: zone-assignment loss refuses the GPU distribution', () => {
 
 test('SEAM-115: GPU kriging reports invalid and uncertain cells separately', () => {
   const diagnostics: CatalogDiagnostic[] = [];
-  addGpuKrigingStatusDiagnostics(diagnostics, {uncertainCount: 3, invalidCount: 5});
+  addGpuKrigingStatusDiagnostics(diagnostics, {unresolvedCount: 3, invalidCount: 5});
   const uncertain = diagnostics.find(item => item.code === 'singular-kriging-system');
   const invalid = diagnostics.find(item => item.code === 'kriging-cells-without-data');
   expect(uncertain?.count).toBe(3);
@@ -132,7 +132,7 @@ test('SEAM-115: GPU kriging reports invalid and uncertain cells separately', () 
   expect(invalid?.count).toBe(5);
   expect(invalid?.message).toMatch(/no sample/);
   const none: CatalogDiagnostic[] = [];
-  addGpuKrigingStatusDiagnostics(none, {uncertainCount: 0, invalidCount: 0});
+  addGpuKrigingStatusDiagnostics(none, {unresolvedCount: 0, invalidCount: 0});
   expect(none).toEqual([]);
 });
 

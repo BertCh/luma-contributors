@@ -48,5 +48,5 @@ it('DEF-08 preserves binary defaults and the Gaussian cutoff guard', () => {
   ).toEqual([10, 3, 0, 1]);
   expect(() =>
     getGPUNetworkCostWeightsParameterValues({costLimit: Infinity, decay: 'gaussian'})
-  ).toThrow(/finite positive costLimit/);
+  ).toThrow(/^GPUNetworkCostWeights costLimit must be a finite number/);
 });

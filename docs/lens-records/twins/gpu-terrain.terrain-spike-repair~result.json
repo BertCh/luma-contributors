@@ -4,7 +4,7 @@
   "rung": "result",
   "size": "full",
   "example": {
-    "code": "const repair = new GPUTerrainSpikeRepair({\n  grid,\n  elevation: makeGPURasterBand(dem, grid),\n  step: 900,\n  jump: 200,\n  tolerance: 80, // metres; match the injected encoding step\n  agreement: 0.8,\n  maximumComponentFraction: 0.25,\n  maximumComponentIterations: 32,\n  output: {\n    values: repairedElevation,\n    outputValidity: repairValidity,\n    labels: repairLabels,\n    statistics: repairStatistics\n  }\n});\ngraph.add(repair);",
+    "code": "const repair = new GPUTerrainSpikeRepair({\n  grid,\n  elevation: makeGPURasterBand(dem, grid),\n  step: 900,\n  jump: 200,\n  tolerance: 80, // metres; match the injected encoding step\n  agreement: 0.8,\n  maximumComponentFraction: 0.25,\n  maximumComponentIterations: 32,\n  output: {\n    values: repairedElevation,\n    validity: repairValidity,\n    labels: repairLabels,\n    statistics: repairStatistics\n  }\n});\ngraph.add(repair);",
     "language": "ts",
     "lineCount": 17
   },
@@ -36,8 +36,8 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:35.054Z",
-    "runId": "run-29659d70",
+    "date": "2026-12-02T09:41:05.401Z",
+    "runId": "run-a912604e",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -45,7 +45,7 @@
     ]
   },
   "state": {
-    "runId": "run-29659d70",
+    "runId": "run-a912604e",
     "rung": "result",
     "bindings": {},
     "clauses": [],

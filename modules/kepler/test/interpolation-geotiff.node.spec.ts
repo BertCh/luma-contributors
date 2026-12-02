@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+/// <reference path="./utif.d.ts" />
+
+import decoder from 'utif';
 import {expect, test} from 'vitest';
 import type {KeplerAnalysisRecipe} from '../src/recipes/analysis-recipe';
 import {encodeInterpolationGeoTIFF} from '../../../examples/deck/kepler-compute/src/interpolation-geotiff';
@@ -32,7 +35,7 @@ const recipe: KeplerAnalysisRecipe = {
   }
 };
 
-test('interpolation GeoTIFF preserves numeric cells, geographic edges, nodata and provenance', async () => {
+test('interpolation GeoTIFF preserves numeric cells, geographic edges, nodata and provenance', () => {
   const values = new Float32Array([10.5, -20, NaN, Infinity, -Infinity, 60]);
   const bytes = encodeInterpolationGeoTIFF({width: 2, height: 3, bounds, values, recipe});
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -112,9 +115,7 @@ test('interpolation GeoTIFF preserves numeric cells, geographic edges, nodata an
     expect(view.getUint32(stripOffset + index * 4, true)).toBe(0x7fc00000);
   expect(values[3]).toBe(Infinity);
 
-  // Independently decode the TIFF directory and raw strip with Three's already installed UTIF.
-  const decoderPath = 'three/examples/jsm/libs/utif.module.js';
-  const {default: decoder} = await import(/* @vite-ignore */ decoderPath);
+  // Independently decode the TIFF directory and raw strip with UTIF.
   const decoded = decoder.decode(bytes.buffer)[0];
   decoder.decodeImage(bytes.buffer, decoded);
   expect([decoded.width, decoded.height]).toEqual([2, 3]);
@@ -134,7 +135,7 @@ test('interpolation GeoTIFF preserves numeric cells, geographic edges, nodata an
     ).toThrow();
 });
 
-test('kriging prediction and variance export distinct single bands with squared-value provenance', async () => {
+test('kriging prediction and variance export distinct single bands with squared-value provenance', () => {
   const krigingRecipe: KeplerAnalysisRecipe = {
     ...recipe,
     operation: {
@@ -152,9 +153,7 @@ test('kriging prediction and variance export distinct single bands with squared-
       variogram: {model: 'spherical', nugget: 0.1, sill: 1, rangeMeters: 800}
     }
   };
-  // Decode both artifacts with the installed TIFF reader, not the encoder's directory helpers.
-  const decoderPath = 'three/examples/jsm/libs/utif.module.js';
-  const {default: decoder} = await import(/* @vite-ignore */ decoderPath);
+  // Independently decode both artifacts with UTIF.
   for (const metric of ['prediction', 'variance'] as const) {
     const values = new Float32Array(
       metric === 'prediction' ? [3, -2, NaN, 1, 5, 8] : [0, 2, NaN, 0.5, 4, 3]
@@ -173,8 +172,11 @@ test('kriging prediction and variance export distinct single bands with squared-
     expect(decoded.t277).toEqual([1]);
     expect(decoded.t33550).toEqual([2, 1, 0]);
     expect(decoded.t33922).toEqual([0, 0, 0, -74, 43, 0]);
-    expect(decoded.t42113[0]).toBe('nan');
-    const provenance = JSON.parse(decoded.t270[0]);
+    expect(decoded.t42113?.[0]).toBe('nan');
+    const description = decoded.t270?.[0];
+    if (typeof description !== 'string' || !decoded.data)
+      throw new Error('Expected a TIFF description and raster data');
+    const provenance = JSON.parse(description);
     expect(provenance.recipe).toEqual(krigingRecipe);
     expect(provenance.metric).toBe(metric);
     expect(provenance.band).toEqual({
@@ -183,8 +185,8 @@ test('kriging prediction and variance export distinct single bands with squared-
       sourceColumn: 'response-\u00b5g',
       valueUnitsPower: metric === 'variance' ? 2 : 1
     });
-    expect(decoded.t42112[0]).toContain(`role="description">Ordinary kriging ${metric}</Item>`);
-    expect(decoded.t42112[0]).toContain(
+    expect(decoded.t42112?.[0]).toContain(`role="description">Ordinary kriging ${metric}</Item>`);
+    expect(decoded.t42112?.[0]).toContain(
       `name="VALUE_UNITS_POWER" sample="0">${metric === 'variance' ? 2 : 1}</Item>`
     );
     const raster = new DataView(

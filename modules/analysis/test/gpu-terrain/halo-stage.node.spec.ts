@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../src/raster-analysis/isolines/isobands-parameters';
 import {readFileSync} from 'node:fs';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
@@ -30,7 +31,7 @@ it('GPUIsobands bounds every constructed output: classes 0, triangles 1, boundar
     grid: makeGPURasterMetadata({width: 5, height: 5}),
     values: view('float32', 25),
     breaks: view('float32', 1),
-    parameters: view('float32', 12)
+    parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH)
   };
   const classes = {bandClasses: view('uint32', 25)};
   const triangles = {

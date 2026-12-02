@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>lattice-weights</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{weight}{w_{ij}}=\\mathbf{1}[0&lt;|\\term{horizontal}{d_x}|+|\\term{vertical}{d_y}|\\le\\term{radius}{r}]</pre><p class=\"lens-ascii\">Rook: w_ij = 1 for 0 &lt; abs(dx)+abs(dy) &lt;= radius; queen uses 0 &lt; max(abs(dx),abs(dy)) &lt;= radius. Both cells must be in bounds and unmasked. Capacity overflow is reported.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-emit\" data-value=\"weight\">weight · output · weights</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-counts\" data-value=\"horizontal\">horizontal · intermediate · dx</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-counts\" data-value=\"vertical\">vertical · intermediate · dy</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-counts\" data-value=\"radius\">radius · parameter · RADIUS</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>lattice-weights</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{weight}{w_{ij}}=\\mathbf{1}[0&lt;|\\term{horizontal}{d_x}|+|\\term{vertical}{d_y}|\\le\\term{radius}{r}]</pre><p class=\"lens-ascii\">Rook: w_ij = 1 for 0 &lt; abs(dx)+abs(dy) &lt;= radius; queen uses 0 &lt; max(abs(dx),abs(dy)) &lt;= radius. Both cells must be in bounds and unmasked. Capacity overflow is reported.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-emit\" data-value=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-emit\" data-symbol-id=\"weight\">weight · output · weights</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-counts\" data-value=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-counts\" data-symbol-id=\"horizontal\">horizontal · intermediate · dx</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-counts\" data-value=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-counts\" data-symbol-id=\"vertical\">vertical · intermediate · dy</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-counts\" data-value=\"gpu-spatial-analysis.lattice-weights-compiled:lattice-weights-counts\" data-symbol-id=\"radius\">radius · parameter · RADIUS</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -80,8 +80,8 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:26.023Z",
-    "runId": "run-594e6060",
+    "date": "2026-12-02T09:40:14.514Z",
+    "runId": "run-0a9f5480",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -89,7 +89,7 @@
     ]
   },
   "state": {
-    "runId": "run-594e6060",
+    "runId": "run-0a9f5480",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

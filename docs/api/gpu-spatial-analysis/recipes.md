@@ -23,6 +23,13 @@ append GPU command-graph work and leave submission to the caller.
 
 See [Geospatial workflow recipes](./expansion-recipes.md) for zonal distributions, network and facility scenarios, interpolation diagnostics, exposure, raster change, drainage, track quality, local variability, cell flows and surface preparation.
 
+- Interpolation diagnostics exposes `GPUInterpolationDiagnosticsRecipeIntermediates` with `grid`
+  and the declared `spatialContext`. The context is `undefined` when omitted. Its `kriging`
+  stage reports raster `invalidCount` and `unresolvedCount`. The `validation-summary` stage
+  reports its own `invalidCount` for validation rows.
+- Surface preparation exposes `GPUSurfacePreparationRecipeIntermediates` with `grid`, `fillValues`
+  and `fillValidity`. With filtering, the fill views are the filter inputs. In fill-only mode, they
+  are the same views as `outputs.values` and `outputs.validity`.
 
 The local-variability recipe retains every declared bounded-status view on its intermediate
 weights port and named weights stage, including approximation, uncertainty and iteration diagnostics.
@@ -146,7 +153,7 @@ const hotSpots = addHotSpotAnalysisRecipe(graph, {
 | `addHotSpotAnalysisRecipe` | GPUCellCover study area -> GPUCellAggregation (sorted unique study cells) + (GPUPointToCell) -> GPUCellAggregation (points) -> join (zeros kept) -> area density (GPUCellMeasures for H3) -> GPUCellTopology disk -> CSR weights (or GPULatticeWeights for raster source) -> GPUHotSpotAnalysis -> GPULocalPermutationTest -> GPUClassBreaks -> GPUColorScale |
 | `addRateClusterMapRecipe` | GPUEmpiricalBayesRates -> GPUContiguityWeights -> GPUSpatialWeightsTransform(row) -> GPULocalMoran (`quadrantGating: 'none'` with permutation) -> GPULocalPermutationTest -> quadrant colors |
 | `addPointsInPolygonsChoroplethRecipe` | backend 'zonal' (GPUZonalStatistics) or 'group' (GPUPointInPolygonJoin -> dense GPUGroupStatistics) -> GPUClassBreaks -> GPUColorScale |
-| `addSpaceTimeHotSpotsRecipe` | GPUCalendarBuckets -> GPUPeriodIndex (absolute time-step slices) -> atomic count into the dense cube (sorted GPUGroupStatistics path when its scratch or overflow outputs are passed) -> GPUEmergingHotSpots -> ordinal GPUColorScale |
+| `addSpaceTimeHotSpotsRecipe` | GPUCalendarBuckets -> GPUPeriodIndex (absolute time-step slices) -> atomic count into the dense cube (sorted GPUGroupStatistics path when its scratch views or either group status word are supplied) -> GPUEmergingHotSpots -> ordinal GPUColorScale |
 | `addClusterAndOutlineRecipe` | GPUDBSCAN -> GPUGroupGeometry + GPUGroupConvexHull -> GPUGeometryMeasures |
 | `addSpatialRegressionRecipe` | GPUOrdinaryLeastSquares -> GPUSpatialRegressionDiagnostics -> GPU specification decision (Anselin's rule: 0 OLS, 1 lag, 2 error, 3 both robust, 4 undetermined) + residual GPULocalMoran (+ optional GPUGeographicallyWeightedRegression); `mask` and `restandardizeRows` flow through OLS and diagnostics |
 | `addDriveTimeCatchmentRecipe` (from `gpu-network`) | GPUNetworkSnapping -> GPUNetworkServiceAreas -> (GPUNetworkIsochrones raster and/or cell outline with rings -> GPUPointInPolygonJoin demand join) -> snap demand -> band adapters -> GPUGroupStatistics |
@@ -177,17 +184,22 @@ Notes:
   fit existing storage and arithmetic range can recover on resubmission. To increase capacity or
   change construction-time scaling, rebuild the producer and rebind affected consumers in a new
   graph; the same compiled graph retains its allocations and cannot grow by resubmission.
-- Space-time hot spots default to `occupiedCellsOnly: false`: all unmasked supplied cells enter
-  eligibility. Set it to true to restrict inference to cells with at least one eligible event
-  in any requested slice. Occupancy comes directly from eligible cell/time events, independently
-  of retained sorted groups, and intersects the caller's `cellMask` in
-  `intermediates.cellMask`. Zero bins of occupied cells remain eligible. The occupancy and mask
-  rebuild on every submission. Sorted `cube-counts` group loss suppresses all inference for both
-  occupancy settings while preserving the event-derived occupancy; a complete subsequent
-  submission recovers inference. Explicit `null` is rejected for `occupiedCellsOnly`.
+- Space-time hot spots default to `occupiedCellsOnly: true` for event lattices without a
+  `cellMask`. Caller-supplied cell IDs or a `cellMask` preserve the declared domain by default.
+  Set `occupiedCellsOnly: false` to keep the full domain of an unmasked lattice. When occupancy
+  filtering is enabled, the recipe rebuilds `intermediates.cellMask` on every submission from
+  cells with at least one eligible event in any requested slice, intersected with any
+  caller mask. Zero-count slices in an included cell remain eligible. Sorted group loss
+  suppresses inference until a complete submission and preserves the event-derived occupancy
+  mask. Explicit `null` is rejected for `occupiedCellsOnly`.
+- Supplying either `output.status.groupOverflow` or `output.status.groupRequiredCount` selects the
+  sorted counting path. The caller's view appears in the `cube-counts` stage as `overflow` or
+  `requiredCount`, respectively. The required count reports distinct cell-time keys before
+  truncation.
 
 - Fleet tables are dense: `table.status.count` counts zone rows, including empty zones;
-  `table.counts` counts stops or visiting tracks within each zone. Dense-table overflow is zero.
+  `table.rowCount` counts stops or visiting tracks within each zone. The dwell columns are
+  `table.sum`, `table.mean` and `table.maximum`. Dense-table overflow is zero.
   Final stop/event overflow instead compares the required compact list with its output capacity.
 - Hot-spot `neighborCounts` reports available active neighbors even for rows excluded by the
   minimum-neighbor inference guard. A 3 by 3 queen lattice has counts
@@ -463,7 +475,7 @@ Points source (breaking change from the occupied-cells design):
   by binary search of each 64-bit key. Every study cell is a row, with value 0 when it holds no point, so the
   null mean is not inflated and clusters of empty cells can be cold spots. Points outside the study area are
   excluded; `result.status.pointsOutsideStudyArea` counts them. `result.table.cells` are the sorted study cells and
-  `table.counts` / `table.sumValues` the joined values.
+  `table.rowCount` / `table.sum` the joined values.
 - Neighbors are topological: the cells within `neighborRings` grid steps (`GPUCellTopology` disk) that are also
   study cells, self excluded, binary weights, rows ascending. The defaults are 1 ring for Quadbin (8 neighbors)
   and 2 for H3 (18 neighbors), the smallest disks that reach `minimumNeighbors: 8`. This replaces the degree
@@ -596,6 +608,17 @@ For `measure: 'sum'`, pass one `sumScale` (default 65536) for both aggregation s
 comparison. For example, `sumScale: 2 ** 18` preserves a one-cell change from 0 to `2 ** -18`;
 the default scale rounds that value to zero. Choose a scale with `getGPUCellSumScale` using the
 largest magnitude and group row count across both periods.
+
+Supply aggregation destinations through `scratch.before` and `scratch.after`. The two tables'
+logical byte ranges must be disjoint, including status words. Every destination must also be
+disjoint from recipe inputs used by later stages. For example, `scratch.before.sum` and
+`after.values` may use adjacent slices of one buffer. A period's `sum`, `minimum`, and
+`maximum` destinations require per-row `values`.
+
+Use `output.comparison.mask` to supply the union mask destination. The comparison writes 1 for
+occupied rows and 0 for the unused tail. Classification and coloring read this same view, which
+is also returned as `intermediates.mask`. Move any previous `scratch.mask` override to
+`output.comparison.mask`.
 
 The comparison stage separates destination `overflow` from `candidateOverflow` inherited from
 either aggregation table. Its `requiredCount` is the retained-input union requirement and becomes
@@ -830,12 +853,12 @@ Allocates every raster cell to its nearest facility and sums a value raster per 
 
 The chain of this recipe is listed in the chain table above.
 
-`output.statistics` supports partial overrides of exactly six columns: `cellCounts`, `valueCounts`,
-`sums`, `means`, `minimums` and `maximums`. Each supplied destination is retained; omitted columns
-use graph storage. Counts are cells per facility zone; sums, means and extrema use the value
-raster's units. `statistics.status.overflow` is the one-row uint32 out-of-range-zone flag and must
+`output.statistics` supports partial overrides of exactly six columns: `cellCount`, `validCount`,
+`sum`, `mean`, `minimum` and `maximum`. Each supplied destination is retained; omitted columns
+use graph storage. `cellCount` includes every assigned cell and `validCount`
+includes cells with accepted values. The sum, mean, and extrema use the value raster's units. `statistics.status.overflow` is the one-row uint32 out-of-range-zone flag and must
 share the outer `status.overflow` destination. Moment and dictionary destinations, including
-`populationVariances`, and other unwritten status destinations reject before allocation; use
+`populationVariance`, and other unwritten status destinations reject before allocation; use
 `GPURasterZonalStatistics` directly to request those columns.
 
 #### How it computes

@@ -905,7 +905,7 @@ export async function createFootprintShapeLab(
                 secondaryPaths: rawOutputComplete && rawPath.length > 1 ? [rawPath] : [],
                 points: [],
                 status: !componentComplete
-                  ? `Withheld · written/required components ${componentStatus[0]}/${componentStatus[2]}, vertices ${componentStatus[1]}/${componentStatus[3]} · overflow/noding ${componentStatus[4]}/${componentStatus[5]} · iterationLimit ${Number(componentStatusFields.iterationLimit)}`
+                  ? `Withheld · written/required components ${componentStatus[0]}/${componentStatus[2]}, vertices ${componentStatus[1]}/${componentStatus[3]} · overflow/noding ${componentStatus[4]}/${componentStatus[5]} · iterationLimitReached ${Number(componentStatusFields.iterationLimitReached)}`
                   : `${componentStatus[0]} written / ${componentStatus[2]} required components · ${componentStatus[1]} / ${componentStatus[3]} vertices`,
                 detail: `Signed distance ${options.curveSide === 'left' ? '+' : '-'}${options.offsetDistance} m (${options.curveSide} of source direction). Raw curve ${rawOutputComplete ? `${rawUsedRows} rows` : 'withheld because row counts or coordinates exceeded capacity'}${sourceEdgeDetail}.${diagnosticDetail}`
               };

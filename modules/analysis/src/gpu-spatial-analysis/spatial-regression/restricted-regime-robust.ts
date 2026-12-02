@@ -17,6 +17,8 @@ import {
   IS_NAN_BITS_WGSL
 } from '../../analysis-core/kernels/wgsl-common';
 import {GPU_UPPER_INCOMPLETE_GAMMA_WGSL} from '../../analysis-core/kernels/incomplete-gamma-wgsl';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {isRootObjectPrototype} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
 import {createWeightsLossNodes} from '../spatial-weights/spatial-weights-loss';
 import {getRowTileSumNodes, type RegressionTileLayout} from './regression-row-tiles';
@@ -24,8 +26,65 @@ import {getCholeskyWGSL} from './spatial-regression-solve';
 import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 
+export const RESTRICTED_REGIME_KERNEL_FAILURE_KEYS = [
+  'overflow',
+  'candidateOverflow',
+  'inputIncomplete',
+  'iterationLimitReached',
+  'invalidInput',
+  'invalidCount',
+  'unresolvedCount',
+  'approximation'
+] as const;
+export const RESTRICTED_REGIME_KERNEL_SUCCESS_KEYS = ['converged', 'complete'] as const;
+export const RESTRICTED_REGIME_KERNEL_STATUS_KEYS = [
+  ...RESTRICTED_REGIME_KERNEL_FAILURE_KEYS,
+  ...RESTRICTED_REGIME_KERNEL_SUCCESS_KEYS,
+  'count',
+  'requiredCount',
+  'iterationCount',
+  'uncertainCount'
+] as const;
+
+/** Scalar producer status on a HAC kernel. */
+export type RestrictedRegimeKernelStatus<Value> = Partial<
+  Record<(typeof RESTRICTED_REGIME_KERNEL_STATUS_KEYS)[number], Value>
+>;
+
+type RestrictedRegimeKernel = Omit<GPUSpatialWeights, 'status'> & {
+  status?: RestrictedRegimeKernelStatus<GraphDataView<'uint32'>>;
+};
+
+/** @internal Reject unknown status fields before snapshotting the supported values. */
+export function validateRestrictedRegimeKernelStatusKeys(id: string, status: object): void {
+  const acceptedKeys: readonly string[] = RESTRICTED_REGIME_KERNEL_STATUS_KEYS;
+  const validateKey = (key: string) =>
+    validateRequirement(
+      id,
+      acceptedKeys.includes(key),
+      `robust.kernelWeights.status.${key} is unrecognized; accepted keys are ${acceptedKeys.join(', ')}`
+    );
+  // A proxy can return the retired field without reporting it during enumeration.
+  if ((status as {iterationLimit?: unknown}).iterationLimit !== undefined)
+    validateKey('iterationLimit');
+  for (
+    let record: object | null = status;
+    record && !isRootObjectPrototype(record);
+    record = Object.getPrototypeOf(record) as object | null
+  ) {
+    for (const key of Object.getOwnPropertyNames(record)) {
+      if (record !== status && key === 'constructor') {
+        const classConstructor: unknown = Object.getOwnPropertyDescriptor(record, key)?.value;
+        if (typeof classConstructor === 'function' && classConstructor.prototype === record)
+          continue;
+      }
+      validateKey(key);
+    }
+  }
+}
+
 /** Optional covariance estimator; HAC consumes a symmetric, unstandardized kernel with unit diagonal. */
-export type RestrictedRegimeRobustOptions<Kernel = GPUSpatialWeights> =
+export type RestrictedRegimeRobustOptions<Kernel = RestrictedRegimeKernel> =
   | {type: 'white'; smallSample?: boolean}
   | {type: 'hac'; kernelWeights: Kernel};
 
@@ -121,26 +180,16 @@ export function getRestrictedRegimeRobustNodes<Parameters>(
     type: 'f32' as const,
     access: 'read' as const
   };
-  const kernelStatus = kernel?.status
-    ? Object.entries(kernel.status).filter(
-        ([name, view]) =>
-          [
-            'overflow',
-            'candidateOverflow',
-            'iterationLimitReached',
-            'iterationLimit',
-            'invalidInput',
-            'invalidCount',
-            'unresolvedCount',
-            'approximation',
-            'converged',
-            'complete'
-          ].includes(name) && Boolean(view)
-      )
-    : [];
-  const kernelIncomplete = kernelStatus.length
-    ? createTransientView(graph, `${id}-robust-kernel-incomplete`, 'uint32', 1)
-    : undefined;
+  const failureViews = RESTRICTED_REGIME_KERNEL_FAILURE_KEYS.flatMap(name =>
+    kernel?.status?.[name] ? [kernel.status[name]] : []
+  );
+  const successViews = RESTRICTED_REGIME_KERNEL_SUCCESS_KEYS.flatMap(name =>
+    kernel?.status?.[name] ? [kernel.status[name]] : []
+  );
+  const kernelIncomplete =
+    failureViews.length || successViews.length
+      ? createTransientView(graph, `${id}-robust-kernel-incomplete`, 'uint32', 1)
+      : undefined;
   const nodes = [
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-robust-scores`,
@@ -284,14 +333,10 @@ fn accumulateRow(row: u32, terms: ptr<function, array<f32, TERM_COUNT>>) {
       ? createWeightsLossNodes(
           graph,
           `${id}-robust-kernel-status`,
-          kernelStatus
-            .filter(([name]) => name !== 'complete' && name !== 'converged')
-            .map(([, view]) => view!),
+          failureViews,
           kernelIncomplete,
           false,
-          kernelStatus
-            .filter(([name]) => name === 'complete' || name === 'converged')
-            .map(([, view]) => view!)
+          successViews
         )
       : []),
     createWGSLKernelNode<Parameters>(graph, {

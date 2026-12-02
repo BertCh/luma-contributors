@@ -156,7 +156,7 @@ export type QuadbinCellLayerProps = LayerProps & {
   /** `[minimum, maximum]` of log10 points per square kilometer mapped to the colormap. */
   densityLogRange: readonly [number, number];
   /**
-   * `float32` summed value per cell row (`GPUCellTable.sumValues`), read when `colorByMeanValue`
+   * `float32` summed value per cell row (`GPUCellTable.sum`), read when `colorByMeanValue`
    * is set. Defaults to `countsEven`, which is never read in the density mode.
    */
   values?: Buffer;

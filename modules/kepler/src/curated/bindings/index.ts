@@ -49,22 +49,116 @@ export const KEPLER_CURATED_BINDINGS: readonly CatalogOperationBinding[] = [
   CURATED_FLEET_DWELL_BINDING
 ];
 
-export * from './curated-emerging-hot-spots-binding';
-export * from './curated-dasymetric-redistribution-binding';
-export * from './curated-track-quality-binding';
-export * from './curated-landscape-metrics-binding';
-export * from './curated-fleet-dwell-binding';
+export {
+  CURATED_EMERGING_HOT_SPOTS_BINDING,
+  EMERGING_HOT_SPOTS_LIMITS,
+  prepareEmergingHotSpots
+} from './curated-emerging-hot-spots-binding';
+export {
+  CURATED_DASYMETRIC_REDISTRIBUTION_ANALYSIS,
+  CURATED_DASYMETRIC_REDISTRIBUTION_BINDING,
+  MAXIMUM_DASYMETRIC_CELLS,
+  MAXIMUM_DASYMETRIC_PRODUCT,
+  MAXIMUM_DASYMETRIC_VERTICES,
+  MAXIMUM_DASYMETRIC_ZONES,
+  isCanonicalDasymetricStageMetric,
+  prepareCuratedDasymetricInputs
+} from './curated-dasymetric-redistribution-binding';
+export {
+  CURATED_TRACK_QUALITY_BINDING,
+  prepareTrackQuality,
+  publishTrackQuality
+} from './curated-track-quality-binding';
+export type {
+  TrackQualityReadback,
+  TrackQualitySettings
+} from './curated-track-quality-binding';
+export {
+  CURATED_LANDSCAPE_METRICS_BINDING,
+  LANDSCAPE_METRICS_LIMITS,
+  LANDSCAPE_METRICS_SHADER_LIMITS,
+  compactLandscapePatches,
+  makeLandscapeCellsTable,
+  prepareLandscapeMetrics
+} from './curated-landscape-metrics-binding';
+export {
+  CURATED_FLEET_DWELL_BINDING,
+  FLEET_DWELL_LIMITS,
+  getFleetDwellContributorNames,
+  makeFleetDwellOutput,
+  prepareFleetDwell
+} from './curated-fleet-dwell-binding';
+export type {FleetDwellReadback} from './curated-fleet-dwell-binding';
 
-export * from './curated-drainage-network-binding';
+export {
+  CURATED_DRAINAGE_NETWORK_BINDING,
+  MAXIMUM_DRAINAGE_CELLS,
+  prepareCuratedDrainageNetwork,
+  publishCuratedDrainageNetwork
+} from './curated-drainage-network-binding';
+export type {CuratedDrainageReadback} from './curated-drainage-network-binding';
 
-export * from './curated-surface-preparation-binding';
+export {
+  CURATED_SURFACE_PREPARATION_BINDING,
+  MAXIMUM_SURFACE_PREPARATION_CELLS,
+  prepareSurfacePreparation,
+  publishSurfacePreparation
+} from './curated-surface-preparation-binding';
+export type {
+  SurfacePreparationReadback,
+  SurfacePreparationSettings
+} from './curated-surface-preparation-binding';
 
-export * from './curated-zonal-exposure-binding';
+export {
+  CURATED_ZONAL_EXPOSURE_BINDING,
+  MAXIMUM_ZONAL_EXPOSURE_CELLS,
+  MAXIMUM_ZONAL_EXPOSURE_ZONES,
+  prepareZonalExposure,
+  publishZonalExposure
+} from './curated-zonal-exposure-binding';
+export type {
+  PreparedZonalExposure,
+  ZonalExposureReadback
+} from './curated-zonal-exposure-binding';
 
-export * from './curated-regional-raster-change-binding';
+export {
+  CURATED_REGIONAL_RASTER_CHANGE_BINDING,
+  REGIONAL_RASTER_CHANGE_LIMITS,
+  prepareRegionalRasterChange,
+  validateRegionalRasterChangeStatus
+} from './curated-regional-raster-change-binding';
 
-export * from './curated-network-disruption-binding';
+export {
+  CURATED_NETWORK_DISRUPTION_BINDING,
+  MAXIMUM_NETWORK_DISRUPTION_ARC_COST,
+  NETWORK_DISRUPTION_LIMITS,
+  prepareCuratedNetworkDisruption,
+  publishCuratedNetworkDisruption
+} from './curated-network-disruption-binding';
+export type {
+  CuratedNetworkDisruptionReadback,
+  PreparedCuratedNetworkDisruption
+} from './curated-network-disruption-binding';
 
-export * from './curated-cell-flow-topology-binding';
+export {
+  CELL_FLOW_TOPOLOGY_LIMITS,
+  CURATED_CELL_FLOW_TOPOLOGY_ANALYSIS,
+  CURATED_CELL_FLOW_TOPOLOGY_BINDING,
+  prepareCellFlowTopology,
+  publishCellFlowTopology
+} from './curated-cell-flow-topology-binding';
+export type {
+  CellFlowTopologyReadback,
+  PreparedCellFlowTopology
+} from './curated-cell-flow-topology-binding';
 
-export * from './curated-drive-time-bands-binding';
+export {
+  CURATED_DRIVE_TIME_BANDS_BINDING,
+  DRIVE_TIME_BANDS_LIMITS,
+  prepareCuratedDriveTimeBands,
+  publishCuratedDriveTimeBands
+} from './curated-drive-time-bands-binding';
+export type {
+  CuratedDriveTimeBandsReadback,
+  PreparedCuratedDriveTimeBands
+} from './curated-drive-time-bands-binding';

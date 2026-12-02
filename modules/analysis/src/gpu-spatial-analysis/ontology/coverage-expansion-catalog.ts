@@ -474,7 +474,7 @@ const GEOMETRY_OPERATOR_OVERRIDES: Readonly<Record<string, Partial<CoverageOpera
     readback: 'none',
     status: ['count', 'requiredCount', 'overflow', 'iterationLimitReached'],
     summary:
-      'Node raw offsets, remove portions inside the source-distance band, select the requested side and compact multipart components. The iterationLimitReached status kind is packed status word 6 (zero-based, decoded as iterationLimit).',
+      'Node raw offsets, remove portions inside the source-distance band, select the requested side and compact multipart components. The decoder reports packed status word 6 (zero-based) as iterationLimitReached.',
     tests: `${TEST_ROOT}/geometry-refinement/geometry-advanced.spec.ts`
   },
   GPUVectorStraightSkeleton: {

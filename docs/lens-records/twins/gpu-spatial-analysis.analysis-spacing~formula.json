@@ -13,7 +13,7 @@
     "value": "2/2"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>analysis-spacing</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{floor}{r}=\\max_i\\min_{j\\ne i}\\term{distance}{d(p_i,p_j)}</pre><p class=\"lens-ascii\">The connectivity floor is the maximum nearest-other-row distance. Repeated locations have zero nearest distance; a separate distinct-location search preserves nonzero spacing. The bounded summary also retains extent, centre, spread and rank-distance quantiles. This fixture uses all five planar locations, including one duplicate.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.analysis-spacing-compiled:analysis-spacing-location-offsets\" data-value=\"floor\">floor · output · last</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.analysis-spacing-compiled:analysis-spacing-multiplicities\" data-value=\"distance\">distance · intermediate · distance</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>analysis-spacing</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{floor}{r}=\\max_i\\min_{j\\ne i}\\term{distance}{d(p_i,p_j)}</pre><p class=\"lens-ascii\">The connectivity floor is the maximum nearest-other-row distance. Repeated locations have zero nearest distance; a separate distinct-location search preserves nonzero spacing. The bounded summary also retains extent, centre, spread and rank-distance quantiles. This fixture uses all five planar locations, including one duplicate.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.analysis-spacing-compiled:analysis-spacing-location-offsets\" data-value=\"gpu-spatial-analysis.analysis-spacing-compiled:analysis-spacing-location-offsets\" data-symbol-id=\"floor\">floor · output · last</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.analysis-spacing-compiled:analysis-spacing-multiplicities\" data-value=\"gpu-spatial-analysis.analysis-spacing-compiled:analysis-spacing-multiplicities\" data-symbol-id=\"distance\">distance · intermediate · distance</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -66,8 +66,8 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:21.204Z",
-    "runId": "run-986d41bf",
+    "date": "2026-12-02T09:39:48.161Z",
+    "runId": "run-8db87283",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -75,7 +75,7 @@
     ]
   },
   "state": {
-    "runId": "run-986d41bf",
+    "runId": "run-8db87283",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

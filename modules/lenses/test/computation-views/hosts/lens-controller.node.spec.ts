@@ -5,7 +5,8 @@
 import {afterEach, describe, expect, test, vi} from 'vitest';
 import {
   LensController,
-  type LensControllerOptions
+  type LensControllerOptions,
+  type LensFrame
 } from '../../../src/computation-views/hosts/lens-controller';
 import {LadderCoordinator} from '../../../src/computation-views/coordinator/ladder-coordinator';
 import {ViewRegistry} from '../../../src/computation-views/registry/view-registry';
@@ -247,6 +248,37 @@ describe('LensController', () => {
     second.destroy();
     first.dispatch({type: 'pick', axis: 'entity', keys: [5]});
     expect(secondChanged).toHaveBeenCalledTimes(1);
+  });
+  test('refreshes the cached frame when selection resolution changes', () => {
+    const coordinator = new LadderCoordinator();
+    coordinator.defineSelection('selection', 'intersect');
+    const controller = makeController({
+      coordinator,
+      rung: BUFFER_STRIP_VIEW.rung,
+      viewId: BUFFER_STRIP_VIEW.id
+    });
+    coordinator.pick('selection', {viewId: 'first', keySpace: 'row'}, [1]);
+    coordinator.pick('selection', {viewId: 'second', keySpace: 'row'}, [2]);
+    const onChange = vi.fn();
+    controller.onCoordinatorChange(onChange);
+    const highlightedKeys = (frame: LensFrame) =>
+      new Set(
+        findViewNodes(frame.tree, node => node.attributes['data-state'] === 'highlight').map(
+          node => node.attributes['data-key']
+        )
+      );
+    const before = controller.getFrame();
+    expect(highlightedKeys(before)).toEqual(new Set());
+
+    coordinator.defineSelection('selection', 'union');
+    const after = controller.getFrame();
+    expect(after).not.toBe(before);
+    expect(highlightedKeys(after)).toEqual(new Set([1, 2]));
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    coordinator.defineSelection('selection', 'union');
+    expect(controller.getFrame()).toBe(after);
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
   test('runs only explicitly supplied guards and renders a pinned table inspector', () => {
     const evaluate = vi.fn(() => ({status: 'unknown' as const, reason: 'missing premise'}));

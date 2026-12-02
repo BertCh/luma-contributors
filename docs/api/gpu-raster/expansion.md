@@ -67,12 +67,12 @@ required results.
 | --- | --- | --- |
 | C04 | `GPURasterFractionalCoverage`, `GPURasterFractionalZonalStatistics` | Triangulates polygons including holes, clips every triangle to affine raster cells, and emits compact `(zoneId, cellId, fraction)` tuples. Overlapping features retain separate tuples. Coverage candidates are explicitly capped at 4,194,304 zone/cell pairs; positive pairs are compacted in parallel (flag, scan, scatter) in zone-major, cell-ascending order. Weighted aggregation distinguishes extensive cell totals from density/intensive area integrals. |
 | C05 | `GPURasterFillNoData` | Disk search of original valid donors, with nearest or all-donor inverse-distance interpolation. Radius 1–256 pixels. Preserves observed calibrated values; returns filled mask, validity and the remaining invalid count in `status.invalidCount`. The IDW method is **not** GDAL's four-quadrant method. |
-| C06 | `GPURasterRankFilter` | Square footprints with radius 0–8. Quantile selects `min(floor(q*n),n-1)` (upper middle for an even median). Clamp or nodata borders; strict or ignored missing neighbors. Invalid centers stay invalid. |
+| C06 | `GPURasterRankFilter` | Square footprints with radius 0–8. Quantile selects `min(floor(q*n),n-1)` (upper middle for an even median). Clamp or nodata borders. Missing neighbors propagate by default or can be ignored. Invalid centers stay invalid. |
 | C07 | `GPUTerrainFlowDistance` | D8 paths stop at streams or terminal cells. Defaults to planar affine distance; explicit nonnegative transition costs support other units. Cycles, unresolved directions/stream masks, numerical overflow and budget exhaustion remain unresolved. |
 | C08 | `GPUTerrainStreamNetwork` | Compact polylines between headwaters, junctions and outlets, with source/target raster cell IDs, vertex offsets, affine cell-center positions and lengths. Valid D8 stream paths only. Reach order is source-cell order. Stream order can be gathered from the source-cell IDs. |
 | C10 | [`GPUConcaveHull`, `GPUGroupConcaveHull`](../gpu-spatial-analysis/operators-geometry.md#hull-construction) | Alpha-complex area hulls retain Delaunay triangles by maximum circumradius. Directed boundary edges preserve holes and disconnected components. This is radius-based alpha geometry, not GEOS ratio-based concave hull. Collinear/isolated points emit no area. |
 | C21 | `GPURasterWalkingCost` | Directed eight-neighbor movement from elevation and friction. Tobler time or explicitly supplied GRASS-style energy coefficients; nonnegative finite edges only. Whole-grid Jacobi rounds are gated on the GPU and stop once a round changes nothing; the current costs are always published and `status.converged` tells whether they are final. Required `parameters` (packed by `getGPURasterWalkingCostParameterValues`, 16 float32 values) carry the affine, row edges, `frictionWeight` and GRASS coefficients per frame, so a changed georeference does not recompile. Optional `cellSizeMode` (`'uniform'` default, `'web-mercator'`, `'geographic'`) converts steps and slopes to WGS84 ground meters per row. |
-| C22 | `GPURasterReconstruction`, `GPURasterFillHoles` | Grayscale geodesic dilation/erosion under a mask; hole filling reconstructs background from the boundary. `connectivity` is 4 or 8: reconstruction defaults to 8 (the 3 x 3 square, the default footprint of `skimage.morphology.reconstruction` and of the published `GPURasterDilation`; it was 4 before 2026-11-10), hole filling defaults to a 4-connected background (the rule of `scipy.ndimage.binary_fill_holes`). The current values are always published; `status.converged=0` marks an unfinished run, whose hole mask reports background the boundary flood has not reached as holes. |
+| C22 | `GPURasterReconstruction`, `GPURasterFillHoles` | Grayscale geodesic dilation/erosion under a mask. Hole filling reconstructs background from the boundary. `connectivity` is 4 or 8. Reconstruction defaults to 8 (the 3 x 3 square, the default footprint of `skimage.morphology.reconstruction` and of the published `GPURasterDilation`). It defaulted to 4 before 2026-11-10. Hole filling defaults to a 4-connected background (the rule of `scipy.ndimage.binary_fill_holes`). The current values are always published. `status.converged = 0` marks an unfinished run, whose hole mask reports unreached background as holes. `status.iterationCount` includes the verification pass. Fill holes keeps its border flood because published connected-component labeling in luma.gl 10.0.0 clears all labels on exhaustion. |
 | C23 | `GPURasterReprojection` | Generates destination centers, applies an explicit inverse `CompiledProjection`, inverts a nonsingular source affine and samples nearest/bilinear values. Supports rotated grids. One caller-selected source tile; no tile fetching. Same-CRS composition is computed on the host in float64; explicit projections use local float32 or double-single coordinates, subtracting the split source origin before tile-relative float32 sampling. Grids in the same CRS are differenced at their origins in float64, so large projected origins (UTM northings) keep sub-cell accuracy; with an inverse projection, keep `destinationGrid` in a local frame and set the projection's `destinationOrigin` near the source grid origin. |
 | C24 | [`GPUConstrainedDelaunayTriangulation`](../gpu-spatial-analysis/operators-geometry.md#constrained-delaunay-triangulation) | Existing shell/hole triangulation followed by bounded constrained Lawson flips. Boundary edges remain fixed. Per-polygon triangulation validity and Delaunay convergence are separate; exhaustion retains a valid initial/refined mesh with `output.status.converged=0`. |
 | C25 | `GPURasterWatershedSegmentation` | Default `method: 'fifo'` preserves marker priority flooding by path maximum elevation and discovery age, within 16,384 cells. Explicit `'minimum-spanning-forest'` uses parallel rooted Boruvka contraction with linear scratch and device-sized domains. Both support four/eight connectivity and fixed markers; their plateau tie policies differ. The FIFO order is by path maximum, not by the cell's own value as in `skimage.segmentation.watershed`, so the two can differ where fronts from higher markers meet on lower ground. |
@@ -194,10 +194,9 @@ At internal tile boundaries, expand the source by each contributor's advertised 
 Execute on the expanded grid and crop back to the core before stitching outputs or accumulating
 counts. Physical-edge border policies do not replace the halo at an internal boundary.
 
-Nodata-policy spelling is per operation: rank filtering accepts `'propagate'` and its legacy
-`'strict'` alias, or `'ignore'`; reprojection accepts `'propagate'` (legacy `'strict'`) or
-`'renormalize'`. Propagation rejects a result with a missing participating sample, whereas
-renormalization redistributes the remaining interpolation weights. Reprojection methods are
+Rank filtering accepts `'propagate'` or `'ignore'`. Reprojection accepts `'propagate'` or
+`'renormalize'`. Propagation makes a result nodata when a participating sample is missing.
+Renormalization redistributes the remaining interpolation weights. Reprojection methods are
 `'nearest'` and `'bilinear'`; fill methods are `'nearest'`, `'inverse-distance'` and
 `'gdal-four-quadrant'`. Unknown option strings must be rejected rather than selecting a
 default; consult the installed method type before copying settings between these operations.
@@ -300,7 +299,7 @@ empty intersection. Pending/incomplete readouts show that state and clear the hi
 only complete coverage may display zero cells and zero area.
 
 `GPURasterFractionalZonalStatistics` consumes those views, a calibrated band, `zoneCount`, and
-`quantity`. It returns `totals`, coverage-weighted raw-value `means`, `coveredArea`, `validArea`,
+`quantity`. It returns `totals`, coverage-weighted raw-value `mean`, `coveredArea`, `validArea`,
 and `validity`. Extensive cell totals use `value * fraction`; density and intensive integrals use
 `value * fraction * cellArea`. Missing values reduce observed area and remain unknown.
 Means divide the value/fraction sum by observed fractions. Empty or wholly unobserved zones have
@@ -397,11 +396,19 @@ default) treats affine units as meters; `'geographic'` (degrees) and `'web-merca
 meters) scale each step on the WGS84 ellipsoid at the latitude between the two cell centres, so
 slopes divide meters of rise by meters of run.
 
+Against the retained 35-cell fixture from the old kernel, the live parameters gave bit-identical
+Tobler costs on the measured Metal adapter. Eight GRASS cells differed by one ULP. The portable
+comparison allows four ULPs.
+
 Pack `parameters` for the same `model.kind` the contributor was compiled with. The packed slots
 8 to 12 identify the model (all zero for Tobler, a negative threshold for GRASS), and the kernel
 checks them on the GPU: parameters packed for the other model move nothing (sources cost 0, every
 other cell stays `+Infinity`) and set the optional `status.invalidCount` to 1. Before this check, a
 GRASS kernel given Tobler's zero coefficients charged only friction, silently.
+
+The packer requires each GRASS coefficient to remain finite and the threshold to remain finite
+and strictly negative after rounding to float32. A rejected setting leaves the destination array
+untouched.
 
 {/* parameters: GPURasterWalkingCost generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -535,9 +542,10 @@ Parameter-buffer settings packed by `getGPURasterReprojectionParameterValues`:
 
 `GPURasterReprojection` accepts an inverse projection already compiled for destination-to-source
 coordinates. Without one, CRS metadata must match. Source pixels outside the provided support and
-invalid projection domains remain nodata; strict bilinear sampling requires every participating
-sample, while renormalization uses surviving support. A projection-bearing contributor registers
-once and owns its projection parameter buffer: destroy it after destroying its compiled graph.
+invalid projection domains remain nodata. Bilinear sampling with `'propagate'` requires every
+positive-weight tap to be valid. Renormalization uses surviving support. A projection-bearing
+contributor registers once and owns its projection parameter buffer. Destroy the contributor
+after destroying its compiled graph.
 Renormalization divides by the actual positive weight, so a lone value of 7 remains 7 even at
 normal float32 weight 1e-32. Zero support uses a safe denominator and remains invalid.
 

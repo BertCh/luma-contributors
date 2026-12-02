@@ -13,6 +13,7 @@ import {
   validateCapacity,
   validateRequirement,
   validateGraphOutputsDisjointFromInputs,
+  validateWritableBuffersDisjointFromReadOnly,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -34,7 +35,11 @@ import {
   IS_FINITE_BITS_WGSL
 } from '../../analysis-core/kernels/wgsl-common';
 
-import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {
+  validateDisjointWritableViews,
+  validateGraphChunkBindingRanges
+} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snapshot';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 const OPERATION = 'GPUGridGenerator';
@@ -224,7 +229,8 @@ export type GPUGridGeneratorOutput = {
  * Properties for {@link GPUGridGenerator}.
  *
  * Per-frame (no recompile): the contents of `parameters` (origin and cell size). Compile-time:
- * `gridType`, `columns`, `rows` and which outputs are present.
+ * `gridType`, `columns`, `rows`, `hexOrientation`, the extent descriptor and view identities.
+ * Extent data is also read from the captured views on every submission.
  */
 export type GPUGridGeneratorProps = {
   /** Prefix for generated node IDs. Defaults to `'grid-generator'`. */
@@ -365,6 +371,20 @@ export class GPUGridGenerator implements GPUCommandNodeProducer {
   readonly cornerCount: number;
 
   constructor(props: GPUGridGeneratorProps) {
+    props = snapshotCellConstruction(props, [
+      'id',
+      'gridType',
+      'columns',
+      'rows',
+      'hexOrientation',
+      'spatialContext',
+      [
+        'extent',
+        ['kind', 'positions', 'featureOffsets', 'polygonOffsets', 'ringOffsets', 'sourceIds']
+      ],
+      'parameters',
+      ['output', ['positions', 'centers', 'corners', 'cornerIntersects', 'intersects']]
+    ]);
     this.id = props.id ?? 'grid-generator';
     this.props = props;
     const {id} = this;
@@ -466,17 +486,41 @@ export class GPUGridGenerator implements GPUCommandNodeProducer {
         throw new Error(`${id} output.intersects needs the cell geometry output`);
       }
     }
-    validateGraphOutputsDisjointFromInputs(
-      id,
-      [positions, centers, corners, intersects, cornerIntersects],
-      [
-        props.parameters,
-        extent?.positions,
-        extent?.featureOffsets,
-        extent?.polygonOffsets,
-        extent?.ringOffsets
-      ]
-    );
+    const outputViews = {
+      'output.positions': positions,
+      'output.centers': centers,
+      'output.corners': corners,
+      'output.intersects': intersects,
+      'output.cornerIntersects': cornerIntersects
+    };
+    validateDisjointWritableViews(id, outputViews, {separateDispatches: true});
+    validateDisjointWritableViews(id, {'output.positions': positions, 'output.centers': centers});
+    // Each mask dispatch binds its cell geometry read-only and the mask writable. WebGPU checks
+    // those usages per whole buffer, so disjoint byte ranges of one buffer are still rejected.
+    if (intersects) {
+      const geometry =
+        props.gridType === 'point' ? {'output.centers': centers} : {'output.positions': positions};
+      validateDisjointWritableViews(id, {...geometry, 'output.intersects': intersects});
+      validateWritableBuffersDisjointFromReadOnly(id, {'output.intersects': intersects}, geometry);
+    }
+    if (cornerIntersects) {
+      validateDisjointWritableViews(id, {
+        'output.corners': corners,
+        'output.cornerIntersects': cornerIntersects
+      });
+      validateWritableBuffersDisjointFromReadOnly(
+        id,
+        {'output.cornerIntersects': cornerIntersects},
+        {'output.corners': corners}
+      );
+    }
+    validateGraphOutputsDisjointFromInputs(id, outputViews, {
+      parameters: props.parameters,
+      'extent.positions': extent?.positions,
+      'extent.featureOffsets': extent?.featureOffsets,
+      'extent.polygonOffsets': extent?.polygonOffsets,
+      'extent.ringOffsets': extent?.ringOffsets
+    });
   }
 
   /** Returns generation nodes and any requested extent-mask nodes. */
@@ -527,6 +571,9 @@ export class GPUGridGenerator implements GPUCommandNodeProducer {
           declarations: `const COLUMNS: u32 = ${props.columns}u;
 const SQRT3: f32 = 1.7320508;
 const CELLS_PER_ROW: u32 = ${props.gridType === 'triangle' ? 2 * props.columns : props.columns}u;
+${GRID_LATTICE_WGSL}
+${props.gridType === 'triangle' ? GRID_TRIANGLE_MEAN_WGSL : ''}
+${props.gridType === 'hex' && centers ? GRID_HEX_CENTER_WGSL : ''}
 ${props.gridType === 'hex' && positions ? getHexLatticeVertexWGSL(isFlatHex) : ''}
 
 ${positions ? 'fn writeVertex(cell: u32, slot: u32, p: vec2<f32>) {\n  let base = positionsOutOffset + 2u * (cell * ' + this.verticesPerCell + 'u + slot);\n  positionsOut[base] = p.x;\n  positionsOut[base + 1u] = p.y;\n}' : ''}`,
@@ -535,9 +582,8 @@ ${positions ? 'fn writeVertex(cell: u32, slot: u32, p: vec2<f32>) {\n  let base 
   let h = parameters[parametersOffset + 3u];
   let row = index / CELLS_PER_ROW;
   let column = index % CELLS_PER_ROW;
-  let shift = select(0.0, 0.5 * w, (row & 1u) == 1u);
   var center = vec2<f32>(0.0);
-${getGridBody(props.gridType, Boolean(positions), isFlatHex)}
+${getGridBody(props.gridType, Boolean(positions), Boolean(centers), isFlatHex)}
   ${centers ? 'centersOut[centersOutOffset + 2u * index] = center.x;\n  centersOut[centersOutOffset + 2u * index + 1u] = center.y;' : ''}`
         })
       );
@@ -554,6 +600,7 @@ ${getGridBody(props.gridType, Boolean(positions), isFlatHex)}
           ],
           invocationCount: this.cornerCount,
           declarations: `const COLUMNS: u32 = ${isFlatHex ? props.rows : props.columns}u;
+${GRID_LATTICE_WGSL}
 ${props.gridType === 'square' ? '' : getHexLatticeVertexWGSL(isFlatHex)}`,
           body: `let origin = vec2f(parameters[parametersOffset], parameters[parametersOffset + 1u]);
   let width = parameters[parametersOffset + 2u];
@@ -644,11 +691,77 @@ ${INTERSECT_WGSL}`,
   }
 }
 
+/** Shared by polygon and unique-corner generation, including the large-magnitude path. */
+const GRID_LATTICE_WGSL = /* wgsl */ `
+fn gridLatticeProductMayOverflow(index: f32, spacing: f32) -> bool {
+  let spacingExponent = (bitcast<u32>(spacing) >> 23u) & 255u;
+  let indexExponent = (bitcast<u32>(index) >> 23u) & 255u;
+  // 381 = 127 + 2 * 127: a product with unbiased exponent sum 127 can overflow.
+  return spacingExponent + indexExponent >= 381u;
+}
+
+fn gridLatticeCoordinate(origin: f32, index: f32, spacing: f32) -> f32 {
+  // Only a large product that can cancel against the origin needs scaled arithmetic.
+  if (origin < 0.0 && spacing > 0.0 && gridLatticeProductMayOverflow(index, spacing)) {
+    return ldexp(ldexp(origin, -2i) + index * ldexp(spacing, -2i), 2i);
+  }
+  return origin + index * spacing;
+}
+`;
+
+/** A component mean that keeps finite vertices finite, even near float32's maximum. */
+const GRID_TRIANGLE_MEAN_WGSL = /* wgsl */ `
+fn gridTriangleMean(first: f32, second: f32, third: f32) -> f32 {
+  let lower = min(first, min(second, third));
+  let upper = max(first, max(second, third));
+  let magnitude = max(abs(lower), abs(upper));
+  let exponent = bitcast<u32>(magnitude) & 0x7f800000u;
+  if (exponent >= 0x7e800000u && exponent < 0x7f800000u) {
+    let scaledFirst = ldexp(first, -2i);
+    let scaledSecond = ldexp(second, -2i);
+    let scaledThird = ldexp(third, -2i);
+    var mean = (scaledFirst + scaledSecond + scaledThird) / 3.0;
+    // Close, same-sign vertices retain local precision by averaging their offsets.
+    if (lower >= 0.0 || upper <= 0.0) {
+      mean = scaledFirst + ((scaledSecond - scaledFirst) + (scaledThird - scaledFirst)) / 3.0;
+    }
+    return ldexp(clamp(mean, ldexp(lower, -2i), ldexp(upper, -2i)), 2i);
+  }
+  return (first + second + third) / 3.0;
+}
+`;
+
+/** Hex centers in the pointy frame, with the same lattice as the vertices at large magnitudes. */
+const GRID_HEX_CENTER_WGSL = /* wgsl */ `
+fn gridHexCenter(origin: vec2f, width: f32, column: u32, row: u32) -> vec2f {
+  let halfWidth = 0.5 * width;
+  let circumradius = width / SQRT3;
+  let stagger = row & 1u;
+  let columnIndex = f32(2u * column + 1u + stagger);
+  let rowIndex = f32(3u * row + 2u);
+  let rowSpacing = halfWidth / SQRT3;
+  var along: f32;
+  var across: f32;
+  if (origin.x < 0.0 && gridLatticeProductMayOverflow(columnIndex, halfWidth)) {
+    along = gridLatticeCoordinate(origin.x, columnIndex, halfWidth);
+  } else {
+    along = origin.x + (halfWidth + f32(column) * width + select(0.0, halfWidth, stagger != 0u));
+  }
+  if (origin.y < 0.0 && gridLatticeProductMayOverflow(rowIndex, rowSpacing)) {
+    across = gridLatticeCoordinate(origin.y, rowIndex, rowSpacing);
+  } else {
+    across = origin.y + (circumradius + f32(row) * 1.5 * circumradius);
+  }
+  return vec2f(along, across);
+}
+`;
+
 /** Enumerates shared vertices by integer lattice ownership, without float hashing. @internal */
 function getCornerBody(isSquare: boolean, isFlatHex: boolean): string {
   if (isSquare) {
-    return `let corner = origin + vec2f(f32(index % (COLUMNS + 1u)) * width,
-    f32(index / (COLUMNS + 1u)) * height);`;
+    return `let corner = vec2f(
+    gridLatticeCoordinate(origin.x, f32(index % (COLUMNS + 1u)), width),
+    gridLatticeCoordinate(origin.y, f32(index / (COLUMNS + 1u)), height));`;
   }
   return `var row = 0u;
   var column = 0u;
@@ -692,8 +805,10 @@ function getHexLatticeVertexWGSL(isFlatHex: boolean): string {
   let vertical = array<i32, 6>(1, 2, 1, -1, -2, -1);
   let lattice = vec2f(f32(2u * latticeColumn + (latticeRow & 1u)) + f32(horizontal[slot]) + 1.0,
     f32(3u * latticeRow) + f32(vertical[slot]) + 2.0);
-  let displacement = lattice * vec2f(0.5 * width, 0.5 * width / 1.7320508);
-  return origin + displacement${isFlatHex ? '.yx' : ''};
+  let spacing = vec2f(0.5 * width, 0.5 * width / 1.7320508)${isFlatHex ? '.yx' : ''};
+  let indices = lattice${isFlatHex ? '.yx' : ''};
+  return vec2f(gridLatticeCoordinate(origin.x, indices.x, spacing.x),
+    gridLatticeCoordinate(origin.y, indices.y, spacing.y));
 }`;
 }
 
@@ -812,18 +927,25 @@ fn cellIntersectsExtent(cell: u32) -> bool {
 }`;
 
 /** WGSL statements that compute `center` and write vertices for one grid type. @internal */
-function getGridBody(gridType: GPUGridType, writeVertices: boolean, isFlatHex: boolean): string {
+function getGridBody(
+  gridType: GPUGridType,
+  writeVertices: boolean,
+  writeCenters: boolean,
+  isFlatHex: boolean
+): string {
   const write = (source: string) => (writeVertices ? source : '');
   switch (gridType) {
     case 'square':
     case 'point': {
-      const body = `let lower = origin + vec2<f32>(f32(column) * w, f32(row) * h);
+      const body = `let lower = vec2f(gridLatticeCoordinate(origin.x, f32(column), w),
+    gridLatticeCoordinate(origin.y, f32(row), h));
   center = lower + 0.5 * vec2<f32>(w, h);`;
       return gridType === 'point'
         ? body
         : `${body}
   ${write(`// Every vertex from the lattice expression (as the corner output), so neighbours share bits.
-  let upper = origin + vec2<f32>(f32(column + 1u) * w, f32(row + 1u) * h);
+  let upper = vec2f(gridLatticeCoordinate(origin.x, f32(column + 1u), w),
+    gridLatticeCoordinate(origin.y, f32(row + 1u), h));
   writeVertex(index, 0u, lower);
   writeVertex(index, 1u, vec2<f32>(upper.x, lower.y));
   writeVertex(index, 2u, upper);
@@ -831,17 +953,14 @@ function getGridBody(gridType: GPUGridType, writeVertices: boolean, isFlatHex: b
     }
     case 'hex':
       if (isFlatHex) {
-        return `let circumradius = w / SQRT3;
-  center = origin + vec2<f32>(circumradius + f32(column) * 1.5 * circumradius,
-    0.5 * w + f32(row) * w + select(0.0, 0.5 * w, (column & 1u) == 1u));
+        return `${writeCenters ? 'center = gridHexCenter(origin.yx, w, row, column).yx;' : ''}
   ${write(`for (var corner = 0u; corner < 6u; corner++) {
     // Flat top: first corner at angle 0, counter-clockwise. Pointy-frame slot (7 - corner) % 6 is
     // that corner after the axis swap.
     writeVertex(index, corner, hexLatticeVertex(origin, w, row, column, (7u - corner) % 6u));
   }`)}`;
       }
-      return `let circumradius = w / SQRT3;
-  center = origin + vec2<f32>(0.5 * w + f32(column) * w + shift, circumradius + f32(row) * 1.5 * circumradius);
+      return `${writeCenters ? 'center = gridHexCenter(origin, w, column, row);' : ''}
   ${write(`for (var corner = 0u; corner < 6u; corner++) {
     // Pointy top: first corner at 30 degrees, counter-clockwise.
     writeVertex(index, corner, hexLatticeVertex(origin, w, column, row, corner));
@@ -852,21 +971,21 @@ function getGridBody(gridType: GPUGridType, writeVertices: boolean, isFlatHex: b
       return `let pairIndex = column / 2u;
   let half = 0.5 * w;
   let step = 2u * pairIndex + (row & 1u);
-  let y0 = origin.y + f32(row) * h;
-  let y1 = origin.y + f32(row + 1u) * h;
+  let y0 = gridLatticeCoordinate(origin.y, f32(row), h);
+  let y1 = gridLatticeCoordinate(origin.y, f32(row + 1u), h);
   var a: vec2<f32>;
   var b: vec2<f32>;
   var c: vec2<f32>;
   if ((column & 1u) == 0u) {
-    a = vec2<f32>(origin.x + f32(step) * half, y0);
-    b = vec2<f32>(origin.x + f32(step + 2u) * half, y0);
-    c = vec2<f32>(origin.x + f32(step + 1u) * half, y1);
+    a = vec2<f32>(gridLatticeCoordinate(origin.x, f32(step), half), y0);
+    b = vec2<f32>(gridLatticeCoordinate(origin.x, f32(step + 2u), half), y0);
+    c = vec2<f32>(gridLatticeCoordinate(origin.x, f32(step + 1u), half), y1);
   } else {
-    a = vec2<f32>(origin.x + f32(step + 2u) * half, y0);
-    b = vec2<f32>(origin.x + f32(step + 3u) * half, y1);
-    c = vec2<f32>(origin.x + f32(step + 1u) * half, y1);
+    a = vec2<f32>(gridLatticeCoordinate(origin.x, f32(step + 2u), half), y0);
+    b = vec2<f32>(gridLatticeCoordinate(origin.x, f32(step + 3u), half), y1);
+    c = vec2<f32>(gridLatticeCoordinate(origin.x, f32(step + 1u), half), y1);
   }
-  center = (a + b + c) / 3.0;
+  center = vec2f(gridTriangleMean(a.x, b.x, c.x), gridTriangleMean(a.y, b.y, c.y));
   ${write(`writeVertex(index, 0u, a);
   writeVertex(index, 1u, b);
   writeVertex(index, 2u, c);`)}`;

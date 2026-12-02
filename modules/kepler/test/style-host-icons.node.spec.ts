@@ -32,7 +32,7 @@ vi.mock('../../../examples/deck/kepler-compute/src/icon-runtime', () => ({
       )
     };
   }),
-  IconRuntime: vi.fn(function (props) {
+  IconRuntime: vi.fn(function (props: ConstructorParameters<typeof IconRuntime>[0]) {
     const id = ++state.sequence;
     return {
       binding: {

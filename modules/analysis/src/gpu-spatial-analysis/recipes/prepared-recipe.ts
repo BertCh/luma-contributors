@@ -288,7 +288,7 @@ function captureRecipeRecords<Value>(
   let keys: (string | symbol)[] | undefined;
   // The facade is independent of the source: frozen objects and JavaScript Proxies cannot
   // force later declarations to reread their properties or violate frozen-target invariants.
-  const facade = new Proxy(target, {
+  const facade: object = new Proxy(target, {
     get(_target, key) {
       if (!captured.has(key)) captured.set(key, Reflect.get(value, key));
       return captureRecipeRecords(captured.get(key), copyView, copies);
@@ -301,14 +301,30 @@ function captureRecipeRecords<Value>(
       keys ??= Reflect.ownKeys(value);
       return keys;
     },
-    getOwnPropertyDescriptor(_target, key) {
+    getOwnPropertyDescriptor(_target, key): PropertyDescriptor | undefined {
       if (Array.isArray(target) && key === 'length')
         return Reflect.getOwnPropertyDescriptor(target, key);
       if (!descriptors.has(key)) descriptors.set(key, Reflect.getOwnPropertyDescriptor(value, key));
       const descriptor = descriptors.get(key);
-      return descriptor
-        ? {configurable: true, enumerable: descriptor.enumerable, writable: true, value: undefined}
-        : undefined;
+      if (!descriptor) return undefined;
+      // Describe the source property's kind without invoking accessors: a data property reports
+      // the EFFECTIVE value of the single captured read (the get trap above), which for a Proxy
+      // source can differ from its backing descriptor; an accessor reports a getter that reads
+      // through this facade only when called. Writable-status validation relies on this to tell
+      // a declared destination from metadata or an `undefined` placeholder.
+      return 'value' in descriptor
+        ? {
+            configurable: true,
+            enumerable: descriptor.enumerable,
+            writable: true,
+            value: Reflect.get(facade, key)
+          }
+        : {
+            configurable: true,
+            enumerable: descriptor.enumerable,
+            get: (): unknown => Reflect.get(facade, key),
+            set: undefined
+          };
     },
     set: () => false
   });

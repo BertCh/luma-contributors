@@ -13,7 +13,7 @@
     "value": "2/2"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-spatial-analysis.minimum-clearance</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{clearance}{C_f}=\\min_{v\\in f}\\ \\min_{s\\in f,\\ v\\notin s}\\ \\term{distance}{d(v,s)}</pre><p class=\"lens-ascii\">C_f = min over vertices v of feature f of the distance from v to every segment s of f that does not have v as an endpoint, or to its other endpoint when v is an endpoint of s. Infinity when nothing can be measured.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-minimum-clearance-compiled:minimum-clearance-write\" data-value=\"clearance\">C_f · output · clearances</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-minimum-clearance-compiled:minimum-clearance-probe\" data-value=\"distance\">d(v, s) · intermediate · segmentCandidate</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-spatial-analysis.minimum-clearance</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{clearance}{C_f}=\\min_{v\\in f}\\ \\min_{s\\in f,\\ v\\notin s}\\ \\term{distance}{d(v,s)}</pre><p class=\"lens-ascii\">C_f = min over vertices v of feature f of the distance from v to every segment s of f that does not have v as an endpoint, or to its other endpoint when v is an endpoint of s. Infinity when nothing can be measured.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-minimum-clearance-compiled:minimum-clearance-write\" data-value=\"gpu-spatial-analysis-minimum-clearance-compiled:minimum-clearance-write\" data-symbol-id=\"clearance\">C_f · output · clearances</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-minimum-clearance-compiled:minimum-clearance-probe\" data-value=\"gpu-spatial-analysis-minimum-clearance-compiled:minimum-clearance-probe\" data-symbol-id=\"distance\">d(v, s) · intermediate · segmentCandidate</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -66,12 +66,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:27.651Z",
-    "runId": "run-aaf14765",
+    "date": "2026-12-02T09:40:21.465Z",
+    "runId": "run-35444ea5",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-aaf14765",
+    "runId": "run-35444ea5",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

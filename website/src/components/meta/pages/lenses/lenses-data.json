@@ -2,18 +2,18 @@
   "featured": [
     {
       "id": "gpu-spatial-analysis.kernel-density",
-      "recordBytes": 95421,
+      "recordBytes": 95422,
       "viewModelBytes": 45574
     },
     {
       "id": "gpu-spatial-analysis.local-moran",
-      "recordBytes": 389093,
-      "viewModelBytes": 40802
+      "recordBytes": 388979,
+      "viewModelBytes": 40793
     },
     {
       "id": "gpu-network.network-service-areas",
-      "recordBytes": 129334,
-      "viewModelBytes": 35627
+      "recordBytes": 129281,
+      "viewModelBytes": 35625
     }
   ],
   "median": {

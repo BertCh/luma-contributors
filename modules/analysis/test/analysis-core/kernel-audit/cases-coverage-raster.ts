@@ -148,7 +148,7 @@ export const COVERAGE_RASTER_KERNEL_CASES: KernelAuditCase[] = [
           edgeMode: 'interp',
           output: {
             values: view('float32', outputLength),
-            counts: view('uint32', outputLength),
+            validCount: view('uint32', outputLength),
             chosenSlice: view('uint32', outputLength),
             status: view('uint32', outputLength)
           }
@@ -174,7 +174,7 @@ export const COVERAGE_RASTER_KERNEL_CASES: KernelAuditCase[] = [
           edgeMode: 'truncate',
           output: {
             values: view('float32', length),
-            counts: view('uint32', length),
+            validCount: view('uint32', length),
             chosenSlice: view('uint32', length),
             status: view('uint32', length)
           }

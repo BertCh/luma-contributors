@@ -3,12 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {describe, expect, test} from 'vitest';
+import {getBindAction} from '../../../src/computation-views/hosts/mount-lens';
 import {
   FORMULA_CARD_VIEW,
   buildFormulaCardModel,
   renderFormulaCard
 } from '../../../src/computation-views/views/formula-card';
-import {viewNodeToHtml} from '../../../src/computation-views/view-node';
+import {findViewNodes, viewNodeToHtml} from '../../../src/computation-views/view-node';
 import {makeContext, makeCapture} from '../fixtures/v4-record';
 
 describe('FormulaCard', () => {
@@ -101,6 +102,145 @@ describe('FormulaCard', () => {
         renderFormulaCard(model, {...context, renderTeX: () => '<math>host math</math>'})
       )
     ).toContain('<math>host math</math>');
+  });
+});
+
+function makeValidCountContext() {
+  const context = makeContext({bindings: {entity: 0}});
+  const {record} = context;
+  const [graph] = record.graphs;
+  const [, writer] = graph.nodes;
+  record.graphs = [
+    {
+      ...graph,
+      nodes: [{...writer, id: 'sum', reads: [], writes: ['counts'], bindings: undefined}],
+      edges: [],
+      resources: [{id: 'counts', kind: 'buffer', bytes: 4, ownership: 'imported'}]
+    }
+  ];
+  record.refs.formulas = [
+    {
+      ...record.refs.formulas[0],
+      tex: '\\term{n}{n}',
+      ascii: 'n',
+      symbols: [{id: 'n', role: 'output', binding: 'capture:validCount'}]
+    }
+  ];
+  record.captures!.snapshots = [
+    makeCapture({
+      id: 'valid-count',
+      name: 'validCount',
+      role: 'output',
+      resource: 'counts',
+      afterNode: 'sum',
+      iteration: undefined,
+      values: [7]
+    })
+  ];
+  return context;
+}
+
+function getSymbolChipActions(tree: ReturnType<typeof renderFormulaCard>) {
+  return findViewNodes(
+    tree,
+    node =>
+      node.attributes['class'] === 'lens-symbol-chip lens-symbol-chip--bound' &&
+      node.attributes['data-action'] === 'bind'
+  ).map(node =>
+    getBindAction({
+      getAttribute: name => (node.attributes[name] == null ? null : String(node.attributes[name]))
+    })
+  );
+}
+
+describe('FormulaCard output capture bindings', () => {
+  test('scopes the linked writer and value to the bound graph and frame', () => {
+    const context = makeValidCountContext();
+    const {record} = context;
+    record.graphs = [...record.graphs, {...record.graphs[0], id: 'other'}];
+    const [capture] = record.captures!.snapshots;
+    record.captures!.snapshots = [
+      capture,
+      {...capture, id: 'other-static', graph: 'other', values: [15]},
+      {...capture, id: 'other-later', graph: 'other', iteration: 2, values: [21]}
+    ];
+    record.captures!.replays = [
+      {
+        ...capture,
+        id: 'other-replay',
+        graph: 'other',
+        iteration: 1,
+        provenance: 'gpu-replay',
+        values: [9]
+      }
+    ];
+
+    const unbound = buildFormulaCardModel(context);
+    expect(unbound.symbols[0].binding).toMatchObject({status: 'unknown'});
+    expect(unbound.symbols[0].value).toBeUndefined();
+
+    const bound = {...context, bindings: {node: 'other:sum', entity: 0, iteration: 1}};
+    const model = buildFormulaCardModel(bound);
+    expect(model.symbols[0]).toMatchObject({
+      value: 9,
+      provenance: 'replay',
+      binding: {status: 'bound', target: 'counts', nodeIds: ['other:sum']}
+    });
+    expect(model.workedTex).toBe('\\term{n}{9}');
+    expect(getSymbolChipActions(renderFormulaCard(model, bound))).toEqual([
+      {type: 'bind', axis: 'node', value: 'other:sum'}
+    ]);
+  });
+
+  test('uses the explicitly named output even when an input matches the symbol ID', () => {
+    const context = makeValidCountContext();
+    const [capture] = context.record.captures!.snapshots;
+    context.record.captures!.snapshots = [
+      {...capture, id: 'input-symbol', name: 'n', role: 'input', values: [91]},
+      {...capture, id: 'input-capture', role: 'input', values: [92]},
+      capture
+    ];
+    const model = buildFormulaCardModel(context);
+    expect(model.symbols[0]).toMatchObject({
+      value: 7,
+      provenance: 'readback',
+      binding: {status: 'bound', target: 'counts', nodeIds: ['compiled:sum']}
+    });
+    expect(model.workedTex).toBe('\\term{n}{7}');
+  });
+
+  test('links the observed writer when multiple nodes write the captured resource', () => {
+    const context = makeValidCountContext();
+    const [graph] = context.record.graphs;
+    const [sum] = graph.nodes;
+    graph.nodes = [{...sum, id: 'clear', formula: undefined}, sum];
+    const model = buildFormulaCardModel(context);
+    expect(model.symbols[0]).toMatchObject({
+      value: 7,
+      binding: {status: 'bound', target: 'counts', nodeIds: ['compiled:sum']}
+    });
+    expect(getSymbolChipActions(renderFormulaCard(model, context))).toEqual([
+      {type: 'bind', axis: 'node', value: 'compiled:sum'}
+    ]);
+  });
+
+  test('keeps the value and observed node for a capture without a resource', () => {
+    const context = makeValidCountContext();
+    const [capture] = context.record.captures!.snapshots;
+    context.record.captures!.snapshots = [];
+    context.record.captures!.replays = [
+      {...capture, resource: undefined, iteration: 2, provenance: 'gpu-replay'}
+    ];
+    const model = buildFormulaCardModel(context);
+    expect(model.symbols[0]).toMatchObject({
+      value: 7,
+      provenance: 'replay',
+      binding: {status: 'bound', nodeIds: ['compiled:sum']}
+    });
+    expect(model.workedTex).toBe('\\term{n}{7}');
+    expect(getSymbolChipActions(renderFormulaCard(model, context))).toEqual([
+      {type: 'bind', axis: 'node', value: 'compiled:sum'}
+    ]);
   });
 });
 

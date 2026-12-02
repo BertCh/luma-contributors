@@ -110,7 +110,7 @@ it('RS06 SG preserves quadratic polynomials at interpolation edges and through Q
       polynomialOrder: 2,
       output: {
         values: harness.output('values', 'float32', 9),
-        counts: harness.output('count', 'uint32', 9),
+        validCount: harness.output('count', 'uint32', 9),
         chosenSlice: harness.output('date', 'uint32', 9),
         status: harness.output('status', 'uint32', 9)
       }
@@ -135,7 +135,7 @@ it('RS06 composites retain original date provenance and omit QA/nonfinite values
         operation,
         output: {
           values: harness.output('values', 'float32', 2),
-          counts: harness.output('count', 'uint32', 2),
+          validCount: harness.output('count', 'uint32', 2),
           chosenSlice: harness.output('date', 'uint32', 2),
           status: harness.output('status', 'uint32', 2)
         }
@@ -334,7 +334,7 @@ it('RS06/RS10 agree with pinned SciPy SG, NNLS and constrained optimizer fixture
       polynomialOrder: temporal.polynomialOrder,
       output: {
         values: harness.output('values', 'float32', 9),
-        counts: harness.output('count', 'uint32', 9),
+        validCount: harness.output('count', 'uint32', 9),
         chosenSlice: harness.output('date', 'uint32', 9),
         status: harness.output('status', 'uint32', 9)
       }
@@ -503,7 +503,7 @@ it('RS06/RS10/RS11 keep insufficient and singular models invalid', async () => {
       polynomialOrder: 2,
       output: {
         values: smoothing.output('values', 'float32', 7),
-        counts: smoothing.output('count', 'uint32', 7),
+        validCount: smoothing.output('count', 'uint32', 7),
         chosenSlice: smoothing.output('date', 'uint32', 7),
         status: smoothing.output('status', 'uint32', 7)
       }
@@ -751,7 +751,7 @@ it.each([
       operation: 'mean',
       output: {
         values: harness.output('means', 'float32', 2),
-        counts: harness.output('counts', 'uint32', 2),
+        validCount: harness.output('counts', 'uint32', 2),
         chosenSlice: harness.output('chosen', 'uint32', 2),
         status: harness.output('status', 'uint32', 2)
       }

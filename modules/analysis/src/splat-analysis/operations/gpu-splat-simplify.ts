@@ -143,7 +143,11 @@ export type GPUSplatSimplifyOutput = {
   semanticIds?: GraphDataView<'uint32'>;
   /** Full-capacity scene mask, one on the live prefix and zero in the tail on every run. */
   mask: GraphDataView<'uint32'>;
-  /** Source rows represented by each output row. One for a pass-through row. */
+  /**
+   * Number of represented source rows per live output row. One for a pass-through row.
+   * Use as weights for an explicitly weighted measure of the representatives. These counts
+   * alone cannot recover arbitrary statistics over the original shapes.
+   */
   sourceCounts: GraphDataView<'uint32'>;
   /** Per-row GPU_SPLAT_SIMPLIFY_FLAGS bits. Zero for a pass-through row. */
   rowStatus: GraphDataView<'uint32'>;
@@ -312,8 +316,11 @@ const GROUP_STATUS_LOSS_FIELDS = [...GROUP_STATUS_NAMES, 'complete'] as const;
  * status.complete certifies no supplied label loss, fitting approximation or output truncation.
  * All status scalars, outputRows and the full-capacity output mask are rewritten on every run.
  * Inactive positions are NaN, so the full positions view can feed GPUPointCloudNeighborhoods.
- * Pass output directly as a scene, including its mask. Unmapped inputs receive 0xffffffff. There is no rendering, neighbour
- * search, chunked scene support or hierarchical level-of-detail management.
+ * Pass output directly as a scene, including its mask. Each eligible representative counts once
+ * in downstream scene statistics. Retain the producer's loss and approximation evidence when
+ * reporting a statistic about the original population. Unmapped inputs receive 0xffffffff.
+ * There is no rendering, neighbour search, chunked scene support or hierarchical level-of-detail
+ * management.
  */
 export class GPUSplatSimplify implements GPUCommandNodeProducer {
   /** Node ID prefix. */

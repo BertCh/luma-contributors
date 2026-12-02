@@ -220,16 +220,17 @@ for (const scene of zonalCases) {
     expect(values.length).toBe(zones.length);
     expect(validity.length).toBe(zones.length);
     const result = computeZonalStatistics(zones, values, {...scene, validity});
-    for (const name of [
-      'cellCounts',
-      'valueCounts',
-      'sums',
-      'means',
-      'minimums',
-      'maximums',
-      'weightSums',
-      'variances',
-      'standardDeviations'
+    // The SciPy fixture keeps its recorded plural keys; the oracle uses the singular result names.
+    for (const [name, fixtureName] of [
+      ['cellCount', 'cellCounts'],
+      ['validCount', 'valueCounts'],
+      ['sum', 'sums'],
+      ['mean', 'means'],
+      ['minimum', 'minimums'],
+      ['maximum', 'maximums'],
+      ['weightSum', 'weightSums'],
+      ['sampleVariance', 'variances'],
+      ['standardDeviation', 'standardDeviations']
     ] as const) {
       compareRasterParity(
         'GPURasterZonalStatistics',
@@ -237,8 +238,8 @@ for (const scene of zonalCases) {
         scene.reference,
         name,
         result[name],
-        scene.expected[name],
-        name.endsWith('Counts') ? 'E' : 'S'
+        scene.expected[fixtureName],
+        name.endsWith('Count') ? 'E' : 'S'
       );
     }
     expect(result.overflow).toBe(scene.overflow);

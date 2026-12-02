@@ -13,7 +13,7 @@
     "value": "3/3"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-raster.change-detection.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{difference}{\\Delta_b}=\\term{after}{x_{1,b}}-\\term{before}{x_{0,b}}\\quad(\\text{unmasked, in-range, non-NaN slices; otherwise NaN})</pre><p class=\"lens-ascii\">For each band separately, difference = after - before; output NaN when cell mask is zero, either selected slice index is outside [0,sliceCount), or either selected value is NaN. Here slices 0 and 1 are before/after NIR or SWIR reflectance (DN*0.0001, DN 0 uploaded as NaN); midpoint 0 denotes unchanged reflectance. This is a band difference, not dNBR.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-change-detection-compiled:change-nir-two-slice\" data-value=\"difference\">difference · output · differenceOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-change-detection-compiled:change-nir-two-slice\" data-value=\"after\">after · input · after</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-change-detection-compiled:change-nir-two-slice\" data-value=\"before\">before · input · before</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-raster.change-detection.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{difference}{\\Delta_b}=\\term{after}{x_{1,b}}-\\term{before}{x_{0,b}}\\quad(\\text{unmasked, in-range, non-NaN slices; otherwise NaN})</pre><p class=\"lens-ascii\">For each band separately, difference = after - before; output NaN when cell mask is zero, either selected slice index is outside [0,sliceCount), or either selected value is NaN. Here slices 0 and 1 are before/after NIR or SWIR reflectance (DN*0.0001, DN 0 uploaded as NaN); midpoint 0 denotes unchanged reflectance. This is a band difference, not dNBR.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-change-detection-compiled:change-nir-two-slice\" data-value=\"gpu-raster-change-detection-compiled:change-nir-two-slice\" data-symbol-id=\"difference\">difference · output · differenceOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-change-detection-compiled:change-nir-two-slice\" data-value=\"gpu-raster-change-detection-compiled:change-nir-two-slice\" data-symbol-id=\"after\">after · input · after</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-change-detection-compiled:change-nir-two-slice\" data-value=\"gpu-raster-change-detection-compiled:change-nir-two-slice\" data-symbol-id=\"before\">before · input · before</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -61,8 +61,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:18.663Z",
-    "runId": "run-91549895",
+    "date": "2026-12-02T09:39:42.731Z",
+    "runId": "run-a49c1849",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -70,7 +70,7 @@
     ]
   },
   "state": {
-    "runId": "run-91549895",
+    "runId": "run-a49c1849",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

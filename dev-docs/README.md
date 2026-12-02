@@ -14,6 +14,7 @@ Plans, rules and findings for `@luma-contributors/*`. User documentation lives i
 | [coverage-matrix.md](./coverage-matrix.md) | Function-by-function coverage and the entry point each symbol lives in |
 | [source-map.md](./source-map.md) | Generated: public analysis exports linked to their defining files, specs and API reference sections |
 | [release-package.md](./release-package.md) | Alpha installation contract, tested dependency target versus peer range, shipped licences and offline packed-consumer verification |
+| [publishing.md](./publishing.md) | Contributing during the alpha freeze and publishing the verified analysis archive |
 | [upstream-first-plan.md](./upstream-first-plan.md) | The rules for depending only on published luma.gl and the shared helpers that stand on the published API |
 | [upstream-first-recording.md](./upstream-first-recording.md) | How computation records are built from public `GPUCommandGraph` data |
 | [upstream-workarounds.md](./upstream-workarounds.md) | Every capability dropped, worked around or regressed by depending on published luma.gl, and the procedure for each `@luma.gl` bump. The website reads its tables |

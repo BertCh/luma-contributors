@@ -46,7 +46,7 @@ const FLOAT_METRICS = [
   'majority',
   'minority'
 ] as const;
-const INTEGER_METRICS = ['counts', 'variety'] as const;
+const INTEGER_METRICS = ['validCount', 'variety'] as const;
 
 function statisticsReference(
   values: number[],
@@ -70,7 +70,7 @@ function statisticsReference(
     .slice()
     .sort((first, second) => first.count - second.count || first.value - second.value)[0]?.value;
   return {
-    counts: kept ? valid.length : 0,
+    validCount: kept ? valid.length : 0,
     variety: defined ? frequencies.length : 0,
     minimum: defined ? valid[0] : NaN,
     maximum: defined ? valid[valid.length - 1] : NaN,

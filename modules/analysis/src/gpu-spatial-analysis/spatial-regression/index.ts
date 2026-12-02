@@ -52,7 +52,6 @@ export type {GPUOrdinaryLeastSquaresSettings} from './ordinary-least-squares-par
 export {
   getChiSquareSurvival,
   getGPUOrdinaryLeastSquaresModelResult,
-  getLogGammaOfHalfInteger,
   getStudentTSurvival,
   getStudentTTwoSidedPValue
 } from './ordinary-least-squares-statistics';
@@ -77,7 +76,6 @@ export {
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_DEFAULT_MAXIMUM_SEARCH_ITERATIONS,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_DEFAULT_REFINEMENT_PASS_COUNT,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_DEFAULT_SIGNIFICANCE_LEVEL,
-  GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_GOLDEN_SECTION_DELTA,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_GOLDEN_SECTION_RELATIVE_TOLERANCE,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_GOLDEN_SECTION_TOLERANCE,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_KERNEL,
@@ -90,7 +88,6 @@ export {
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_ROW_COUNT,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_SEARCH_ITERATIONS,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MINIMUM_INDEXED_ROW_COUNT,
-  GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MINIMUM_VARIANCE,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_PARAMETER_HEADER_LENGTH,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_RECOMMENDED_GAUSSIAN_CUTOFF,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_SEARCH_STATE,
@@ -257,11 +254,8 @@ export {
   getSpatialLogDeterminantErrorBound,
   getSpatialLogDeterminantFromTraces,
   getSpatialLogDeterminantTruncationBound,
-  getSpatialLogDeterminantWGSL,
   getSpatialMultiplierTotalFromPowerSums,
-  getSpatialMultiplierTotalWGSL,
   getSpatialMultiplierTraceFromTraces,
-  getSpatialMultiplierTraceWGSL,
   getSpatialMultiplierTruncationBound,
   getSpatialWeightsTracesProbeValue
 } from './spatial-weights-traces-parameters';
@@ -595,10 +589,7 @@ export type {GPUGTWRBandwidthSearch} from './gtwr-bandwidth-search';
 export {getGPUGTWRBandwidthSearchParameterValues} from './gpu-geographically-temporally-weighted-regression';
 export type {GPUGTWRBandwidthSearchSettings} from './gpu-geographically-temporally-weighted-regression';
 
-export {
-  GPU_GTWR_MAXIMUM_INDEXED_ROW_COUNT,
-  GPU_GTWR_INDEXED_COMMAND_NODE_ALLOWANCE
-} from './gpu-geographically-temporally-weighted-regression';
+export {GPU_GTWR_MAXIMUM_INDEXED_ROW_COUNT} from './gpu-geographically-temporally-weighted-regression';
 export {
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MAXIMUM_DENSE_INDEXED_ROW_COUNT,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_DEFAULT_GAUSSIAN_CUTOFF
@@ -628,7 +619,34 @@ export {
   createOrdinaryLeastSquaresJoinedTableMask
 } from './ordinary-least-squares-composition';
 export type {OrdinaryLeastSquaresJoinedTable} from './ordinary-least-squares-composition';
-export * from './regression-status-decoders';
+export {
+  decodeGPUGeneralizedGeographicallyWeightedRegressionStatusFields,
+  decodeGPUGeographicallyTemporallyWeightedRegressionStatusFields,
+  decodeGPUGeographicallyWeightedRegressionStatusFields,
+  decodeGPUInstrumentalVariablesCovarianceStatusFields,
+  decodeGPUMultiscaleGeographicallyTemporallyWeightedRegressionStatusFields,
+  decodeGPUMultiscaleGeographicallyWeightedRegressionInferenceStatusFields,
+  decodeGPUMultiscaleGeographicallyWeightedRegressionStatusFields,
+  decodeGPUOrdinaryLeastSquaresStatusFields,
+  decodeGPUProbitRegressionStatusFields,
+  decodeGPUProbitSpatialDiagnosticsStatusFields,
+  decodeGPUProbitSpatialLagStatusFields,
+  decodeGPURestrictedRegimeRegressionStatusFields,
+  decodeGPUSeeminglyUnrelatedRegressionStatusFields,
+  decodeGPUSpatialErrorGMStatusFields,
+  decodeGPUSpatialErrorMaximumLikelihoodStatusFields,
+  decodeGPUSpatialLagMaximumLikelihoodStatusFields,
+  decodeGPUSpatialPanelErrorDiagnosticsStatusFields,
+  decodeGPUSpatialPanelErrorMaximumLikelihoodStatusFields,
+  decodeGPUSpatialPanelHausmanStatusFields,
+  decodeGPUSpatialPanelLagMaximumLikelihoodStatusFields,
+  decodeGPUSpatialPanelRegressionStatusFields,
+  decodeGPUSpatialRegimeRegressionStatusFields,
+  decodeGPUSpatialRegressionDiagnosticsStatusFields,
+  decodeGPUSpatialSeeminglyUnrelatedRegressionStatusFields,
+  decodeGPUSpatialTwoStageLeastSquaresStatusFields
+} from './regression-status-decoders';
+export type {GPUDecodedRegressionStatus} from './regression-status-decoders';
 export {getGPUGeographicallyTemporallyWeightedRegressionModelResult} from './geographically-weighted-regression-model-result';
 export type {
   GPUGeographicallyTemporallyWeightedRegressionReadback,

@@ -9,7 +9,6 @@ import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
-import {resolveGPUTemporalContext} from '../../analysis-core/contracts/temporal-context';
 import {
   validateCapacity,
   validateRequirement
@@ -191,21 +190,10 @@ export class CPUModalSplitOperation extends GPUCPUOperation {
       Boolean(props.modeSpeedUpperBoundsFloat32) || props.modes !== undefined,
       'modes or modeSpeedUpperBoundsFloat32 is required'
     );
-    validateRequirement(
-      id,
-      props.timestampFormat === undefined ||
-        ['float32', 'uint32x2'].includes(props.timestampFormat),
-      'timestampFormat must be float32 or uint32x2'
-    );
     resolveGPUSpatialContext(id, props.spatialContext, {
       ...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
       measure: 'distance'
     });
-    if (props.temporalContext)
-      resolveGPUTemporalContext(id, props.temporalContext, {
-        encodings: [props.timestampFormat === 'uint32x2' ? 'int64-words' : 'float32-relative'],
-        axisKinds: ['irregular']
-      });
     const operation = new GPUModalSplitOperation(props);
     super({
       id,

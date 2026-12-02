@@ -461,7 +461,7 @@ export class GPUOffsetCurve implements GPUCommandNodeProducer {
       );
     }
     const counts = compactOutput
-      ? createTransientView(graph, `${id}-counts`, 'uint32', props.positions.length + 1)
+      ? createTransientView(graph, `${id}-internal-counts`, 'uint32', props.positions.length + 1)
       : undefined;
     const starts = compactOutput
       ? createTransientView(graph, `${id}-starts`, 'uint32', props.positions.length + 1)

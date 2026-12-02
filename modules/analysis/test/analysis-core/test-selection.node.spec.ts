@@ -16,7 +16,12 @@ import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {afterEach, expect, it, vi} from 'vitest';
-import {listExportNames, loadDependencyGraph} from '../../../../scripts/test-selection/graph.mjs';
+import {
+  equalExportSignatures,
+  listExportNames,
+  listExportSignature,
+  loadDependencyGraph
+} from '../../../../scripts/test-selection/graph.mjs';
 import {
   type Change,
   readSelectionRules,
@@ -551,6 +556,57 @@ it('lists local exports, exported aliases, namespace names and star specifiers d
     )
   ).toEqual(['*:./barrel', 'Shape', 'alias', 'default', 'left', 'renamed', 'space']);
   expect(listExportNames('export = value;', 'value.cts')).toEqual(['export=']);
+});
+
+it('selects the export inventory at the focused tier when a named re-export becomes type-only', async () => {
+  const directory = `${dirname(base)}/fixture/barrel`;
+  const barrel = `${directory}/index.ts`;
+  const inventory = `${testDirectory}/analysis-core/public-export-inventory.node.spec.ts`;
+  const before = "export {GPUDistanceField} from './leaf';";
+  const after = "export type {GPUDistanceField} from './leaf';";
+  const rules = readSelectionRules(fileURLToPath(new URL('../../../../', import.meta.url)));
+  const {root, load, select} = await fixture(
+    {
+      [barrel]: before,
+      [`${directory}/leaf.ts`]: 'export class GPUDistanceField {}',
+      [inventory]: 'export {};'
+    },
+    {cached: true}
+  );
+
+  write(root, barrel, `${before}\n`);
+  const contentGraph = await load([barrel]);
+  expect(contentGraph.exportsChanged?.(barrel)).toBe(false);
+  const contentPlan = select([modify(barrel)], {graph: contentGraph, rules});
+  expect(contentPlan.deferredStructure).toContain(inventory);
+
+  const previousExportNames = listExportNames(before, barrel);
+  expect(listExportNames(after, barrel)).toEqual(previousExportNames);
+  expect(
+    equalExportSignatures(listExportSignature(before, barrel), listExportSignature(after, barrel))
+  ).toBe(false);
+  write(root, barrel, after);
+  const graph = await load([barrel]);
+  expect(graph.exportsChanged?.(barrel)).toBe(true);
+  expect(graph.previousExportNames?.(barrel)).toEqual(previousExportNames);
+  const plan = select([{...modify(barrel), previousExportNames}], {graph, rules});
+  expect(plan.tier).toBe('focused');
+  expect(plan.node).toContain(inventory);
+  expect(plan.deferredStructure).not.toContain(inventory);
+});
+
+it.each([
+  ["export {X} from './leaf';", "export {type X} from './leaf';"],
+  ["export * from './leaf';", "export type * from './leaf';"],
+  ["export * as X from './leaf';", "export type * as X from './leaf';"],
+  ['class X {} export {X};', 'class X {} export type {X};'],
+  ['export class X {}', 'export interface X {}'],
+  ["import {X} from './leaf'; export {X};", "import type {X} from './leaf'; export {X};"]
+])('detects type-only export changes from %s to %s', (before, after) => {
+  expect(listExportNames(before, base)).toEqual(listExportNames(after, base));
+  expect(
+    equalExportSignatures(listExportSignature(before, base), listExportSignature(after, base))
+  ).toBe(false);
 });
 
 it('classifies narrower prefixes and globs by coverage including glob exclusions', async () => {

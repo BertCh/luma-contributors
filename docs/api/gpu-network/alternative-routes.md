@@ -58,6 +58,9 @@ capacity does not guarantee completion.
 
 Every execution rebuilds queue state from current GPU endpoints and topology/weights, and
 clears outputs. Reusing the compiled graph after weight updates preserves no stale routes.
+The direct GPU constructor captures `routeCount`, search budgets, and topology, query, and output
+bindings, including inherited fields. The captured GPU views retain their identity for updates
+between executions.
 Both operation forms capture search budgets at construction. Mutating the caller's props later
 cannot raise `maximumExpansions` or `maximumFrontierSize`, including when an operation is lowered
 again. Each named getter is read once per construction; the CPU descriptor receives those same

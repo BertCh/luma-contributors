@@ -6,7 +6,7 @@ import {
   GPU_EDGE_BUNDLING_DEFAULTS,
   GPU_EDGE_BUNDLING_WORK_BOX_PADDING,
   getGPUEdgeBundlingFixedPointExponent
-} from '../../../src/gpu-network/edge-bundling/index';
+} from '../../../src/gpu-network/edge-bundling/gpu-edge-bundling';
 
 const f = Math.fround;
 

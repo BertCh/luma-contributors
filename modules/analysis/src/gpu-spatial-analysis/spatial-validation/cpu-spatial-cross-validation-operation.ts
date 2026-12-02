@@ -240,7 +240,8 @@ function clusterFeatures(
  * NNDM/kNNDM require every input and prediction row usable, otherwise design status is 1.
  * Diagnostics retain [status, iterations, objective, selected candidate] and NNDM radii. As on
  * GPU, groups and NNDM leave the objective/candidate NaN, environmental leaves candidate NaN,
- * and failed designs publish missing folds. Ties use the first row/cluster/candidate.
+ * and failed designs publish missing folds and zero NNDM radii. Ties use the first
+ * row/cluster/candidate.
  *
  * What differs from the GPU contributor:
  * - Float64 distances, standardization and objectives round only when diagnostics are written.
@@ -257,8 +258,6 @@ function clusterFeatures(
  *   the GPU's 1e18 buffer/maximum-distance bound. Non-finite rows keep the GPU's missing rules.
  * - An exhausted NNDM neighborhood uses the GPU's finite no-distance sentinel in diagnostics;
  *   internal comparisons use infinity rather than clamping finite distances to that sentinel.
- * - Failed NNDM designs return deterministic zero radii. The GPU returns before writing those
- *   fields, so a reused diagnostics view can retain radii from an earlier successful run.
  *
  * @throws If positions, blocks, mask, features, predictionPositions or candidates are inconsistent.
  */

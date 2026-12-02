@@ -61,10 +61,10 @@ it.each([
     }).getCommandNodes(graph);
     executeCommandNodesOnCPU(nodes, memory);
     // The first line contributes one horizontal component. The second edge range would need
-    // billions of reads, so the graph marks iterationLimit and suppresses publication.
+    // billions of reads, so the graph marks iterationLimitReached and suppresses publication.
     expect(Array.from(memory.readUint32(output.status))).toEqual([0, 0, 1, 2, 0, 0, 1, 0]);
     expect(decodeGPUOffsetCurveComponentsStatus(memory.readUint32(output.status))).toMatchObject({
-      iterationLimit: true,
+      iterationLimitReached: true,
       complete: false
     });
     memory.write(original.lineOffsets, Uint32Array.of(0, 2, 4));

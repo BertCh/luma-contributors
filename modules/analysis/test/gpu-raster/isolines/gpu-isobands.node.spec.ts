@@ -22,13 +22,14 @@ import {
   type BandVertex,
   type IsobandsScene
 } from './isobands-oracle';
+import {makeContourTestGrid} from './isolines-oracle';
 
 const PARAMETERS = getGPUIsobandsParameterValues(
-  {breakCount: 2, extent: [0, 0, 4, 4]},
-  makeGPURasterMetadata({width: 4, height: 4})
+  {breakCount: 2},
+  makeContourTestGrid(makeGPURasterMetadata({width: 4, height: 4}), [0, 0, 4, 4])
 );
 const GEOMETRY = getCellGeometry(PARAMETERS, 1, 2);
-const CELL_AREA = PARAMETERS[8] * PARAMETERS[9];
+const CELL_AREA = PARAMETERS[5] * PARAMETERS[8];
 
 /** Value inside ternary state 0 (<1), 1 ([1, 2)) or 2 (>= 2) for breaks 1 and 2. */
 function sampleState(state: number, random: () => number): number {
@@ -138,8 +139,8 @@ describe('GPUIsobands oracle', () => {
       breaks: Float32Array.from([0.7, 1.9, 2.6])
     };
     const parameters = getGPUIsobandsParameterValues(
-      {breakCount: 3, extent: [10, -5, 37, 16]},
-      makeGPURasterMetadata({width: 9, height: 7})
+      {breakCount: 3},
+      makeContourTestGrid(makeGPURasterMetadata({width: 9, height: 7}), [10, -5, 37, 16])
     );
     const crossingsByGlobalEdge = new Map<string, Set<string>>();
     const cellColumns = scene.width - 1;
@@ -200,7 +201,10 @@ describe('GPUIsobands oracle', () => {
       breaks: Float32Array.from([1, 2, 3, 0, 0])
     };
     const grid = makeGPURasterMetadata({width, height});
-    const parameters = getGPUIsobandsParameterValues({breakCount: 3, extent: [0, 0, 12, 9]}, grid);
+    const parameters = getGPUIsobandsParameterValues(
+      {breakCount: 3},
+      makeContourTestGrid(grid, [0, 0, 12, 9])
+    );
     const all = buildIsobandTrianglesOnCPU(scene, parameters, 5);
     const cellsWithNodata = new Set<number>();
     for (const bad of [13, 50, 70]) {
@@ -226,8 +230,8 @@ describe('GPUIsobands oracle', () => {
     expect(area).toBeCloseTo((width - 1) * (height - 1) - cellsWithNodata.size, 2);
     expect(new Set(all.bands)).toEqual(new Set([0, 1, 2, 3]));
     const windowParameters = getGPUIsobandsParameterValues(
-      {breakCount: 3, extent: [0, 0, 12, 9], firstBand: 1, lastBand: 2},
-      grid
+      {breakCount: 3, firstBand: 1, lastBand: 2},
+      makeContourTestGrid(grid, [0, 0, 12, 9])
     );
     const windowed = buildIsobandTrianglesOnCPU(scene, windowParameters, 5);
     expect(new Set(windowed.bands)).toEqual(new Set([1, 2]));
@@ -265,24 +269,23 @@ describe('GPUIsobands validation and wiring', () => {
   it('packs parameters', () => {
     const grid = makeGPURasterMetadata({width: 2, height: 2});
     const packed = getGPUIsobandsParameterValues(
-      {breakCount: 3, extent: [0, 10, 8, 14], firstBand: 1},
-      makeGPURasterMetadata({width: 4, height: 2})
+      {breakCount: 3, firstBand: 1},
+      makeContourTestGrid(makeGPURasterMetadata({width: 4, height: 2}), [0, 10, 8, 14])
     );
     expect(packed.length).toBe(GPU_ISOBANDS_PARAMETER_LENGTH);
-    expect(Array.from(packed)).toEqual([3, 1, 3, 0, 0, 10, 8, 14, 2, 2, 0, 0]);
+    expect(Array.from(packed)).toEqual([3, 1, 3, 0, 10, 2, 0, 0, 2, 0, 0, 0.5, 0]);
+    expect(() => getGPUIsobandsParameterValues({breakCount: -1}, grid)).toThrow(/breakCount/);
     expect(() =>
-      getGPUIsobandsParameterValues({breakCount: -1, extent: [0, 0, 1, 1]}, grid)
-    ).toThrow(/breakCount/);
+      getGPUIsobandsParameterValues({breakCount: 1}, {...grid, affine: [NaN, 0, 0, 0, 1, 0]})
+    ).toThrow(/affine.*finite/);
     expect(() =>
-      getGPUIsobandsParameterValues({breakCount: 1, extent: [0, 0, NaN, 1]}, grid)
-    ).toThrow(/extent/);
-    // y-down and zero-size extents would mirror or collapse the geometry.
-    for (const extent of [
-      [0, 4, 4, 0],
-      [0, 0, 0, 4],
-      [4, 0, 0, 4]
+      getGPUIsobandsParameterValues({breakCount: 1}, {...grid, affine: [0, 0, 0, 0, 1, 0]})
+    ).toThrow(/affine.*invertible/);
+    for (const affine of [
+      [1, 0, 0, 0, -1, 0],
+      [-1, 0, 0, 0, 1, 0]
     ] as const) {
-      expect(() => getGPUIsobandsParameterValues({breakCount: 1, extent}, grid)).toThrow(/extent/);
+      expect(getGPUIsobandsParameterValues({breakCount: 1}, {...grid, affine})[12]).toBe(1);
     }
   });
 
@@ -292,7 +295,7 @@ describe('GPUIsobands validation and wiring', () => {
       grid: makeGPURasterMetadata({width: 4, height: 3}),
       values: view('float32', 12),
       breaks: view('float32', 3),
-      parameters: view('float32', 12)
+      parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH)
     };
     expect(() => new GPUIsobands({...base, output: {}})).toThrow(/needs output/);
     expect(
@@ -336,7 +339,7 @@ describe('GPUIsobands validation and wiring', () => {
       values: view('float32', 12),
       mask: view('uint32', 12),
       breaks: view('float32', 3),
-      parameters: view('float32', 12),
+      parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH),
       output: {
         bandClasses: view('uint32', 12),
         triangles: view('float32x2', 60),

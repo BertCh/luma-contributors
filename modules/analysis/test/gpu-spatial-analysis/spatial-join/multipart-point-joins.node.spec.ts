@@ -98,7 +98,7 @@ beforeEach(() => {
               const keys = read(props.keys as GraphDataView),
                 count = props.keyCount!;
               read(props.output.keys).set(Array.from({length: count}, (_, row) => row));
-              const counts = read(props.output.counts);
+              const counts = read(props.output.rowCount);
               counts.fill(0);
               for (const key of keys) if (key < count) counts[key]++;
               read(props.output.status.count)[0] = count;
@@ -115,13 +115,13 @@ beforeEach(() => {
                   for (const [field, view] of Object.entries(column.output)) {
                     if (!view || !('buffer' in view)) continue;
                     floats(view)[group] =
-                      field === 'sumValues'
+                      field === 'sum'
                         ? sum
-                        : field === 'means'
+                        : field === 'mean'
                           ? selected.length
                             ? sum / selected.length
                             : NaN
-                          : field === 'minimums'
+                          : field === 'minimum'
                             ? selected.length
                               ? Math.min(...selected)
                               : NaN

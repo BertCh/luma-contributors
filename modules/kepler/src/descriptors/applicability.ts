@@ -1633,8 +1633,8 @@ function evaluateApplicability(
             const controllers =
               typeof field.required === 'boolean'
                 ? []
-                : getGPUAnalysisParameterComparisons(field.required).map(comparison =>
-                    'parameter' in comparison ? comparison.parameter : comparison.whenParameter
+                : getGPUAnalysisParameterComparisons(field.required).map(
+                    comparison => comparison.parameter
                   );
             const determinesController = controllers.some(controller => {
               const controllerPolicy = descriptor.parameters.find(

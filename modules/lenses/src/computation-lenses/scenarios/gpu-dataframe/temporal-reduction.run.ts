@@ -49,14 +49,14 @@ export async function run(device: Device, options?: LensScenarioRunOptions) {
           meaning: 'Taxon group, used as the cell id.'
         },
         researchGrade: {view: example.values, role: 'input', keySpace: 'row'},
-        counts: {
-          view: example.counts,
+        validCount: {
+          view: example.validCount,
           role: 'output',
           keySpace: 'slot',
           meaning: `Observations per slot, slot = category * ${example.bucket.bucketCount} + week.`
         },
-        minimums: {view: example.minimums, role: 'output', keySpace: 'slot'},
-        maximums: {view: example.maximums, role: 'output', keySpace: 'slot'},
+        minimum: {view: example.minimum, role: 'output', keySpace: 'slot'},
+        maximum: {view: example.maximum, role: 'output', keySpace: 'slot'},
         first: {
           view: example.first,
           role: 'output',

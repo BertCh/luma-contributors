@@ -11,6 +11,10 @@ import {
   importGraphBuffer
 } from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
+  COLUMN_PROFILE_TILE_SIZE,
+  COLUMN_PROFILE_WORKGROUP_SIZE
+} from '../../../src/dataframe-analysis/column-profile/column-profile-kernels';
+import {
   getGPUColumnProfileParameterLength,
   getGPUColumnProfileParameterValues,
   GPU_COLUMN_PROFILE_STATISTIC,
@@ -481,6 +485,42 @@ it('review LUMA-102: GPUColumnProfile counts a finite domain whose float32 span 
   const ordinary = await fixture.run([[-1, 1]]);
   expect(Array.from(ordinary.histograms.subarray(0, 2))).toEqual([0, 2]);
   fixture.destroy();
+});
+
+it('GPUColumnProfile carries extreme moments across lane folds and both reduction levels', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const magnitudes = [3 * 2 ** 62, 2 ** 127];
+  const lanesAndTiles = [1, COLUMN_PROFILE_WORKGROUP_SIZE, COLUMN_PROFILE_TILE_SIZE];
+  const columns: ColumnProfileOracleColumn[] = magnitudes.flatMap(magnitude =>
+    lanesAndTiles.map(secondRow => {
+      const values = new Float32Array(COLUMN_PROFILE_TILE_SIZE + 1).fill(NaN);
+      values[0] = -magnitude;
+      values[secondRow] = magnitude;
+      return {kind: 'numeric', values};
+    })
+  );
+  const fixture = createFixture(device, {
+    columns,
+    histogramBinCount: 2,
+    precision: 4,
+    topCategoryCount: 1
+  });
+  try {
+    const {statistics, counts} = await fixture.run();
+    const fields = GPU_COLUMN_PROFILE_STATISTIC;
+    for (let column = 0; column < columns.length; column++) {
+      const magnitude = magnitudes[Math.floor(column / lanesAndTiles.length)];
+      const base = column * GPU_COLUMN_PROFILE_STATISTIC_COUNT;
+      expect(counts[column * 2]).toBe(2);
+      expect(statistics[base + fields.mean]).toBe(0);
+      expect(statistics[base + fields.variance]).toBe(Math.fround(magnitude ** 2));
+      expect(statistics[base + fields.sampleVariance]).toBe(Math.fround(2 * magnitude ** 2));
+      expect(statistics[base + fields.standardDeviation]).toBe(magnitude);
+    }
+  } finally {
+    fixture.destroy();
+  }
 });
 
 it('GPUColumnProfile excludes Infinity from moments and keeps it in extremes and counts', async () => {

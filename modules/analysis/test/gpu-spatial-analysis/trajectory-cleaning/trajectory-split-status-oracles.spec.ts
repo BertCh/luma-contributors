@@ -15,15 +15,17 @@ import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {GraphHarness, importTrajectory} from '../trajectory-staypoints/movement-spec-utils';
 
 // Hand oracle: gaps > 2 split [0,1,4,5,9,10] into [0,1], [2,3], [4,5].
-// Three segments require six rows. Count clamps only to segment capacity;
-// either capacity loss sets overflow. With all gaps > 2 each run is a singleton
-// and is dropped, giving count=requiredCount=overflow=0. All words are exact.
+// Three segments require six rows. Both capacities bound a single whole-segment prefix.
+// With all gaps > 2 each run is a singleton and is dropped, giving count=requiredCount=overflow=0.
 for (const scenario of [
   {name: 'exact fit', segmentCapacity: 3, rowCapacity: 6, empty: false, status: [3, 3, 0]},
   {name: 'segment loss', segmentCapacity: 2, rowCapacity: 6, empty: false, status: [2, 3, 1]},
-  {name: 'row loss', segmentCapacity: 3, rowCapacity: 5, empty: false, status: [3, 3, 1]},
+  {name: 'row loss', segmentCapacity: 3, rowCapacity: 3, empty: false, status: [1, 3, 1]},
   {name: 'singletons dropped', segmentCapacity: 3, rowCapacity: 6, empty: true, status: [0, 0, 0]}
 ]) {
+  const expectedOffsets = Array.from({length: scenario.segmentCapacity + 1}, (_, index) =>
+    index <= scenario.status[0] ? 2 * index : 0xffffffff
+  );
   it(`split contributor overwrites poisoned status: ${scenario.name}`, async () => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
@@ -36,6 +38,7 @@ for (const scenario of [
     const count = harness.output('count', 'uint32', 1);
     const required = harness.output('required', 'uint32', 1);
     const overflow = harness.output('overflow', 'uint32', 1);
+    const offsets = harness.output('segment-offsets', 'uint32', scenario.segmentCapacity + 1);
     for (const output of [count, required, overflow]) {
       output.buffer.write(new Uint32Array([0xdeadbeef]));
     }
@@ -52,8 +55,7 @@ for (const scenario of [
           4
         ),
         output: {
-          segmentOffsets: harness.output('segment-offsets', 'uint32', scenario.segmentCapacity + 1)
-            .view,
+          segmentOffsets: offsets.view,
           segmentTracks: harness.output('segment-tracks', 'uint32', scenario.segmentCapacity).view,
           rowIds: harness.output('rows', 'uint32', scenario.rowCapacity).view,
           status: {count: count.view, requiredCount: required.view, overflow: overflow.view}
@@ -63,9 +65,10 @@ for (const scenario of [
     const status = await harness.run(async () => [
       ...(await readUint32(count.buffer, 1)),
       ...(await readUint32(required.buffer, 1)),
-      ...(await readUint32(overflow.buffer, 1))
+      ...(await readUint32(overflow.buffer, 1)),
+      ...(await readUint32(offsets.buffer, offsets.view.length))
     ]);
-    expect(status).toEqual(scenario.status);
+    expect(status).toEqual([...scenario.status, ...expectedOffsets]);
   });
 
   for (const Operation of [GPUTrajectorySplitOperation, CPUTrajectorySplitOperation]) {
@@ -103,11 +106,12 @@ for (const scenario of [
             }
           })
         ],
-        outputs: ['count', 'required', 'overflow']
+        outputs: ['count', 'required', 'overflow', 'offsets']
       });
       expect([...result['count'], ...result['required'], ...result['overflow']]).toEqual(
         scenario.status
       );
+      expect(Array.from(result['offsets'])).toEqual(expectedOffsets);
     });
   }
 }

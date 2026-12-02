@@ -8,6 +8,7 @@ import {addPreparedRecipe} from './prepared-recipe';
 
 import {
   validateCapacity,
+  validateGraphOutputsDisjointFromInputs,
   validateRequirement,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -54,7 +55,7 @@ export type GPUDasymetricRedistributionRecipeProps = {
         kind: 'polygons';
         zones: GPUPolygonGeometryFields;
         tupleCapacity: number;
-        /** `getGPURasterFractionalCoverageParameterValues(grid)` view: per-frame georeference of `grid`. */
+        /** `getGPURasterFractionalCoverageParameterValues(grid)` view: live georeference and cell area. */
         parameters: GraphDataView<'float32'>;
       }
     | {kind: 'coverage'; coverage: FractionalCoverage};
@@ -106,6 +107,7 @@ function declareDasymetricRedistributionRecipe<Parameters>(
   const sourceCount = props.sourceTotals.length;
   const targetCount = props.targetZoneCount;
   const cellCount = props.grid.width * props.grid.height;
+  const coverageParameters = props.source.kind === 'polygons' ? props.source.parameters : undefined;
   const tupleCapacity =
     props.source.kind === 'polygons'
       ? props.source.tupleCapacity
@@ -248,6 +250,7 @@ function declareDasymetricRedistributionRecipe<Parameters>(
     ],
     Object.values(outputs)
   );
+  validateGraphOutputsDisjointFromInputs(id, outputs, {'source.parameters': coverageParameters});
   const band = getRasterBufferBandNodes(
     graph,
     `${id}-ancillary`,
@@ -272,10 +275,20 @@ function declareDasymetricRedistributionRecipe<Parameters>(
         {name: 'arithmeticInvalid', view: cellArithmeticInvalid, type: 'u32', access: 'read_write'},
         ...(props.mask
           ? [{name: 'mask', view: props.mask, type: 'u32' as const, access: 'read' as const}]
+          : []),
+        ...(coverageParameters
+          ? [
+              {
+                name: 'parameters',
+                view: coverageParameters,
+                type: 'f32' as const,
+                access: 'read' as const
+              }
+            ]
           : [])
       ],
       body: `let value=values[valuesOffset+index];var weight=bitcast<f32>(0x7fc00000u | (index & 0u));
-if(validity[validityOffset+index]!=0u&&isFiniteValue(value)&&value>=0.0){weight=value*${cellArea};}
+if(validity[validityOffset+index]!=0u&&isFiniteValue(value)&&value>=0.0){weight=value*${coverageParameters ? 'abs(parameters[parametersOffset + 6u])' : cellArea};}
 ${props.mask ? 'if(mask[maskOffset+index]==0u){weight=0.0;}' : ''}
 weights[weightsOffset+index]=weight;arithmeticInvalid[arithmeticInvalidOffset+index]=u32(isFiniteValue(value)&&value>=0.0&&validity[validityOffset+index]!=0u&&!isFiniteValue(weight)${props.mask ? '&&mask[maskOffset+index]!=0u' : ''});`
     })

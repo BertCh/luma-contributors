@@ -39,6 +39,49 @@ import {
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 
+// At 2^12 points, the double sum of unit correlations reaches the f32 exact integer limit.
+const POINT_CLOUD_CHANGE_SERIAL_CORRELATION_SUPPORT = 2 ** 12;
+// Even with the triangular scan's doubled terms, 256 rows at the cloud limit sum to at most 2^24.
+const POINT_CLOUD_CHANGE_CORRELATION_BLOCK_ROWS = 256;
+
+const POINT_CLOUD_CHANGE_SAMPLING_VARIANCE_WGSL = `
+fn getEpochSamplingVariance(variance: f32, correlationSum: f32, count: u32) -> f32 {
+  let supportSquared = f32(count) * f32(count);
+  let varianceExponent = (bitcast<u32>(variance) >> 23u) & 255u;
+  let correlationExponent = (bitcast<u32>(correlationSum) >> 23u) & 255u;
+  // With bias 127 on both exponents, a sum of 381 can yield an exponent of 128
+  // after mantissa multiplication. Divide first on that path, preserving the ordinary order.
+  if (correlationExponent < 255u && varianceExponent + correlationExponent >= 381u) {
+    // The exact correlation fraction is at most one. Block rounding can push it slightly higher.
+    return variance * min(correlationSum / supportSquared, 1.0);
+  }
+  return variance * correlationSum / supportSquared;
+}
+`;
+
+function getChangeUncertaintyWGSL(quadrature: boolean): string {
+  return `
+fn quarterChangeVariance(variance: f32) -> f32 {
+  let bits = bitcast<u32>(variance) & 0x7fffffffu;
+  // On this path another variance is at least 2^126. These tiny terms cannot affect its sum.
+  if (bits < 0x01800000u) { return 0.0; }
+  return bitcast<f32>(bits - (2u << 23u));
+}
+fn getChangeUncertainty(reference: f32, comparison: f32, registration: f32) -> f32 {
+  let maximum = max(${quadrature ? 'max(reference, comparison), registration' : 'reference, comparison'});
+  // Three terms below 2^126 cannot overflow. Quarter by editing exponent bits so the
+  // shader compiler cannot factor out the scale and reintroduce an overflowing addition.
+  if ((bitcast<u32>(maximum) & 0x7fffffffu) >= 0x7e800000u) {
+    let scaledSampling = quarterChangeVariance(reference) + quarterChangeVariance(comparison);
+    let deviation = ldexp(sqrt(scaledSampling${quadrature ? ' + quarterChangeVariance(registration)' : ''}), 1);
+    return ${quadrature ? 'deviation' : 'deviation + sqrt(registration)'};
+  }
+  let sampling = reference + comparison;
+  return ${quadrature ? 'sqrt(sampling + registration)' : 'sqrt(sampling) + sqrt(registration)'};
+}
+`;
+}
+
 export type GPUPointCloudChangeOutput = {
   /** Signed comparison-minus-reference displacement, lower 95% bound, upper 95% bound. */
   changes: GraphDataView<'float32x3'>;
@@ -347,19 +390,41 @@ export class GPUPointCloudChange implements GPUCommandNodeProducer {
   readonly props: GPUPointCloudChangeSnapshot;
   readonly id: string;
   constructor(inputProps: GPUPointCloudChangeProps) {
-    this.props = inputProps;
     const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     this.id = captured.id ?? 'gpu-pointcloud-change';
-    // Capture the nested descriptor before validating its handle, so later edits/getters cannot
-    // redirect the alignment stage to a different resource.
-    const normalized = {
+    const grid =
+      captured.grid &&
+      captureConstructionFields(captured.grid, ['origin', 'cellSize', 'dimensions']);
+    const props = Object.freeze({
       ...captured,
-      alignment:
-        typeof captured.alignment === 'object' && captured.alignment !== null
-          ? captureConstructionFields(captured.alignment, ['transform'])
-          : captured.alignment
-    };
-    validateGraphPorts(this.id, normalized, {
+      ...(grid && {
+        grid: Object.freeze({
+          ...grid,
+          origin: Array.isArray(grid.origin)
+            ? (Object.freeze(grid.origin.slice()) as PointCloudGrid['origin'])
+            : grid.origin,
+          dimensions: Array.isArray(grid.dimensions)
+            ? (Object.freeze(grid.dimensions.slice()) as PointCloudGrid['dimensions'])
+            : grid.dimensions
+        })
+      }),
+      ...(typeof captured.alignment === 'object' &&
+        captured.alignment !== null && {
+          alignment: captureConstructionFields(captured.alignment, ['transform'])
+        }),
+      ...(captured.samplingCovariance && {
+        samplingCovariance: captureConstructionFields(captured.samplingCovariance, [
+          'referenceVariance',
+          'comparisonVariance',
+          'correlationLength'
+        ])
+      }),
+      ...(captured.registrationCovariance && {
+        registrationCovariance: Object.freeze([...captured.registrationCovariance] as const)
+      }),
+      output: captured.output && captureConstructionFields(captured.output, OUTPUT_FIELDS)
+    });
+    validateGraphPorts(this.id, props, {
       reference: {required: true, viewType: 'data', formats: ['float32x3']},
       comparison: {required: true, viewType: 'data', formats: ['float32x3']},
       cores: {required: true, viewType: 'data', formats: ['float32x3']},
@@ -370,15 +435,6 @@ export class GPUPointCloudChange implements GPUCommandNodeProducer {
       'output.roughness': {required: true, viewType: 'data', formats: ['float32x3']},
       'output.counts': {required: true, viewType: 'data', formats: ['uint32']},
       'output.status': {required: true, viewType: 'data', formats: ['uint32']}
-    });
-    validateRequirement(
-      this.id,
-      normalized.output !== undefined && normalized.output !== null,
-      'output must be given'
-    );
-    const props = Object.freeze({
-      ...normalized,
-      output: captureConstructionFields(normalized.output, OUTPUT_FIELDS)
     });
     this.props = props;
     validateRequirement(
@@ -653,21 +709,37 @@ let upper = vec3i(clamp(floor(getPointCloudQuotient3(displacement + halfExtent, 
               'Second',
               ` if(second==first){continue;}
  ${inCylinder('second')}
- let separation=firstPoint-secondPoint;correlationSum+=${kernel};`
+ let separation=firstPoint-secondPoint;partialSum+=${kernel};`
             )
           : `for(var second=first+1u;second<${positions.length}u;second++){
   ${inCylinder('second')}
-  let separation=firstPoint-secondPoint;correlationSum+=2.0*${kernel};
+  let separation=firstPoint-secondPoint;partialSum+=2.0*${kernel};
  }`;
         correlation = `var correlationSum=0.0;
+var blockSum=0.0;
+var blockRows=0u;
+let reduceInBlocks=count>${POINT_CLOUD_CHANGE_SERIAL_CORRELATION_SUPPORT}u;
 ${forEachCandidate(
   'first',
   'First',
   ` ${inCylinder('first')}
- correlationSum+=1.0;
- ${inner}`
+ // Smaller supports preserve the existing sequence of float32 additions.
+ var partialSum=select(correlationSum,0.0,reduceInBlocks);
+ partialSum+=1.0;
+ ${inner}
+ if (reduceInBlocks) {
+   blockSum+=partialSum;
+   blockRows++;
+   if (blockRows==${POINT_CLOUD_CHANGE_CORRELATION_BLOCK_ROWS}u) {
+     correlationSum+=blockSum;
+     blockSum=0.0;
+     blockRows=0u;
+   }
+ } else {
+   correlationSum=partialSum;
+ }`
 )}
-writeMoments(index*3u+2u,correlationSum);`;
+writeMoments(index*3u+2u,correlationSum+blockSum);`;
       }
       nodes.push(
         ...getPointCloudKernelNodes(graph, {
@@ -743,6 +815,9 @@ writeCoreSettings(index, vec3f(registrationVariance, f32(outsideBit), select(0.0
           ...(parameters ? {parameters} : {})
         },
         outputs: {changes, roughness, status},
+        declarations:
+          (samplingCovariance ? POINT_CLOUD_CHANGE_SAMPLING_VARIANCE_WGSL : '') +
+          getChangeUncertaintyWGSL(this.props.uncertaintyCombination === 'quadrature'),
         body: `${coreSettings ? 'let settings = readCoreSettings(index);' : 'let core = readCores(index); let normal = safeNormal(readNormals(index));'}
 writeChanges(index,vec3f(0.0)); writeRoughness(index,vec3f(0.0));
 if (${coreSettings ? 'settings.z == 0.0' : '!all(abs(core) <= vec3f(3.402823e38)) || dot(normal,normal) < 0.5'}) { writeStatus(index,${GPU_POINT_CLOUD_CHANGE_STATUS_INVALID_CORE}u); return; }
@@ -752,13 +827,18 @@ if (referenceCount < ${minimumSupport} || comparisonCount < ${minimumSupport}) {
 let referenceMean = readReferenceMoments(index*3u); let comparisonMean = readComparisonMoments(index*3u);
 let referenceVarianceValue = max(readReferenceMoments(index*3u+1u) / f32(referenceCount - 1u),0.0);
 let comparisonVarianceValue = max(readComparisonMoments(index*3u+1u) / f32(comparisonCount - 1u),0.0);
-let samplingVariance=${samplingCovariance ? `${parameters ? 'bitcast<f32>(readParameters(9u))' : getWGSLFloatLiteral(samplingCovariance.referenceVariance)}*readReferenceMoments(index*3u+2u)/(f32(referenceCount)*f32(referenceCount))+${parameters ? 'bitcast<f32>(readParameters(10u))' : getWGSLFloatLiteral(samplingCovariance.comparisonVariance)}*readComparisonMoments(index*3u+2u)/(f32(comparisonCount)*f32(comparisonCount))` : 'referenceVarianceValue/f32(referenceCount)+comparisonVarianceValue/f32(comparisonCount)'};
+let referenceSamplingVariance = ${samplingCovariance ? `getEpochSamplingVariance(${parameters ? 'bitcast<f32>(readParameters(9u))' : getWGSLFloatLiteral(samplingCovariance.referenceVariance)},readReferenceMoments(index*3u+2u),referenceCount)` : 'referenceVarianceValue/f32(referenceCount)'};
+let comparisonSamplingVariance = ${samplingCovariance ? `getEpochSamplingVariance(${parameters ? 'bitcast<f32>(readParameters(10u))' : getWGSLFloatLiteral(samplingCovariance.comparisonVariance)},readComparisonMoments(index*3u+2u),comparisonCount)` : 'comparisonVarianceValue/f32(comparisonCount)'};
 ${coreSettings ? 'let registrationVariance = settings.x;' : registrationVarianceSource}
-let detection=${parameters ? 'bitcast<f32>(readParameters(2u))' : getWGSLFloatLiteral(this.props.confidenceMultiplier ?? 1.96)}*${this.props.uncertaintyCombination === 'quadrature' ? 'sqrt(samplingVariance+registrationVariance)' : '(sqrt(samplingVariance)+sqrt(registrationVariance))'};
+// Reject nonfinite components before rebiasing their exponents.
+if (any((bitcast<vec4u>(vec4f(referenceVarianceValue,comparisonVarianceValue,referenceSamplingVariance,comparisonSamplingVariance)) & vec4u(0x7f800000u)) == vec4u(0x7f800000u)) ||
+    (bitcast<u32>(registrationVariance) & 0x7f800000u) == 0x7f800000u) {
+  writeStatus(index,${GPU_POINT_CLOUD_CHANGE_STATUS_NONFINITE_UNCERTAINTY}u | outsideBit); return;
+}
+let detection=${parameters ? 'bitcast<f32>(readParameters(2u))' : getWGSLFloatLiteral(this.props.confidenceMultiplier ?? 1.96)}*getChangeUncertainty(referenceSamplingVariance,comparisonSamplingVariance,registrationVariance);
 let difference = comparisonMean - referenceMean;
-// A finite input can still overflow an accumulated moment or published confidence interval.
-if (any((bitcast<vec4u>(vec4f(referenceVarianceValue,comparisonVarianceValue,samplingVariance,registrationVariance)) & vec4u(0x7f800000u)) == vec4u(0x7f800000u)) ||
-    any((bitcast<vec4u>(vec4f(detection,difference,difference-detection,difference+detection)) & vec4u(0x7f800000u)) == vec4u(0x7f800000u))) {
+// A finite input can still overflow a published confidence interval.
+if (any((bitcast<vec4u>(vec4f(detection,difference,difference-detection,difference+detection)) & vec4u(0x7f800000u)) == vec4u(0x7f800000u))) {
   writeStatus(index,${GPU_POINT_CLOUD_CHANGE_STATUS_NONFINITE_UNCERTAINTY}u | outsideBit); return;
 }
 writeChanges(index,vec3f(difference,difference-detection,difference+detection));

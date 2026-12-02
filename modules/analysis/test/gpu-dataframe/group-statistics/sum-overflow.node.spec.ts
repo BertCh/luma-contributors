@@ -33,12 +33,15 @@ it.each([
           {
             values: view('float32', 12),
             statistics: ['sum'],
-            output: {sums: view('uint32x2', capacity), status: {sumOverflow: view('uint32', 1)}}
+            output: {
+              fixedPointSum: view('uint32x2', capacity),
+              status: {sumOverflow: view('uint32', 1)}
+            }
           }
         ],
         output: {
           keys: view('uint32', capacity),
-          counts: view('uint32', capacity),
+          rowCount: view('uint32', capacity),
           status: {count: view('uint32', 1), overflow: view('uint32', 1)}
         }
       }).getCommandNodes(graph);

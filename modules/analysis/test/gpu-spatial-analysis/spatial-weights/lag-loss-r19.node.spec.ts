@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {
   GPUSpatialLag,
   type GPUSpatialLagProps
@@ -296,6 +296,96 @@ it('SSR-113 writes zero for a requested cause with no supplied loss sources', ()
       memory
     );
     expect(Array.from(memory.readUint32(status.candidateOverflow))).toEqual([0]);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('R04 F3 requires final overflow evidence wherever a required slot count is supplied', () => {
+  const {device, graph, view, weights} = setup();
+  try {
+    const requiredCount = view('uint32', 1);
+    const memory = createCPUGraphMemory();
+    memory.write(weights.offsets, Uint32Array.of(0, 1));
+    memory.write(weights.neighbors, Uint32Array.of(0));
+    memory.write(weights.weights, Float32Array.of(1));
+    memory.write(requiredCount, Uint32Array.of(2));
+    const values = view('float32', 2);
+    memory.write(values, Float32Array.of(5, 7));
+    const output = view('float32', 1);
+    const reportedOverflow = view('uint32', 1);
+    const base = {values, output, status: {overflow: reportedOverflow}};
+    const packed = {...weights, status: {requiredCount}};
+    const chunks = [{rowStart: 0, rowCount: 1, weights: packed}];
+    expect(() => new GPUSpatialLag({...base, weights: packed})).toThrow(
+      /^spatial-lag weights\.status\.requiredCount needs .*final overflow/
+    );
+    expect(() => new GPUSpatialLag({...base, weights: {rowCount: 1, chunks}})).toThrow(
+      /^spatial-lag weights\.chunks\[0\]\.weights\.status\.requiredCount needs .*final overflow/
+    );
+    expect(
+      () =>
+        new GPUSpatialLag({
+          ...base,
+          weights: {...packed, status: {requiredCount, candidateOverflow: view('uint32', 1)}}
+        })
+    ).toThrow(/requiredCount needs .*final overflow/);
+    const overflow = view('uint32', 1);
+    const lag = new GPUSpatialLag({
+      ...base,
+      weights: {rowCount: 1, chunks, status: {overflow}}
+    });
+    const lower = vi.spyOn(lag, 'getCommandNodes');
+    graph.add(lag);
+    const nodes = lower.mock.results[0].value as ReturnType<typeof lag.getCommandNodes>;
+    memory.write(overflow, Uint32Array.of(1));
+    executeCommandNodesOnCPU(
+      nodes.filter(node => /incomplete|status-overflow/.test(node.id)),
+      memory
+    );
+    expect(memory.readFloat32(output)[0]).toBeNaN();
+    expect(memory.readUint32(reportedOverflow)[0]).toBe(1);
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  'converged',
+  'iterationLimitReached',
+  'unresolvedCount'
+] as const)('R04 F3 rejects %s stopping evidence on a lag input', field => {
+  const {device, view, weights} = setup();
+  try {
+    const stopping = {[field]: view('uint32', 1), overflow: view('uint32', 1)};
+    expect(
+      () =>
+        new GPUSpatialLag({
+          weights: {...weights, status: stopping},
+          values: view('float32', 1),
+          output: view('float32', 1)
+        })
+    ).toThrow(new RegExp(`^spatial-lag weights\\.status\\.${field} cannot be qualified`));
+  } finally {
+    device.destroy();
+  }
+});
+
+it('R04 M3 rejects a two-word outer overflow view on chunked weights', () => {
+  const {device, view, weights} = setup();
+  try {
+    expect(
+      () =>
+        new GPUSpatialLag({
+          values: view('float32', 1),
+          output: view('float32', 1),
+          weights: {
+            rowCount: 1,
+            status: {overflow: view('uint32', 2)},
+            chunks: [{rowStart: 0, rowCount: 1, weights}]
+          }
+        })
+    ).toThrow(/^spatial-lag weights\.status overflow must contain one uint32 row/);
   } finally {
     device.destroy();
   }

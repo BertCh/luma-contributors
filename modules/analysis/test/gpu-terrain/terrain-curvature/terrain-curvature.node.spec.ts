@@ -90,7 +90,7 @@ it('GPUTerrainCurvature packs the grid and settings and groups outputs into kern
     output: {
       curvatures: allCurvatures(),
       ringCurvature: createTransientView(graph, 'ring-full', 'float32', 30),
-      outputValidity: createTransientView(graph, 'validity-full', 'uint32', 30)
+      validity: createTransientView(graph, 'validity-full', 'uint32', 30)
     }
   });
   const fullIds = full.getCommandNodes(graph).map(node => node.id);

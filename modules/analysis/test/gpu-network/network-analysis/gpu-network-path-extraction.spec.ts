@@ -45,7 +45,7 @@ type HarnessOptions = {
   edgeIds?: number[];
   nodeIds?: number[];
   maxPathLength?: number;
-  maxIterations?: number;
+  maximumIterations?: number;
 };
 
 function createHarness(device: Device, options: HarnessOptions) {
@@ -124,7 +124,7 @@ function createHarness(device: Device, options: HarnessOptions) {
         topology: {offsets, neighbors, weights},
         startNodes: sources.importToGraph(graph),
         output: {costs, predecessors},
-        maximumIterations: options.maxIterations ?? 256
+        maximumIterations: options.maximumIterations ?? 256
       })
     );
   }
@@ -287,7 +287,7 @@ it('GPUNetworkPathExtraction extracts nodes and edges after GPUNetworkReachabili
     capacity: 16,
     edgeCapacity: 16,
     maxPathLength: 16,
-    maxIterations: 16
+    maximumIterations: 16
   });
   const result = await harness.run();
   expect(result.ids).toEqual([0, 2, 1, 3, 4, 0]);
@@ -306,7 +306,7 @@ it('GPUNetworkPathExtraction extracts nodes and edges after GPUNetworkReachabili
     capacity: 16,
     edgeCapacity: 16,
     maxPathLength: 16,
-    maxIterations: 16,
+    maximumIterations: 16,
     nodeIds: [100, 101, 102, 103, 104, 105, 106, 107],
     edgeIds: [200, 201, 202, 203, 204, 205, 206, 207, 208, 209]
   });
@@ -335,7 +335,7 @@ it('GPUNetworkPathExtraction matches the oracle on a random network', async () =
     capacity: 20000,
     edgeCapacity: 20000,
     maxPathLength: 512,
-    maxIterations: 256,
+    maximumIterations: 256,
     nodeIds: Array.from({length: nodeCount}, (_, node) => node * 3 + 7),
     edgeIds: Array.from({length: csr.neighbors.length}, (_, edge) => edge * 5 + 1)
   });
@@ -366,7 +366,7 @@ it('path readouts distinguish a three-node chain beyond a two-node walk budget f
       capacity: 3,
       edgeCapacity: 2,
       maxPathLength: 2,
-      maxIterations: 4
+      maximumIterations: 4
     });
     try {
       const result = await harness.run();
@@ -407,7 +407,7 @@ it('mixed path batch preserves the found target cost when another walk exhausts 
     capacity: 6,
     edgeCapacity: 4,
     maxPathLength: 2,
-    maxIterations: 4
+    maximumIterations: 4
   });
   try {
     const result = await harness.run();
@@ -470,7 +470,7 @@ it('GPUNetworkPathExtraction separates final capacity overflow from bounded-path
     capacity: 3,
     edgeCapacity: 2,
     maxPathLength: 16,
-    maxIterations: 16
+    maximumIterations: 16
   });
   const result = await harness.run();
   expect(result.count).toBe(3);
@@ -490,7 +490,7 @@ it('GPUNetworkPathExtraction separates final capacity overflow from bounded-path
     capacity: 5,
     edgeCapacity: 4,
     maxPathLength: 5,
-    maxIterations: 16
+    maximumIterations: 16
   });
   const exact = await tight.run();
   expect(exact.overflow).toBe(0);
@@ -507,7 +507,7 @@ it('GPUNetworkPathExtraction separates final capacity overflow from bounded-path
     capacity: 16,
     edgeCapacity: 16,
     maxPathLength: 4,
-    maxIterations: 16
+    maximumIterations: 16
   });
   const truncatedResult = await truncated.run();
   expect(truncatedResult.found).toEqual([0, 1]);
@@ -539,7 +539,7 @@ it('GPUNetworkPathExtraction re-encodes after target and count changes', async (
     capacity: 16,
     edgeCapacity: 16,
     maxPathLength: 16,
-    maxIterations: 16
+    maximumIterations: 16
   });
   expect((await harness.run()).requiredCount).toBe(6);
   harness.setTargetCount(4);
@@ -566,7 +566,7 @@ it('GPUNetworkPathExtraction publishes zero counts without targets', async () =>
     capacity: 4,
     edgeCapacity: 4,
     maxPathLength: 16,
-    maxIterations: 16
+    maximumIterations: 16
   });
   const result = await harness.run();
   expect(result.count).toBe(0);
@@ -611,7 +611,7 @@ it('GPUNetworkPathExtraction extracts full routes across zero-weight edges and a
     capacity: 32,
     edgeCapacity: 32,
     maxPathLength: 16,
-    maxIterations: 16
+    maximumIterations: 16
   });
   const result = await harness.run();
   expect(result.found).toEqual([1, 1, 1, 1, 0]);

@@ -7,14 +7,11 @@ export {
   GPUPolygonTriangulation,
   getGPUPolygonTriangulationMaximumNodeCount,
   getPolygonTriangulationIndexCount,
-  getPolygonTriangulationNodeCount,
-  validatePolygonTriangulationScratch
+  getPolygonTriangulationNodeCount
 } from './gpu-polygon-triangulation';
 export {
   GPU_POLYGON_TRIANGULATION_DEFAULT_MONOTONE_MINIMUM_VERTICES,
-  GPU_POLYGON_TRIANGULATION_MONOTONE_BYTES_PER_VERTEX,
-  getGPUPolygonTriangulationMonotoneMaximumVertexCount,
-  validatePolygonTriangulationMonotoneCapacity
+  getGPUPolygonTriangulationMonotoneMaximumVertexCount
 } from './polygon-triangulation-monotone';
 export type {
   GPUPolygonTriangulationOutput,

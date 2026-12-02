@@ -18,7 +18,11 @@ import {
   getGraphViewChunks,
   validateGraphOutputsDisjointFromInputs
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields,
+  validateWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {GPUGroupStatistics} from '../../dataframe-analysis/group-statistics/index';
@@ -63,6 +67,16 @@ import {
 } from '../../gpu-spatial-analysis/recipes/recipe-utils';
 
 const ID = 'GPUDriveTimeCatchmentRecipe';
+
+const COMPACT_STATUS_FIELDS = ['count', 'overflow', 'requiredCount'] as const;
+const ISOCHRONE_RING_STATUS_FIELDS = [
+  ...COMPACT_STATUS_FIELDS,
+  'openSegmentCount',
+  'touchingSegmentCount',
+  'candidateOverflow',
+  'complete',
+  'polygonCount'
+] as const;
 
 /**
  * Spatial contexts of {@link addDriveTimeCatchmentRecipe}: native planar coordinates (for example a
@@ -122,10 +136,11 @@ export type GPUDriveTimeCatchmentRecipeProps = GPURecipeOverrides<
     demandBands?: GraphDataView<'uint32'>;
     bands?: {
       keys?: GraphDataView<'uint32'>;
-      counts?: GraphDataView<'uint32'>;
+      /** Number of demand rows assigned to each band. */
+      rowCount?: GraphDataView<'uint32'>;
       status?: Partial<GPUCardinalityPort & GPUOverflowStatusPort>;
-      sumValues?: GraphDataView<'float32'>;
-      means?: GraphDataView<'float32'>;
+      sum?: GraphDataView<'float32'>;
+      mean?: GraphDataView<'float32'>;
     };
     isochroneDemand?: {
       pointFeatureIds?: GraphDataView<'uint32'>;
@@ -437,11 +452,12 @@ export type GPUDriveTimeCatchmentRecipeOutput = GPURecipeResult & {
   } & GPURecipeStatusPort;
   bands: {
     keys: GraphDataView<'uint32'>;
-    counts: GraphDataView<'uint32'>;
+    /** Number of demand rows assigned to each band. */
+    rowCount: GraphDataView<'uint32'>;
     /** One-row status words of stage `band-statistics`; `requiredCount` is the unclamped number of bands present. */
     status: GPUCardinalityPort & GPUOverflowStatusPort;
-    sumValues?: GraphDataView<'float32'>;
-    means?: GraphDataView<'float32'>;
+    sum?: GraphDataView<'float32'>;
+    mean?: GraphDataView<'float32'>;
   };
   /** Isochrone ring outputs (the caller-owned `isochrones.cellOutline.rings.output`), if requested. */
   isochroneRings?: GPUSegmentRingAssemblyOutput;
@@ -475,7 +491,8 @@ export type GPUDriveTimeCatchmentRecipeOutput = GPURecipeResult & {
  * Chain: `GPUNetworkSnapping` (facilities) -> start-row adapter -> `GPUNetworkServiceAreas`
  * (multi-source costs) -> optional `GPUNetworkIsochrones` (isoband triangles, or cell-outline
  * rings) -> `GPUNetworkSnapping` (demand) -> adapter kernels (demand time, then the band) ->
- * `GPUGroupStatistics` keyed by band.
+ * `GPUGroupStatistics` keyed by band. Each row reports `bands.rowCount` and, when
+ * `demandValues` is provided, `bands.sum` and `bands.mean`.
  *
  * Roads and direction: a snapped point lies at fraction `f` of the straight road between the two
  * end nodes of its edge. Driving that road from one end to the other costs the weight of the
@@ -544,19 +561,44 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
   const id = props.id ?? 'drive-time-catchment';
   const identity = {id, contributor: ID};
   const outputs = resolveRecipeDestinations(id, props) ?? {};
-  const joinStatus = outputs.isochroneDemand?.status;
-  for (const diagnostic of ['unresolvedCount', 'complete'] as const) {
-    const destination: unknown = joinStatus && Reflect.get(joinStatus, diagnostic);
+  // Use the original records for presence and descriptor validation.
+  const providedBands = props.output?.bands ?? {};
+  for (const [legacy, current] of [
+    ['counts', 'rowCount'],
+    ['sumValues', 'sum'],
+    ['means', 'mean']
+  ] as const) {
     validateRequirement(
       identity,
-      destination === undefined,
-      `output.isochroneDemand.status.${diagnostic} is not supported; use overflow, uncertainCount or candidateOverflow; received a destination`
+      !(legacy in providedBands),
+      `output.bands.${legacy} was renamed to output.bands.${current}`
     );
   }
+  const bandStatus = captureWritableStatusFields(
+    identity,
+    providedBands.status ?? {},
+    ['count', 'overflow', 'requiredCount'],
+    'output.bands.status'
+  );
+  const status = captureWritableStatusFields(identity, props.output?.status ?? {}, [
+    'serviceAreaConverged'
+  ]);
+  const joinStatus = captureWritableStatusFields(
+    identity,
+    props.output?.isochroneDemand?.status ?? {},
+    ['overflow', 'uncertainCount', 'candidateOverflow'],
+    'output.isochroneDemand.status'
+  );
+  const snappingStatus = captureWritableStatusFields(
+    identity,
+    props.output?.snapping?.status ?? {},
+    ['facilitiesOverflow', 'demandOverflow'],
+    'output.snapping.status'
+  );
   for (const [path, destination, enabled, requirement] of [
     [
       'output.isochroneDemand.status.candidateOverflow',
-      joinStatus?.candidateOverflow,
+      joinStatus.candidateOverflow,
       Boolean(props.isochrones?.joinDemand),
       'isochrones.joinDemand'
     ],
@@ -568,32 +610,27 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
     ],
     [
       'output.isochroneDemand.status.overflow',
-      joinStatus?.overflow,
+      joinStatus.overflow,
       Boolean(props.isochrones?.joinDemand),
       'isochrones.joinDemand'
     ],
     [
       'output.isochroneDemand.status.uncertainCount',
-      joinStatus?.uncertainCount,
+      joinStatus.uncertainCount,
       Boolean(props.isochrones?.joinDemand),
       'isochrones.joinDemand'
     ],
-    [
-      'output.bands.sumValues',
-      outputs.bands?.sumValues,
-      props.demandValues !== undefined,
-      'demandValues'
-    ],
-    ['output.bands.means', outputs.bands?.means, props.demandValues !== undefined, 'demandValues'],
+    ['output.bands.sum', providedBands.sum, props.demandValues !== undefined, 'demandValues'],
+    ['output.bands.mean', providedBands.mean, props.demandValues !== undefined, 'demandValues'],
     [
       'output.snapping.status.facilitiesOverflow',
-      outputs.snapping?.status?.facilitiesOverflow,
+      snappingStatus.facilitiesOverflow,
       props.candidateCapacity !== undefined,
       'candidateCapacity'
     ],
     [
       'output.snapping.status.demandOverflow',
-      outputs.snapping?.status?.demandOverflow,
+      snappingStatus.demandOverflow,
       props.candidateCapacity !== undefined,
       'candidateCapacity'
     ]
@@ -617,6 +654,37 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
       'output',
       'rings'
     ]);
+  // The isochrone contributor copies these pass-through status records by field.
+  const cellOutlineOptions = props.isochrones?.cellOutline;
+  for (const [path, status, fields] of [
+    [
+      'isochrones.raster.output.status',
+      capturedRaster?.output.status,
+      [...COMPACT_STATUS_FIELDS, 'vertexCount', 'edgeCount', 'edgeOverflow', 'edgeRequiredCount']
+    ],
+    [
+      'isochrones.raster.rings.output.status',
+      capturedRaster?.rings?.output.status,
+      [...ISOCHRONE_RING_STATUS_FIELDS, 'edgeCount', 'edgeOverflow']
+    ],
+    [
+      'isochrones.cellOutline.table.status',
+      cellOutlineOptions?.table?.status,
+      [...COMPACT_STATUS_FIELDS, 'candidateOverflow', 'sumOverflow']
+    ],
+    [
+      'isochrones.cellOutline.output.status',
+      cellOutlineOptions?.output.status,
+      [...COMPACT_STATUS_FIELDS, 'candidateOverflow']
+    ],
+    [
+      'isochrones.cellOutline.rings.output.status',
+      props.isochrones?.joinDemand ? undefined : cellOutlineOptions?.rings?.output.status,
+      ISOCHRONE_RING_STATUS_FIELDS
+    ]
+  ] as const) {
+    if (status) validateWritableStatusFields(identity, status, fields, path);
+  }
   if (capturedRaster) {
     validateRequirement(
       identity,
@@ -642,7 +710,7 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
   const builder = new RecipeBuilder(graph);
   const {topology} = props;
   const scratch = props.scratch ?? {};
-  const inheritedLossOutput = outputs.isochroneDemand?.status?.candidateOverflow;
+  const inheritedLossOutput = joinStatus.candidateOverflow;
   if (inheritedLossOutput) {
     const path = 'output.isochroneDemand.status.candidateOverflow';
     validateRequirement(
@@ -682,22 +750,22 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
   const recipeWrites = [
     outputs.assignments,
     outputs.nodeCosts,
-    outputs.status?.serviceAreaConverged,
+    status.serviceAreaConverged,
     outputs.demandTimes,
     outputs.demandBands,
-    outputs.bands?.keys,
-    outputs.bands?.counts,
-    outputs.bands?.status?.count,
-    outputs.bands?.status?.overflow,
-    outputs.bands?.status?.requiredCount,
-    props.demandValues ? outputs.bands?.sumValues : undefined,
-    props.demandValues ? outputs.bands?.means : undefined,
+    providedBands.keys,
+    providedBands.rowCount,
+    bandStatus.count,
+    bandStatus.overflow,
+    bandStatus.requiredCount,
+    props.demandValues ? providedBands.sum : undefined,
+    props.demandValues ? providedBands.mean : undefined,
     props.isochrones?.joinDemand ? outputs.isochroneDemand?.pointFeatureIds : undefined,
-    props.isochrones?.joinDemand ? outputs.isochroneDemand?.status?.overflow : undefined,
-    props.isochrones?.joinDemand ? outputs.isochroneDemand?.status?.uncertainCount : undefined,
-    props.isochrones?.joinDemand ? outputs.isochroneDemand?.status?.candidateOverflow : undefined,
-    props.candidateCapacity ? outputs.snapping?.status?.facilitiesOverflow : undefined,
-    props.candidateCapacity ? outputs.snapping?.status?.demandOverflow : undefined,
+    props.isochrones?.joinDemand ? joinStatus.overflow : undefined,
+    props.isochrones?.joinDemand ? joinStatus.uncertainCount : undefined,
+    props.isochrones?.joinDemand ? joinStatus.candidateOverflow : undefined,
+    props.candidateCapacity ? snappingStatus.facilitiesOverflow : undefined,
+    props.candidateCapacity ? snappingStatus.demandOverflow : undefined,
     scratch.startNodes,
     scratch.startCosts,
     scratch.facilityEdges,
@@ -737,7 +805,6 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
           ...(spatialContext.units ? {units: spatialContext.units} : {})
         }
       : spatialContext;
-  const providedSnapping = outputs.snapping ?? {};
   const snapping: GPUDriveTimeCatchmentRecipeOutput['snapping'] =
     props.candidateCapacity !== undefined
       ? {
@@ -747,14 +814,14 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
               `${id}-snap-facilities-overflow`,
               'uint32',
               1,
-              providedSnapping.status?.facilitiesOverflow
+              snappingStatus.facilitiesOverflow
             ),
             demandOverflow: getOrCreateView(
               graph,
               `${id}-snap-demand-overflow`,
               'uint32',
               1,
-              providedSnapping.status?.demandOverflow
+              snappingStatus.demandOverflow
             )
           }
         }
@@ -912,7 +979,7 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
     `${id}-service-area-converged`,
     'uint32',
     1,
-    outputs.status?.serviceAreaConverged
+    status.serviceAreaConverged
   );
   builder.add(
     new GPUNetworkServiceAreas({
@@ -1099,16 +1166,12 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
         'polygons',
         'status'
       ]);
-      const ringStatus = captureConstructionFields(ringOutput.status, [
-        'count',
-        'overflow',
-        'requiredCount',
-        'openSegmentCount',
-        'touchingSegmentCount',
-        'candidateOverflow',
-        'complete',
-        'polygonCount'
-      ]);
+      const ringStatus = captureWritableStatusFields(
+        identity,
+        ringOutput.status,
+        ISOCHRONE_RING_STATUS_FIELDS,
+        'isochrones.cellOutline.rings.output.status'
+      );
       cellOutline = {
         ...cellOutline,
         rings: {
@@ -1182,21 +1245,21 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
           `${id}-isochrone-join-source-loss`,
           'uint32',
           1,
-          provided.status?.candidateOverflow
+          joinStatus.candidateOverflow
         ),
         overflow: getOrCreateView(
           graph,
           `${id}-isochrone-join-overflow`,
           'uint32',
           1,
-          provided.status?.overflow
+          joinStatus.overflow
         ),
         uncertainCount: getOrCreateView(
           graph,
           `${id}-isochrone-join-uncertain`,
           'uint32',
           1,
-          provided.status?.uncertainCount
+          joinStatus.uncertainCount
         )
       }
     };
@@ -1435,32 +1498,31 @@ ${getBinarySearchWGSL('sortedFacilityKeys')}`,
   );
 
   const capacity = props.bandCapacity ?? bandCount;
-  const provided = outputs.bands ?? {};
   const bands = {
-    keys: getOrCreateView(graph, `${id}-band-keys`, 'uint32', capacity, provided.keys),
-    counts: getOrCreateView(graph, `${id}-band-counts`, 'uint32', capacity, provided.counts),
+    keys: getOrCreateView(graph, `${id}-band-keys`, 'uint32', capacity, providedBands.keys),
+    rowCount: getOrCreateView(
+      graph,
+      `${id}-band-counts`,
+      'uint32',
+      capacity,
+      providedBands.rowCount
+    ),
     status: {
-      count: getOrCreateView(graph, `${id}-band-count`, 'uint32', 1, provided.status?.count),
-      overflow: getOrCreateView(
-        graph,
-        `${id}-band-overflow`,
-        'uint32',
-        1,
-        provided.status?.overflow
-      ),
+      count: getOrCreateView(graph, `${id}-band-count`, 'uint32', 1, bandStatus.count),
+      overflow: getOrCreateView(graph, `${id}-band-overflow`, 'uint32', 1, bandStatus.overflow),
       requiredCount: getOrCreateView(
         graph,
         `${id}-band-required-count`,
         'uint32',
         1,
-        provided.status?.requiredCount
+        bandStatus.requiredCount
       )
     },
-    sumValues: props.demandValues
-      ? getOrCreateView(graph, `${id}-band-sums`, 'float32', capacity, provided.sumValues)
+    sum: props.demandValues
+      ? getOrCreateView(graph, `${id}-band-sums`, 'float32', capacity, providedBands.sum)
       : undefined,
-    means: props.demandValues
-      ? getOrCreateView(graph, `${id}-band-means`, 'float32', capacity, provided.means)
+    mean: props.demandValues
+      ? getOrCreateView(graph, `${id}-band-means`, 'float32', capacity, providedBands.mean)
       : undefined
   };
   builder.add(
@@ -1473,22 +1535,22 @@ ${getBinarySearchWGSL('sortedFacilityKeys')}`,
               values: props.demandValues,
               statistics: ['sum', 'mean'],
               output: {
-                sums: getOrCreateView(
+                fixedPointSum: getOrCreateView(
                   graph,
                   `${id}-band-sum-words`,
                   'uint32x2',
                   capacity,
                   scratch.bandSumWords
                 ),
-                sumValues: bands.sumValues,
-                means: bands.means
+                sum: bands.sum,
+                mean: bands.mean
               }
             }
           ]
         : [],
       output: {
         keys: bands.keys,
-        counts: bands.counts,
+        rowCount: bands.rowCount,
         status: bands.status
       }
     })

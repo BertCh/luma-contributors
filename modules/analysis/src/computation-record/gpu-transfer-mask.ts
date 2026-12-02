@@ -11,6 +11,7 @@ import {
   getViewElementOffset,
   validatePackedUint32View,
   type GPUCommandGraph,
+  type GPUCommandGraphKernelMetadata,
   type GPUCommandNode,
   type GPUCommandNodeProducer,
   type GraphDataView
@@ -168,9 +169,26 @@ fn main(
   if (index >= ${elementCount}u) { return; }
   ${body}
 }`;
+      const kernelDescription = Object.freeze({
+        entryPoint: 'main',
+        workgroupSize: Object.freeze([TRANSFER_WORKGROUP_SIZE, 1, 1] as const),
+        bindings: Object.freeze(
+          entries.map(([name], location) =>
+            Object.freeze({
+              name,
+              // Matches the WGSL access: only the target mask is written.
+              type: name === 'targetMask' ? ('storage' as const) : ('read-only-storage' as const),
+              group: 0,
+              location
+            })
+          )
+        ),
+        source: shaderSource
+      }) satisfies GPUCommandGraphKernelMetadata;
       const nodeId = `${id}-${phase}`;
       const node = createGPUComputeCommandNode<Parameters>({
         id: nodeId,
+        kernel: kernelDescription,
         ...(phase === 'scatter' && {dependsOn: [`${id}-clear`]}),
         resources: entries.map(([name, view]) => ({
           buffer: view,
@@ -189,15 +207,8 @@ fn main(
         compile: ({device}) => {
           const kernel = new Kernel(device, {
             id: nodeId,
-            source: shaderSource,
-            shaderLayout: {
-              bindings: entries.map(([name], location) => ({
-                name,
-                type: 'storage' as const,
-                group: 0,
-                location
-              }))
-            }
+            source: kernelDescription.source,
+            shaderLayout: {bindings: [...kernelDescription.bindings]}
           });
           return {
             encode: ({computePass, getBuffer}) => {

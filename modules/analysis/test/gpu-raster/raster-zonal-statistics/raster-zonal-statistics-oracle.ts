@@ -14,25 +14,25 @@ export type ZonalStatisticsOracleOptions = {
   scale?: number;
   offset?: number;
   /**
-   * Optional per-cell weights (cell areas of a geographic raster). Sums, means, weight sums and
-   * variances are then weighted; counts, minimums and maximums never are.
+   * Optional per-cell weights (cell areas of a geographic raster). The sum, mean and sample
+   * variance use these weights. Counts and extrema are unweighted.
    */
   cellWeights?: ArrayLike<number>;
 };
 
 /** Per-zone reference statistics. Empty zones follow the GPU convention (NaN mean/min/max). */
 export type ZonalStatisticsOracleResult = {
-  cellCounts: number[];
-  valueCounts: number[];
-  sums: number[];
-  means: number[];
-  minimums: number[];
-  maximums: number[];
+  cellCount: number[];
+  validCount: number[];
+  sum: number[];
+  mean: number[];
+  minimum: number[];
+  maximum: number[];
   /** Sum of the weights of valid cells (the valid count without `cellWeights`). */
-  weightSums: number[];
+  weightSum: number[];
   /** Reliability-weighted unbiased variance `sum w (v - m)^2 / (V1 - V2 / V1)`; NaN below 2 values. */
-  variances: number[];
-  standardDeviations: number[];
+  sampleVariance: number[];
+  standardDeviation: number[];
   overflow: number;
 };
 
@@ -46,12 +46,12 @@ export function computeZonalStatistics(
   const ignoredZone = options.ignoredZone ?? 0xffffffff;
   const scale = options.scale ?? 1;
   const offset = options.offset ?? 0;
-  const cellCounts = new Array<number>(zoneCapacity).fill(0);
-  const valueCounts = new Array<number>(zoneCapacity).fill(0);
-  const sums = new Array<number>(zoneCapacity).fill(0);
-  const minimums = new Array<number>(zoneCapacity).fill(Number.NaN);
-  const maximums = new Array<number>(zoneCapacity).fill(Number.NaN);
-  const weightSums = new Array<number>(zoneCapacity).fill(0);
+  const cellCount = new Array<number>(zoneCapacity).fill(0);
+  const validCount = new Array<number>(zoneCapacity).fill(0);
+  const sum = new Array<number>(zoneCapacity).fill(0);
+  const minimum = new Array<number>(zoneCapacity).fill(Number.NaN);
+  const maximum = new Array<number>(zoneCapacity).fill(Number.NaN);
+  const weightSum = new Array<number>(zoneCapacity).fill(0);
   const zoneValues: {value: number; weight: number}[][] = Array.from(
     {length: zoneCapacity},
     () => []
@@ -66,7 +66,7 @@ export function computeZonalStatistics(
       overflow = 1;
       continue;
     }
-    cellCounts[zone]++;
+    cellCount[zone]++;
     const raw = rawValues[index];
     if (options.validity && options.validity[index] === 0) {
       continue;
@@ -78,50 +78,77 @@ export function computeZonalStatistics(
     if (!Number.isFinite(value)) {
       continue;
     }
-    valueCounts[zone]++;
+    validCount[zone]++;
     const rawWeight = options.cellWeights ? options.cellWeights[index] : 1;
     const weight = Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : 0;
-    weightSums[zone] += weight;
+    weightSum[zone] += weight;
     zoneValues[zone].push({value, weight});
-    sums[zone] = options.cellWeights
-      ? sums[zone] + weight * value
-      : Math.fround(sums[zone] + value);
-    minimums[zone] = Number.isNaN(minimums[zone]) ? value : Math.min(minimums[zone], value);
-    maximums[zone] = Number.isNaN(maximums[zone]) ? value : Math.max(maximums[zone], value);
+    sum[zone] = options.cellWeights ? sum[zone] + weight * value : Math.fround(sum[zone] + value);
+    minimum[zone] = Number.isNaN(minimum[zone]) ? value : Math.min(minimum[zone], value);
+    maximum[zone] = Number.isNaN(maximum[zone]) ? value : Math.max(maximum[zone], value);
   }
-  const means = sums.map((sum, zone) => {
+  const mean = sum.map((sum, zone) => {
     if (!options.cellWeights) {
-      return valueCounts[zone] ? sum / valueCounts[zone] : Number.NaN;
+      return validCount[zone] ? sum / validCount[zone] : Number.NaN;
     }
-    return valueCounts[zone] && weightSums[zone] > 0 ? sum / weightSums[zone] : Number.NaN;
+    return validCount[zone] && weightSum[zone] > 0 ? sum / weightSum[zone] : Number.NaN;
   });
   // Two-pass reliability-weighted variance, numpy.cov(v, aweights=w, ddof=1).
-  const variances = zoneValues.map((entries, zone) => {
+  const sampleVariance = zoneValues.map((entries, zone) => {
     const weightSum = entries.reduce((total, entry) => total + entry.weight, 0);
     const weightSquareSum = entries.reduce((total, entry) => total + entry.weight ** 2, 0);
     const deviationSum = entries.reduce(
       (total, entry) =>
-        entry.weight > 0 ? total + entry.weight * (entry.value - means[zone]) ** 2 : total,
+        entry.weight > 0 ? total + entry.weight * (entry.value - mean[zone]) ** 2 : total,
       0
     );
-    const denominator = options.cellWeights
+    let denominator = options.cellWeights
       ? weightSum !== 0
         ? weightSum - weightSquareSum / weightSum
         : 0
       : entries.length - 1;
+    if (
+      options.cellWeights &&
+      weightSum > 0 &&
+      Number.isFinite(weightSum) &&
+      (!Number.isFinite(weightSquareSum) ||
+        weightSquareSum === 0 ||
+        denominator <= weightSum * 2 ** -26)
+    ) {
+      let precedingWeight = 0;
+      denominator = 0;
+      for (const {weight} of entries) {
+        denominator +=
+          2 * (Math.max(weight, precedingWeight) / weightSum) * Math.min(weight, precedingWeight);
+        precedingWeight += weight;
+      }
+    }
     return entries.length >= 2 && denominator > 0 ? deviationSum / denominator : Number.NaN;
   });
-  const standardDeviations = variances.map(Math.sqrt);
+  const standardDeviation = sampleVariance.map(Math.sqrt);
   return {
-    cellCounts,
-    valueCounts,
-    sums,
-    means,
-    minimums,
-    maximums,
-    weightSums,
-    variances,
-    standardDeviations,
+    cellCount,
+    validCount,
+    sum,
+    mean,
+    minimum,
+    maximum,
+    weightSum,
+    sampleVariance,
+    standardDeviation,
     overflow
   };
 }
+
+/** Output labels mapped to the independent parity fixture's serialized fields. */
+export const ZONAL_PARITY_FIXTURE_COLUMNS = {
+  cellCount: 'cellCounts',
+  validCount: 'valueCounts',
+  sum: 'sums',
+  mean: 'means',
+  minimum: 'minimums',
+  maximum: 'maximums',
+  weightSum: 'weightSums',
+  sampleVariance: 'variances',
+  standardDeviation: 'standardDeviations'
+} as const;

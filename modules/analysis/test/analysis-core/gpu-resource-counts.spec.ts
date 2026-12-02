@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer, Texture, type Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../src/analysis-core';
@@ -9,12 +9,18 @@ import {createGraphChunkGather} from '../../src/analysis-core/kernels/graph-chun
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUSegmentRingAssembly} from '../../src/analysis-core/ring-assembly/gpu-segment-ring-assembly';
 import {
+  GPUTerrainDerivatives,
+  getGPUTerrainDerivativesParameterValues
+} from '../../src/gpu-terrain/terrain-analysis/gpu-terrain-derivatives';
+import {makeGPURasterMetadata} from '../../src/raster-analysis/raster-grid';
+import {
   createOutputBuffer,
   createVectorView,
+  readFloat32,
   readUint32,
   submitGraph
 } from '../../src/testing/gpu-contributor-test-utils';
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {
   getGPUResourceCounts,
   getGPUResourceLeaks,
@@ -217,3 +223,150 @@ it('gathers uneven 255/256/257-row chunks and empty chunks bit for bit on repeat
     for (const buffer of buffers) buffer.destroy();
   }
 });
+
+it.each([
+  'completed',
+  'pending'
+] as const)('rolls back terrain texture allocation, retries and releases resources after a %s submission', async settlement => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const initial = getGPUResourceCounts();
+  const buffers: Buffer[] = [];
+  try {
+    const grid = makeGPURasterMetadata({width: 1, height: 1});
+    const elevation = device.createBuffer({data: new Float32Array([10]), usage: Buffer.COPY_SRC});
+    buffers.push(elevation);
+    const parameters = device.createBuffer({
+      data: getGPUTerrainDerivativesParameterValues({altitudeDegrees: 30}, grid),
+      usage: Buffer.STORAGE
+    });
+    buffers.push(parameters);
+    const readback = device.createBuffer({
+      byteLength: 4 * Float32Array.BYTES_PER_ELEMENT,
+      usage: Buffer.COPY_DST | Buffer.MAP_READ
+    });
+    buffers.push(readback);
+
+    const baseline = getGPUResourceCounts();
+    const compile = () => createTerrainTextureGraph(device, elevation, parameters, readback);
+    const createTexture = device.createTexture.bind(device);
+    const failure = new Error('injected failure on the second terrain texture allocation');
+    const textureAllocations = vi.spyOn(device, 'createTexture');
+    textureAllocations.mockImplementationOnce(createTexture).mockImplementationOnce(() => {
+      throw failure;
+    });
+    try {
+      expect(() => compile().destroy()).toThrow(failure);
+      expect(textureAllocations).toHaveBeenCalledTimes(2);
+    } finally {
+      textureAllocations.mockRestore();
+    }
+    expect(getGPUResourceCounts(), 'after failed compilation').toEqual(baseline);
+
+    const compiled = compile();
+    try {
+      const live = getGPUResourceLeaks(baseline);
+      expect(live.textures).toBe(2);
+      expect(live.buffers).toBeGreaterThan(0);
+      submitGraph(device, compiled);
+      if (settlement === 'completed') {
+        // A flat surface at 30 degrees of light altitude has hillshade sin(30 degrees).
+        const [hillshade] = await readFloat32(readback, 1);
+        expect(hillshade).toBeCloseTo(0.5, 5);
+      }
+    } finally {
+      // In the pending case, destroy in the same turn as submit, before waiting on the queue.
+      compiled.destroy();
+    }
+    expect(getGPUResourceCounts(), 'after destroying the compiled terrain graph').toEqual(baseline);
+  } finally {
+    try {
+      await device.handle.queue.onSubmittedWorkDone();
+    } finally {
+      for (const buffer of buffers) buffer.destroy();
+    }
+  }
+  expect(getGPUResourceCounts(), 'after queue completion and freeing borrowed buffers').toEqual(
+    initial
+  );
+});
+
+function createTerrainTextureGraph(
+  device: Device,
+  elevation: Buffer,
+  parameters: Buffer,
+  readback: Buffer
+): CompiledGPUCommandGraph {
+  // A failed compile freezes its builder, so each attempt declares a fresh graph.
+  const terrainGraph = new GPUCommandGraph(device, {id: 'terrain-texture-lifecycle'});
+  const grid = makeGPURasterMetadata({width: 1, height: 1});
+  const elevationTexture = terrainGraph.createTextureView(
+    terrainGraph.createTransientTexture({
+      id: 'elevation-texture',
+      width: grid.width,
+      height: grid.height,
+      format: 'r32float',
+      usage: Texture.COPY_DST | Texture.SAMPLE
+    })
+  );
+  // The different formats guarantee distinct physical allocations even with transient reuse.
+  const hillshadeTexture = terrainGraph.createTextureView(
+    terrainGraph.createTransientTexture({
+      id: 'hillshade-texture',
+      width: grid.width,
+      height: grid.height,
+      format: 'rgba32float',
+      usage: Texture.STORAGE | Texture.COPY_SRC
+    })
+  );
+  const upload = importGraphBuffer(terrainGraph, 'elevation-upload', elevation, 'float32');
+  terrainGraph.addCopyPass({
+    id: 'upload-elevation',
+    resources: [
+      {buffer: upload, usage: 'copy-source'},
+      {texture: elevationTexture, usage: 'copy-destination'}
+    ],
+    compile: () => ({
+      encode: ({commandEncoder, getBuffer, getTexture}) =>
+        commandEncoder.copyBufferToTexture({
+          sourceBuffer: getBuffer(upload),
+          destinationTexture: getTexture(elevationTexture),
+          bytesPerRow: 256,
+          rowsPerImage: 1,
+          size: [grid.width, grid.height, 1]
+        })
+    })
+  });
+  terrainGraph.add(
+    new GPUTerrainDerivatives({
+      grid,
+      elevation: {
+        id: 'elevation',
+        format: 'float32',
+        storage: {kind: 'texture', view: elevationTexture}
+      },
+      parameters: importGraphBuffer(terrainGraph, 'lighting', parameters, 'float32'),
+      output: {hillshadeTexture},
+      borderMode: 'clamp'
+    })
+  );
+  const result = importGraphBuffer(terrainGraph, 'hillshade-readback', readback, 'float32x4');
+  terrainGraph.addCopyPass({
+    id: 'read-hillshade',
+    resources: [
+      {texture: hillshadeTexture, usage: 'copy-source'},
+      {buffer: result, usage: 'copy-destination'}
+    ],
+    compile: () => ({
+      encode: ({commandEncoder, getBuffer, getTexture}) =>
+        commandEncoder.copyTextureToBuffer({
+          sourceTexture: getTexture(hillshadeTexture),
+          destinationBuffer: getBuffer(result),
+          width: grid.width,
+          height: grid.height,
+          depthOrArrayLayers: 1
+        })
+    })
+  });
+  return terrainGraph.compile();
+}

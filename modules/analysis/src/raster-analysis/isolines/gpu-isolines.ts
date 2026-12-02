@@ -45,6 +45,7 @@ import {
   validateRasterAlgebraInputBindings
 } from '../raster-algebra/raster-algebra-input';
 import {GPU_ISOLINES_PARAMETER_LENGTH} from './isolines-parameters';
+import {getContourPlacementWGSL} from './contour-placement';
 import {getNamedRasterOutputViews} from '../raster-algebra/raster-algebra-utils';
 import {
   getIsolinesCornersWGSL,
@@ -355,7 +356,7 @@ export function decodeGPUIsolinesPolylines(
  *
  * Topology: `grid` size, `levels.length` (the maximum level count), the segment and vertex
  * capacities, `tile`, `noDataValue`, band metadata and which optional views exist. Per-frame (no recompile): raster and
- * `levels` contents, and `parameters` (`levelCount`, extent).
+ * `levels` contents, and `parameters` (active level count and grid affine).
  */
 export type GPUIsolinesProps = {
   /** Prefix for generated node and transient IDs. Defaults to `'isolines'`. */
@@ -389,33 +390,25 @@ export type GPUIsolinesProps = {
  * rule was the mean of the four corners, which differs when the corners are far from symmetric.)
  * Segments are ordered by (cell index, level index, slot), so output is deterministic. The pipeline is count, `GPUScan`, scatter, publish, and then for
  * polylines a link pass, a fixed number of pointer-jumping rounds, scans and a gather. Changing
- * levels, `levelCount`, or the extent never recompiles.
+ * levels, `levelCount`, or affine placement never recompiles.
  *
- * Tiling: `tile` owns cells by their lower-left sample in a half-open rectangle. Supply all four
- * samples of every owned cell (a one-sample right/top halo at internal tile boundaries). Counts,
- * capacity status and stitching include only owned cells. Use the SAME domain parameters and
+ * Tiling: `tile` owns cells by their minimum column and row in a half-open rectangle. Supply all four
+ * samples of every owned cell, including the halo at column + 1 and row + 1 at internal tile
+ * boundaries. Counts, capacity status and stitching include only owned cells. Use the SAME domain parameters and
  * localOrigin for every tile: domain sample offsets and the shared sample anchors are combined
  * in integer arithmetic before conversion and interpolation, so seam endpoints use the same
  * float32 expression. `segmentEdges` then holds domain edge IDs;
  * pair them with `segmentLevels` to join tile fragments without coordinate snapping. Polylines
  * are stitched within each owned rectangle; cross-tile chains remain fragments. External vector
- * overlays must use this same origin and coordinate frame (row 0 at minY).
+ * overlays must use this same origin and coordinate frame.
  *
- * Precision: vertices are `anchorX + (gridX - columnAnchor + 0.5) * cellWidth` in float32,
- * relative to the packer's `localOrigin`. The integer sample subtraction precedes conversion to
- * float32; an origin near a large sample index therefore retains sub-cell coordinates. Absolute vertices (the default origin `[0, 0]`) are quantized to the float32 ulp,
- * 0.5 m at a UTM northing of 4.6e6 m (2 m at 2e7 m in EPSG:3857). With `localOrigin` set to the
- * raster or tile corner, a vertex is within about `1.2e-7` of its distance from that corner of the
- * float64 crossing (1.2 cm at 100 km); add the origin back on the CPU or as the layer's coordinate
- * origin.
+ * The frame grid's affine maps interpolated sample indices to world positions. Area pixels add
+ * one half to each index, while point pixels use the indices directly. Rotation and reflection
+ * follow the affine, with high values on the left of directed world segments for either winding.
  *
- * Row direction: row-zero sample centers are half a cell above `minY` of the outer extent; rows advance
- * toward larger y. Placement uses only the dimensions of `grid` (or the domain with `tile`);
- * `grid.affine` is checked for finite values at construction but is not used for placement. A north-up grid (row 0 at the top, the default of
- * `makeGPURasterMetadata`) therefore comes out mirrored north to south unless the caller reverses
- * the row order of the raster before upload. Mirroring the output instead (`y' = minY + maxY - y`)
- * also swaps the documented side: high values are then on the right of a segment, and ring
- * windings are reversed. Following the grid affine is deferred (roadmap 12.4).
+ * Precision: use the packer's `localOrigin` for large projected coordinates and add it back on
+ * the CPU or as the drawing layer's coordinate origin. Sample anchors are subtracted in integer
+ * arithmetic before interpolation, and affine translation is made origin-relative in float64.
  */
 export class GPUIsolines implements GPUCommandNodeProducer, GPURasterHaloStage {
   /** Prefix for every node and transient ID. */
@@ -713,8 +706,11 @@ ${getCrossingWGSL(props.tile)}`,
       // A corner exactly at the level gives a zero-length segment. It stays: it is the bridge
       // that links the neighbouring cells' chains in the edge-based stitching.
       if (position < CAPACITY) {
-        let start = getEdgeCrossing(exitEdge, level, v, cx, cy);
-        let end = getEdgeCrossing(entryEdge, level, v, cx, cy);
+        let reflected = isContourReflected();
+        let startEdge = select(exitEdge, entryEdge, reflected);
+        let endEdge = select(entryEdge, exitEdge, reflected);
+        let start = getEdgeCrossing(startEdge, level, v, cx, cy);
+        let end = getEdgeCrossing(endEdge, level, v, cx, cy);
         let base = segmentsOffset + 4u * position;
         segments[base] = start.x;
         segments[base + 1u] = start.y;
@@ -723,8 +719,8 @@ ${getCrossingWGSL(props.tile)}`,
         segmentLevels[segmentLevelsOffset + position] = levelIndex;
         ${
           edges
-            ? `edges[edgesOffset + 2u * position] = getEdgeId(exitEdge, cx, cy);
-        edges[edgesOffset + 2u * position + 1u] = getEdgeId(entryEdge, cx, cy);`
+            ? `edges[edgesOffset + 2u * position] = getEdgeId(startEdge, cx, cy);
+        edges[edgesOffset + 2u * position + 1u] = getEdgeId(endEdge, cx, cy);`
             : ''
         }
       }
@@ -948,7 +944,7 @@ ${declarations}`,
         id: `${id}-jump`,
         operation: OPERATION,
         state: jumpState,
-        maxIterations: roundCount,
+        maximumIterations: roundCount,
         groupSize: 2,
         createRound: ({nodeId, iteration, slotBinding, roundSlotWGSL, condition, extraResources}) =>
           createWGSLKernelNode<Parameters>(graph, {
@@ -1310,6 +1306,7 @@ ${declarations}`,
 /** WGSL `getEdgeCrossing(k, level, v, cx, cy)` in world coordinates, canonical edge direction. */
 function getCrossingWGSL(tile?: GPUIsolinesTile): string {
   return /* wgsl */ `${ISOLINES_SADDLE_WGSL}
+${getContourPlacementWGSL(1)}
 
 // The entry edge a segment leaving through exitEdge ends on, walking the cell boundary.
 fn getPairedEntry(exitEdge: u32, entries: u32, isJoined: bool) -> u32 {
@@ -1323,12 +1320,8 @@ fn getPairedEntry(exitEdge: u32, entries: u32, isJoined: bool) -> u32 {
 }
 
 fn getEdgeCrossing(k: u32, level: f32, v: vec4<f32>, cx: u32, cy: u32) -> vec2<f32> {
-  let anchorX = params[paramsOffset + 1u];
-  let anchorY = params[paramsOffset + 2u];
-  let cellWidth = params[paramsOffset + 3u];
-  let cellHeight = params[paramsOffset + 4u];
-  let columnAnchor = i32(params[paramsOffset + 5u]);
-  let rowAnchor = i32(params[paramsOffset + 6u]);
+  let columnAnchor = getContourColumnAnchor();
+  let rowAnchor = getContourRowAnchor();
   // Canonical orientation: horizontal edges run +x, vertical edges run +y.
   var a = v.x;
   var b = v.y;
@@ -1346,11 +1339,11 @@ fn getEdgeCrossing(k: u32, level: f32, v: vec4<f32>, cx: u32, cy: u32) -> vec2<f
   if (k == 0u || k == 2u) {
     let gridX = f32(i32(cx + ${tile?.columnOffset ?? 0}u) - columnAnchor) + t;
     let gridY = f32(i32(cy + ${tile?.rowOffset ?? 0}u + select(0u, 1u, k == 2u)) - rowAnchor);
-    return vec2<f32>(anchorX + (gridX + 0.5) * cellWidth, anchorY + (gridY + 0.5) * cellHeight);
+    return getWorldPosition(gridX, gridY);
   }
   let gridX = f32(i32(cx + ${tile?.columnOffset ?? 0}u + select(0u, 1u, k == 1u)) - columnAnchor);
   let gridY = f32(i32(cy + ${tile?.rowOffset ?? 0}u) - rowAnchor) + t;
-  return vec2<f32>(anchorX + (gridX + 0.5) * cellWidth, anchorY + (gridY + 0.5) * cellHeight);
+  return getWorldPosition(gridX, gridY);
 }`;
 }
 

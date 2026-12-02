@@ -135,6 +135,24 @@ it('rejects unsupported formats and malformed model topology by name', () => {
   );
 });
 
+it('forest replay parameter packing validates every score before changing the target bytes', () => {
+  const target = Float32Array.of(7, 8, 9, -0, 11);
+  const before = new Uint8Array(target.buffer).slice();
+  const sparseScores = [3, 4];
+  delete sparseScores[1];
+  for (const baseScores of [[3, Infinity], sparseScores]) {
+    expect(() => getGPUForestInferenceParameterValues({sigmoid: 2, baseScores}, target)).toThrow(
+      /GPUForestInference baseScores\[1\] must be a finite number/
+    );
+    expect(new Uint8Array(target.buffer)).toEqual(before);
+  }
+  expect(getGPUForestInferenceParameterValues({sigmoid: 2, baseScores: [3, 4]}, target)).toBe(
+    target
+  );
+  expect(target.subarray(0, 3)).toEqual(Float32Array.of(2, 3, 4));
+  expect(new Uint8Array(target.buffer).subarray(12)).toEqual(before.subarray(12));
+});
+
 function fixtureProps() {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);

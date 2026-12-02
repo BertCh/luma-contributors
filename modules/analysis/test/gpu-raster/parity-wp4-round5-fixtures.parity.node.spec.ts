@@ -21,7 +21,7 @@ import {
   compareContourRings,
   ringSymmetricDifference
 } from '../oracles/parity-wp4-contour-compare';
-import {computeIsolinesOnCPU} from './isolines/isolines-oracle';
+import {makeContourTestGrid, computeIsolinesOnCPU} from './isolines/isolines-oracle';
 import {buildIsobandTrianglesOnCPU} from './isolines/isobands-oracle';
 import {computeCellStatisticsOnCPU} from './raster-algebra/raster-algebra-oracle';
 import {
@@ -118,11 +118,10 @@ for (const scene of ringCases) {
       getGPUIsobandsParameterValues(
         {
           breakCount: scene.breaks.length,
-          extent: [0, 0, scene.width, scene.height],
           firstBand: scene.firstBand,
           lastBand: scene.lastBand
         },
-        grid
+        makeContourTestGrid(grid, [0, 0, scene.width, scene.height])
       ),
       scene.breaks.length
     );

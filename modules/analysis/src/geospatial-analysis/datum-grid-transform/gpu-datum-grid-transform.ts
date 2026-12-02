@@ -12,6 +12,7 @@ import {
   validatePackedView,
   type GraphVectorView,
   type GPUCommandGraph,
+  type GPUCommandGraphKernelMetadata,
   type GPUCommandNode,
   type GPUCommandNodeProducer,
   type GraphDataView
@@ -174,6 +175,23 @@ type GPUDatumGridTransformSnapshot<
   }
 >;
 
+/** Capture both axes after checking the tuple shape, including missing slots. */
+function captureGridTuple(
+  id: string,
+  name: string,
+  tuple: readonly [number, number]
+): readonly [number, number] {
+  validateRequirement(
+    id,
+    Array.isArray(tuple) &&
+      tuple.length === 2 &&
+      Object.hasOwn(tuple, 0) &&
+      Object.hasOwn(tuple, 1),
+    `${name} must have length 2 with both components present`
+  );
+  return Object.freeze([tuple[0], tuple[1]] as const);
+}
+
 /**
  * GPU-resident bilinear datum shift with ordered grids and bounded inverse iteration.
  * Positions, optional low words and all outputs accept identical ordered chunk lengths; the
@@ -213,7 +231,7 @@ export class GPUDatumGridTransform<
       ...captured,
       output: captureConstructionFields(captured.output, OUTPUT_FIELDS),
       grids: Object.freeze(
-        captured.grids.map(grid => {
+        captured.grids.map((grid, gridIndex) => {
           const fields = captureConstructionFields(grid, [
             'width',
             'height',
@@ -223,8 +241,8 @@ export class GPUDatumGridTransform<
           ]);
           return Object.freeze({
             ...fields,
-            origin: Object.freeze([...fields.origin] as const),
-            spacing: Object.freeze([...fields.spacing] as const)
+            origin: captureGridTuple(this.id, `grids[${gridIndex}].origin`, fields.origin),
+            spacing: captureGridTuple(this.id, `grids[${gridIndex}].spacing`, fields.spacing)
           });
         })
       )
@@ -515,6 +533,22 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
     .join('\n  ')}
   ${kernelProps.body}
 }`;
+    const kernelDescription = Object.freeze({
+      entryPoint: 'main',
+      workgroupSize: Object.freeze([DATUM_CHUNK_WORKGROUP_SIZE, 1, 1] as const),
+      bindings: Object.freeze([
+        Object.freeze({name: 'chunkParameters', group: 0, location: 0, type: 'read-only-storage'}),
+        ...kernelProps.bindings.map((binding, bindingIndex) =>
+          Object.freeze({
+            name: binding.name,
+            group: 0,
+            location: bindingIndex + 1,
+            type: binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
+          })
+        )
+      ]),
+      source
+    }) satisfies GPUCommandGraphKernelMetadata;
     const {slots, nodes: uploadNodes} = createGraphChunkDispatchParameters(graph, {
       id: `${id}-chunks`,
       plan: this.chunkPlan
@@ -542,6 +576,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           }));
           return createGPUComputeCommandNode<Parameters>({
             id: `${id}-chunk-${chunk.chunkIndex}`,
+            kernel: kernelDescription,
             workload: {
               operation: 'GPUDatumGridTransform',
               variant: `${props.operation}-${props.direction ?? 'forward'}`,
@@ -565,21 +600,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
             compile: ({device}) => {
               const kernel = new Kernel(device, {
                 id: 'datum-grid-transform-chunk',
-                source,
-                shaderLayout: {
-                  bindings: [
-                    {name: 'chunkParameters', group: 0, location: 0, type: 'read-only-storage'},
-                    ...chunkBindings.map((binding, bindingIndex) => ({
-                      name: binding.name,
-                      group: 0,
-                      location: bindingIndex + 1,
-                      type:
-                        binding.access === 'read'
-                          ? ('read-only-storage' as const)
-                          : ('storage' as const)
-                    }))
-                  ]
-                }
+                source: kernelDescription.source,
+                shaderLayout: {bindings: [...kernelDescription.bindings]}
               });
               return {
                 encode: ({computePass, getBuffer}) =>

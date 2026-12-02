@@ -245,3 +245,26 @@ it('concurrent line counts clamp with an exact total and a deterministic first p
   expect(result.positions[0]).toBeCloseTo(fraction, 6);
   expect(result.positions[1]).toBe(0);
 });
+
+it.each([2 ** 66, 2 ** -80])('publishes a seeded point on a segment of length %s', async length => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const result = await runRandomPoints(
+    device,
+    [
+      [
+        [0, 0],
+        [length, 0]
+      ]
+    ],
+    [1],
+    1
+  );
+  const fraction = getPhiloxUnitFloat(
+    getPhilox4x32([0, 0, 0, 0], [SEED, RANDOM_POINTS_ON_LINE_PURPOSE])[0]
+  );
+  expect([result.count, result.total, result.overflow]).toEqual([1, 1, 0]);
+  expect(result.ids).toEqual([0]);
+  expect(result.fractions).toEqual([fraction]);
+  expect(result.positions).toEqual([Math.fround(fraction * length), 0]);
+});

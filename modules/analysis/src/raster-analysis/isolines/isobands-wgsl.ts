@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {ISOLINES_SADDLE_WGSL} from './isolines-utils';
+import {getContourPlacementWGSL} from './contour-placement';
 
 /**
  * Shared WGSL for the {@link GPUIsobands} count and scatter kernels. It implements the "Band
@@ -23,9 +24,10 @@ import {ISOLINES_SADDLE_WGSL} from './isolines-utils';
  *
  * @internal
  */
-export function getIsobandsCellWGSL(hasValidity: boolean): string {
+export function getIsobandsCellWGSL(width: number, hasValidity: boolean): string {
   return /* wgsl */ `${ISOLINES_SADDLE_WGSL}
-const CELL_COLUMNS: u32 = WIDTH - 1u;
+${getContourPlacementWGSL(3)}
+const CELL_COLUMNS: u32 = ${width - 1}u;
 const NO_EVENT: u32 = 0xffffffffu;
 
 // Event kinds in bits 0..1: 0 corner, 1 entry crossing, 2 exit crossing. Bit 2 is the level
@@ -59,16 +61,13 @@ fn getParameterCount(value: f32) -> u32 {
   return min(u32(clamp(select(0.0, value, isFiniteValue(value)), 0.0, 4294967040.0)), MAXIMUM_BREAK_COUNT);
 }
 
-fn getWorldPosition(gridX: f32, gridY: f32) -> vec2<f32> {
-  let x = params[paramsOffset + 4u] + (gridX + 0.5) * params[paramsOffset + 8u];
-  let y = params[paramsOffset + 5u] + (gridY + 0.5) * params[paramsOffset + 9u];
-  return vec2<f32>(x, y);
-}
-
 fn getCornerPosition(corner: u32) -> vec2<f32> {
   let dx = select(0u, 1u, corner == 1u || corner == 2u);
   let dy = select(0u, 1u, corner >= 2u);
-  return getWorldPosition(f32(cellColumn + dx), f32(cellRow + dy));
+  return getWorldPosition(
+    f32(i32(cellColumn + dx) - getContourColumnAnchor()),
+    f32(i32(cellRow + dy) - getContourRowAnchor())
+  );
 }
 
 // Crossing of the band's low (level 0) or high (level 1) break on a canonical edge: horizontal
@@ -78,16 +77,18 @@ fn getCrossingPosition(level: u32, edge: u32) -> vec2<f32> {
   let startValue = cornerValues[EDGE_START[edge]];
   let endValue = cornerValues[EDGE_END[edge]];
   let t = (boundary - startValue) / (endValue - startValue);
-  let baseX = f32(cellColumn);
-  let baseY = f32(cellRow);
+  let columnAnchor = getContourColumnAnchor();
+  let rowAnchor = getContourRowAnchor();
+  let baseX = f32(i32(cellColumn) - columnAnchor);
+  let baseY = f32(i32(cellRow) - rowAnchor);
   if (edge == 0u) {
     return getWorldPosition(baseX + t, baseY);
   }
   if (edge == 1u) {
-    return getWorldPosition(f32(cellColumn + 1u), baseY + t);
+    return getWorldPosition(f32(i32(cellColumn + 1u) - columnAnchor), baseY + t);
   }
   if (edge == 2u) {
-    return getWorldPosition(baseX + t, f32(cellRow + 1u));
+    return getWorldPosition(baseX + t, f32(i32(cellRow + 1u) - rowAnchor));
   }
   return getWorldPosition(baseX, baseY + t);
 }
@@ -239,7 +240,8 @@ fn emitPieceEdge(a: vec2<f32>, b: vec2<f32>, isLevel: bool, walk: u32, shouldWri
     return;
   }
   if (shouldWrite) {
-    writeEdge(edgeBase + cellEdgeCount, a, b, band);
+    let reflected = isContourReflected();
+    writeEdge(edgeBase + cellEdgeCount, select(a, b, reflected), select(b, a, reflected), band);
   }
   cellEdgeCount++;
 }
@@ -257,7 +259,9 @@ fn pushPieceVertex(cellEvent: u32, walk: u32, shouldWrite: bool, baseTriangle: u
     }
     if (pieceVertexCount >= 2u) {
       if (shouldWrite) {
-        writeTriangle(baseTriangle + emittedTriangles, pieceFirst, piecePrevious, position, band);
+        let reflected = isContourReflected();
+        writeTriangle(baseTriangle + emittedTriangles, pieceFirst,
+          select(piecePrevious, position, reflected), select(position, piecePrevious, reflected), band);
       }
       emittedTriangles++;
     }

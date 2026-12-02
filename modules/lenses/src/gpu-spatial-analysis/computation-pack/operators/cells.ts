@@ -15,11 +15,11 @@ export const CELLS_OPERATORS: SpatialFamilyOperators = {
     descriptor: {scope: 'zonal', reduction: 'sum'},
     variables: {
       cells: 'category',
-      counts: 'count',
-      sums: 'measure',
-      sumValues: 'measure',
-      minimums: 'score',
-      maximums: 'score'
+      rowCount: 'count',
+      fixedPointSum: 'measure',
+      sum: 'measure',
+      minimum: 'score',
+      maximum: 'score'
     },
     stages: ['representation', 'support', 'operator'],
     datumKinds: [{kind: 'cell', label: 'Occupied cell and its accepted rows', indexSpace: '1d'}],
@@ -37,7 +37,7 @@ export const CELLS_OPERATORS: SpatialFamilyOperators = {
       conservationDomain:
         'Accepted rows after masking, key validation and finite-value filtering; no capacity loss or integer overflow; sums conserve quantized, saturated values.',
       valueKinds:
-        'sums and sumValues describe extensive inputs; minimums and maximums retain the input scale and are not additive',
+        'fixedPointSum and sum describe extensive inputs; minimum and maximum retain the input scale and are not additive',
       pointKeyingFamily: 'quadbin',
       exactness: 'integer counts and signed 64-bit fixed-point sums'
     }
@@ -47,11 +47,11 @@ export const CELLS_OPERATORS: SpatialFamilyOperators = {
     descriptor: {scope: 'block', scopeSecondary: 'zonal', reduction: 'sum'},
     variables: {
       cells: 'category',
-      counts: 'count',
-      sums: 'measure',
-      sumValues: 'measure',
-      minimums: 'score',
-      maximums: 'score'
+      rowCount: 'count',
+      fixedPointSum: 'measure',
+      sum: 'measure',
+      minimum: 'score',
+      maximum: 'score'
     },
     stages: ['support', 'operator'],
     datumKinds: [{kind: 'cell', label: 'Parent cell and its child table rows', indexSpace: '1d'}],
@@ -73,7 +73,7 @@ export const CELLS_OPERATORS: SpatialFamilyOperators = {
       nonConservingReductions: 'mean,min,max',
       conservationDomain:
         'Valid source table at sourceResolution; no source or output capacity loss or integer overflow; sums use the source fixed-point scale.',
-      valueKinds: 'sums and sumValues describe extensive inputs; extremes are non-additive',
+      valueKinds: 'fixedPointSum and sum describe extensive inputs; extremes are non-additive',
       exactness: 'integer counts and signed 64-bit fixed-point sums'
     }
   },
@@ -82,11 +82,11 @@ export const CELLS_OPERATORS: SpatialFamilyOperators = {
     descriptor: {scope: 'block', scopeSecondary: 'zonal', reduction: 'sum'},
     variables: {
       'levels.cells': 'category',
-      'levels.counts': 'count',
-      'levels.sums': 'measure',
-      'levels.sumValues': 'measure',
-      'levels.minimums': 'score',
-      'levels.maximums': 'score',
+      'levels.rowCount': 'count',
+      'levels.fixedPointSum': 'measure',
+      'levels.sum': 'measure',
+      'levels.minimum': 'score',
+      'levels.maximum': 'score',
       levelCounts: 'count'
     },
     stages: ['representation', 'support', 'operator'],

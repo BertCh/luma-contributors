@@ -765,9 +765,9 @@ export const CURATED_DRIVE_TIME_BANDS_BINDING: CatalogOperationBinding = {
           status: {serviceAreaConverged: converged.view},
           bands: {
             keys: keys.view,
-            counts: counts.view,
-            sumValues: sums.view,
-            means: means.view,
+            rowCount: counts.view,
+            sum: sums.view,
+            mean: means.view,
             status: {
               count: bandCount.view,
               requiredCount: requiredBandCount.view,

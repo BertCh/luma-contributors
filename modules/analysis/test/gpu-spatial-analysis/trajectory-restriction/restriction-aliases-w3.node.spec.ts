@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
-import type {CPUTrajectoryRestrictionGraphInput} from '../../../src/gpu-spatial-analysis/index';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+import {
+  GPUTrajectoryRestriction,
+  type GPUTrajectoryRestrictionProps
+} from '../../../src/gpu-spatial-analysis/trajectory-restriction/gpu-trajectory-restriction';
 import {
   computeTrajectoryRestrictionOnCPU,
   type CPUTrajectoryRestrictionInput
@@ -30,19 +35,29 @@ it('requires timestamps and trackOffsets in restriction operations', () => {
     }
   };
   for (const Operation of [GPUTrajectoryRestrictionOperation, CPUTrajectoryRestrictionOperation]) {
-    expect(() => new Operation(props)).not.toThrow();
-    for (const name of ['timestamps', 'trackOffsets']) {
-      expect(
-        () => new Operation({...props, [name]: undefined} as TrajectoryRestrictionOperationProps)
-      ).toThrow(/timestamps and trackOffsets are required/);
+    expect(new Operation(props).inputs).toEqual({
+      sourcePositions: props.positions,
+      timestamps: props.timestamps,
+      trackOffsets: props.trackOffsets,
+      parameters: props.parameters
+    });
+    const {timestamps, trackOffsets, ...other} = props;
+    for (const timeColumns of [
+      {times: timestamps, offsets: trackOffsets},
+      {timestamps, offsets: trackOffsets},
+      {times: timestamps, trackOffsets}
+    ]) {
+      expect(() => {
+        // @ts-expect-error Both canonical input names are required.
+        return new Operation({...other, ...timeColumns});
+      }).toThrow(/timestamps and trackOffsets are required/);
     }
   }
 });
 
 it('clips the canonical CPU input to the hand-computed box interval', () => {
   const {input, options} = createRectangleScene();
-  const graphInput: CPUTrajectoryRestrictionGraphInput = input;
-  const result = computeTrajectoryRestrictionOnCPU(graphInput, options);
+  const result = computeTrajectoryRestrictionOnCPU(input, options);
   // x=-2..2 in four seconds intersects [-1,1] at t=[1,3].
   expect(Array.from(result.intervals.slice(0, 2))).toEqual([1, 3]);
 });
@@ -56,5 +71,38 @@ it('requires timestamps and trackOffsets in the CPU restriction input', () => {
         options
       )
     ).toThrow(/timestamps and trackOffsets are required/);
+  }
+});
+
+it('requires the canonical timestamp and track offset views in direct restriction', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = {
+      positions: createTransientView(graph, 'observations', 'float32x2', 2),
+      parameters: createTransientView(graph, 'parameters', 'float32', 7),
+      output: {
+        intervals: createTransientView(graph, 'intervals', 'float32x2', 2),
+        positions: createTransientView(graph, 'clipped', 'float32x4', 2),
+        status: createTransientView(graph, 'status', 'uint32', 2),
+        relationships: createTransientView(graph, 'relationships', 'uint32x4', 1)
+      }
+    };
+    const timestamps = createTransientView(graph, 'timestamps', 'float32', 2);
+    const trackOffsets = createTransientView(graph, 'track-offsets', 'uint32', 2);
+    const contributor = new GPUTrajectoryRestriction({...props, timestamps, trackOffsets});
+    expect(contributor.props.timestamps).toBe(timestamps);
+    expect(contributor.props.trackOffsets).toBe(trackOffsets);
+    expect(() => {
+      const legacy: GPUTrajectoryRestrictionProps = {
+        ...props,
+        // @ts-expect-error Only the canonical time fields are part of the direct props.
+        times: timestamps,
+        offsets: trackOffsets
+      };
+      return new GPUTrajectoryRestriction(legacy);
+    }).toThrow(/timestamps and trackOffsets are required/);
+  } finally {
+    device.destroy();
   }
 });

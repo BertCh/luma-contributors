@@ -8,6 +8,8 @@ import {
   type GPUTemporalContext
 } from '../../analysis-core/contracts/temporal-context';
 import type {GPUTrajectoryGeometryFields} from '../../analysis-core/contracts/index';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {TIME_WORDS_WGSL} from '../../dataframe-analysis/time-window-filter/time-words';
 
 /** Float32 maximum: a `maximumGap` of 0 becomes this limit, which no finite step exceeds. */
@@ -47,42 +49,53 @@ export function resolveGPUTrajectoryTemporalContext(
   return resolveGPUTemporalContext(id, context, {encodings: [encoding], axisKinds: ['irregular']});
 }
 
-/** Trajectory time columns under the names Kalman and restriction have always taken. */
-export type GPUTrajectoryTimeColumns = {
-  /** Time rows, as `timestamps` of the trajectory port. */
-  times: GPUTrajectoryGeometryFields['timestamps'];
-  /** Track-to-row offsets with one terminal entry, as `trackOffsets` of the trajectory port. */
-  offsets: GraphDataView<'uint32'>;
-};
+/** Time columns and optional declaration from the trajectory port. @internal */
+export type GPUTrajectoryTimeFields = Pick<
+  GPUTrajectoryGeometryFields,
+  'timestamps' | 'trackOffsets' | 'temporalContext'
+>;
 
-/**
- * Time and offset columns of Kalman and restriction: either the trajectory port's `timestamps` and
- * `trackOffsets`, or the equivalent `times` and `offsets`. Not both.
- */
-export type GPUTrajectoryTimeFields = {
-  /** Optional declaration of the time column; see `GPUTrajectoryGeometryPort`. */
-  temporalContext?: GPUTemporalContext;
-} & (
-  | (GPUTrajectoryTimeColumns & {timestamps?: never; trackOffsets?: never})
-  | (Pick<GPUTrajectoryGeometryFields, 'timestamps' | 'trackOffsets'> & {
-      times?: never;
-      offsets?: never;
-    })
-);
-
-/** Reads the time and offset columns of either shape of {@link GPUTrajectoryTimeFields}. @internal */
-export function getGPUTrajectoryTimeColumns(
+/** Checks that both trajectory time columns are supplied. @internal */
+export function validateTrajectoryTimeColumns(
   id: string,
-  fields: GPUTrajectoryTimeFields
-): GPUTrajectoryTimeColumns {
-  const hasLegacyFields = Boolean(fields.times || fields.offsets);
-  const hasPortFields = Boolean(fields.timestamps || fields.trackOffsets);
-  const times = fields.times ?? fields.timestamps;
-  const offsets = fields.offsets ?? fields.trackOffsets;
-  if (hasLegacyFields === hasPortFields || !times || !offsets) {
-    throw new Error(`${id} takes either timestamps and trackOffsets, or times and offsets`);
+  fields: {timestamps: unknown; trackOffsets: unknown}
+): void {
+  validateRequirement(
+    id,
+    Boolean(fields.timestamps && fields.trackOffsets),
+    'timestamps and trackOffsets are required'
+  );
+}
+
+/** Captures trajectory time metadata while callers retain the original descriptor. @internal */
+export function snapshotTrajectoryTemporalContext(
+  context: GPUTemporalContext | undefined
+): GPUTemporalContext | undefined {
+  if (!context) return undefined;
+  const fields = captureConstructionFields(context, [
+    'encoding',
+    'epoch',
+    'unit',
+    'axis',
+    'timeZone'
+  ]);
+  const axis = fields.axis;
+  if (!axis) return fields;
+  const kind = axis.kind;
+  if (kind === 'regular') {
+    const step = axis.step;
+    return Object.freeze({
+      ...fields,
+      axis: Object.freeze({
+        kind,
+        step:
+          step && typeof step === 'object'
+            ? captureConstructionFields(step, ['calendarUnit', 'interval'])
+            : step
+      })
+    });
   }
-  return {times, offsets};
+  return Object.freeze({...fields, axis: Object.freeze({kind})});
 }
 
 /** Number of radix key bits needed to sort keys up to `maximumKey`. @internal */

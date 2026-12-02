@@ -63,18 +63,36 @@ for (const [className, fixtures] of [
           const buffers: Buffer[] = [input, validity];
           const floats: Record<string, GraphDataView<'float32'>> = {};
           const words: Record<string, GraphDataView<'uint32'>> = {};
-          const results: {metric: string; buffer: Buffer; integer: boolean; length: number}[] = [];
-          for (const [metric, expected] of Object.entries(settings.expected)) {
+          const results: {
+            metric: string;
+            fixtureMetric: string;
+            buffer: Buffer;
+            integer: boolean;
+            length: number;
+          }[] = [];
+          for (const [fixtureMetric, expected] of Object.entries(settings.expected)) {
+            // The oracle fixtures predate the D7 rename: their `outputValidity` is the `validity` output.
+            const metric = fixtureMetric === 'outputValidity' ? 'validity' : fixtureMetric;
             const buffer = createOutputBuffer(device, expected.length);
             buffers.push(buffer);
-            const integer = ['outputValidity', 'maximumDeviationRadius', 'landforms'].includes(
-              metric
-            );
+            const integer = ['validity', 'maximumDeviationRadius', 'landforms'].includes(metric);
             if (integer)
-              words[metric] = importGraphBuffer(graph, metric, buffer, 'uint32', expected.length);
+              words[metric] = importGraphBuffer(
+                graph,
+                fixtureMetric,
+                buffer,
+                'uint32',
+                expected.length
+              );
             else
-              floats[metric] = importGraphBuffer(graph, metric, buffer, 'float32', expected.length);
-            results.push({metric, buffer, integer, length: expected.length});
+              floats[metric] = importGraphBuffer(
+                graph,
+                fixtureMetric,
+                buffer,
+                'float32',
+                expected.length
+              );
+            results.push({metric, fixtureMetric, buffer, integer, length: expected.length});
           }
           const common = {
             grid,
@@ -114,7 +132,7 @@ for (const [className, fixtures] of [
                   deviationFromMean: floats['deviationFromMean'],
                   maximumDeviation: floats['maximumDeviation'],
                   maximumDeviationRadius: words['maximumDeviationRadius'],
-                  outputValidity: words['outputValidity']
+                  validity: words['validity']
                 }
               })
             );
@@ -128,7 +146,7 @@ for (const [className, fixtures] of [
                 borderMode: settings.borderMode,
                 output: {
                   vectorRuggedness: floats['vectorRuggedness'],
-                  outputValidity: words['outputValidity']
+                  validity: words['validity']
                 }
               })
             );
@@ -144,7 +162,7 @@ for (const [className, fixtures] of [
                 output: {
                   landforms: words['landforms'],
                   standardizedPosition: floats['standardizedPosition'],
-                  outputValidity: words['outputValidity']
+                  validity: words['validity']
                 }
               })
             );
@@ -159,7 +177,7 @@ for (const [className, fixtures] of [
                 downsampleLevels: false,
                 output: {
                   textureShade: floats['textureShade'],
-                  outputValidity: words['outputValidity']
+                  validity: words['validity']
                 }
               })
             );
@@ -167,7 +185,7 @@ for (const [className, fixtures] of [
           try {
             submitGraph(device, compiled, undefined);
             const errors = [];
-            for (const {metric, buffer, integer, length} of results) {
+            for (const {metric, fixtureMetric, buffer, integer, length} of results) {
               const actual = await (integer
                 ? readUint32(buffer, length)
                 : readFloat32(buffer, length));
@@ -178,7 +196,7 @@ for (const [className, fixtures] of [
                   'composite SciPy/NumPy; citations in fixture',
                   metric,
                   actual,
-                  settings.expected[metric],
+                  settings.expected[fixtureMetric],
                   integer ? 'E' : className === 'GPUTextureShading' ? 'L' : 'R'
                 )
               );

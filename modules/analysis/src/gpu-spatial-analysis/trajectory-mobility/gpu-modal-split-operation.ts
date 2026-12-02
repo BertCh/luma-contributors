@@ -4,6 +4,9 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUModalSplit, type GPUModalSplitProps} from './gpu-modal-split';
+import {resolveGPUTemporalContext} from '../../analysis-core/contracts/temporal-context';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {snapshotTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
 import {resolveModalSpeedOptions} from './modal-split-options';
 import {
   snapshotConstructionSpatialContext,
@@ -66,6 +69,7 @@ export function snapshotModalSplitOperationProps(input: ModalSplitOperationProps
   ]);
   const captured = {
     ...props,
+    temporalContext: snapshotTrajectoryTemporalContext(props.temporalContext),
     spatialContext: props.spatialContext
       ? snapshotConstructionSpatialContext(props.spatialContext)
       : undefined,
@@ -90,6 +94,18 @@ export class GPUModalSplitOperation extends GPUContributorOperation {
   constructor(input: ModalSplitOperationProps) {
     const props = snapshotModalSplitOperationProps(input);
     const id = props.id ?? 'modal-split';
+    const timestampFormat = props.timestampFormat === undefined ? 'float32' : props.timestampFormat;
+    validateRequirement(
+      id,
+      timestampFormat === 'float32' || timestampFormat === 'uint32x2',
+      'timestampFormat must be float32 or uint32x2'
+    );
+    if (props.temporalContext) {
+      resolveGPUTemporalContext(id, props.temporalContext, {
+        encodings: [timestampFormat === 'uint32x2' ? 'int64-words' : 'float32-relative'],
+        axisKinds: ['irregular']
+      });
+    }
     const predictedModes = props.output.predictedModes;
     super({
       id,
@@ -138,10 +154,7 @@ export class GPUModalSplitOperation extends GPUContributorOperation {
           modeSpeedUpperBoundsFloat32: props.modeSpeedUpperBoundsFloat32,
           unknownModePolicy: props.unknownModePolicy,
           positions: getView('positions', 'float32x2'),
-          timestamps:
-            props.timestampFormat === 'uint32x2'
-              ? getView('timestamps', 'uint32x2')
-              : getView('timestamps', 'float32'),
+          timestamps: getView('timestamps', timestampFormat),
           trackOffsets: getView('trackOffsets', 'uint32'),
           triplegs: {
             tracks: getView('triplegTracks', 'uint32'),

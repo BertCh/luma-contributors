@@ -69,20 +69,20 @@ it('EGR-14 decodes named status flags and rejects missing status words', () => {
     invalidInput: false,
     noCoverage: false,
     nodata: false,
-    iterationLimit: false
+    iterationLimitReached: false
   });
   for (const [code, field] of [
     [1, 'invalidInput'],
     [2, 'noCoverage'],
     [4, 'nodata'],
-    [8, 'iterationLimit']
+    [8, 'iterationLimitReached']
   ] as const) {
     expect(decodeGPUDatumGridTransformStatus(Uint32Array.of(code).buffer)).toEqual({
       complete: false,
       invalidInput: false,
       noCoverage: false,
       nodata: false,
-      iterationLimit: false,
+      iterationLimitReached: false,
       [field]: true
     });
   }
@@ -104,7 +104,7 @@ it('B3 accepts foreign realm ArrayBuffer readbacks through both public decoders'
     invalidInput: false,
     noCoverage: true,
     nodata: false,
-    iterationLimit: false
+    iterationLimitReached: false
   });
   const decoded = decodeGPUDatumGridTransformPositions({
     positions: runInNewContext('Float32Array.of(120,40,3).buffer'),

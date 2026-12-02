@@ -314,8 +314,7 @@ it.each([
           : 'values.validity';
     const positions = view(graph, 'float32x2', 2);
     const parameters = view(graph, 'float32', 12);
-    const sampleOutputPort =
-      inputKind === 'band validity' ? 'output.outputValidity' : 'output.values';
+    const sampleOutputPort = inputKind === 'band validity' ? 'output.validity' : 'output.values';
     expect(
       () =>
         new GPURasterSampling({
@@ -326,7 +325,7 @@ it.each([
           parameters,
           output: {
             values: inputKind === 'band validity' ? view(graph, 'float32', 2) : values,
-            outputValidity: inputKind === 'band validity' ? validity : undefined
+            validity: inputKind === 'band validity' ? validity : undefined
           }
         })
     ).toThrow(
@@ -406,7 +405,7 @@ it('GPURasterSampling and GPURasterProfile create deterministic nodes', () => {
       values: view(graph, 'float32', 16),
       positions: view(graph, 'float32x2', 5),
       parameters,
-      output: {values: view(graph, 'float32', 5), outputValidity: view(graph, 'uint32', 5)}
+      output: {values: view(graph, 'float32', 5), validity: view(graph, 'uint32', 5)}
     });
     expect(sampling.getCommandNodes(graph).map(node => node.id)).toEqual(['s-sample']);
     const profile = new GPURasterProfile({

@@ -378,12 +378,110 @@ fn locallyInside(a: u32, b: u32) -> bool {
   return areaSign(pa, pb, before) < 0 || areaSign(pa, after, pb) < 0;
 }
 
-// Whether the diagonal midpoint is inside the working polygon: a topology decision, so the parity
-// of a ray toward +x uses the exact rule of utils/exact-geometry-wgsl.ts. The midpoint is only a
-// rounded f32 placement; its side of each straddling edge is the exact orientSign (through
-// orientOf, no new orientSign call site) with Simulation-of-Simplicity ties from sosPointSide.
-fn middleInside(a: u32, b: u32) -> bool {
-  let middle = (pointOf(a) + pointOf(b)) * 0.5;
+// Sign of twice orient(edgeStart, edgeEnd, midpoint(first, second)). Expand the two endpoint
+// determinants together: each endpoint contributes four products, and the two edge-only
+// products occur twice. The orientation kernel's integer accumulators give the exact sign for
+// product-exponent spans up to ORIENT_MAXIMUM_SPAN. A wider span sets failed, which publishes
+// route 2 on the first pass and preserves the monotone fallback. As in the shared orientation
+// kernel, WGSL devices may flush subnormal coordinates during float negation before bitcast.
+fn getMidpointOrientation(edgeStart: vec2f, edgeEnd: vec2f, first: vec2f, second: vec2f) -> i32 {
+  let left = array<f32, 10>(edgeStart.x, edgeStart.y,
+    edgeEnd.x, edgeEnd.y, edgeStart.y, edgeStart.x,
+    edgeEnd.x, edgeEnd.y, edgeStart.y, edgeStart.x);
+  let right = array<f32, 10>(edgeEnd.y, -edgeEnd.x,
+    first.y, -first.x, first.x, -first.y,
+    second.y, -second.x, second.x, -second.y);
+  var exponents: array<i32, 10>;
+  var minimumExponent = 100000;
+  var maximumExponent = -100000;
+  for (var term = 0u; term < 10u; term++) {
+    let leftMagnitude = bitcast<u32>(left[term]) & 0x7fffffffu;
+    let rightMagnitude = bitcast<u32>(right[term]) & 0x7fffffffu;
+    if (leftMagnitude == 0u || rightMagnitude == 0u) { continue; }
+    let exponent = i32(max(leftMagnitude >> 23u, 1u) + max(rightMagnitude >> 23u, 1u)) -
+      300 + select(0, 1, term < 2u);
+    exponents[term] = exponent;
+    minimumExponent = min(minimumExponent, exponent);
+    maximumExponent = max(maximumExponent, exponent);
+  }
+  if (maximumExponent - minimumExponent > ORIENT_MAXIMUM_SPAN) {
+    failed = true;
+    return 0;
+  }
+  var positive: array<u32, 8>;
+  var negative: array<u32, 8>;
+  for (var term = 0u; term < 10u; term++) {
+    let leftBits = bitcast<u32>(left[term]);
+    let rightBits = bitcast<u32>(right[term]);
+    let leftMagnitude = leftBits & 0x7fffffffu;
+    let rightMagnitude = rightBits & 0x7fffffffu;
+    if (leftMagnitude == 0u || rightMagnitude == 0u) { continue; }
+    let product = multiply24(
+      (leftMagnitude & 0x7fffffu) | select(0u, 0x800000u, leftMagnitude >= 0x800000u),
+      (rightMagnitude & 0x7fffffu) | select(0u, 0x800000u, rightMagnitude >= 0x800000u));
+    let shift = u32(exponents[term] - minimumExponent);
+    if (((leftBits ^ rightBits) & 0x80000000u) != 0u) {
+      accumulateShifted(&negative, product.x, product.y, shift);
+    } else {
+      accumulateShifted(&positive, product.x, product.y, shift);
+    }
+  }
+  for (var slot = 8u; slot > 0u; slot--) {
+    let plus = positive[slot - 1u];
+    let minus = negative[slot - 1u];
+    if (plus != minus) { return select(-1, 1, plus > minus); }
+  }
+  return 0;
+}
+
+// Test the finite operands before adding: only like signs with a largest exponent of 127
+// can exceed the finite range. Measure the gap to the largest float32 in its significand units.
+fn getRoundedMidpointComponent(first: f32, second: f32) -> f32 {
+  let firstBits = bitcast<u32>(first);
+  let secondBits = bitcast<u32>(second);
+  let largerBits = max(firstBits, secondBits);
+  let largerExponent = (largerBits >> 23u) & 0xffu;
+  if (largerExponent == 254u && (firstBits ^ secondBits) >> 31u == 0u) {
+    let smallerBits = min(firstBits, secondBits);
+    let smallerMagnitude = smallerBits & 0x7fffffffu;
+    let exponentDifference = largerExponent - (smallerMagnitude >> 23u);
+    let gap = 0x7fffffu - (largerBits & 0x7fffffu);
+    let smallerSignificand = (smallerMagnitude & 0x7fffffu) | 0x800000u;
+    // A positive excess can overflow even when a device rounds some such sums to the largest
+    // finite value. Subtract one before shifting to test for a strictly positive excess.
+    if ((gap == 0u && smallerMagnitude != 0u) ||
+        (exponentDifference < 24u && ((smallerSignificand - 1u) >> exponentDifference) >= gap)) {
+      // Halve the larger normal operand in its encoding to prevent reassociation into an
+      // overflowing add. The addition then computes the same result as adding the two halves.
+      return bitcast<f32>(largerBits - 0x00800000u) + bitcast<f32>(smallerBits) * 0.5;
+    }
+  }
+  return (first + second) * 0.5;
+}
+
+fn getMidpointRoundingSign(middle: f32, first: f32, second: f32) -> i32 {
+  // Scale small operands exactly to keep the shared addition-error helper in its normal range.
+  // A term more than 25 exponents below the other is handled by exactCompareToMidpoint.
+  if (max(abs(first), abs(second)) <= 1.0) {
+    return exactCompareToMidpoint(middle * 16777216.0, first * 16777216.0, second * 16777216.0);
+  }
+  return exactCompareToMidpoint(middle, first, second);
+}
+
+// Ray parity at the diagonal midpoint, with the same Simulation-of-Simplicity ties for both
+// paths. A representable midpoint keeps the existing orientation predicate. With a rounded
+// midpoint, only vertices at the rounded height need the exact height comparison.
+fn middleInside(a: u32, b: u32, useExactMidpoint: bool, sawRoundedMidpoint: ptr<function, bool>) -> bool {
+  let first = pointOf(a);
+  let second = pointOf(b);
+  let middle = vec2f(
+    getRoundedMidpointComponent(first.x, second.x),
+    getRoundedMidpointComponent(first.y, second.y));
+  let roundedHeightOrder = getMidpointRoundingSign(middle.y, first.y, second.y);
+  let rounded = roundedHeightOrder != 0 ||
+    getMidpointRoundingSign(middle.x, first.x, second.x) != 0;
+  if (rounded) { *sawRoundedMidpoint = true; }
+  let heightOrder = select(0i, roundedHeightOrder, useExactMidpoint);
   var p = a;
   var inside = false;
   loop {
@@ -392,10 +490,16 @@ fn middleInside(a: u32, b: u32) -> bool {
     let following = nextOf(p);
     let edgeStart = pointOf(p);
     let edgeEnd = pointOf(following);
-    if ((edgeStart.y >= middle.y) != (edgeEnd.y >= middle.y)) {
-      // orientOf is orientSign (positive when the midpoint is left of edgeStart -> edgeEnd) with
-      // uncertain counted as zero, which sosPointSide then breaks by perturbation.
-      let side = sosPointSide(orientOf(edgeStart, edgeEnd, middle), edgeStart, edgeEnd);
+    let startAbove = edgeStart.y > middle.y || (edgeStart.y == middle.y && heightOrder >= 0);
+    let endAbove = edgeEnd.y > middle.y || (edgeEnd.y == middle.y && heightOrder >= 0);
+    if (startAbove != endAbove) {
+      var orientation = 0i;
+      if (useExactMidpoint && rounded) {
+        orientation = getMidpointOrientation(edgeStart, edgeEnd, first, second);
+      } else {
+        orientation = orientOf(edgeStart, edgeEnd, middle);
+      }
+      let side = sosPointSide(orientation, edgeStart, edgeEnd);
       let isUpward = edgeEnd.y > edgeStart.y;
       if ((isUpward && side > 0) || (!isUpward && side < 0)) {
         inside = !inside;
@@ -437,7 +541,7 @@ fn intersectsPolygon(a: u32, b: u32) -> bool {
   return false;
 }
 
-fn isValidDiagonal(a: u32, b: u32) -> bool {
+fn isValidDiagonal(a: u32, b: u32, useExactMidpoint: bool, sawRoundedMidpoint: ptr<function, bool>) -> bool {
   let pa = pointOf(a);
   let pb = pointOf(b);
   let zeroLength = samePoint(pa, pb) &&
@@ -456,7 +560,7 @@ fn isValidDiagonal(a: u32, b: u32) -> bool {
     return false;
   }
   if (intersectsPolygon(a, b)) { return false; }
-  return zeroLength || middleInside(a, b);
+  return zeroLength || middleInside(a, b, useExactMidpoint, sawRoundedMidpoint);
 }
 
 // Splits (a, b) in two rings (or merges a hole ring into the shell); returns b's duplicate.
@@ -513,19 +617,29 @@ fn hasLocalIntersection(start: u32) -> bool {
   return false;
 }
 
-// First valid diagonal of the ring as (a, b), or (NONE, NONE).
+// Preserve the established split order. If the search exhausts the ring after testing a
+// rounded midpoint, try exact midpoint parity before returning (NONE, NONE).
+// A rescue frees shared monotone capacity, so another polygon in the batch may take a different valid route.
 fn findSplit(start: u32) -> vec2<u32> {
-  var a = start;
+  var useExactMidpoint = false;
+  var sawRoundedMidpoint = false;
   loop {
-    var b = nextOf(nextOf(a));
-    while (b != prevOf(a)) {
-      spend(1u);
-      if (failed) { return vec2<u32>(NONE, NONE); }
-      if (vertexOf(a) != vertexOf(b) && isValidDiagonal(a, b)) { return vec2<u32>(a, b); }
-      b = nextOf(b);
+    var a = start;
+    loop {
+      var b = nextOf(nextOf(a));
+      while (b != prevOf(a)) {
+        spend(1u);
+        if (failed) { return vec2<u32>(NONE, NONE); }
+        if (vertexOf(a) != vertexOf(b) && isValidDiagonal(a, b, useExactMidpoint, &sawRoundedMidpoint)) {
+          return vec2<u32>(a, b);
+        }
+        b = nextOf(b);
+      }
+      a = nextOf(a);
+      if (a == start) { break; }
     }
-    a = nextOf(a);
-    if (a == start) { break; }
+    if (useExactMidpoint || !sawRoundedMidpoint) { break; }
+    useExactMidpoint = true;
   }
   return vec2<u32>(NONE, NONE);
 }

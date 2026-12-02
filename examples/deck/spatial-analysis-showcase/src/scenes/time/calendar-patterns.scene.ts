@@ -436,10 +436,10 @@ graph.add(new GPUGroupStatistics({
   keys: areaKeys, mask: brush, keyCount: 77, variance: '${state.variance}', probabilities: percentileFractions,
   columns: [
     {values: hourFloat, statistics: ['count', 'mean', 'median', 'standardDeviation', 'percentiles', 'mode'], output: hourOutputs},
-    {values: dayFloat, statistics: ['uniqueCount'], output: {uniqueCounts}},
-    {values: researchGradeFlags, statistics: ['mean'], output: {means: researchGradeShare}}
+    {values: dayFloat, statistics: ['uniqueCount'], output: {uniqueCount: uniqueCounts}},
+    {values: researchGradeFlags, statistics: ['mean'], output: {mean: researchGradeShare}}
   ],
-  output: {keys, counts, status: {count, overflow}}
+  output: {keys, rowCount: counts, status: {count, overflow}}
 }));
 // parameters, per frame: no rebuild
 windowParameters.write(getGPUTimeWindowFilterWordParameterValues({start: ${Date.UTC(2023, 0, 1 + state.dateRange[0])}, end: ${Date.UTC(2023, 0, 1 + state.dateRange[1]) - 1}}));

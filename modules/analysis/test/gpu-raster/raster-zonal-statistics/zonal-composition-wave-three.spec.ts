@@ -42,7 +42,7 @@ it('CMP-09 distinguishes unfinished cost values and polygon loss from complete u
           rig.input('iteration-limit', [costLoss], 'uint32').view,
           rig.input('independent-loss', [independentLoss], 'uint32').view
         ],
-        output: {means: mean.view, valueCounts: counts.view, status: {incomplete: incomplete.view}}
+        output: {mean: mean.view, validCount: counts.view, status: {incomplete: incomplete.view}}
       })
     );
     const compiled = rig.graph.compile();
@@ -109,7 +109,7 @@ it('CMP-10 rasterized polygon row zero remains a real zonal result', async () =>
         format: 'float32',
         storage: {kind: 'buffer', values: rig.input('values', [7, 42], 'float32').view}
       },
-      output: {means: mean.view, valueCounts: counts.view, status: {overflow: overflow.view}}
+      output: {mean: mean.view, validCount: counts.view, status: {overflow: overflow.view}}
     })
   );
   const compiled = rig.graph.compile();
@@ -161,7 +161,7 @@ for (const sumOrder of ['sorted', 'atomic'] as const) {
             format: 'float32',
             storage: {kind: 'buffer', values: rig.input('values', [1, 3], 'float32').view}
           },
-          output: {variances: sample.view, populationVariances: population.view}
+          output: {sampleVariance: sample.view, populationVariance: population.view}
         })
       );
       const compiled = rig.graph.compile();
@@ -210,10 +210,10 @@ it('B3 inherited calibration and nodata produce a calibrated zonal mean', async 
     }
   );
   const output = Object.create({
-    get means() {
+    get mean() {
       return mean.view;
     },
-    get valueCounts() {
+    get validCount() {
       return counts.view;
     }
   });

@@ -2,6 +2,23 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
+
+/** The positive-Y area grid used by the axis-aligned contour reference fixtures. */
+export function makeContourTestGrid(
+  {width, height}: {width: number; height: number},
+  bounds: readonly [number, number, number, number]
+): ReturnType<typeof makeGPURasterMetadata> {
+  const [minimumX, minimumY, maximumX, maximumY] = bounds;
+  return makeGPURasterMetadata({
+    width,
+    height,
+    origin: [minimumX, minimumY],
+    cellSize: [(maximumX - minimumX) / width, (maximumY - minimumY) / height],
+    rowDirection: 'north'
+  });
+}
+
 /** Inputs of the isolines oracle. Mirrors the GPU contributor's topology and per-frame values. */
 export type IsolinesScene = {
   width: number;

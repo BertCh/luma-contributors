@@ -58,7 +58,7 @@ export function createTerrainFlowFillNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: TerrainFlowGrid & {
     id: string;
-    maxIterations: number;
+    maximumIterations: number;
     elevation: GraphDataView<'float32'>;
     filled: GraphDataView<'float32'>;
     settings: GraphDataView<'float32'>;
@@ -72,7 +72,7 @@ export function createTerrainFlowFillNodes<Parameters>(
     width: props.width,
     height: props.height,
     cellSizeMode: props.cellSizeMode,
-    maxIterations: props.maxIterations
+    maximumIterations: props.maximumIterations
   };
   const {relaxation, resetNodes} = createRasterTiledRelaxation<Parameters>(
     graph,
@@ -326,8 +326,8 @@ ${TERRAIN_FLOW_TOUR_RESOLVED_WGSL}`,
 
 /**
  * Returns the D8 accumulation nodes. Unit-weight accumulation ('cells' without `runoff`) runs on
- * the Euler tour of the receiver forest and ignores `maxIterations`; weighted accumulation (`runoff`
- * or area) is the deterministic pull: sentinel fill, loop reset, and `maxIterations` gated rounds.
+ * the Euler tour of the receiver forest and ignores `maximumIterations`; weighted accumulation (`runoff`
+ * or area) is the deterministic pull: sentinel fill, loop reset, and `maximumIterations` gated rounds.
  *
  * @internal
  */
@@ -335,7 +335,7 @@ export function createTerrainFlowAccumulationNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: TerrainFlowGrid & {
     id: string;
-    maxIterations: number;
+    maximumIterations: number;
     elevation: GraphDataView<'float32'>;
     receivers: GraphDataView<'uint32'>;
     accumulation: GraphDataView<'float32'>;
@@ -440,7 +440,7 @@ fn tryFinalize(cell: u32) -> bool {
       gateId: `${props.id}-accumulate-gate`,
       operation: OPERATION,
       state,
-      maxIterations: props.maxIterations,
+      maximumIterations: props.maximumIterations,
       createRound: ({nodeId, slotBinding, markChangedWGSL, condition, extraResources}) =>
         createWGSLKernelNode<Parameters>(graph, {
           id: nodeId,

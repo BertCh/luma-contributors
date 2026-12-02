@@ -321,7 +321,7 @@ export const terrainFeaturesMode: SpatialAnalysisModeDefinition = {
             mipLevelCount: 1
           }) as GraphTextureView<'rgba8unorm'>
         },
-        output: {values: decodedValuesView, outputValidity: decodedValidityView}
+        output: {values: decodedValuesView, validity: decodedValidityView}
       })
     );
     const spikeRepair = resources.track(
@@ -343,7 +343,7 @@ export const terrainFeaturesMode: SpatialAnalysisModeDefinition = {
             'float32',
             pixelCount
           ),
-          outputValidity: importGraphBuffer(
+          validity: importGraphBuffer(
             prepGraph,
             'repaired-validity',
             repairedValidity,

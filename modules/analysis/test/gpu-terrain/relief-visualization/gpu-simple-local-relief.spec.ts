@@ -62,7 +62,7 @@ async function runSimpleLocalRelief(
       parameters: settings.importToGraph(graph),
       output: {
         relief: importGraphBuffer(graph, 'relief', reliefBuffer, 'float32', PIXEL_COUNT),
-        outputValidity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
+        validity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
       }
     })
   );

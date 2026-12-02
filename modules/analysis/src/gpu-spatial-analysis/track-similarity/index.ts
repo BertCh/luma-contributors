@@ -5,7 +5,6 @@
 export {
   GPUTrackSimilarity,
   decodeGPUTrackSimilarityPairStatus,
-  decodeGPUTrackSimilarityStatus,
   GPU_TRACK_SIMILARITY_MAXIMUM_PAIR_COUNT,
   GPU_TRACK_SIMILARITY_STATUS
 } from './gpu-track-similarity';

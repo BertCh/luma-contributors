@@ -26,7 +26,7 @@ it('rollup publishes source loss separately from its destination capacity', () =
   const graph = new GPUCommandGraph(device);
   const table = (name: string, capacity: number) => ({
     cells: createTransientView(graph, `${name}-cells`, 'uint32x2', capacity),
-    counts: createTransientView(graph, `${name}-counts`, 'uint32', capacity),
+    rowCount: createTransientView(graph, `${name}-counts`, 'uint32', capacity),
     status: {
       count: createTransientView(graph, `${name}-count`, 'uint32', 1),
       overflow: createTransientView(graph, `${name}-overflow`, 'uint32', 1),

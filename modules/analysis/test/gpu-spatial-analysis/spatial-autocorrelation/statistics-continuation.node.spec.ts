@@ -79,7 +79,7 @@ for (const Contributor of [GPULocalSpatialHeteroscedasticity, GPUMultivariateLoc
             statistic: view('float32', rows),
             status: view('uint32', rows),
             residualCount: view('uint32', 1),
-            count: view('uint32', 1)
+            includedCount: view('uint32', 1)
           }
         }).getCommandNodes(graph);
         const sources = getGPUCommandNodeKernelSources(nodes);
@@ -581,7 +581,7 @@ for (const kind of ['losh', 'geary', 'pick'] as const)
             ? new GPUMultivariateLocalGeary({
                 ...inputs,
                 variableCount: 1,
-                output: {statistic, status, count}
+                output: {statistic, status, includedCount: count}
               })
             : new GPUPickRegionMask({
                 picks: view('uint32', 4),
@@ -612,7 +612,7 @@ for (const kind of ['losh', 'geary', 'pick'] as const)
                 output: {
                   statistic,
                   status,
-                  count: graph.createDataView(packed.buffer, {
+                  includedCount: graph.createDataView(packed.buffer, {
                     format: 'uint32',
                     length: 1,
                     byteOffset: 4

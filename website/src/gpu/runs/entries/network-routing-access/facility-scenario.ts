@@ -4,12 +4,14 @@
 // addFacilityScenarioRecipe: try a facility scenario against a reusable cost matrix. Opening or
 // closing sites only rewrites a mask, so the picture updates without recompiling.
 
-import {getGPUNetworkAccessibilityParameterValues} from '@luma-contributors/analysis/gpu-network';
-import {addFacilityScenarioRecipe} from '@luma-contributors/analysis/gpu-network';
+import {
+  addFacilityScenarioRecipe,
+  getGPUNetworkAccessibilityParameterValues,
+  GPUNetworkCostMatrix
+} from '@luma-contributors/analysis/gpu-network';
 import {defineOperationRun} from '../../define-run';
-import {addCostMatrix, createAccessScene, uploadSearch} from './shared/access';
+import {createAccessScene, getFacilityMarkers, uploadSearch} from './shared/access';
 import type {RunGlyph} from '../../interaction';
-import {getFacilityMarkers} from './shared/access';
 import {addFlaggedIds, addThresholdedIds} from './shared/display';
 import {findEmptyPoint, getRoadContext, uploadRoads} from './shared/roads';
 import {parameters} from './facility-scenario.parameters';
@@ -28,14 +30,19 @@ export default defineOperationRun({
   build(builder, scene) {
     const {network} = scene;
     const search = uploadSearch(builder, network);
-    // Facility-major costs to the demand locations.
-    const matrix = addCostMatrix(
-      builder,
-      search,
-      scene.facilityNodes,
-      network.nodeCount,
-      scene.demandNodes
-    );
+    const costs = builder.allocate('cost-matrix', 'float32', FACILITY_COUNT * DEMAND_COUNT);
+    const converged = builder.allocate('matrix-converged', 'uint32', 1);
+    const matrix = new GPUNetworkCostMatrix({
+      // The street fixture has symmetric edges and costs, so its CSR is also the reverse CSR.
+      topology: search.topology,
+      direction: 'target-to-start',
+      startNodes: builder.upload('start-nodes', 'uint32', scene.facilityNodes).view,
+      targetNodes: builder.upload('target-nodes', 'uint32', scene.demandNodes).view,
+      costLimit: search.costLimit.view,
+      maximumIterations: 48,
+      output: {costs: costs.view, status: {converged: converged.view}}
+    });
+    builder.graph.add(matrix);
     const mask = builder.allocate('facility-mask', 'uint32', FACILITY_COUNT);
     const thresholdBuffer = builder.allocate('threshold', 'float32', 1);
     const parameterBuffer = builder.allocate('parameters', 'float32', 4);
@@ -44,9 +51,10 @@ export default defineOperationRun({
     const nearestFacilities = builder.allocate('nearest-facilities', 'uint32', DEMAND_COUNT);
     const covered = builder.allocate('covered', 'float32', 1);
     const uncovered = builder.allocate('uncovered', 'float32', 1);
+    const unknownDemand = builder.allocate('unknown-demand', 'float32', 1);
     const invalid = builder.allocate('invalid', 'uint32', 1);
     addFacilityScenarioRecipe(builder.graph, {
-      costs: matrix.view,
+      matrix: matrix.result,
       demand: builder.upload('demand', 'float32', scene.population).view,
       supply: builder.upload('supply', 'float32', scene.supply).view,
       facilityMask: mask.view,
@@ -57,6 +65,7 @@ export default defineOperationRun({
         nearestFacilities: nearestFacilities.view,
         coveredDemand: covered.view,
         uncoveredDemand: uncovered.view,
+        unknownDemand: unknownDemand.view,
         invalidDemandCount: invalid.view
       }
     });
@@ -66,6 +75,7 @@ export default defineOperationRun({
         mask,
         covered,
         uncovered,
+        unknownDemand,
         facilityIds: addFlaggedIds(builder, {id: 'open', flags: mask, count: FACILITY_COUNT}),
         accessibility,
         nearestFacilities,
@@ -118,6 +128,7 @@ export default defineOperationRun({
       inputs.closed = closed;
       const covered = peek(outputs.covered);
       const uncovered = peek(outputs.uncovered);
+      const unknownDemand = peek(outputs.unknownDemand);
       const glyphs: RunGlyph[] = [];
       if (closed >= 0) {
         const x = inputs.facilityPositions[closed * 2];
@@ -127,7 +138,8 @@ export default defineOperationRun({
           {shape: 'line', from: [x - 0.03, y + 0.03], to: [x + 0.03, y - 0.03]}
         );
       }
-      const total = covered && uncovered ? covered[0] + uncovered[0] : 0;
+      const total =
+        covered && uncovered ? covered[0] + uncovered[0] + (unknownDemand?.[0] ?? 0) : 0;
       return {
         spotlight: null,
         rerun: changed,

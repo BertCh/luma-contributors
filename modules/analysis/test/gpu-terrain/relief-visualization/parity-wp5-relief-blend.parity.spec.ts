@@ -57,7 +57,7 @@ for (const fixture of BLEND_CASES) {
           output: {
             blend: importGraphBuffer(graph, 'blend', outputs.blend, 'float32', count),
             color: importGraphBuffer(graph, 'color', outputs.color, 'uint32', count),
-            outputValidity: importGraphBuffer(graph, 'validity', outputs.validity, 'uint32', count)
+            validity: importGraphBuffer(graph, 'validity', outputs.validity, 'uint32', count)
           }
         })
       );

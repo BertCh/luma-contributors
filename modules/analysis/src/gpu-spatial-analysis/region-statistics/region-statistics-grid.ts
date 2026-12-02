@@ -141,7 +141,12 @@ fn readItem(item: u32) -> vec4f {
   const [domainMinX, domainMinY, domainMaxX, domainMaxY] = index.bounds;
   const rows = createTransientView(graph, `${id}-candidate-rows`, 'uint32', capacity);
   const count = createTransientView(graph, `${id}-candidate-count`, 'uint32', 1);
-  const queryOverflow = createTransientView(graph, `${id}-candidate-overflow`, 'uint32', 1);
+  const queryOverflow = createTransientView(
+    graph,
+    `${id}-internal-candidate-overflow`,
+    'uint32',
+    1
+  );
   const rangeStart = createTransientView(graph, `${id}-range-start`, 'uint32', height);
   const rangeLength = createTransientView(graph, `${id}-range-length`, 'uint32', height + 1);
   const rangePrefix = createTransientView(graph, `${id}-range-prefix`, 'uint32', height + 1);

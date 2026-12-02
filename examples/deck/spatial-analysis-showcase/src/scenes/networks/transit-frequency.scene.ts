@@ -244,9 +244,9 @@ compiled.encode(commandEncoder, {parameters: undefined});
 graph2.add(new GPUTrajectoryMetrics({spatialContext: trips.spatialContext, positions, timestamps, trackOffsets, output: {trackLengths, trackDurations, averageSpeeds}}));
 graph2.add(new GPUGroupStatistics({
   keys: lineIds, keyCount: lineCount,       // dense: row k is line k
-  columns: [{values: trackLengths, statistics: ['sum'], output: {sumValues}},
-            {values: averageSpeeds, statistics: ['mean', 'median'], output: {means, medians}}],
-  output: {keys, counts: tripsPerLine, status: {count, overflow}}
+  columns: [{values: trackLengths, statistics: ['sum'], output: {sum: sumValues}},
+            {values: averageSpeeds, statistics: ['mean', 'median'], output: {mean: means, median: medians}}],
+  output: {keys, rowCount: tripsPerLine, status: {count, overflow}}
 }));`,
 
   about: {

@@ -23,6 +23,27 @@ it('final3 local variability retains every declared bounded-status view in both 
   const view = (format: 'uint32' | 'float32', length: number) =>
     createTransientView(graph, `h3-${serial++}`, format, length);
   try {
+    // Producer stopping evidence (converged, iterationLimitReached, unresolvedCount) is not a
+    // bounded-status view Moran can qualify: since C5 R15 F2 it is rejected at construction.
+    const declare = (status: Record<string, unknown>) =>
+      addLocalVariabilityRecipe(graph, {
+        weights: {
+          offsets: view('uint32', 5),
+          neighbors: view('uint32', 6),
+          weights: view('float32', 6),
+          status
+        },
+        values: view('float32', 4),
+        parameters: view('float32', 8)
+      } as never);
+    for (const stopping of ['converged', 'iterationLimitReached', 'unresolvedCount'])
+      expect(() =>
+        declare({
+          overflow: view('uint32', 1),
+          candidateOverflow: view('uint32', 1),
+          [stopping]: view('uint32', 1)
+        })
+      ).toThrow(new RegExp(`weights\\.status\\.${stopping} cannot be qualified`));
     const status = Object.fromEntries(
       [
         'overflow',
@@ -32,21 +53,10 @@ it('final3 local variability retains every declared bounded-status view in both 
         'invalidCount',
         'approximation',
         'uncertainCount',
-        'iterationCount',
-        'converged',
-        'iterationLimitReached'
+        'iterationCount'
       ].map(name => [name, view('uint32', 1)])
     );
-    const result = addLocalVariabilityRecipe(graph, {
-      weights: {
-        offsets: view('uint32', 5),
-        neighbors: view('uint32', 6),
-        weights: view('float32', 6),
-        status
-      },
-      values: view('float32', 4),
-      parameters: view('float32', 8)
-    } as never);
+    const result = declare(status);
     for (const [name, value] of Object.entries(status)) {
       expect(result.intermediates.weights.status?.[name as 'overflow'] === value, name).toBe(true);
       expect(

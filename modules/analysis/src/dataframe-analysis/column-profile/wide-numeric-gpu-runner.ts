@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, type CommandEncoder, type Device} from '@luma.gl/core';
 import {GPUCommandGraph, addGPUCommandNodes} from '@luma.gl/graph/gpu-core';
 import {
   validateCapacity,
@@ -27,6 +27,7 @@ export async function runWideNumericKernel(props: WideNumericKernelProps): Promi
     byteLength,
     'Reduce resultWordCount'
   );
+  const graph = new GPUCommandGraph(device, {id: props.id});
   const output = device.createBuffer({
     id: `${props.id}-result`,
     data: props.initialWords
@@ -34,8 +35,6 @@ export async function runWideNumericKernel(props: WideNumericKernelProps): Promi
       : new Uint32Array(byteLength / 4),
     usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
   });
-  const graph = new GPUCommandGraph(device, {id: props.id});
-  let compiled: ReturnType<GPUCommandGraph['compile']> | undefined;
   try {
     const result = graph.createDataView(
       graph.importBuffer({id: 'result', byteLength, usage: output.usage}, output),
@@ -43,16 +42,26 @@ export async function runWideNumericKernel(props: WideNumericKernelProps): Promi
     );
     const scan = new GPUWideNumericScan({...props, output: result});
     addGPUCommandNodes(graph, scan.getCommandNodes(graph));
-    compiled = graph.compile();
-    const encoder = device.createCommandEncoder();
-    compiled.encode(encoder, {parameters: undefined});
-    device.submit(encoder.finish());
-    const bytes = await output.readAsync(0, byteLength);
-    return new Uint32Array(
-      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + props.resultWordCount * 4)
-    );
+    const compiled = graph.compile();
+    try {
+      let encoder: CommandEncoder | undefined = device.createCommandEncoder();
+      try {
+        compiled.encode(encoder, {parameters: undefined});
+        const commands = encoder.finish();
+        // A successful finish releases the encoder and transfers ownership to the command buffer.
+        encoder = undefined;
+        device.submit(commands);
+      } finally {
+        encoder?.destroy();
+      }
+      const bytes = await output.readAsync(0, byteLength);
+      return new Uint32Array(
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + props.resultWordCount * 4)
+      );
+    } finally {
+      compiled.destroy();
+    }
   } finally {
-    compiled?.destroy();
     output.destroy();
   }
 }

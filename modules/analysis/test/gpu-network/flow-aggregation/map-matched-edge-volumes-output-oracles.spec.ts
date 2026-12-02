@@ -5,8 +5,8 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {
   GPUMapMatchedEdgeVolumes,
-  type GPUFlowAggregationOutput
-} from '../../../src/gpu-network/flow-aggregation/index';
+  type GPUMapMatchedEdgeVolumesProps
+} from '../../../src/gpu-network/flow-aggregation/gpu-map-matched-edge-volumes';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {createOracleContext} from '../adjacency-matrix/network-output-oracle-test-utils';
 
@@ -23,7 +23,8 @@ it('edge-volume transition status separates top-list overflow from pair-table ov
         count: output('count', 'uint32'),
         overflow: output('overflow', 'uint32'),
         requiredCount: output('required', 'uint32'),
-        pairOverflow: output('pair-overflow', 'uint32')
+        pairOverflow: output('pair-overflow', 'uint32'),
+        candidateOverflow: output('candidate-overflow', 'uint32')
       }
     };
     const edgeVolumes = output('volumes', 'uint32', 8);
@@ -52,6 +53,9 @@ it('edge-volume transition status separates top-list overflow from pair-table ov
         transitionPairCapacity === 8 ? 1 : 0
       ]);
       expect(await read(transitions.status.pairOverflow)).toEqual([
+        transitionPairCapacity === 1 ? 1 : 0
+      ]);
+      expect(await read(transitions.status.candidateOverflow)).toEqual([
         transitionPairCapacity === 1 ? 1 : 0
       ]);
       // Which pair wins a full one-slot table is intentionally unspecified.
@@ -88,9 +92,13 @@ it('edge-volume transitions distinguish incoming and outgoing extents repeated w
   ] as const) {
     const context = createOracleContext(device);
     const {graph, input, output, read} = context;
-    const transitions: GPUFlowAggregationOutput = {
+    const transitions: NonNullable<GPUMapMatchedEdgeVolumesProps['output']['transitions']> = {
       ids: output('ids', 'uint32', 2),
-      status: {count: output('count', 'uint32'), overflow: output('overflow', 'uint32')}
+      status: {
+        count: output('count', 'uint32'),
+        overflow: output('overflow', 'uint32'),
+        candidateOverflow: output('candidate-overflow', 'uint32')
+      }
     };
     const optional = selected
       ? output(
@@ -152,11 +160,12 @@ it('edge-volume transitions have hand-counted pairs with each optional view alon
     const {graph, input, output, read} = context;
     const edgeVolumes = output('volumes', 'uint32', 8);
     const loss = output('loss', 'uint32');
-    const transitions: GPUFlowAggregationOutput = {
+    const transitions: NonNullable<GPUMapMatchedEdgeVolumesProps['output']['transitions']> = {
       ids: output('ids', 'uint32', 3),
       status: {
         count: output('count', 'uint32'),
-        overflow: output('overflow', 'uint32')
+        overflow: output('overflow', 'uint32'),
+        candidateOverflow: output('candidate-overflow', 'uint32')
       }
     };
     const optional = selected

@@ -35,26 +35,26 @@ export function getFusedStatisticsNodes<Parameters>(
     zoneCapacity: number;
     ignoredZone: number;
     cellCount: number;
-    cellCounts?: GraphDataView<'uint32'>;
-    valueCounts?: GraphDataView<'uint32'>;
-    minimums?: GraphDataView<'float32'>;
-    maximums?: GraphDataView<'float32'>;
+    cellCountView?: GraphDataView<'uint32'>;
+    validCountView?: GraphDataView<'uint32'>;
+    minimum?: GraphDataView<'float32'>;
+    maximum?: GraphDataView<'float32'>;
     overflow?: GraphDataView<'uint32'>;
   }
 ): GPUCommandNode<Parameters>[] {
   const {id, zoneCapacity, cellCount} = props;
   const columns = [
-    {name: 'cellCounts', view: props.cellCounts, initial: '0u', merge: 'atomicAdd'},
-    {name: 'valueCounts', view: props.valueCounts, initial: '0u', merge: 'atomicAdd'},
-    {name: 'minimums', view: props.minimums, initial: '0xffffffffu', merge: 'atomicMin'},
-    {name: 'maximums', view: props.maximums, initial: '0u', merge: 'atomicMax'}
+    {name: 'cellCounts', view: props.cellCountView, initial: '0u', merge: 'atomicAdd'},
+    {name: 'valueCounts', view: props.validCountView, initial: '0u', merge: 'atomicAdd'},
+    {name: 'minimums', view: props.minimum, initial: '0xffffffffu', merge: 'atomicMin'},
+    {name: 'maximums', view: props.maximum, initial: '0u', merge: 'atomicMax'}
   ].filter(column => column.view) as {
     name: string;
     view: GraphDataView;
     initial: string;
     merge: string;
   }[];
-  const needsValues = Boolean(props.valueCounts || props.minimums || props.maximums);
+  const needsValues = Boolean(props.validCountView || props.minimum || props.maximum);
   const cellsPerThread = clamp(Math.ceil(zoneCapacity / 32), 8, 64);
   const nodes: GPUCommandNode<Parameters>[] = [];
 
@@ -105,8 +105,8 @@ export function getFusedStatisticsNodes<Parameters>(
   const tables = columns
     .map(column => `var<workgroup> local_${column.name}: array<atomic<u32>, ${zoneCapacity}>;`)
     .join('\n');
-  const hasMinimum = Boolean(props.minimums);
-  const hasMaximum = Boolean(props.maximums);
+  const hasMinimum = Boolean(props.minimum);
+  const hasMaximum = Boolean(props.maximum);
   nodes.push(
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-zone-reduce`,
@@ -141,12 +141,12 @@ fn encodeOrderedFloat(value: f32) -> u32 {
       ${props.overflow ? 'if (zone != IGNORED) {\n        atomicStore(&overflowFlag[overflowFlagOffset], 1u);\n      }' : ''}
       continue;
     }
-    ${props.cellCounts ? 'atomicAdd(&local_cellCounts[zone], 1u);' : ''}
+    ${props.cellCountView ? 'atomicAdd(&local_cellCounts[zone], 1u);' : ''}
     ${
       needsValues
         ? `let value = values[valuesOffset + cell];
     if (validity[validityOffset + cell] != 0u && isFiniteValue(value)) {
-      ${props.valueCounts ? 'atomicAdd(&local_valueCounts[zone], 1u);' : ''}
+      ${props.validCountView ? 'atomicAdd(&local_valueCounts[zone], 1u);' : ''}
       ${hasMinimum || hasMaximum ? 'let key = encodeOrderedFloat(value);' : ''}
       ${hasMinimum ? 'atomicMin(&local_minimums[zone], key);' : ''}
       ${hasMaximum ? 'atomicMax(&local_maximums[zone], key);' : ''}

@@ -263,16 +263,16 @@ test('B8 duration evidence enables realized view while partial and indirect iter
   context.record.metrics![0].nodes = measurements;
   expect(REALIZED_VIEW.satisfies(context)).toEqual({ok: true});
   let model = buildRealizedViewModel(context);
-  expect(model.loops[0].executedIterations).toBeUndefined();
+  expect(model.loops[0].iterationCount).toBeUndefined();
   expect(model.loops[0].executedIterationsLowerBound).toBe(1);
   expect(REALIZED_VIEW.describe(model, context).keyNumber.value).toBe('unknown');
   measurements['relax-1'] = {cpuEncodeMs: 0, outcome: 'indirect'};
   model = buildRealizedViewModel(context);
-  expect(model.loops[0].executedIterations).toBeUndefined();
+  expect(model.loops[0].iterationCount).toBeUndefined();
   measurements['relax-1'] = {cpuEncodeMs: 0, outcome: 'indirect', gpuTimeMs: 2};
-  expect(buildRealizedViewModel(context).loops[0].executedIterations).toBe(2);
+  expect(buildRealizedViewModel(context).loops[0].iterationCount).toBe(2);
   measurements['relax-1'] = {cpuEncodeMs: 0, outcome: 'skipped'};
-  expect(buildRealizedViewModel(context).loops[0].executedIterations).toBe(1);
+  expect(buildRealizedViewModel(context).loops[0].iterationCount).toBe(1);
 });
 
 test('Earlier ROAD-111 description separates captured frames from unknown executions', () => {

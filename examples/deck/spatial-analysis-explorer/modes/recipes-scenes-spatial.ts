@@ -891,9 +891,9 @@ export const buildDriveTimeScene: RecipeSceneBuilder = async host => {
       demandBands: demandBands.view,
       bands: {
         keys: bandKeys.view,
-        counts: bandCounts.view,
+        rowCount: bandCounts.view,
         status: {count: bandCount.view, overflow: bandOverflow.view},
-        sumValues: bandSums.view
+        sum: bandSums.view
       }
     },
     isochrones: {
@@ -904,7 +904,7 @@ export const buildDriveTimeScene: RecipeSceneBuilder = async host => {
         resolution: DRIVE_CELL_RESOLUTION,
         table: {
           cells: tableCells.view,
-          counts: tableCounts.view,
+          rowCount: tableCounts.view,
           status: {count: tableCount.view, overflow: tableOverflow.view}
         },
         output: {
@@ -1214,12 +1214,12 @@ export const buildStraightLineScene: RecipeSceneBuilder = async host => {
       allocation: allocation.view,
       distances: distances.view,
       statistics: {
-        cellCounts: cellCounts.view,
-        valueCounts: valueCounts.view,
-        sums: sums.view,
-        means: means.view,
-        minimums: minimums.view,
-        maximums: maximums.view
+        cellCount: cellCounts.view,
+        validCount: valueCounts.view,
+        sum: sums.view,
+        mean: means.view,
+        minimum: minimums.view,
+        maximum: maximums.view
       }
     }
   });

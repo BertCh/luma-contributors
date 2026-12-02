@@ -169,7 +169,7 @@ it('preflights aligned input ranges and derived scratch before declaring any gra
               parameters,
               output: {
                 totals: props.categorical.output.coverageSums,
-                means: props.categorical.output.classAreas,
+                mean: props.categorical.output.classAreas,
                 coveredArea: props.categorical.output.coveredArea,
                 validArea: props.categorical.output.validArea,
                 validity: props.categorical.output.validity
@@ -323,7 +323,7 @@ it('audits generated categorical variants and the zonal consumer against the ful
     parameters: coverage.parameters,
     output: {
       totals: categorical.output.coverageSums,
-      means: categorical.output.classAreas,
+      mean: categorical.output.classAreas,
       coveredArea: categorical.output.coveredArea,
       validArea: categorical.output.validArea,
       validity: categorical.output.validity
@@ -374,7 +374,7 @@ it('preflights backing buffers and derived scratch against maxBufferSize before 
                 parameters,
                 output: {
                   totals: categorical.output.coverageSums,
-                  means: categorical.output.classAreas,
+                  mean: categorical.output.classAreas,
                   coveredArea: categorical.output.coveredArea,
                   validArea: categorical.output.validArea,
                   validity: categorical.output.validity
@@ -434,7 +434,7 @@ it('uses floating literals for large finite cell areas and refuses unrepresentab
         coverage: coverage.output,
         output: {
           totals: categorical.output.coverageSums,
-          means: categorical.output.classAreas,
+          mean: categorical.output.classAreas,
           coveredArea: categorical.output.coveredArea,
           validArea: categorical.output.validArea,
           validity: categorical.output.validity

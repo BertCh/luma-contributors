@@ -105,6 +105,44 @@ function getAngularDistance(
   return Math.acos(Math.min(1, Math.max(-1, dot)));
 }
 
+it('GPUPointBuffer places the north vertex of a 1500 km ring within 5 metres', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const center = [0, 60] as const;
+  const radius = 1_500_000;
+  const verticesPerRing = 4;
+  const graph = new GPUCommandGraph(device, {id: 'point-buffer-large-ring'});
+  const pointBuffer = createInputBuffer(device, Float32Array.from(center));
+  const parameterBuffer = createInputBuffer(device, getGPUPointBufferParameterValues(radius));
+  const offsetBuffer = createOutputBuffer(device, verticesPerRing * 2);
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    graph.add(
+      new GPUPointBuffer({
+        points: importGraphBuffer(graph, 'points', pointBuffer, 'float32x2', 1),
+        parameters: importGraphBuffer(graph, 'parameters', parameterBuffer, 'float32', 2),
+        offsets: importGraphBuffer(graph, 'offsets', offsetBuffer, 'float32x2', verticesPerRing),
+        verticesPerRing,
+        spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}
+      })
+    );
+    compiled = graph.compile();
+    submitGraph(device, compiled, undefined);
+    const offsets = await readFloat32(offsetBuffer, verticesPerRing * 2);
+    const [longitudeOffset, latitudeOffset] = getDestinationOffset(...center, radius, 0);
+    const error = getAngularDistance(
+      [center[0] + longitudeOffset, center[1] + latitudeOffset],
+      [center[0] + offsets[0], center[1] + offsets[1]]
+    );
+    expect(error * EARTH_RADIUS_METERS).toBeLessThan(5);
+  } finally {
+    compiled?.destroy();
+    pointBuffer.destroy();
+    parameterBuffer.destroy();
+    offsetBuffer.destroy();
+  }
+});
+
 it('GPUPointBuffer geographic rings stay valid at the poles and across the antimeridian', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

@@ -129,7 +129,7 @@ export type GPUTerrainDerivativesOutput = TerrainOutputSelection<{
   /** Hillshade per pixel in `[0, 1]`. */
   hillshade?: GraphDataView<'float32'>;
   /** Per-pixel 1 where every output is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
   /** Storage texture (`r32float` or `rgba32float`, channel 0) receiving the hillshade. */
   hillshadeTexture?: GraphTextureView<'r32float' | 'rgba32float'>;
 }>;
@@ -179,7 +179,7 @@ const OUTPUT_FIELDS = [
   'slope',
   'aspect',
   'hillshade',
-  'outputValidity',
+  'validity',
   'hillshadeTexture'
 ] as const satisfies readonly (keyof GPUTerrainDerivativesOutput)[];
 
@@ -250,7 +250,7 @@ export class GPUTerrainDerivatives implements GPUCommandNodeProducer, GPURasterH
       !output.slope &&
       !output.aspect &&
       !output.hillshade &&
-      !output.outputValidity &&
+      !output.validity &&
       !output.hillshadeTexture
     ) {
       throw new Error(`${id} requires at least one output`);
@@ -259,7 +259,7 @@ export class GPUTerrainDerivatives implements GPUCommandNodeProducer, GPURasterH
       ['slope', output.slope, 'float32'],
       ['aspect', output.aspect, 'float32'],
       ['hillshade', output.hillshade, 'float32'],
-      ['outputValidity', output.outputValidity, 'uint32']
+      ['validity', output.validity, 'uint32']
     ] as const) {
       if (view) {
         validateSinglePackedView(view, [format], `${id} output.${name}`);
@@ -288,7 +288,7 @@ export class GPUTerrainDerivatives implements GPUCommandNodeProducer, GPURasterH
     }
     validateRasterBuffersDistinct(
       id,
-      [output.slope, output.aspect, output.hillshade, output.outputValidity],
+      [output.slope, output.aspect, output.hillshade, output.validity],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
   }
@@ -312,7 +312,7 @@ export class GPUTerrainDerivatives implements GPUCommandNodeProducer, GPURasterH
       output.slope,
       output.aspect,
       output.hillshade,
-      output.outputValidity
+      output.validity
     ]);
     const pixelCount = width * height;
     // The one-sided ring is extrapolated from calibrated values, so that path canonicalizes first
@@ -386,7 +386,7 @@ export class GPUTerrainDerivatives implements GPUCommandNodeProducer, GPURasterH
         slope: output.slope,
         aspect: output.aspect,
         hillshade: hillshadeTarget,
-        validity: output.outputValidity,
+        validity: output.validity,
         cellSizeMode: props.cellSizeMode ?? 'uniform',
         slopeUnits: props.slopeUnits ?? 'degrees',
         rowDirection: this.rowDirection,

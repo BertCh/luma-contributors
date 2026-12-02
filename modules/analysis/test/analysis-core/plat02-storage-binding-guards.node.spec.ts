@@ -53,9 +53,9 @@ function createTemporalReduction({graph, view}: Context, rows: number) {
     cellCount: 3,
     bucketCount: 4,
     output: {
-      counts: view('uint32', 12),
-      minimums: view('float32', 12),
-      maximums: view('float32', 12),
+      validCount: view('uint32', 12),
+      minimum: view('float32', 12),
+      maximum: view('float32', 12),
       first: view('float32', 12),
       last: view('float32', 12),
       occupiedSlots: {
@@ -74,7 +74,7 @@ function createCellAggregation({view}: Context, rows: number) {
     positions: view('float32x2', rows),
     output: {
       cells: view('uint32x2', capacity),
-      counts: view('uint32', capacity),
+      rowCount: view('uint32', capacity),
       status: {count: view('uint32', 1), overflow: view('uint32', 1)}
     }
   });

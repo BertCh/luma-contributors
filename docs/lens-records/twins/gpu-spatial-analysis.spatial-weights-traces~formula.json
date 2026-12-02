@@ -13,7 +13,7 @@
     "value": "3/3"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>spatial-weights-traces</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\begin{aligned}\n\\term{infinityNorm}{s}&amp;=\\max_i\\sum_j|w_{ij}|\\\\\n\\term{powerTraces}{c_q}&amp;=\\operatorname{tr}\\!\\big((W/s)^q\\big)=\\sum_i e_i^\\top (W/s)^q e_i\\\\\n\\term{powerSums}{m_q}&amp;=\\mathbf 1^\\top (W/s)^q\\,\\mathbf 1\n\\end{aligned}</pre><p class=\"lens-ascii\">s = max_i sum_j |w_ij| (largest absolute row sum; 1 for row-standardised W). c_q = tr((W/s)^q) = sum_i e_i&#39;(W/s)^q e_i from one unit-vector chain per row (exact mode; stochastic mode averages Rademacher probes z&#39;(W/s)^q z). m_q = 1&#39;(W/s)^q 1 from one chain started at the ones vector. Series downstream run in rho*s.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-weights-traces-compiled:spatial-weights-traces-norm-merge\" data-value=\"infinityNorm\">infinityNorm · output · infinityNorm</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-weights-traces-compiled:spatial-weights-traces-final-merge\" data-value=\"powerTraces\">powerTraces · output · powerTraces</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-weights-traces-compiled:spatial-weights-traces-sums-merge\" data-value=\"powerSums\">powerSums · output · powerSums</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>spatial-weights-traces</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\begin{aligned}\n\\term{infinityNorm}{s}&amp;=\\max_i\\sum_j|w_{ij}|\\\\\n\\term{powerTraces}{c_q}&amp;=\\operatorname{tr}\\!\\big((W/s)^q\\big)=\\sum_i e_i^\\top (W/s)^q e_i\\\\\n\\term{powerSums}{m_q}&amp;=\\mathbf 1^\\top (W/s)^q\\,\\mathbf 1\n\\end{aligned}</pre><p class=\"lens-ascii\">s = max_i sum_j |w_ij| (largest absolute row sum; 1 for row-standardised W). c_q = tr((W/s)^q) = sum_i e_i&#39;(W/s)^q e_i from one unit-vector chain per row (exact mode; stochastic mode averages Rademacher probes z&#39;(W/s)^q z). m_q = 1&#39;(W/s)^q 1 from one chain started at the ones vector. Series downstream run in rho*s.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-weights-traces-compiled:spatial-weights-traces-norm-merge\" data-value=\"gpu-spatial-analysis.spatial-weights-traces-compiled:spatial-weights-traces-norm-merge\" data-symbol-id=\"infinityNorm\">infinityNorm · output · infinityNorm</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-weights-traces-compiled:spatial-weights-traces-final-merge\" data-value=\"gpu-spatial-analysis.spatial-weights-traces-compiled:spatial-weights-traces-final-merge\" data-symbol-id=\"powerTraces\">powerTraces · output · powerTraces</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-weights-traces-compiled:spatial-weights-traces-sums-merge\" data-value=\"gpu-spatial-analysis.spatial-weights-traces-compiled:spatial-weights-traces-sums-merge\" data-symbol-id=\"powerSums\">powerSums · output · powerSums</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -72,8 +72,8 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:32.863Z",
-    "runId": "run-ff6e47f8",
+    "date": "2026-12-02T09:40:57.977Z",
+    "runId": "run-ca13e724",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -81,7 +81,7 @@
     ]
   },
   "state": {
-    "runId": "run-ff6e47f8",
+    "runId": "run-ca13e724",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

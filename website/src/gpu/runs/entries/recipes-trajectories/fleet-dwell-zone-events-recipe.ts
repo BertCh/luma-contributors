@@ -73,7 +73,7 @@ export default defineOperationRun({
           eventZones: eventZones.view,
           eventTypes: eventTypes.view
         },
-        table: {sumValues: zoneTotals.view},
+        table: {sum: zoneTotals.view},
         status: {candidateOverflow: scratchCandidateOverflow.view}
       }
     });

@@ -863,8 +863,8 @@ for (const family of ['quadbin', 'h3'] as const) {
       // Read the joined table through explicit caller buffers below: its rows are study cells.
       // Recipe tables expose internally allocated columns; use separate copy nodes for readback.
       for (const [name, source, target, type] of [
-        ['joined-counts-copy', recipe.table!.counts, counts.view, 'u32'],
-        ['joined-sums-copy', recipe.table!.sumValues!, sums.view, 'f32'],
+        ['joined-counts-copy', recipe.table!.rowCount, counts.view, 'u32'],
+        ['joined-sums-copy', recipe.table!.sum!, sums.view, 'f32'],
         ['joined-loss-copy', recipe.table!.status.candidateOverflow!, joinedLoss.view, 'u32']
       ] as const) {
         fixture.graph.add(createRecipeLossReadback(fixture.graph, name, source, target, type));

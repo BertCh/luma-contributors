@@ -23,15 +23,17 @@ import {getBoundsReductionNodes} from '../hilbert-keys/bounds-reduction';
 import {BIN_INDEX_WGSL} from './bin-index-wgsl';
 import {GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS} from './geographically-weighted-regression-parameters';
 import {getCholeskyWGSL} from './spatial-regression-solve';
-import {
-  getEquilibratedCholeskyWGSL,
-  getLocalKernelWeightWGSL
-} from './local-weighted-least-squares-wgsl';
+import {getEquilibratedCholeskyWGSL} from './local-weighted-least-squares-wgsl';
 import {
   getGTWRGridAdaptiveBandwidthWGSL,
   GPU_GTWR_MINIMUM_CANDIDATE_RADIUS,
   GPU_GTWR_MINIMUM_NORMAL_VALUE
 } from './gtwr-adaptive-grid-wgsl';
+import {
+  getGTWRWeightWGSL,
+  GPU_GTWR_SAFE_COORDINATE_MAGNITUDE,
+  GTWR_EXTREME_COORDINATE_WGSL
+} from './gtwr-bandwidth-search';
 import {createGTWRIndexedSummaryNodes} from './gtwr-indexed-summary';
 import type {GPUGeographicallyTemporallyWeightedRegressionProps} from './gpu-geographically-temporally-weighted-regression';
 
@@ -102,12 +104,14 @@ const GRID_DIMENSION: u32 = ${dimension}u;
 ${LOCAL_REGRESSION_INTERCEPT_WGSL}
 ${ROUNDED_DIFFERENCE_WGSL}
 ${IS_FINITE_BITS_WGSL}
-${GET_NAN_WGSL}
+${GET_NAN_WGSL}`;
+  const bins = /* wgsl */ `
 ${BIN_INDEX_WGSL}
-// Opposite finite extrema can overflow their difference; scale only the bin mapping in that case.
+// Keep extreme extents and their reciprocals normal even if division is lowered to a reciprocal.
 fn getGTWRBinIndex(value: f32, lower: f32, upper: f32) -> u32 {
-  if (!isFiniteBits(upper - lower)) {
-    return getBinIndex(value * 0.5, lower * 0.5, upper * 0.5, GRID_DIMENSION);
+  if (max(abs(lower), abs(upper)) > ${GPU_GTWR_SAFE_COORDINATE_MAGNITUDE / 2}) {
+    return getBinIndex(scaleGTWRExtremeCoordinate(value), scaleGTWRExtremeCoordinate(lower),
+      scaleGTWRExtremeCoordinate(upper), GRID_DIMENSION);
   }
   return getBinIndex(value, lower, upper, GRID_DIMENSION);
 }`;
@@ -182,7 +186,7 @@ fn readItem(row: u32) -> vec4f {
         {name: 'cellKeys', view: cellKeys, type: 'u32', access: 'read_write'},
         {name: 'sourceRows', view: sourceRows, type: 'u32', access: 'read_write'}
       ],
-      declarations: common,
+      declarations: `${common}\n${GTWR_EXTREME_COORDINATE_WGSL}\n${bins}`,
       body: `let base = recordsOffset + index * RECORD_WORDS;
   var key = ${cellCount}u;
   if (isFiniteBits(records[base])) {
@@ -225,11 +229,14 @@ fn readItem(row: u32) -> vec4f {
 ${IS_FINITE_VALUE_WGSL}
 ${getCholeskyWGSL(size, size)}
 ${getEquilibratedCholeskyWGSL(size)}
-${getLocalKernelWeightWGSL(props.gaussianCutoff ?? null)}
+${getGTWRWeightWGSL(props.gaussianCutoff ?? null)}
+${bins}
 ${props.adaptive ? getGTWRGridAdaptiveBandwidthWGSL() : ''}
 // Inclusive padded cell range. Exact original metric/weight tests reject false positives.
 fn getCellRange(origin: f32, reach: f32, lower: f32, upper: f32) -> vec2u {
-  if (!isFiniteBits(reach)) { return vec2u(0u, GRID_DIMENSION - 1u); }
+  if (max(abs(origin), reach) > GTWR_SAFE_COORDINATE_MAGNITUDE) {
+    return vec2u(0u, GRID_DIMENSION - 1u);
+  }
   let padded = reach * 1.0001 + abs(origin) * 2.4e-7;
   return vec2u(getGTWRBinIndex(clamp(origin - padded, lower, upper), lower, upper),
     getGTWRBinIndex(clamp(origin + padded, lower, upper), lower, upper));
@@ -279,7 +286,7 @@ function getIndexedFitBody(
 ): string {
   const size = columns + 1;
   return `let timeScale = parameters[parametersOffset + 1u];
-  let bandwidth = ${adaptive ? 'getAdaptiveBandwidth(index, parameters[parametersOffset], timeScale)' : 'parameters[parametersOffset]'};
+  let bandwidth = ${adaptive ? 'getAdaptiveBandwidth(index, parameters[parametersOffset], timeScale)' : 'getGTWRFixedBandwidth(parameters[parametersOffset])'};
   let originX = records[recordsOffset + RECORD_WORDS * index];
   var code = ${GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS.SINGULAR}u;
   var coefficient: array<f32, ${size}>;
@@ -291,7 +298,7 @@ function getIndexedFitBody(
   var hat = getNaN();
   if (!isFiniteBits(originX)) {
     code = ${GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS.EXCLUDED}u;
-  } else if (bandwidth > 0.0 && isFiniteBits(bandwidth) && timeScale >= 0.0 && isFiniteBits(timeScale)) {
+  } else if (isValidGTWRBandwidth(bandwidth) && timeScale >= 0.0 && isFiniteBits(timeScale)) {
     let originY = records[recordsOffset + RECORD_WORDS * index + 1u];
     let originTime = records[recordsOffset + RECORD_WORDS * index + 2u];
     let originBase = recordsOffset + index * RECORD_WORDS + 4u;
@@ -301,14 +308,21 @@ function getIndexedFitBody(
     for (var entry = 0u; entry < ${size * size}u; entry++) { normalMatrix[entry] = 0.0; }
     for (var column = 0u; column < ${size}u; column++) { normalResponse[column] = 0.0; }
     design[0] = 1.0;
-    let radius = max(${bisquare || !hasCutoff ? 'bandwidth' : 'bandwidth * GAUSSIAN_CUTOFF'}, ${GPU_GTWR_MINIMUM_CANDIDATE_RADIUS});
-    let columnRange = getCellRange(originX, radius, spatialBounds[spatialBoundsOffset], spatialBounds[spatialBoundsOffset + 2u]);
-    let rowRange = getCellRange(originY, radius, spatialBounds[spatialBoundsOffset + 1u], spatialBounds[spatialBoundsOffset + 3u]);
-    var timeRange = vec2u(0u);
-    if (timeScale > 0.0) {
-      // Account for either multiplication order of tau * dt * dt and subnormal flushing.
-      let timeReach = max(max(radius / sqrt(timeScale), ${GPU_GTWR_MINIMUM_CANDIDATE_RADIUS}), ${GPU_GTWR_MINIMUM_NORMAL_VALUE} / timeScale);
-      timeRange = getCellRange(originTime, timeReach, temporalBounds[temporalBoundsOffset], temporalBounds[temporalBoundsOffset + 2u]);
+    // When a reach can overflow, visit the full axis and let the exact kernel test admit rows.
+    let fullRange = vec2u(0u, GRID_DIMENSION - 1u);
+    var columnRange = fullRange;
+    var rowRange = fullRange;
+    var timeRange = select(vec2u(0u), fullRange, timeScale > 0.0);
+    if (bandwidth.exponent == 0i${bisquare || !hasCutoff ? '' : ' && bandwidth.value <= GTWR_SAFE_COORDINATE_MAGNITUDE / max(1.0, GAUSSIAN_CUTOFF)'}) {
+      let radius = max(${bisquare || !hasCutoff ? 'bandwidth.value' : 'bandwidth.value * GAUSSIAN_CUTOFF'}, ${GPU_GTWR_MINIMUM_CANDIDATE_RADIUS});
+      columnRange = getCellRange(originX, radius, spatialBounds[spatialBoundsOffset], spatialBounds[spatialBoundsOffset + 2u]);
+      rowRange = getCellRange(originY, radius, spatialBounds[spatialBoundsOffset + 1u], spatialBounds[spatialBoundsOffset + 3u]);
+      let timeRoot = sqrt(timeScale);
+      if (timeScale > 0.0 && radius / GTWR_SAFE_COORDINATE_MAGNITUDE <= timeRoot) {
+        // Account for either multiplication order of tau * dt * dt and subnormal flushing.
+        let timeReach = max(max(radius / timeRoot, ${GPU_GTWR_MINIMUM_CANDIDATE_RADIUS}), ${GPU_GTWR_MINIMUM_NORMAL_VALUE} / timeScale);
+        timeRange = getCellRange(originTime, timeReach, temporalBounds[temporalBoundsOffset], temporalBounds[temporalBoundsOffset + 2u]);
+      }
     }
     var responseMinimum = records[recordsOffset + index * RECORD_WORDS + 3u];
     var responseMaximum = responseMinimum;
@@ -321,11 +335,10 @@ function getIndexedFitBody(
           let row = sortedRows[sortedRowsOffset + slot];
           let rowX = records[recordsOffset + RECORD_WORDS * row];
           if (!isFiniteBits(rowX)) { continue; }
-          let deltaX = rowX - originX;
-          let deltaY = records[recordsOffset + RECORD_WORDS * row + 1u] - originY;
-          let deltaTime = records[recordsOffset + RECORD_WORDS * row + 2u] - originTime;
-          let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-          if (!(getLocalKernelWeight(distance, bandwidth, ${bisquare ? 'true' : 'false'}) > 0.0)) { continue; }
+          let distance = getGTWRDistance(
+            vec3f(rowX, records[recordsOffset + RECORD_WORDS * row + 1u], records[recordsOffset + RECORD_WORDS * row + 2u]),
+            vec3f(originX, originY, originTime), timeScale);
+          if (!(getGTWRKernelWeight(distance, bandwidth, ${bisquare ? 'true' : 'false'}) > 0.0)) { continue; }
           let observed = records[recordsOffset + row * RECORD_WORDS + 3u];
           responseMinimum = min(responseMinimum, observed);
           responseMaximum = max(responseMaximum, observed);
@@ -345,11 +358,10 @@ function getIndexedFitBody(
           let row = sortedRows[sortedRowsOffset + slot];
           let rowX = records[recordsOffset + RECORD_WORDS * row];
           if (!isFiniteBits(rowX)) { continue; }
-          let deltaX = rowX - originX;
-          let deltaY = records[recordsOffset + RECORD_WORDS * row + 1u] - originY;
-          let deltaTime = records[recordsOffset + RECORD_WORDS * row + 2u] - originTime;
-          let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-          let weight = getLocalKernelWeight(distance, bandwidth, ${bisquare ? 'true' : 'false'});
+          let distance = getGTWRDistance(
+            vec3f(rowX, records[recordsOffset + RECORD_WORDS * row + 1u], records[recordsOffset + RECORD_WORDS * row + 2u]),
+            vec3f(originX, originY, originTime), timeScale);
+          let weight = getGTWRKernelWeight(distance, bandwidth, ${bisquare ? 'true' : 'false'});
           if (!(weight > 0.0)) { continue; }
           let rowBase = recordsOffset + row * RECORD_WORDS + 4u;
           for (var column = 0u; column < ${columns}u; column++) {
@@ -384,11 +396,10 @@ function getIndexedFitBody(
               let row = sortedRows[sortedRowsOffset + slot];
               let rowX = records[recordsOffset + RECORD_WORDS * row];
               if (!isFiniteBits(rowX)) { continue; }
-              let deltaX = rowX - originX;
-              let deltaY = records[recordsOffset + RECORD_WORDS * row + 1u] - originY;
-              let deltaTime = records[recordsOffset + RECORD_WORDS * row + 2u] - originTime;
-              let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-              let weight = getLocalKernelWeight(distance, bandwidth, ${bisquare ? 'true' : 'false'});
+              let distance = getGTWRDistance(
+                vec3f(rowX, records[recordsOffset + RECORD_WORDS * row + 1u], records[recordsOffset + RECORD_WORDS * row + 2u]),
+                vec3f(originX, originY, originTime), timeScale);
+              let weight = getGTWRKernelWeight(distance, bandwidth, ${bisquare ? 'true' : 'false'});
               if (!(weight > 0.0)) { continue; }
               var predicted = normalResponse[0];
               for (var column = 0u; column < ${columns}u; column++) {

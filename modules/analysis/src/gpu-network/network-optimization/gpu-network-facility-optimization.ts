@@ -63,6 +63,54 @@ const CANDIDATE_BATCH_CAPACITY = 65536;
 /** Fixed control scratch: cursor, three winner words, invalid flag, valid flag, batch count. */
 const STATE_WORD_COUNT = 7;
 
+// In units of 2^-149, a finite float32 needs at most 277 bits. Summing at most
+// 64 such values needs 283 bits, which fit in nine uint32 words.
+const EXACT_CAPACITY_WGSL = /* wgsl */ `
+struct ShiftedDemand {
+  word: u32,
+  low: u32,
+  high: u32,
+}
+
+fn shiftDemand(bits: u32) -> ShiftedDemand {
+  let exponent = bits >> 23u;
+  let significand = (bits & 0x7fffffu) | select(0u, 0x800000u, exponent != 0u);
+  let shift = max(exponent, 1u) - 1u;
+  let word = shift / 32u;
+  let offset = shift % 32u;
+  let low = significand << offset;
+  let high = select(0u, significand >> ((32u - offset) % 32u), offset != 0u);
+  return ShiftedDemand(word, low, high);
+}
+
+fn exactLoadFits(candidate: u32, facility: u32, capacityBits: u32, demandStart: u32) -> bool {
+  var total: array<u32, 9>;
+  let capacity = shiftDemand(capacityBits);
+  var code = candidate;
+  for (var row = 0u; row < DEMAND_COUNT; row++) {
+    let assignedFacility = code % FACILITY_COUNT;
+    code /= FACILITY_COUNT;
+    if (assignedFacility != facility) { continue; }
+    let weight = shiftDemand(demand[demandStart + row] & 0x7fffffffu);
+    let previousLow = total[weight.word];
+    total[weight.word] = previousLow + weight.low;
+    var addend = weight.high + u32(total[weight.word] < previousLow);
+    for (var nextWord = weight.word + 1u; nextWord < 9u && addend != 0u; nextWord++) {
+      let previous = total[nextWord];
+      total[nextWord] = previous + addend;
+      addend = u32(total[nextWord] < previous);
+    }
+  }
+  for (var remaining = 9u; remaining > 0u; remaining--) {
+    let word = remaining - 1u;
+    let capacityWord = select(0u, capacity.low, word == capacity.word) |
+      select(0u, capacity.high, word == capacity.word + 1u);
+    if (total[word] != capacityWord) { return total[word] < capacityWord; }
+  }
+  return true;
+}
+`;
+
 /** GPU-written exact-search result and named completion diagnostics. */
 export type GPUNetworkFacilityOptimizationOutput = {
   selectedFacilities: GraphDataView<'uint32'>;
@@ -107,8 +155,9 @@ export type GPUNetworkFacilityOptimizationProps = {
 
 /**
  * Exhaustive facility candidates evaluated independently in fixed-size GPU batches.
- * Per-candidate sums and capacities retain input row order; hierarchical reductions preserve the
- * lowest candidate on ties. Incomplete enumeration never certifies infeasibility/optimality.
+ * Per-candidate objectives retain float32 input row order. Capacity comparisons use exact sums
+ * of the input demands. Hierarchical reductions preserve the lowest candidate on ties.
+ * Incomplete enumeration never certifies infeasibility/optimality.
  *
  * Reference tier (contributor contract rule 2): an exact exhaustive search. Candidates are
  * row-parallel in batches of 65,536, with at most 16 batches, but the number of candidates grows
@@ -344,8 +393,13 @@ ${IS_FINITE_VALUE_WGSL}`;
       : createTransientView(graph, `${id}-empty-assignments`, 'uint32', 1);
     const inputBindings = [
       {name: 'costs', view: costs, type: 'f32', access: 'read'},
-      {name: 'demand', view: demand, type: 'f32', access: 'read'},
-      {name: 'capacities', view: props.capacities, type: 'f32', access: 'read'},
+      {name: 'demand', view: demand, type: capacitated ? 'u32' : 'f32', access: 'read'},
+      {
+        name: 'capacities',
+        view: props.capacities,
+        type: capacitated ? 'u32' : 'f32',
+        access: 'read'
+      },
       {name: 'threshold', view: props.threshold, type: 'f32', access: 'read'}
     ] as const;
     const nodes: GPUCommandNode<Parameters>[] = [
@@ -353,6 +407,7 @@ ${IS_FINITE_VALUE_WGSL}`;
         id: `${id}-initialize`,
         operation: 'GPUNetworkFacilityOptimization',
         variant: 'initialize',
+        // contract-allow: single-invocation -- construction bounds this reference input validation to MAXIMUM_DEMAND_COUNT = 64, MAXIMUM_FACILITY_COUNT = 16 and 1024 matrix entries.
         invocationCount: 1,
         workgroupSize: 2,
         bindings: [
@@ -368,9 +423,9 @@ ${IS_FINITE_VALUE_WGSL}`;
   state[stateOffset + 5u] = 0u;
   state[stateOffset + 6u] = 0u;
   for (var row = 0u; row < DEMAND_COUNT; row++) {
-    if (!isFiniteValue(demand[demandOffset + row]) || demand[demandOffset + row] < 0.0) { return; }
+    ${capacitated ? 'if (demand[demandOffset + row] > 0x7f7fffffu && demand[demandOffset + row] != 0x80000000u) { return; }' : 'if (!isFiniteValue(demand[demandOffset + row]) || demand[demandOffset + row] < 0.0) { return; }'}
   }
-  ${capacitated ? 'for (var facility = 0u; facility < FACILITY_COUNT; facility++) { if (!isFiniteValue(capacities[capacitiesOffset + facility]) || capacities[capacitiesOffset + facility] < 0.0) { return; } }' : ''}
+  ${capacitated ? 'for (var facility = 0u; facility < FACILITY_COUNT; facility++) { let capacityBits = capacities[capacitiesOffset + facility]; if (capacityBits > 0x7f7fffffu && capacityBits != 0x80000000u) { return; } }' : ''}
   ${!capacitated && !dispersion ? 'if (!isFiniteValue(threshold[thresholdOffset]) || threshold[thresholdOffset] < 0.0) { return; }' : ''}
   for (var entry = 0u; entry < ${props.costs.length}u; entry++) {
     let cost = costs[costsOffset + entry];
@@ -393,7 +448,7 @@ ${IS_FINITE_VALUE_WGSL}`;
             {name: 'state', view: state, type: 'u32', access: 'read'},
             {name: 'scores', view: scores, type: 'u32', access: 'read_write'}
           ],
-          declarations,
+          declarations: capacitated ? `${declarations}\n${EXACT_CAPACITY_WGSL}` : declarations,
           body: `let offset = scoresOffset + index * 4u;
   scores[offset] = 0xffffffffu; scores[offset + 1u] = 0xffffffffu;
   scores[offset + 2u] = 0xffffffffu; scores[offset + 3u] = 0u;
@@ -403,15 +458,40 @@ ${IS_FINITE_VALUE_WGSL}`;
   ${
     capacitated
       ? `mask = 0u; var code = candidate; var used: array<f32, ${props.facilityCount}>;
+  var exactMask = 0u;
   for (var row = 0u; row < DEMAND_COUNT; row++) {
     let facility = code % FACILITY_COUNT; code /= FACILITY_COUNT;
-    let cost = costs[costsOffset + row * FACILITY_COUNT + facility]; let weight = demand[demandOffset + row];
-    if (weight == 0.0) { continue; } mask |= 1u << facility;
-    used[facility] += weight;
-    if (!isFiniteValue(cost) || used[facility] > capacities[capacitiesOffset + facility]) { feasible = false; }
+    let cost = costs[costsOffset + row * FACILITY_COUNT + facility];
+    let weightBits = demand[demandOffset + row] & 0x7fffffffu;
+    if (weightBits == 0u) { continue; }
+    mask |= 1u << facility;
+    let weight = bitcast<f32>(weightBits);
+    // 64 terms of at most 2^121 cannot overflow. Handle larger terms and
+    // subnormals directly from their bits, independent of float denormal handling.
+    if (weightBits < 0x00800000u || weightBits > 0x7c000000u) {
+      exactMask |= 1u << facility;
+    } else {
+      used[facility] += weight;
+    }
+    if (!isFiniteValue(cost)) { feasible = false; }
     score += weight * cost;
   }
-  if (countOneBits(mask) > ${props.selectCount}u) { feasible = false; }`
+  if (countOneBits(mask) > ${props.selectCount}u) { feasible = false; }
+  if (feasible) {
+    for (var facility = 0u; facility < FACILITY_COUNT; facility++) {
+      if ((mask & (1u << facility)) == 0u) { continue; }
+      let loadBits = bitcast<u32>(used[facility]);
+      let capacityBits = capacities[capacitiesOffset + facility] & 0x7fffffffu;
+      let distance = max(loadBits, capacityBits) - min(loadBits, capacityBits);
+      // Finite normal additions lose at most one ULP each, measured at the final
+      // load. With at most 64 additions that gives 64 ULPs of error. Within 129
+      // adjacent words the spacing can at most halve, even across a power of two.
+      // Outside the resulting ambiguity band the old comparison is already exact.
+      if ((exactMask & (1u << facility)) != 0u || distance <= ${2 * MAXIMUM_DEMAND_COUNT}u) {
+        if (!exactLoadFits(candidate, facility, capacityBits, demandOffset)) { feasible = false; break; }
+      } else if (loadBits > capacityBits) { feasible = false; break; }
+    }
+  }`
       : `let selectedCount = countOneBits(mask);
   if (selectedCount == 0u${props.selectCount !== undefined ? ` || selectedCount != ${props.selectCount}u` : ''}) { return; }
   ${
@@ -475,6 +555,7 @@ ${IS_FINITE_VALUE_WGSL}`;
         id: `${id}-publish`,
         operation: 'GPUNetworkFacilityOptimization',
         variant: 'publish',
+        // contract-allow: single-invocation -- reference publication writes at most MAXIMUM_DEMAND_COUNT = 64 assignments and MAXIMUM_FACILITY_COUNT = 16 facility flags.
         invocationCount: 1,
         workgroupSize: 2,
         bindings: [
@@ -508,7 +589,7 @@ ${IS_FINITE_VALUE_WGSL}`;
       ? `bestMask = 0u; var code = bestCandidate;
   for (var row = 0u; row < DEMAND_COUNT; row++) {
     let facility = code % FACILITY_COUNT; code /= FACILITY_COUNT;
-    if (demand[demandOffset + row] > 0.0) {
+    if ((bitcast<u32>(demand[demandOffset + row]) & 0x7fffffffu) != 0u) {
       assignments[assignmentsOffset + row] = facility; bestMask |= 1u << facility;
     }
   }

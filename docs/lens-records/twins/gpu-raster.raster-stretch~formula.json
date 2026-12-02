@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-raster.raster-stretch.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{result}{t}=\\operatorname{clamp}\\!\\left(\\frac{\\term{value}{x}-\\term{low}{l}}{\\term{high}{h}-l},0,1\\right)\\quad(h&gt;l,\\ \\text{valid }x)</pre><p class=\"lens-ascii\">Linear auto-domain, gamma=1, sigmoid disabled: lo/hi are min/max of valid finite cells in the statistics window and region (0/0 if empty); invalid input (NaN, optional sentinel, validity==0) gives NaN; if hi&gt;lo output clamp((x-lo)/(hi-lo),0,1); otherwise output 0 if x&lt;lo, 1 if x&gt;hi, else 0.5. Infinities are excluded from statistics but clamp in the apply step. Here DN 0 becomes NaN and valid DN is scaled by 0.0001.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-stretch-compiled:raster-stretch-apply\" data-value=\"result\">stretched · output · stretchedOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-stretch-compiled:raster-stretch-reduce\" data-value=\"value\">reflectance · input · value</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-stretch-compiled:raster-stretch-finalize\" data-value=\"low\">lo · intermediate · lo</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-stretch-compiled:raster-stretch-finalize\" data-value=\"high\">hi · intermediate · hi</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-raster.raster-stretch.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{result}{t}=\\operatorname{clamp}\\!\\left(\\frac{\\term{value}{x}-\\term{low}{l}}{\\term{high}{h}-l},0,1\\right)\\quad(h&gt;l,\\ \\text{valid }x)</pre><p class=\"lens-ascii\">Linear auto-domain, gamma=1, sigmoid disabled: lo/hi are min/max of valid finite cells in the statistics window and region (0/0 if empty); invalid input (NaN, optional sentinel, validity==0) gives NaN; if hi&gt;lo output clamp((x-lo)/(hi-lo),0,1); otherwise output 0 if x&lt;lo, 1 if x&gt;hi, else 0.5. Infinities are excluded from statistics but clamp in the apply step. Here DN 0 becomes NaN and valid DN is scaled by 0.0001.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-stretch-compiled:raster-stretch-apply\" data-value=\"gpu-raster-raster-stretch-compiled:raster-stretch-apply\" data-symbol-id=\"result\">stretched · output · stretchedOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-stretch-compiled:raster-stretch-reduce\" data-value=\"gpu-raster-raster-stretch-compiled:raster-stretch-reduce\" data-symbol-id=\"value\">reflectance · input · value</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-stretch-compiled:raster-stretch-finalize\" data-value=\"gpu-raster-raster-stretch-compiled:raster-stretch-finalize\" data-symbol-id=\"low\">lo · intermediate · lo</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-stretch-compiled:raster-stretch-finalize\" data-value=\"gpu-raster-raster-stretch-compiled:raster-stretch-finalize\" data-symbol-id=\"high\">hi · intermediate · hi</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -69,8 +69,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:20.935Z",
-    "runId": "run-e3b9de29",
+    "date": "2026-12-02T09:39:47.186Z",
+    "runId": "run-0be62b9f",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -78,7 +78,7 @@
     ]
   },
   "state": {
-    "runId": "run-e3b9de29",
+    "runId": "run-0be62b9f",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

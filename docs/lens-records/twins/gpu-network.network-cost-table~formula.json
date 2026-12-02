@@ -13,7 +13,7 @@
     "value": "2/2"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-network.cost-table.admission</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{isIncluded}{I}=\\mathbf{1}\\bigl[\\operatorname{finite}(\\term{cost}{c})\\wedge \\term{cost}{c}\\ge 0\\bigr]</pre><p class=\"lens-ascii\">Table admission, after the cutoff search of one source row: isIncluded = isFiniteBits(cost) &amp;&amp; cost &gt;= 0, where cost is the f32 reachability fixpoint searched with the cost limit. Unreached nodes are +Infinity and are not stored; the source itself is stored at cost 0. Included targets are packed in ascending node order by an inclusive scan, so slot order is fixed; entries past the capacity are dropped and reported by the overflow status. This is the admission rule, not a second shortest-path formula.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-cost-table-compiled:network-cost-table-batch-0-fill\" data-value=\"isIncluded\">entry is stored · output · isIncluded</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-cost-table-compiled:network-cost-table-batch-0-seeds\" data-value=\"cost\">network cost from the source · input · cost</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-network.cost-table.admission</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{isIncluded}{I}=\\mathbf{1}\\bigl[\\operatorname{finite}(\\term{cost}{c})\\wedge \\term{cost}{c}\\ge 0\\bigr]</pre><p class=\"lens-ascii\">Table admission, after the cutoff search of one source row: isIncluded = isFiniteBits(cost) &amp;&amp; cost &gt;= 0, where cost is the f32 reachability fixpoint searched with the cost limit. Unreached nodes are +Infinity and are not stored; the source itself is stored at cost 0. Included targets are packed in ascending node order by an inclusive scan, so slot order is fixed; entries past the capacity are dropped and reported by the overflow status. This is the admission rule, not a second shortest-path formula.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-cost-table-compiled:network-cost-table-batch-0-fill\" data-value=\"gpu-network.network-cost-table-compiled:network-cost-table-batch-0-fill\" data-symbol-id=\"isIncluded\">entry is stored · output · isIncluded</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-cost-table-compiled:network-cost-table-batch-0-seeds\" data-value=\"gpu-network.network-cost-table-compiled:network-cost-table-batch-0-seeds\" data-symbol-id=\"cost\">network cost from the source · input · cost</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -53,8 +53,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:17.653Z",
-    "runId": "run-3e59c0f5",
+    "date": "2026-12-02T09:39:39.813Z",
+    "runId": "run-35abdb2d",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -62,7 +62,7 @@
     ]
   },
   "state": {
-    "runId": "run-3e59c0f5",
+    "runId": "run-35abdb2d",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

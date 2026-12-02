@@ -41,7 +41,8 @@ export const MOB05_MOB09_AUDIT_CASES: readonly KernelAuditCase[] = [
                     status: {
                       count: view('uint32', 1),
                       overflow: view('uint32', 1),
-                      requiredCount: view('uint32', 1)
+                      requiredCount: view('uint32', 1),
+                      candidateOverflow: view('uint32', 1)
                     }
                   }
                 : undefined

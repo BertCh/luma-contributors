@@ -3,7 +3,7 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
-import {GPURedcapSingleLinkage} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+import {GPUConstrainedSingleLinkageRegions} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   getWGSLKernelNodeRecord,
@@ -24,7 +24,7 @@ it('publishes the executed component round count when requested alone', () => {
   try {
     const iterationCount = createTransientView(graph, 'iteration-count', 'uint32', 1);
     memory.write(iterationCount, Uint32Array.of(99));
-    const contributor = new GPURedcapSingleLinkage({
+    const contributor = new GPUConstrainedSingleLinkageRegions({
       componentIterations: 3,
       values: createTransientView(graph, 'values', 'float32', 2),
       parameters: createTransientView(graph, 'parameters', 'uint32', 1),
@@ -66,7 +66,7 @@ it('preserves convergence padding and reports the executed rounds for edgeless w
     memory.write(packed, Uint32Array.of(99, 99, 99, 99));
     memory.write(iterationCount, Uint32Array.of(99));
     memory.write(offsets, Uint32Array.of(0, 0, 0));
-    const contributor = new GPURedcapSingleLinkage({
+    const contributor = new GPUConstrainedSingleLinkageRegions({
       id: 'districts',
       componentIterations: 3,
       standardize: false,
@@ -110,7 +110,7 @@ it('guards the spanning tree against a truncated CSR and recovers on replay', ()
     memory.write(neighbors, Uint32Array.of(1, 0));
     memory.write(values, Float32Array.of(0, 1));
     memory.write(parameters, Uint32Array.of(1));
-    const nodes = new GPURedcapSingleLinkage({
+    const nodes = new GPUConstrainedSingleLinkageRegions({
       id: 'districts',
       componentIterations: 2,
       standardize: false,
@@ -164,7 +164,7 @@ it('preserves the local one-round result for a connected path', () => {
     memory.write(neighbors, Uint32Array.of(5, 3, 4, 5, 1, 4, 2, 3, 0, 2));
     memory.write(values, Float32Array.of(0, 1, 2, 3, 4, 5));
     memory.write(parameters, Uint32Array.of(1));
-    const nodes = new GPURedcapSingleLinkage({
+    const nodes = new GPUConstrainedSingleLinkageRegions({
       componentIterations: 1,
       standardize: false,
       values,
@@ -194,7 +194,7 @@ it('consumes weights loss flags and suppresses incomplete region labels', () => 
     memory.write(overflow, Uint32Array.of(1));
     memory.write(offsets, Uint32Array.of(0, 1, 2, 2));
     memory.write(labels, Uint32Array.of(0, 0, 2));
-    const nodes = new GPURedcapSingleLinkage({
+    const nodes = new GPUConstrainedSingleLinkageRegions({
       componentIterations: 3,
       values: createTransientView(graph, 'values', 'float32', 3),
       parameters: createTransientView(graph, 'parameters', 'uint32', 1),

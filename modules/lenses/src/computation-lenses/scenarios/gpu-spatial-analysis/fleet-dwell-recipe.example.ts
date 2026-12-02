@@ -62,9 +62,9 @@ export async function runExample(
     status: {count: output('stopCount', 'uint32', 1), overflow: output('stopOverflow', 'uint32', 1)}
   };
   const table = {
-    counts: output('zoneStopCounts', 'uint32', zoneCount),
-    sumValues: output('zoneDwell', 'float32', zoneCount),
-    maximums: output('zoneLongestDwell', 'float32', zoneCount)
+    rowCount: output('zoneStopCounts', 'uint32', zoneCount),
+    sum: output('zoneDwell', 'float32', zoneCount),
+    maximum: output('zoneLongestDwell', 'float32', zoneCount)
   };
   const stopZones = output('stopZones', 'uint32', stopCapacity);
   // #region example
@@ -77,7 +77,7 @@ export async function runExample(
     output: {stops, table},
     scratch: {stopZones}
   });
-  // table.counts and table.sumValues give stops and total dwell seconds per anchorage
+  // table.rowCount and table.sum give stops and total dwell seconds per anchorage
   // #endregion example
   return {dwell, stops, table, stopZones, parameters};
 }

@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Deck, OrthographicView} from '@deck.gl/core';
-import {GPUScatterplotLayer} from '../../../../examples/deck/kepler-compute/gpu-layers/index';
+import {
+  GPUScatterplotLayer,
+  type GPUScatterplotLayerProps
+} from '../../../../examples/deck/kepler-compute/gpu-layers/index';
 import {Buffer, Texture, type Device} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
@@ -32,7 +35,7 @@ for (const vectorStyles of [false, true]) {
       ...selectionMask.data
     ].map(chunk => chunk.buffer as Buffer);
     const readSpies = borrowedBuffers.map(buffer => vi.spyOn(buffer, 'readAsync'));
-    const layer = new GPUScatterplotLayer({
+    const layer = new GPUScatterplotLayer<GPUScatterplotLayerProps>({
       id: 'outlined-points',
       coordinateSystem: 'cartesian',
       getPosition: positions,

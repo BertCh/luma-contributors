@@ -22,6 +22,7 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {makeContourTestGrid} from './isolines-oracle';
 
 for (const scene of lineCases) {
   it(`GPUIsolines scikit-image parity: ${scene.name}`, async () => {
@@ -54,10 +55,9 @@ for (const scene of lineCases) {
           'float32',
           getGPUIsolinesParameterValues(
             {
-              levelCount: scene.levels.length,
-              extent: [0, 0, scene.width, scene.height]
+              levelCount: scene.levels.length
             },
-            grid
+            makeContourTestGrid(grid, [0, 0, scene.width, scene.height])
           )
         ),
         output: {

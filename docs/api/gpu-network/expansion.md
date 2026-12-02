@@ -291,7 +291,30 @@ The executable synthetic directed-diamond scenario captures the workflow outputs
 
 ::lens{scenario=gpu-network.facility-scenario-recipe rung=graph}
 
-The executable synthetic directed-diamond scenario captures the workflow outputs. See [recipe contracts](../gpu-spatial-analysis/expansion-recipes.md) for matrix orientation, convergence and cutoff semantics.
+`addFacilityScenarioRecipe` accepts a `GPUNetworkCostMatrix.result` with facilities in rows, demand
+locations in columns, and `direction: 'target-to-start'` for reverse searches. Request the matrix's
+`converged` output and retain any `sourceComplete` and `costLimit` views. The recipe checks the
+matrix dimensions and uses the evidence from the current submission. Passing the raw `costs` view
+is an explicit caller guarantee that the facility-major demand-to-facility costs are complete.
+
+With `matrix` input, `outputs.complete` is one when routing converged, supplied source evidence
+certifies completeness, and the scoring threshold is within the matrix horizon. The accessibility
+values remain provisional when this word is zero. The same certificate appears on the
+`accessibility` and `demand-summary` stages. The `routing` stage reports search convergence and
+combined source and search completeness.
+
+An empty active set publishes `+Infinity` and facility ID `0xffffffff`, and all valid demand is
+confirmed uncovered even when the routing certificate is zero. When any facility is open,
+incomplete routing leaves nearest cost as NaN and facility ID as `0xffffffff`. After complete
+routing, a reached facility gives its exact nearest cost within the matrix horizon. If a finite
+horizon leaves all open facilities unreached, the nearest cost is NaN and the ID remains the
+sentinel. An unbounded search that reaches no facility publishes `+Infinity` and the sentinel.
+
+`coveredDemand` and `uncoveredDemand` sum valid demand with confirmed coverage at the requested
+threshold. `unknownDemand` sums the remaining valid demand. For example, a route missing beyond
+a horizon of 2 is confirmed uncovered at threshold 2 and has unknown coverage at threshold 6.
+Supply one-row `outputs.complete` and `outputs.unknownDemand` views for readback.
+[Facility scenario evaluation](../gpu-spatial-analysis/expansion-recipes.md#facility-scenario-evaluation)
 
 ## Track quality and route conformity
 

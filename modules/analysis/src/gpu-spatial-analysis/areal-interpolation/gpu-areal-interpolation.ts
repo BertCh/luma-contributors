@@ -18,6 +18,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {isRootObjectPrototype} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getStorageBindingElementLimit,
   validateCapacity,
@@ -369,7 +370,7 @@ export class GPUArealInterpolation implements GPUCommandNodeProducer {
     // Capture each accessor once so validation and graph declaration see the same destination.
     for (
       let descriptor = weightsStatus;
-      descriptor && descriptor !== Object.prototype;
+      descriptor && !isRootObjectPrototype(descriptor);
       descriptor = Object.getPrototypeOf(descriptor)
     ) {
       for (const name of Object.getOwnPropertyNames(descriptor)) {

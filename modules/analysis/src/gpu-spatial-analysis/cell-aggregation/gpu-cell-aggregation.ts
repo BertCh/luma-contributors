@@ -120,7 +120,7 @@ export type GPUCellAggregationProps = {
   /** Optional per-row mask; zero skips the row. */
   mask?: GraphDataView<'uint32'> | GraphVectorView<'uint32'>;
   /**
-   * Fixed-point scale of `output.sums`, a positive float32 value; a power of two keeps the
+   * Fixed-point scale of `output.fixedPointSum`, a positive float32 value; a power of two keeps the
    * scaling exact. Defaults to 65536 (16 fractional bits): every row is rounded to a multiple of
    * `1 / 65536` before it is added, so values below about 0.01 lose accuracy and values below
    * `2^-17` add 0. `getGPUCellSumScale(maximumMagnitude, maximumRowCount)` picks a scale from the
@@ -188,7 +188,7 @@ export class GPUCellAggregation implements GPUCommandNodeProducer {
   /** Conservative bound including per-chunk classification and value copies. */
   readonly estimatedCommandNodeCount: number;
   /** Key layout of the output resolution. */
-  readonly layout: CellKeyLayout;
+  readonly #layout: CellKeyLayout;
   /** Fixed-point scale of the sums. */
   readonly sumScale: number;
   /** Resolved spatial context: longitude/latitude for `positions`, `discrete-grid` for `cells`. */
@@ -219,7 +219,7 @@ export class GPUCellAggregation implements GPUCommandNodeProducer {
     if (props.family !== 'quadbin' && props.family !== 'h3') {
       throw new Error(`${id} family must be 'quadbin' or 'h3'`);
     }
-    this.layout = getCellKeyLayout(props.family, props.resolution);
+    this.#layout = getCellKeyLayout(props.family, props.resolution);
     this.spatialContext = resolveCellSpatialContext(
       id,
       props.family,
@@ -284,7 +284,7 @@ export class GPUCellAggregation implements GPUCommandNodeProducer {
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     validateCellTable(id, 'output', props.output);
     const {output} = props;
-    if (!props.values && (output.sums || output.sumValues || output.minimums || output.maximums)) {
+    if (!props.values && (output.fixedPointSum || output.sum || output.minimum || output.maximum)) {
       throw new Error(`${id} needs values for sums and extremes`);
     }
     for (const [index, view] of this.extraCounts.entries()) {
@@ -358,7 +358,8 @@ export class GPUCellAggregation implements GPUCommandNodeProducer {
         this.sumScale,
         this.extraCounts
       );
-    const {id, props, layout} = this;
+    const {id, props} = this;
+    const layout = this.#layout;
     const rowView = (props.positions ?? props.cells)!;
     const rows = rowView.length;
     const rowChunks = getGraphViewChunks(rowView);

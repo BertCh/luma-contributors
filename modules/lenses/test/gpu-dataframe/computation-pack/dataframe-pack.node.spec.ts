@@ -85,10 +85,19 @@ test('every curated formula has exactly its tagged symbols and real source ident
     expect(terms.size).toBe(formula.symbols.length);
     const sources = entry.sourceFiles.map(file => readFileSync(resolve(file), 'utf8')).join('\n');
     for (const symbol of formula.symbols) {
-      expect(symbol.binding).toMatch(/^wgsl:/);
-      expect(sources, `${name}: ${symbol.binding}`).toMatch(
-        new RegExp(`\\b${symbol.binding!.slice(5)}\\b`)
-      );
+      // A symbol binds a WGSL identifier, or (`capture:`) a captured output column whose name is
+      // the operator's public output prop; formula cards resolve the latter to its one writer.
+      const [kind, identifier] = symbol.binding!.split(':');
+      expect(['wgsl', 'capture'], `${name}: ${symbol.binding}`).toContain(kind);
+      expect(sources, `${name}: ${symbol.binding}`).toMatch(new RegExp(`\\b${identifier}\\b`));
+      if (kind === 'capture') {
+        expect(sources, `${name}: ${symbol.binding}`).toMatch(
+          new RegExp(`\\b${identifier}\\?: GraphDataView<`)
+        );
+        expect(Object.keys(entry.variables ?? {}), `${name}: ${symbol.binding}`).toContain(
+          identifier
+        );
+      }
     }
   }
 });

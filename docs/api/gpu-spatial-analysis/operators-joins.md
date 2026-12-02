@@ -107,8 +107,10 @@ attribute and exclusion rules apply to feature rows. Each topology and output bi
 the device's storage-binding limit; sorted multipart line queries pack their topology into one
 binding to stay within the eight-buffer traversal budget.
 Nearest searches on CPU and GPU skip nonfinite point parts and edges with a nonfinite endpoint.
-Finite vertices separated by an unusable vertex are never joined into a replacement edge. A query
-with no usable parts has no neighbor: count zero, missing-row/ID sentinel and distance -1.
+Polygon containment considers only endpoints of usable edges, including point parts represented as
+zero-length edges. Finite vertices separated by an unusable vertex are never joined into a
+replacement edge. A query with no usable parts has no neighbor: count zero, missing-row/ID sentinel
+and distance -1.
 Nearest-feature mode accepts `nearestFeatureRows` alone when only row indices are needed.
 Request `nearestFeatureIds` when application IDs are needed, and optional `nearestDistances`, one row per query
 feature. It counts query features in `featureCounts`, and compacts query `sourceIds` (or query rows)
@@ -306,12 +308,14 @@ This route uses the feature-level nearest traversal: `candidateCapacity` is vali
 while BVH `leafCapacity` loss propagates through `candidateTruncated` and candidate/operation status.
 Single-point inputs retain their existing topology, counting, capacity behavior and command graph.
 
-`computeBufferSelectionOnCPU` takes packed typed-array points (including `featureOffsets`),
-point or explicit segment references, a distance and the same candidate/leaf/compact budgets.
-It returns the mask, reference rows, distances, compact IDs/counts, draw count and completeness
-flags. Exact collinear segment hits retain distance zero, including radius zero. It uses float64
-internally and rounds distance output once; last-ulp radius decisions may
-differ from GPU float32. Invalid offset hierarchies throw; unused compact slots are zero and only
+`computeBufferSelectionOnCPU` takes packed point queries with optional `featureOffsets`, a
+`radius`, and the same candidate/leaf/compact budgets. References are individual point rows
+without `featureOffsets`, or explicit XY segment arrays (`kind: 'segments'`, `starts`, and
+`ends`). It returns a `CPUBufferSelectionResult` with `distances: Float32Array` and
+`ids: Uint32Array`. The mask, reference rows, counts, and completeness flags also use
+`Uint32Array`. Exact collinear segment hits retain distance zero, including radius zero. The CPU
+uses float64 internally and rounds distance output once, so last-ulp radius decisions may differ
+from GPU float32. Invalid offset hierarchies throw; unused compact slots are zero and only
 the `count` prefix is meaningful. Internal `createBufferSelectionOperation` and
 `createCPUBufferSelectionOperation` factories in their adjacent operation files share one packed
 planar contract and disable spatial/query sorting to make budget prefixes reproducible. The
@@ -742,10 +746,12 @@ shared-edge and collinear configurations. Polygon `contains` / `within` in the f
 which side of a shared boundary run the two interiors lie with a symbolic probe (a point just beyond an
 outer vertex and just off its edge, never formed in f32), so an inner polygon that fills a hole of the
 outer one, or has a hole of the outer one inscribed in it, is not contained for any vertex coordinates.
-The exactness is with respect to the f32 vertices; edge piece
-midpoints, break parameters and distances are computed in f32: the location of a piece shorter than about
-one ulp is not exact, so a line starting one ulp outside a polygon edge can have its `crosses` piece
-classified as boundary.
+Polygon containment and relate check for coincident edge endpoints component by component. When a
+nonzero edge's squared length would underflow or overflow float32, both engines classify its pieces
+using exact arithmetic. This preserves the segment interior even when both endpoints lie on the
+polygon boundary. Exact arithmetic uses the stored float32 vertices. The projection path uses
+float32 break parameters, and distances use float32 arithmetic. A projected piece shorter than about
+one ulp can still round onto a boundary.
 
 **Uncertain pairs.** A pair is uncertain when an orientation has no sign: a non-finite coordinate, or
 product exponents spanning more than 200 bits. It is never dropped silently. The undecidable orientation is
@@ -847,8 +853,10 @@ polygons (see the spec fixtures).
 The topological predicates take `metric: 'none'`; `metric: 'great-circle'` with them throws, and `dwithin`
 with `metric: 'none'` throws, so the intent is explicit. `GPUSpatialJoinCandidates` is planar only;
 `GPUPointInPolygonJoin` also accepts longitude/latitude with `metric: 'none'`. `GPUNearestFeatureJoin` and
-`GPUBufferSelection` also take `metric: 'great-circle'` (see their section); `GPUSpatialJoinPrepared` and `GPUNearestFeatureWeights` take no positions with a metric
-(a prepared tree is a bounding-box tree and may serve a great-circle join) and have no context.
+`GPUBufferSelection` also take `metric: 'great-circle'` (see their section). `GPUSpatialJoinPrepared`
+has no spatial context. Its bounding-box tree can serve a great-circle join. When adapting distance
+rows with `GPUNearestFeatureWeights`, pass the producing join's `spatialContext`. `distanceFloor`
+uses that context's length unit, and `outputWeights.spatialContext` carries the resolved context.
 
 #### How it computes
 
@@ -1241,7 +1249,7 @@ const membershipStatus = {
   candidateOverflow: createReadbackView(graph, 'membership-candidate-loss', 'uint32', 1),
   uncertainCount: createReadbackView(graph, 'membership-uncertain', 'uint32', 1)
 };
-graph.add(new GPUZonalStatistics({...zonalInputs, output: {means, status: membershipStatus}}));
+graph.add(new GPUZonalStatistics({...zonalInputs, output: {mean: means, status: membershipStatus}}));
 const common = GPULocalMoran.createCommonMaskNodes(graph, {
   rowCount: polygonCount, membershipStatus
 });
@@ -1422,6 +1430,10 @@ values throw. For this adapter, `weightType` is `'binary'` (default) or `'invers
 `distanceFloor` defaults to `1e-6`, the same default as `GPUNeighborSearch`, so coincident or touching features weigh `1e6^power`
 and dominate a row once it is standardized; pass a floor on the scale of the data when that is not wanted),
 and `output.distances` is filled when present (in the join's context length unit, also used by `distanceFloor`).
+The adapter retains finite inverse-distance weights up to the float32 limit. For large distances
+it can compute the inverse weight even when the denominator exceeds that limit. A device may
+flush a subnormal weight to zero. If a weight overflows float32, the adapter writes zero and
+retains the corresponding neighbor slot.
 The `'average-reciprocal'` transform accepts the directed weights with a separate output. It preserves
 the stored links and treats a missing reverse weight as zero. For reciprocal support, use
 `GPUSpatialWeightsAlgebra` to take the union of the weights and their `GPUSpatialWeightsTranspose`.

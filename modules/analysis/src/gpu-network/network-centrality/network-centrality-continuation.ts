@@ -13,6 +13,10 @@ import {
   validateCommandNodeBudget
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   createReachabilityInitializeNode,
@@ -58,6 +62,89 @@ export type NetworkCentralityContinuationProps = GPUNetworkCentralityProps & {
 };
 
 type CentralityContinuationPhase = 'search' | 'sigma' | 'delta';
+type CentralityOwnedResource = {destroy(): void};
+
+function destroyCentralityResources(resources: CentralityOwnedResource[]): unknown[] {
+  const failures: unknown[] = [];
+  const pending: CentralityOwnedResource[] = [];
+  for (const resource of resources.splice(0)) {
+    try {
+      resource.destroy();
+    } catch (error) {
+      failures.push(error);
+      pending.push(resource);
+    }
+  }
+  resources.push(...pending);
+  return failures;
+}
+
+function failCentralityConstruction(
+  error: unknown,
+  resources: CentralityOwnedResource[],
+  message: string
+): never {
+  const failures = destroyCentralityResources(resources);
+  if (!failures.length) throw error;
+  throw Object.assign(new AggregateError([error, ...failures], message, {cause: error}), {
+    retryCleanup() {
+      const remainingFailures = destroyCentralityResources(resources);
+      if (remainingFailures.length)
+        throw new AggregateError(remainingFailures, `${message} (cleanup retry)`);
+    }
+  });
+}
+
+const CENTRALITY_TOPOLOGY_FIELDS = ['offsets', 'neighbors', 'weights', 'nodePositions'] as const;
+const CENTRALITY_STATUS_FIELDS = [
+  'converged',
+  'zeroWeightCycle',
+  'iterationLimitReached',
+  'approximation'
+] as const;
+
+function captureCentralityContinuationProps(input: NetworkCentralityContinuationProps) {
+  const props = captureConstructionFields(input, [
+    'id',
+    'topology',
+    'reverseTopology',
+    'pivotNodes',
+    'costLimit',
+    'laneCount',
+    'maximumIterations',
+    'localIterations',
+    'betweennessScale',
+    'sampling',
+    'output',
+    'roundsPerStep'
+  ]);
+  const id = props.id ?? 'network-centrality-continuation';
+  const output = captureConstructionFields(props.output, [
+    'betweenness',
+    'edgeBetweenness',
+    'closeness',
+    'harmonicCloseness',
+    'reachedCounts',
+    'status'
+  ]);
+  const status =
+    output.status && captureWritableStatusFields(id, output.status, CENTRALITY_STATUS_FIELDS);
+  const topology = captureConstructionFields(props.topology, CENTRALITY_TOPOLOGY_FIELDS);
+  return {
+    ...props,
+    id,
+    topology,
+    reverseTopology:
+      props.reverseTopology === props.topology
+        ? topology
+        : props.reverseTopology &&
+          captureConstructionFields(props.reverseTopology, CENTRALITY_TOPOLOGY_FIELDS),
+    output: {
+      ...output,
+      status
+    }
+  };
+}
 
 /** Host round loop shared by the real runner and the long-path CPU oracle spec. @internal */
 export async function runCentralityContinuationPhases(props: {
@@ -102,10 +189,11 @@ export async function runCentralityContinuationPhases(props: {
  */
 export function createCentralityContinuationGraphs(
   originalGraph: GPUCommandGraph,
-  props: NetworkCentralityContinuationProps
+  inputProps: NetworkCentralityContinuationProps
 ) {
-  const id = props.id ?? 'network-centrality-continuation';
-  const roundsPerStep = props.roundsPerStep ?? CENTRALITY_CONTINUATION_DEFAULT_ROUNDS_PER_STEP;
+  const captured = captureCentralityContinuationProps(inputProps);
+  const {id} = captured;
+  const roundsPerStep = captured.roundsPerStep ?? CENTRALITY_CONTINUATION_DEFAULT_ROUNDS_PER_STEP;
   validateCapacity(
     id,
     'roundsPerStep',
@@ -113,8 +201,8 @@ export function createCentralityContinuationGraphs(
     1,
     CENTRALITY_CONTINUATION_MAXIMUM_ROUNDS_PER_STEP
   );
-  const nodeCount = props.topology.offsets.length - 1;
-  const maximumIterations = props.maximumIterations ?? nodeCount;
+  const nodeCount = captured.topology.offsets.length - 1;
+  const maximumIterations = captured.maximumIterations ?? nodeCount;
   validateCapacity(
     id,
     'maximumIterations',
@@ -124,28 +212,27 @@ export function createCentralityContinuationGraphs(
   );
   validateRequirement(
     id,
-    props.laneCount === undefined || props.laneCount === props.pivotNodes.length,
+    captured.laneCount === undefined || captured.laneCount === captured.pivotNodes.length,
     'laneCount must equal pivotNodes.length (one persistent batch)'
   );
-  const laneCount = props.pivotNodes.length;
+  const laneCount = captured.pivotNodes.length;
   const expandedNodeCount = nodeCount * laneCount;
   const phase: FrontierPhase = {
-    maxRounds: roundsPerStep + 1,
+    maximumIterations: roundsPerStep + 1,
     stampBase: 0,
     controlWordOffset: 0,
     dispatchSlotOffset: 0
   };
-  const phaseLayout = getFrontierPhaseLayout(phase.maxRounds);
+  const phaseLayout = getFrontierPhaseLayout(phase.maximumIterations);
   const device = originalGraph.device;
-  const hasBetweenness = Boolean(props.output.betweenness || props.output.edgeBetweenness);
+  const hasBetweenness = Boolean(captured.output.betweenness || captured.output.edgeBetweenness);
   const validator = createNetworkCentralityForComposition({
-    ...props,
-    id,
+    ...captured,
     laneCount,
-    maximumIterations: phase.maxRounds
+    maximumIterations: phase.maximumIterations
   });
   validateNetworkCentralityBindings(originalGraph, validator);
-  props = {...props, reverseTopology: validator.props.reverseTopology};
+  const props = validator.props;
   const externalViews = [
     props.pivotNodes,
     props.costLimit,
@@ -264,10 +351,8 @@ export function createCentralityContinuationGraphs(
     5 * Uint32Array.BYTES_PER_ELEMENT,
     'use a device supporting five parameter words'
   );
-  const resources: {destroy(): void}[] = [];
-  const destroyResources = () => {
-    for (const resource of resources.splice(0).reverse()) resource.destroy();
-  };
+  // Keep the most recently allocated resource first in the cleanup order.
+  const resources: CentralityOwnedResource[] = [];
   try {
     const buffers = {} as Record<keyof typeof lengths, Buffer>;
     for (const [name, count] of Object.entries(lengths)) {
@@ -280,7 +365,7 @@ export function createCentralityContinuationGraphs(
           Buffer.COPY_DST |
           (name === 'dispatchEven' || name === 'dispatchOdd' ? Buffer.INDIRECT : 0)
       });
-      resources.push(buffer);
+      resources.unshift(buffer);
       buffers[name as keyof typeof lengths] = buffer;
     }
     // [window rounds, search complete, sigma complete, delta complete, reset totals]
@@ -289,7 +374,7 @@ export function createCentralityContinuationGraphs(
       format: 'uint32',
       length: 5
     });
-    resources.push(parameters);
+    resources.unshift(parameters);
     const graphs: Record<string, GPUCommandGraph> = {};
     const buildGraph = (
       name: string,
@@ -667,6 +752,7 @@ export function createCentralityContinuationGraphs(
       return nodes;
     });
     return {
+      id,
       graphs,
       parameters,
       signal: buffers.signal,
@@ -674,11 +760,13 @@ export function createCentralityContinuationGraphs(
       roundsPerStep,
       hasBetweenness,
       estimatedCommandNodeCount,
-      destroy: destroyResources
+      destroy() {
+        const failures = destroyCentralityResources(resources);
+        if (failures.length) throw new AggregateError(failures, `${id}: schedule cleanup failed`);
+      }
     };
   } catch (error) {
-    destroyResources();
-    throw error;
+    failCentralityConstruction(error, resources, `${id}: schedule construction failed`);
   }
 }
 
@@ -698,28 +786,33 @@ export function createCentralityContinuationGraphs(
  * reset. A planner descriptor can be passed directly to runBatch. Per-pivot
  * outputs are overwritten by each batch. Changing topology/pivots mid-batch is unsupported.
  * The runner explicitly submits to the device queue; it is a host scheduler, not a contributor.
+ * If construction and cleanup both fail, the thrown AggregateError provides `retryCleanup()`
+ * to retry only the failed disposals.
  */
 export function createNetworkCentralityContinuation(
   graph: GPUCommandGraph,
   props: NetworkCentralityContinuationProps
 ) {
   const schedule = createCentralityContinuationGraphs(graph, props);
+  const {id} = schedule;
   const device = graph.device;
-  const compiled: Record<string, ReturnType<GPUCommandGraph['compile']>> = {};
+  const compiled = new Map<string, ReturnType<GPUCommandGraph['compile']>>();
   try {
     for (const [name, commandGraph] of Object.entries(schedule.graphs))
-      compiled[name] = commandGraph.compile();
+      compiled.set(name, commandGraph.compile());
   } catch (error) {
-    for (const commandGraph of Object.values(compiled)) commandGraph.destroy();
-    schedule.destroy();
-    throw error;
+    failCentralityConstruction(
+      error,
+      [...compiled.values(), schedule],
+      `${id}: graph compilation failed`
+    );
   }
-  let busy = false;
-  let destroyed = false;
+  const resources: CentralityOwnedResource[] = [...compiled.values(), schedule];
+  let state: 'idle' | 'running' | 'destroying' | 'destroyed' = 'idle';
   const submit = (name: string) => {
     const encoder = device.createCommandEncoder();
     try {
-      compiled[name].encode(encoder, {parameters: undefined});
+      compiled.get(name)!.encode(encoder, {parameters: undefined});
       device.submit(encoder.finish());
     } finally {
       encoder.destroy();
@@ -728,14 +821,10 @@ export function createNetworkCentralityContinuation(
   return {
     estimatedCommandNodeCount: schedule.estimatedCommandNodeCount,
     async runBatch(options: {reset?: boolean | 0 | 1} = {}) {
-      validateRequirement(
-        props.id ?? 'network-centrality-continuation',
-        !busy && !destroyed,
-        'runner must be idle and not destroyed'
-      );
-      const reset = Number(Boolean(options.reset ?? true));
-      busy = true;
+      validateRequirement(id, state === 'idle', 'runner must be idle and not destroyed');
+      state = 'running';
       try {
+        const reset = Number(Boolean(options.reset ?? true));
         const completed = await runCentralityContinuationPhases({
           ...schedule,
           initialize: phase => submit(`initialize-${phase}`),
@@ -750,19 +839,20 @@ export function createNetworkCentralityContinuation(
         schedule.parameters.write(Uint32Array.of(...completed.map(Number), reset), 1);
         submit('publish');
       } finally {
-        busy = false;
+        state = 'idle';
       }
     },
     destroy() {
-      validateRequirement(
-        props.id ?? 'network-centrality-continuation',
-        !busy,
-        'runner must be idle before destroy'
-      );
-      if (destroyed) return;
-      destroyed = true;
-      for (const graph of Object.values(compiled)) graph.destroy();
-      schedule.destroy();
+      validateRequirement(id, state !== 'running', 'runner must be idle before destroy');
+      if (state === 'destroying') return;
+      state = 'destroying';
+      compiled.clear();
+      try {
+        const failures = destroyCentralityResources(resources);
+        if (failures.length) throw new AggregateError(failures, `${id}: runner cleanup failed`);
+      } finally {
+        state = 'destroyed';
+      }
     }
   };
 }

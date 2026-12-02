@@ -132,7 +132,7 @@ function createGeometry(
   rows: number,
   options: {maximumVertexCount?: number; wordOrder?: 'little-endian' | 'high-low'} = {}
 ) {
-  const maximumVertexCount = options.maximumVertexCount ?? GPU_CELL_GEOMETRY_VERTEX_COUNTS[family];
+  const maximumVertexCount = options.maximumVertexCount ?? getDefaultVertexStride(family);
   const cells = createInputBuffer(device, new Uint32Array(2 * rows));
   const centers = createOutputBuffer(device, 2 * rows);
   const boundaries = createOutputBuffer(device, 2 * rows * maximumVertexCount);
@@ -465,30 +465,48 @@ it('dggs S2 decode agrees with the S2 oracle on face, level and (i, j) at every 
   decoded.destroy();
 });
 
+function getDefaultVertexStride(family: GPUCellGeometryFamily): number {
+  return family === 'h3'
+    ? GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT
+    : GPU_CELL_GEOMETRY_VERTEX_COUNTS[family];
+}
+
 it('GPUCellGeometry decodes H3 centers and hexagon boundaries like h3-js', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const points = getRandomPoints(4, 200);
   const tolerance = {absolute: 3e-6, relative: 0.02};
-  // Stride 10 holds every H3 boundary, distortion vertices included; every cell needs one.
-  const options = {maximumVertexCount: GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT};
+  // The default stride holds every H3 boundary, including distortion vertices.
   for (const resolution of [0, 1, 2, 3, 5, 8, 11, 14, 15]) {
     const keys = points.map(([lng, lat]) => h3ToBigInt(latLngToCell(lat, lng, resolution)));
-    await expectGeometry(device, 'h3', keys, tolerance, `h3 ${resolution}`, options);
+    await expectGeometry(device, 'h3', keys, tolerance, `h3 ${resolution}`);
   }
   // Every pentagon at every resolution (5 or 10 vertices) and every base cell.
   const pentagons: bigint[] = [];
   for (let resolution = 0; resolution <= 15; resolution++) {
     pentagons.push(...getPentagons(resolution).map(h3ToBigInt));
   }
-  await expectGeometry(device, 'h3', pentagons, tolerance, 'h3 pentagons', options);
+  await expectGeometry(device, 'h3', pentagons, tolerance, 'h3 pentagons');
   const base = getRes0Cells().map(h3ToBigInt);
-  await expectGeometry(device, 'h3', base, tolerance, 'h3 base cells', options);
-  // A Class III pentagon has 10 vertices; the default stride (6) clamps the count to 6.
-  const geometry = createGeometry(device, 'h3', 1);
-  const clamped = await geometry.run([h3ToBigInt(getPentagons(3)[0])]);
-  expect(clamped.vertexCounts[0]).toBe(6);
-  geometry.destroy();
+  await expectGeometry(device, 'h3', base, tolerance, 'h3 base cells');
+});
+
+it('stores all ten vertices by default and clips only when H3 stride six is explicit', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const pentagon = 0x830800fffffffffn;
+  const defaultGeometry = createGeometry(device, 'h3', 1);
+  const shortGeometry = createGeometry(device, 'h3', 1, {maximumVertexCount: 6});
+  try {
+    const full = await defaultGeometry.run([pentagon]);
+    const clipped = await shortGeometry.run([pentagon]);
+    expect(full.vertexCounts).toEqual([10]);
+    expect(clipped.vertexCounts).toEqual([6]);
+    expect(clipped.boundaries).toEqual(full.boundaries.slice(0, 12));
+  } finally {
+    defaultGeometry.destroy();
+    shortGeometry.destroy();
+  }
 });
 
 it('GPUCellGeometry keeps a narrow H3 ring on the east side of the antimeridian', async () => {
@@ -598,7 +616,10 @@ it.each(
     maximumVertexCount: fullStride,
     wordOrder
   });
-  const shortGeometry = createGeometry(device, family, keys.length, {wordOrder});
+  const shortGeometry = createGeometry(device, family, keys.length, {
+    maximumVertexCount: shortStride,
+    wordOrder
+  });
   try {
     const full = await fullGeometry.run(keys);
     const short = await shortGeometry.run(keys);
@@ -858,7 +879,7 @@ it('GPUCellGeometry validity is 1 exactly on the rows with a geometry, for every
     keys.forEach((key, row) => {
       [words[2 * row], words[2 * row + 1]] = splitKey(key);
     });
-    const stride = GPU_CELL_GEOMETRY_VERTEX_COUNTS[family];
+    const stride = getDefaultVertexStride(family);
     const cells = createInputBuffer(device, words);
     const boundaries = createOutputBuffer(device, 2 * rows * stride);
     const vertexCounts = createOutputBuffer(device, rows);

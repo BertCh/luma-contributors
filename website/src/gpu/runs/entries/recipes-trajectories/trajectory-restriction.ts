@@ -41,8 +41,8 @@ export default defineOperationRun({
     builder.graph.add(
       new GPUTrajectoryRestriction({
         positions: builder.upload('positions', 'float32x2', fleet.positions).view,
-        times: builder.upload('times', 'float32', fleet.timestamps).view,
-        offsets: builder.upload('offsets', 'uint32', fleet.trackOffsets).view,
+        timestamps: builder.upload('times', 'float32', fleet.timestamps).view,
+        trackOffsets: builder.upload('offsets', 'uint32', fleet.trackOffsets).view,
         parameters: parameterBuffer.view,
         output: {
           intervals: intervals.view,

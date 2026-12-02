@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-network.service-areas.label</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{labels}{L}[\\term{targetNode}{v}]\\leftarrow\\min\\bigl(\\term{labels}{L}[\\term{targetNode}{v}],\\ \\term{sourceLabel}{\\ell_u}\\bigr)\\quad\\text{over tight edges }u\\to v:\\ \\term{tight}{c_u+w_{uv}=c_v}</pre><p class=\"lens-ascii\">Label phase, after the cost search: on every tight edge u-&gt;v (f32 equality costs[u] + w == costs[v], no tolerance, zero-weight edges included) labels[v] = min(labels[v], labels[u]) with an atomic minimum, seeded at the facility nodes. The fixpoint is the smallest facility row among all facilities that reach v at its minimum cost, independent of thread order. Unreached nodes keep NONE (0xffffffff).</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-service-areas-compiled:network-service-areas-label-initialize\" data-value=\"labels\">facility row per node · output · labels</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-service-areas-compiled:network-service-areas-reachability-seed\" data-value=\"targetNode\">edge target v · intermediate · targetNode</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-service-areas-compiled:network-service-areas-label-round-0\" data-value=\"sourceLabel\">label of the edge source u · intermediate · sourceLabel</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-service-areas-compiled:network-service-areas-label-initialize\" data-value=\"tight\">tight-edge bit · input · tightBits</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-network.service-areas.label</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{labels}{L}[\\term{targetNode}{v}]\\leftarrow\\min\\bigl(\\term{labels}{L}[\\term{targetNode}{v}],\\ \\term{sourceLabel}{\\ell_u}\\bigr)\\quad\\text{over tight edges }u\\to v:\\ \\term{tight}{c_u+w_{uv}=c_v}</pre><p class=\"lens-ascii\">Label phase, after the cost search: on every tight edge u-&gt;v (f32 equality costs[u] + w == costs[v], no tolerance, zero-weight edges included) labels[v] = min(labels[v], labels[u]) with an atomic minimum, seeded at the facility nodes. The fixpoint is the smallest facility row among all facilities that reach v at its minimum cost, independent of thread order. Unreached nodes keep NONE (0xffffffff).</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-service-areas-compiled:network-service-areas-label-initialize\" data-value=\"gpu-network.network-service-areas-compiled:network-service-areas-label-initialize\" data-symbol-id=\"labels\">facility row per node · output · labels</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-service-areas-compiled:network-service-areas-reachability-seed\" data-value=\"gpu-network.network-service-areas-compiled:network-service-areas-reachability-seed\" data-symbol-id=\"targetNode\">edge target v · intermediate · targetNode</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-service-areas-compiled:network-service-areas-label-round-0\" data-value=\"gpu-network.network-service-areas-compiled:network-service-areas-label-round-0\" data-symbol-id=\"sourceLabel\">label of the edge source u · intermediate · sourceLabel</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-service-areas-compiled:network-service-areas-label-initialize\" data-value=\"gpu-network.network-service-areas-compiled:network-service-areas-label-initialize\" data-symbol-id=\"tight\">tight-edge bit · input · tightBits</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -69,8 +69,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:18.439Z",
-    "runId": "run-07c816ed",
+    "date": "2026-12-02T09:39:41.847Z",
+    "runId": "run-4132b78d",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -78,7 +78,7 @@
     ]
   },
   "state": {
-    "runId": "run-07c816ed",
+    "runId": "run-4132b78d",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

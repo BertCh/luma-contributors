@@ -299,6 +299,8 @@ Surfaces and Height copy the grid dimensions, row direction, cell size and origi
 Later edits to the caller's grid cannot put the two contributors in different frames. Update the
 captured `gridParameters` buffer for supported runtime origin/cell-size changes, or construct new
 contributors to change the static grid.
+Each call to `getGPUPointCloudGridParameterValues` reads the origin coordinates and cell size
+once and packs the same values it validates.
 
 - Props: `positions`, `classifications`, `grid` (`PointCloudRasterGrid`), `groundClass` (default 2).
 - Outputs: `terrain`, `surface`, `canopy`, `coverage` (one per cell).
@@ -448,7 +450,8 @@ Parameter-buffer settings packed by `getGPUPointCloudHeightParameterValues`:
 - A resident `parameters` view supplies one float32 threshold per radius and takes precedence over any literal thresholds. To fill the view on the CPU, call `getGPUPointCloudGroundParameterValues(settings, grid, radii)` using the same grid and radii as the contributor. The packer uses the constructor's radius limits and rounds each computed threshold to float32 once.
 - Compile-time: grid, radii and view shapes.
 - Outputs: `groundMask`, `outputClassifications`, `status`.
-- Status bits: 1 `..._GROUND_STATUS_UNSUPPORTED` (outside the grid, not finite or uncovered cell),
+- Status bits: 1 `..._GROUND_STATUS_UNSUPPORTED` (outside the grid, not finite, uncovered cell, or a
+  covered cell whose terrain elevation is nonfinite),
   2 `..._INCOMPLETE_WINDOW` (the final window reaches past covered cells). Bit 1 excludes bit 2.
 - Limits: 1 to 32 radii (`GPU_POINT_CLOUD_MAXIMUM_GROUND_RADIUS_COUNT`, three kernels each), each radius 1 to 32
   cells (`GPU_POINT_CLOUD_MAXIMUM_GROUND_RADIUS_CELLS`, each cell scans (2r+1)² neighbors).
@@ -491,6 +494,8 @@ Parameter-buffer settings packed by `getGPUPointCloudGroundParameterValues`:
   and `threshold`. The packer rounds per-radius slope products once, matching constructor thresholds.
   Pass the contributor's `maximumRadius` and grid.
 - Compile-time: grid, window, cut, class labels, onlyGround, optional mask and view shapes.
+  Construction captures the grid, including its origin and row direction, and retains the supplied
+  GPU views for subsequent submissions.
 - `mask` is source-position-row aligned: nonzero keeps a point; zero excludes it and retains its
   original classification.
 - Outputs: `groundSurface` (per cell), `groundMask`, `outputClassifications`, `status` (per point).
@@ -537,6 +542,8 @@ Parameter-buffer settings packed by `getGPUPointCloudSMRFParameterValues`:
   of range, the unused square slot is 1; the unsquared scale retains its requested float32 value.
 - Compile-time: maximumIterations, metric, robust method (including whether it is enabled), targetGrid,
   origin and view shapes.
+- Construction captures `targetGrid`, `origin` and the fallback `initialTransform`. The constructor
+  and parameter packer both require all 16 finite entries when an initial matrix is supplied.
 - `maximumIterations` fixes the graph passes and history length. The producer accepts 1–100
   and defaults to 20. Kepler's `pointcloud-icp` binding accepts 1–30 and defaults to 10.
 - Outputs: `transform` (16), `history` (exactly `maximumIterations` resolved `float32x3` rows),
@@ -580,10 +587,10 @@ Parameter-buffer settings packed by `getGPUPointCloudICPParameterValues`:
   sampling covariance values. Word 0 holds exact uint32 support; other words carry float32 bit
   patterns. Covariance model presence and uncertainty combination stay compile-time.
 - Compile-time: radius, halfDepth (bounded cylinder candidate loops), grid, optional covariance
-  model, uncertainty combination, alignment-view presence and view shapes. Alignment transform
-  contents are already per-frame. With parameters, one extra per-core pass projects registration
-  covariance and grid support into a `float32x3` scratch view, keeping every stage at eight or fewer
-  storage bindings.
+  model, uncertainty combination, alignment-view presence and view shapes. Construction captures
+  the grid and covariance descriptors. The alignment transform view remains a per-frame input.
+  With parameters, one extra per-core pass projects registration covariance and grid support into
+  a `float32x3` scratch view, keeping every stage at eight or fewer storage bindings.
 - Outputs: `changes`, `roughness` (`float32x3` per core), `counts` (two per core), `status`.
 - Status codes (values, not bits): 0 `..._CHANGE_STATUS_VALID`, 1 `..._INVALID_CORE`,
   2 `..._INSUFFICIENT_SUPPORT`, 3 `..._NONFINITE_UNCERTAINTY`. In grid mode the flag
@@ -926,12 +933,14 @@ explicitly provisional, including its inpainted terrain.
 `height`) and one `uint32` classification per point. Cells are row-major with x varying fastest;
 bounds include the minimum and exclude the maximum. Each cell produces:
 
-- `terrain`: minimum elevation among `groundClass` points (default LAS class 2).
+- `terrain`: minimum elevation among finite `groundClass` points (default LAS class 2).
 - `surface`: maximum elevation among all finite points.
 - `canopy`: surface minus terrain where both exist.
 - `coverage`: bit 1 has any point; bit 2 has classified ground.
 
-Outputs are zero where unsupported, so always consume coverage. A sorted cell index makes the reduction O(points + cells) after sorting.
+Points with an infinite or NaN coordinate are excluded. Every finite float32 elevation is eligible.
+Outputs are zero where unsupported, so always consume coverage. A sorted cell index makes the
+reduction O(points + cells) after sorting.
 
 For a raster/terrain handoff, convert both validity and geometry. Surface validity requires
 `(coverage & 1) != 0`; terrain and canopy validity require `(coverage & 2) != 0`. Raw coverage
@@ -943,8 +952,10 @@ Point-cloud `origin` is the minimum XY corner. Raster affine origin is the corne
 A southward 2×2 point-cloud grid with origin `[100,200]` and cell size 10 needs raster origin
 `[100,220]`, hence affine `[10,0,100,0,-10,220]`. Passing the point-cloud origin unchanged
 would move the raster 20 units south. Northward rows keep origin `[100,200]` and positive row step.
-Aligned arrays do not imply identical exact-edge ownership: at y=210 the point-cloud grid assigns
-row 0, while raster snapping from the northern edge assigns row 1. Cell-centre samples align.
+For the [classified DTM and splat DSM recipe](./splat-analysis.md#ground-model-composition), use
+southward point-cloud rows and the same raster affine. When binning points on exact Y edges, the
+southward point-cloud grid assigns y=210 to row 0 and excludes y=220 at the far edge. The north-up
+splat grid assigns y=210 to row 1 and includes y=220 in row 0. Cell centres align.
 
 When using classified-ground Surfaces terrain to seed Ground, first derive a separate nonzero
 seed mask from `(coverage & GPU_POINT_CLOUD_COVERAGE_GROUND) != 0`; occupancy bit 1 alone is
@@ -1074,8 +1085,15 @@ ordering is not a portable public contract; equally distant cutoff ties may sele
 anchors. The independent SciPy oracle covers holes, low outliers, slope scaling, scalar zero and
 net cutting. Its checked-in generator optionally invokes the actual PDAL CLI for differential
 classifications. Arithmetic is float32, so threshold-boundary decisions can differ from PDAL's
-double-precision implementation. Inpainting expands square rings and stops only after every cell capable of beating or tying the eighth distance is visited. It is exact and remains quadratic for large unsupported regions; completely anchorless grids are detected once and bypass searching. Diamond morphology delegates to the published `GPURasterErosion` and `GPURasterDilation` (`@luma.gl/graph/gpu-raster`) with the `'cross'` structuring element, a `'nodata'` border and the `'ignore'` policy, so cells outside the grid do not take part. One pass covers a radius of at most 8 and a larger diamond is a sequence of passes, which preserves clipped diamond semantics exactly (a diamond is a Minkowski sum of smaller diamonds). A headless spec compares the windows with a full diamond scan for radii 1 to 37. Cell minima use a sorted index rather than scanning every point per cell. Provide full
-halos for tiled use: silently classifying independently cropped tiles is not partition-equivalent.
+double-precision implementation. Inpainting expands square rings and stops only after visiting every
+cell capable of beating or tying the eighth distance. It is exact and remains quadratic for large
+unsupported regions. Completely anchorless grids are detected once and bypass searching.
+Diamond morphology uses `GPURasterErosion` and `GPURasterDilation` (`@luma.gl/graph/gpu-raster`)
+with the `'cross'` structuring element, a `'nodata'` border and the `'ignore'` policy, so cells
+outside the grid do not take part. Each pass covers a radius of one cell. Repeating that pass
+forms the larger clipped diamond exactly. A headless spec compares the windows with a full
+diamond scan for radii 1 to 37. Cell minima use a sorted index. Provide full halos for tiled use
+to reproduce the untiled classification.
 
 ## Bounded rigid registration
 
@@ -1087,9 +1105,9 @@ cyclic sweeps (48 pair rotations) and relative tolerance 1e-6. The largest ascen
 supplies the quaternion; the existing eigenvalue-gap degeneracy check and status codes remain. Optional `robust: {method: 'huber' | 'tukey', scale}` applies distance-based iteratively reweighted least squares. Tukey rejects residuals at or above its scale; Huber downweights them. Reflection and scale are not estimated.
 
 Allocate `transform: float32[16]`, `history: float32x3[maximumIterations]`, `inlierMask: uint32[sourceCount]`,
-and `status: uint32[1]`. The resolved construction budget is 1–100 inclusive (default 20), and history
-must have exactly that many rows. The Kepler `pointcloud-icp` host binding defaults to 10 and
-accepts 1–30, using the same resolved budget for execution and history.
+and `status: uint32[1]`. Set the construction budget with `maximumIterations` (1–100 inclusive,
+default 20). History must have exactly that many rows. The Kepler `pointcloud-icp` host binding
+defaults to 10 and accepts 1–30, using the same resolved budget for execution and history.
 Iterations are emitted as graph passes;
 there is no intermediate host readback. The GPU freezes updates after convergence or failure.
 History records pre-update support, RMSE, and translation step length. Final inlier flags are
@@ -1099,7 +1117,16 @@ status (0 converged, 1 budget exhausted, 2 fewer than three matches, 3 underdete
 their respective tolerances (default `1e-5`). Frozen history entries repeat the current residual
 with zero step.
 
-Without `targetGrid`, correspondence work is O(iterations × sourceCount × targetCount). With a supplied exact 3D grid, the target is indexed once per encoding and every iteration searches intersecting cells. Target rows outside the half-open grid are excluded; supply a grid covering the full intended target. Ties retain the lowest source target-row ID. Stable weighted moments are computed in 256-row blocks and merged before the small transform solve; the solve no longer scans every source point serially. Independent scans can be represented by independent operations. Poor initialization,
+Without `targetGrid`, correspondence work is O(iterations × sourceCount × targetCount). Supply
+`targetGrid.origin` and `targetGrid.dimensions` as populated three-entry XYZ tuples. The target is
+indexed once per encoding and every iteration searches intersecting cells. Target rows outside the
+half-open grid are excluded, so supply a grid covering the full intended target. Both routes refine
+distances near the inclusive cutoff and when squared distances are close. When coordinate or
+displacement exponents span at least 24 steps or include a subnormal, the refinement compares
+integer squared norms to preserve small displacements. Ties after refinement retain the lowest
+target row ID.
+Stable weighted moments are computed in 256-row blocks and merged before the small transform
+solve. Independent scans can be represented by independent operations. Poor initialization,
 partial overlap, repeated structures, or high outlier rates can lead to local minima. No global registration guarantee or automatic initialization is claimed. Robust reweighting is not a trimmed objective.
 
 ### Local origin and work limits
@@ -1109,10 +1136,11 @@ destroys millimetre registration. Recenter on the CPU with a shared float64 orig
 `getPointCloudLocalOrigin(positions)`, upload `makePointCloudLocalPositions(positions, origin)` for the source,
 target, cores and any `targetGrid`, and pass the same `origin` to `GPUPointCloudICP`. The GPU runs in the
 local frame; `initialTransform` stays absolute and is converted for you. The published `transform` is in the
-local frame: convert a readback with `icp.getAbsoluteTransform(transform)`
-(`getPointCloudAbsoluteTransform`, or `getPointCloudLocalTransform` for the inverse). Every cloud that is
-registered or compared together must use one origin; `GPUPointCloudChange` needs no origin option because it
-consumes local-frame clouds and an ICP transform in that same frame.
+local frame. Convert a readback with `icp.getAbsoluteTransform(transform)`, which uses the origin
+captured at construction. `getPointCloudAbsoluteTransform` and `getPointCloudLocalTransform` also
+convert between frames given an explicit origin. Every cloud in a registration or comparison must
+use the same origin. `GPUPointCloudChange` consumes local-frame clouds and an ICP transform in
+that frame.
 
 The origin bounds use only points whose three coordinates are finite. For an audit count, call
 `getPointCloudLocalOriginSummary(positions)` to obtain `{origin, skippedPointCount}`; a point with
@@ -1131,8 +1159,7 @@ sum is quadratic. Subsample or tile larger inputs.
 
 How the limit was chosen: the largest unindexed run in the tests and the website is 5,000 by 5,000
 points (25 million pairs, the feature-extraction page), and the largest kernel-audit case is 4,096
-squared (16.8 million). 2^27 is about five to eight times those, so no existing run changes. The older
-ceiling `GPU_POINT_CLOUD_MAXIMUM_BRUTE_FORCE_WORK` (2^32) is still exported.
+squared (16.8 million). 2^27 is about five to eight times those, so no existing run changes.
 
 ## Surface change and confidence
 
@@ -1261,9 +1288,19 @@ separate filter per packed part, accepting that each part then has its own thres
 query rows to source rows only when a downstream consumer needs source alignment, such as
 SMRF's `mask`; features and filtering consume query-aligned evidence directly.
 
-The `attribute` of `GPUPointCloudVoxelMerge` accepts matching float32 scalar or x2/x3/x4 means for the parts and the merged output. Its finite-support count is separate from the geometric population, so the caller that builds a part's means decides which vectors contribute (count only vectors whose components are all finite). The merge itself is linear in voxels times parts.
+The `attribute` of `GPUPointCloudVoxelMerge` accepts matching float32 scalar or x2/x3/x4 means for
+the parts and the merged output. Its finite-support count is separate from the geometric
+population. Count only vectors whose components are all finite. Construction checks the required
+views and their formats for packed and chunked inputs. The merge is linear in voxels times parts.
 
-`GPUPointCloudVoxelMerge` combines counts, centroids, minimum global representative IDs and optional vector means from aligned per-grid reductions. Every part declares `sourceRowOffset`; the caller certifies `partitionPolicy: 'disjoint-owned-rows'`. Exclude halo replicas before voxel reduction. Geometric and attribute means use their own population weights. Status bit 1 reports uint32 population overflow and bit 2 reports representative-ID overflow; reject flagged cells. Floating-point merge order can affect the last bits. Sampled positions can be gathered from the returned global representative IDs through the caller's global source mapping.
+`GPUPointCloudVoxelMerge` combines counts, centroids, minimum global representative IDs and
+optional vector means from aligned per-grid reductions. Every part declares `sourceRowOffset`,
+and the caller certifies `partitionPolicy: 'disjoint-owned-rows'`. Exclude halo replicas before
+voxel reduction. Geometric and attribute means use their own population weights. For components
+near the float32 limit, the merge keeps the result within the range of the finite part means.
+Status bit 1 reports uint32 population overflow and bit 2 reports representative-ID overflow.
+Reject flagged cells. Floating-point merge order can affect the last bits. Gather sampled
+positions from the returned global representative IDs through the caller's global source mapping.
 
 ## Interpolated height sampling
 
@@ -1278,6 +1315,13 @@ Set `metric: 'point-to-plane'` and supply target-row `targetNormals`. Nearest co
 `registrationCovariance: [xx,xy,xz,yy,yz,zz]` supplies positive-semidefinite translation covariance in the aligned frame. Each core projects it along its oriented normal. Its projected variance is added to `registrationError²`. The default `uncertaintyCombination: 'linear'` retains the M3C2-style addition of sampling and registration standard errors. `'quadrature'` combines their independent variances. `confidenceMultiplier` defaults to 1.96 and explicitly sets the two-sided Gaussian quantile.
 
 Optional `samplingCovariance: {referenceVariance, comparisonVariance, correlationLength}` uses a supplied Gaussian measurement-error model, `Cov(i,j) = variance × exp(-distance(i,j)² / (2 × correlationLength²))`. The mean variance is the exact within-cylinder double covariance sum divided by support squared. These supplied normal-direction variances are distinct from observed roughness; the GPU contributor does not estimate a covariance model from the sample. The explicit CPU helper `fitPointCloudSamplingCovariance` below fits detrended residuals. The two clouds are assumed independent. This mode costs O(cores × cloudPoints²), targets bounded supports, and is tested against independent SciPy distance-matrix integration. It is not a correction for an unknown correlation process.
+
+Above 4,096 points of support in an epoch, both traversal orders reduce per-point correlations
+in bounded blocks so unit contributions keep accumulating beyond the float32 exact integer range.
+When the variance-times-correlation product risks overflow, the kernel divides by support squared
+before multiplying by the supplied variance. Large finite variances are scaled before addition
+and square root so a detection limit can remain finite even when the variance sum exceeds
+float32 range.
 
 ## Actual external references and advanced scaling
 
@@ -1322,8 +1366,9 @@ grid coverage must include intended support.
 
 `GPUPointCloudNormalScale` selects the minimum-roughness plane over 1–32 supplied spherical
 `radii`. Radii are strictly increasing **radii**, in local Cartesian coordinate units;
-CloudCompare's UI normal scale uses diameters. The selection rule is the smallest population
-covariance eigenvalue (squared orthogonal roughness), with exact ties resolved by the smaller radius.
+CloudCompare's UI normal scale uses diameters. Construction captures the radii and search grid.
+The selection rule is the smallest population covariance eigenvalue (squared orthogonal
+roughness), with exact ties resolved by the smaller radius.
 This implements the minimum-roughness option, not Brodu–Lague dimensionality classification.
 See the [CloudCompare M3C2 multiscale description](https://www.cloudcompare.org/doc/wiki/index.php/PluginM3C2).
 

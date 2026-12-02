@@ -40,11 +40,11 @@ function fixture(rows: number, tileLength = 16) {
   );
   const output = {
     cells: createTransientView(graph, 'cells', 'uint32x2', 4),
-    counts: createTransientView(graph, 'counts', 'uint32', 4),
-    sums: createTransientView(graph, 'sums', 'uint32x2', 4),
-    sumValues: createTransientView(graph, 'sum-values', 'float32', 4),
-    minimums: createTransientView(graph, 'minimums', 'float32', 4),
-    maximums: createTransientView(graph, 'maximums', 'float32', 4),
+    rowCount: createTransientView(graph, 'counts', 'uint32', 4),
+    fixedPointSum: createTransientView(graph, 'sums', 'uint32x2', 4),
+    sum: createTransientView(graph, 'sum-values', 'float32', 4),
+    minimum: createTransientView(graph, 'minimums', 'float32', 4),
+    maximum: createTransientView(graph, 'maximums', 'float32', 4),
     status: {
       count: createTransientView(graph, 'count', 'uint32', 1),
       overflow: createTransientView(graph, 'overflow', 'uint32', 1),
@@ -138,11 +138,11 @@ it('tiled cell columns sharing one allocation never mix read-only and writable s
     });
     const output = {
       cells: graph.createDataView(buffer, {format: 'uint32x2', length: 4, byteOffset: 0}),
-      counts: graph.createDataView(buffer, {format: 'uint32', length: 4, byteOffset: 256}),
-      sums: graph.createDataView(buffer, {format: 'uint32x2', length: 4, byteOffset: 512}),
-      sumValues: graph.createDataView(buffer, {format: 'float32', length: 4, byteOffset: 768}),
-      minimums: graph.createDataView(buffer, {format: 'float32', length: 4, byteOffset: 1024}),
-      maximums: graph.createDataView(buffer, {format: 'float32', length: 4, byteOffset: 1280}),
+      rowCount: graph.createDataView(buffer, {format: 'uint32', length: 4, byteOffset: 256}),
+      fixedPointSum: graph.createDataView(buffer, {format: 'uint32x2', length: 4, byteOffset: 512}),
+      sum: graph.createDataView(buffer, {format: 'float32', length: 4, byteOffset: 768}),
+      minimum: graph.createDataView(buffer, {format: 'float32', length: 4, byteOffset: 1024}),
+      maximum: graph.createDataView(buffer, {format: 'float32', length: 4, byteOffset: 1280}),
       status: {
         count: graph.createDataView(buffer, {format: 'uint32', length: 1, byteOffset: 1536}),
         overflow: graph.createDataView(buffer, {format: 'uint32', length: 1, byteOffset: 1792}),
@@ -160,7 +160,7 @@ it('tiled cell columns sharing one allocation never mix read-only and writable s
       new GPUCellAggregation({
         ...props,
         id: 'adjacent-columns',
-        output: {...output, counts: adjacentCounts}
+        output: {...output, rowCount: adjacentCounts}
       }).getCommandNodes(graph)
     ).not.toThrow();
     expect(
@@ -193,9 +193,9 @@ it('tiled cell columns sharing one allocation never mix read-only and writable s
         expect(set.has('storage-read') && set.has('storage-read-write'), node.id).toBe(false);
     }
     const overlap = graph.createDataView(buffer, {format: 'uint32', length: 4, byteOffset: 4});
-    expect(() => new GPUCellAggregation({...props, output: {...output, counts: overlap}})).toThrow(
-      /overlap/
-    );
+    expect(
+      () => new GPUCellAggregation({...props, output: {...output, rowCount: overlap}})
+    ).toThrow(/overlap/);
     expect(() =>
       createCellAggregation({...props, output, extraCounts: [output.status.count]})
     ).toThrow(/overlap/);
@@ -213,7 +213,10 @@ it('cell tile preflight rejects missing STORAGE usage before declaring scratch',
       byteLength: 16
     });
     const counts = graph.createDataView(buffer, {format: 'uint32', length: 4});
-    const contributor = new GPUCellAggregation({...props, output: {...props.output, counts}});
+    const contributor = new GPUCellAggregation({
+      ...props,
+      output: {...props.output, rowCount: counts}
+    });
     const allocate = vi.spyOn(graph, 'createTransientBuffer');
     expect(() => contributor.getCommandNodes(graph)).toThrow(/Buffer.STORAGE/);
     expect(allocate).not.toHaveBeenCalled();

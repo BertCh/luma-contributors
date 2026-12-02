@@ -105,7 +105,20 @@ async function encodeWebp(page, png, options) {
   return Buffer.from(base64, 'base64');
 }
 
-async function renderRun(context, converter, options, id, theme, seed) {
+class RunSettlementError extends Error {}
+
+function requireSettlement(settlement, id) {
+  if (settlement?.status === 'pending') {
+    throw new RunSettlementError(
+      `Run ${settlement.runId} still has pending work at the deadline: ${settlement.pendingWork.join(', ')}`
+    );
+  }
+  if (settlement?.status !== 'settled') {
+    throw new Error(`Run ${id} did not report a settled frame`);
+  }
+}
+
+export async function renderRun(context, converter, options, id, theme, seed) {
   const page = await context.newPage();
   try {
     const query = new URLSearchParams({id, theme, poster: '1', seed: String(seed)});
@@ -116,9 +129,13 @@ async function renderRun(context, converter, options, id, theme, seed) {
       {timeout: 90000}
     );
     const state = await page.evaluate(() => window.runHarness.state);
+    if (state.settlement) requireSettlement(state.settlement, id);
     if (state.status !== 'ready') throw new Error(`did not start: ${state.error}`);
     if (state.backend !== 'webgpu') throw new Error(`Expected WebGPU, received ${state.backend}`);
-    await page.evaluate(() => window.runHarness.settle());
+    // Flagship demos have no debug handle and need a few frames after mounting.
+    if (!state.settlement) {
+      requireSettlement(await page.evaluate(() => window.runHarness.settle()), id);
+    }
     const png = await page.locator('canvas').screenshot();
     const errors = await page.evaluate(() => {
       const {gpuErrors, consoleErrors} = window.runHarness.state;
@@ -158,10 +175,14 @@ async function capturePosters(browser, options, seeds, ids) {
           break;
         } catch (error) {
           lastError = error;
+          if (error instanceof RunSettlementError) break;
         }
       }
       done++;
-      if (lastError) failures.push({...job, error: String(lastError).slice(0, 200)});
+      if (lastError) {
+        const message = lastError instanceof RunSettlementError ? lastError.message : String(lastError).slice(0, 200);
+        failures.push({...job, error: message});
+      }
       if (done % 20 === 0) console.log(`${done}/${ids.length * THEMES.length} (${(totalBytes / 1e6).toFixed(1)} MB)`);
     }
   }
@@ -193,4 +214,4 @@ async function main() {
   }
 }
 
-main();
+if (import.meta.main) await main();

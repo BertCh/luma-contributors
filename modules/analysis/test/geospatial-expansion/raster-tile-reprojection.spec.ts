@@ -316,7 +316,7 @@ it.each([
 });
 
 for (const scenario of ['seam', 'missing', 'overlap'] as const) {
-  for (const noDataPolicy of ['strict', 'renormalize'] as const) {
+  for (const noDataPolicy of ['propagate', 'renormalize'] as const) {
     it(`GPU source tile routing matches independent ${scenario}/${noDataPolicy} reference`, async () => {
       const testDevice = await getWebGPUTestDevice('core');
       requireTestDevice(testDevice);
@@ -371,14 +371,14 @@ for (const scenario of ['seam', 'missing', 'overlap'] as const) {
         submitGraph(device, compiled, undefined);
         const expected =
           scenario === 'seam'
-            ? noDataPolicy === 'strict'
+            ? noDataPolicy === 'propagate'
               ? reference.seamStrict
               : reference.seamRenormalize
             : scenario === 'missing'
-              ? noDataPolicy === 'strict'
+              ? noDataPolicy === 'propagate'
                 ? reference.missingStrict
                 : reference.missingRenormalize
-              : noDataPolicy === 'strict'
+              : noDataPolicy === 'propagate'
                 ? reference.overlapStrict
                 : reference.overlapRenormalize;
         const result = await readFloat32(values, 8);

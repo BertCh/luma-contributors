@@ -53,7 +53,7 @@ export type GPURasterCellStatisticsOutput = RasterAlgebraAtLeastOne<{
   range?: GraphDataView<'float32'>;
   /** Sum of valid layer values in layer order. */
   sum?: GraphDataView<'float32'>;
-  /** `sum / count`. */
+  /** `sum / validCount`. */
   mean?: GraphDataView<'float32'>;
   /**
    * Population standard deviation, `sqrt(sum (v - mean)^2 / n)` (divisor `n`), from a centred
@@ -67,7 +67,7 @@ export type GPURasterCellStatisticsOutput = RasterAlgebraAtLeastOne<{
   /** Number of distinct valid values (0 where the cell is nodata). */
   variety?: GraphDataView<'uint32'>;
   /** Number of valid layers, written for every cell (0 where `mask` is zero). */
-  counts?: GraphDataView<'uint32'>;
+  validCount?: GraphDataView<'uint32'>;
 }>;
 
 /**
@@ -91,7 +91,7 @@ export type GPURasterCellStatisticsProps = {
   noDataValue?: number;
   /**
    * Optional input row filter (`uint32`, at least `cellCount` rows): nonzero keeps the cell, zero
-   * marks the whole cell no-data across all layers (float outputs NaN, `variety` and `counts` 0).
+   * marks the whole cell no-data across all layers (float outputs NaN, `variety` and `validCount` 0).
    */
   mask?: GraphDataView<'uint32'>;
   /** Per-frame float32 view written with `getGPURasterCellStatisticsParameterValues`. */
@@ -160,7 +160,7 @@ export class GPURasterCellStatistics implements GPUCommandNodeProducer {
         id,
         `output.${name}`,
         view,
-        name === 'counts' || name === 'variety' ? 'uint32' : 'float32',
+        name === 'validCount' || name === 'variety' ? 'uint32' : 'float32',
         cellCount
       );
     }
@@ -249,7 +249,7 @@ fn readLayer(layer: u32, cell: u32, value: ptr<function, f32>) -> bool {
     ${statement}
   }`;
     const nodes: GPUCommandNode<Parameters>[] = [...source.nodes];
-    if (output.sum || output.mean || output.standardDeviation || output.counts) {
+    if (output.sum || output.mean || output.standardDeviation || output.validCount) {
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
           id: `${id}-moments`,
@@ -260,7 +260,7 @@ fn readLayer(layer: u32, cell: u32, value: ptr<function, f32>) -> bool {
             ...write('sumOut', output.sum),
             ...write('meanOut', output.mean),
             ...write('deviationOut', output.standardDeviation),
-            ...write('countOut', output.counts, 'u32')
+            ...write('countOut', output.validCount, 'u32')
           ],
           invocationCount: cellCount,
           declarations,
@@ -271,7 +271,7 @@ fn readLayer(layer: u32, cell: u32, value: ptr<function, f32>) -> bool {
   let mean = sum / f32(max(count, 1u));
   ${output.sum ? 'sumOut[sumOutOffset + index] = select(nan, sum, isDefined);' : ''}
   ${output.mean ? 'meanOut[meanOutOffset + index] = select(nan, mean, isDefined);' : ''}
-  ${output.counts ? 'countOut[countOutOffset + index] = select(0u, count, isKept);' : ''}
+  ${output.validCount ? 'countOut[countOutOffset + index] = select(0u, count, isKept);' : ''}
   ${
     output.standardDeviation
       ? `var squaredDeviationSum = 0.0;
@@ -390,7 +390,7 @@ function getOutputEntries(
       'majority',
       'minority',
       'variety',
-      'counts'
+      'validCount'
     ] as const
   ).flatMap(name => {
     const view = output[name];

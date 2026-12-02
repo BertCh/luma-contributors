@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isobands-parameters';
+import {GPU_ISOLINES_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isolines-parameters';
 import {
   GPUChangeDetection,
   GPUCostDistance,
   GPUCostDistancePath,
   GPUDistanceField,
   GPULineIntegralConvolution,
+  GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH,
   GPUStreamlines,
   GPUIsolines,
   GPUIsobands,
@@ -603,7 +606,7 @@ function addLineIntegralConvolution(
       fieldHeight: options.fieldHeight,
       grid: makeGrid(width, height),
       stepCount: options.stepCount,
-      parameters: view('float32', 12),
+      parameters: view('float32', GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH),
       uint32Parameters: view('uint32', 4),
       output: {
         values: view('float32', width * height),
@@ -820,7 +823,7 @@ function addIsolines(
       mask: view('uint32', cellCount),
       noDataValue: -9999,
       levels: view('float32', options.levelCount),
-      parameters: view('float32', 12),
+      parameters: view('float32', GPU_ISOLINES_PARAMETER_LENGTH),
       output: {
         segments: view('float32x4', segmentCapacity),
         segmentLevels: view('uint32', segmentCapacity),
@@ -956,7 +959,7 @@ function addIsobands({graph, view}: Context, options: IsobandsOptions): void {
       mask: view('uint32', cellCount),
       noDataValue: -9999,
       breaks: view('float32', options.breakCount),
-      parameters: view('float32', 12),
+      parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH),
       output: {
         bandClasses: options.classes ? view('uint32', cellCount) : undefined,
         ...(triangleCapacity > 0
@@ -1093,7 +1096,7 @@ function addIsobandRings(
       mask: view('uint32', cellCount),
       noDataValue: -9999,
       breaks: view('float32', options.breakCount),
-      parameters: view('float32', 12),
+      parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH),
       edgeCapacity: options.edgeCapacity,
       splitTouchingRings: options.splitTouchingRings,
       vertexTolerance: options.vertexTolerance,
@@ -1638,12 +1641,12 @@ function addCellStatistics(
   {graph, view}: Context,
   layerCount: number,
   cellCount: number,
-  only?: (typeof CELL_STATISTICS_OUTPUTS)[number] | 'variety' | 'counts'
+  only?: (typeof CELL_STATISTICS_OUTPUTS)[number] | 'variety' | 'validCount'
 ): void {
   const all: Record<string, GraphDataView<'float32'> | GraphDataView<'uint32'>> = {
     ...Object.fromEntries(CELL_STATISTICS_OUTPUTS.map(name => [name, view('float32', cellCount)])),
     variety: view('uint32', cellCount),
-    counts: view('uint32', cellCount)
+    validCount: view('uint32', cellCount)
   };
   graph.add(
     new GPURasterCellStatistics({
@@ -1674,7 +1677,7 @@ const CELL_STATISTICS_CASES: KernelAuditCase[] = [
             mean: view('float32', 300),
             majority: view('float32', 300),
             variety: view('uint32', 300),
-            counts: view('uint32', 300)
+            validCount: view('uint32', 300)
           }
         })
       )
@@ -1695,7 +1698,7 @@ const CELL_STATISTICS_CASES: KernelAuditCase[] = [
       'majority',
       'minority',
       'variety',
-      'counts'
+      'validCount'
     ] as const
   ).map(
     (only): KernelAuditCase => ({
@@ -2093,7 +2096,7 @@ function addSampling(
       parameters: view('float32', 12),
       output: {
         values: view('float32', pointCapacity),
-        outputValidity: view('uint32', pointCapacity)
+        validity: view('uint32', pointCapacity)
       }
     })
   );
@@ -2387,18 +2390,18 @@ function addZonalStatistics(context: Context, options: ZonalOptions): void {
       parameters: options.cellSizeMode === 'geographic' ? view('float32', 8) : undefined,
       sumOrder: options.sumOrder,
       output: {
-        cellCounts: uintColumn(),
-        valueCounts: uintColumn(),
-        sums: floatColumn(),
-        means: floatColumn(),
-        minimums: floatColumn(),
-        maximums: floatColumn(),
+        cellCount: uintColumn(),
+        validCount: uintColumn(),
+        sum: floatColumn(),
+        mean: floatColumn(),
+        minimum: floatColumn(),
+        maximum: floatColumn(),
         ...(options.moments === false
           ? {}
           : {
-              weightSums: floatColumn(),
-              variances: floatColumn(),
-              standardDeviations: floatColumn()
+              weightSum: floatColumn(),
+              sampleVariance: floatColumn(),
+              standardDeviation: floatColumn()
             }),
         status: {overflow: view('uint32', 1)}
       }

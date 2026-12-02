@@ -4,7 +4,10 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
-import {GPUTerrainDEMCoregistration} from '../../../src/gpu-terrain/terrain-processing/gpu-terrain-dem-coregistration';
+import {
+  GPUTerrainDEMCoregistration,
+  type GPUTerrainDEMCoregistrationProps
+} from '../../../src/gpu-terrain/terrain-processing/gpu-terrain-dem-coregistration';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {
   createNullWebGPUDevice,
@@ -94,4 +97,25 @@ it('refuses the first correlated grid above the portable binding maximum at cons
   expect(() =>
     new GPUTerrainDEMCoregistration(boundary.props).getCommandNodes(boundary.graph)
   ).not.toThrow();
+});
+
+it('captures inherited coregistration topology and output ports before lowering', () => {
+  const {graph, props} = setup(2, 0);
+  const affine: [number, number, number, number, number, number] = [...props.grid.affine];
+  const grid = {...props.grid, affine};
+  const output = Object.create(props.output) as typeof props.output;
+  const input = Object.create({...props, grid, output}) as GPUTerrainDEMCoregistrationProps;
+  const contributor = new GPUTerrainDEMCoregistration(input);
+  grid.width = 20;
+  affine[0] = 2;
+  input.correlationLength = 16;
+  output.fit = props.output.volume;
+
+  expect(contributor.props.grid.width).toBe(2);
+  expect(contributor.props.grid.affine[0]).toBe(1);
+  expect(contributor.props.reference).toBe(props.reference);
+  expect(contributor.props.output.fit).toBe(props.output.fit);
+  expect(contributor.getCommandNodes(graph).map(node => node.id)).not.toContain(
+    'terrain-dem-coregistration-covariance-offsets'
+  );
 });

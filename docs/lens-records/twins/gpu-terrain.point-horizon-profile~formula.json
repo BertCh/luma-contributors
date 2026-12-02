@@ -13,7 +13,7 @@
     "value": "5/5"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.point-horizon-profile.maximum</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{tangent}{t_*}=\\max_{\\term{distance}{d}\\in L}\\left(\\frac{\\term{relative}{h-h_0}}{d}-\\term{curvature}{c}d\\right),\\quad\\term{angle}{\\alpha}=\\frac{180}{\\pi}\\arctan(t_*)</pre><p class=\"lens-ascii\">March the exact power-of-two distance lattice; keep tBest=max(hr/d-c*d) over valid bilinear relative heights, ending at the first out-of-grid footprint or distance cap. Skyline angle=atanAccurate(tBest)*180/pi. No valid samples give tangent=-3.4028234663852886e38 and angle=-90 degrees; invalid observer or projection-tag mismatch gives NaN. Output index=observer*azimuthBinCount+bin.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-value=\"tangent\">maximum tangent · output · tangentOutput</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-value=\"distance\">sample distance · intermediate · d</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-value=\"relative\">height relative to eye · input · hr</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-value=\"curvature\">curvature · parameter · curvature</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-skyline-angle\" data-value=\"angle\">skyline angle · output · skylineAngleOutput</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.point-horizon-profile.maximum</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{tangent}{t_*}=\\max_{\\term{distance}{d}\\in L}\\left(\\frac{\\term{relative}{h-h_0}}{d}-\\term{curvature}{c}d\\right),\\quad\\term{angle}{\\alpha}=\\frac{180}{\\pi}\\arctan(t_*)</pre><p class=\"lens-ascii\">March the exact power-of-two distance lattice; keep tBest=max(hr/d-c*d) over valid bilinear relative heights, ending at the first out-of-grid footprint or distance cap. Skyline angle=atanAccurate(tBest)*180/pi. No valid samples give tangent=-3.4028234663852886e38 and angle=-90 degrees; invalid observer or projection-tag mismatch gives NaN. Output index=observer*azimuthBinCount+bin.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-value=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-symbol-id=\"tangent\">maximum tangent · output · tangentOutput</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-value=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-symbol-id=\"distance\">sample distance · intermediate · d</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-value=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-symbol-id=\"relative\">height relative to eye · input · hr</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-value=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-march-0\" data-symbol-id=\"curvature\">curvature · parameter · curvature</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-skyline-angle\" data-value=\"gpu-terrain-point-horizon-profile-compiled:point-horizon-profile-skyline-angle\" data-symbol-id=\"angle\">skyline angle · output · skylineAngleOutput</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -89,8 +89,8 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:34.122Z",
-    "runId": "run-5e445838",
+    "date": "2026-12-02T09:41:03.088Z",
+    "runId": "run-4a65241c",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -98,7 +98,7 @@
     ]
   },
   "state": {
-    "runId": "run-5e445838",
+    "runId": "run-4a65241c",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

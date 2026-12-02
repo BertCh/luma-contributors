@@ -178,7 +178,20 @@ export function getStepSource(
 fn getStepDistance(row: u32) -> f32 {
   let deltaX = positions[positionsOffset + 2u * row] - positions[positionsOffset + 2u * (row - 1u)];
   let deltaY = positions[positionsOffset + 2u * row + 1u] - positions[positionsOffset + 2u * (row - 1u) + 1u];
-  return sqrt(deltaX * deltaX + deltaY * deltaY);
+  let magnitude = max(abs(deltaX), abs(deltaY));
+  // Above 2^63 the sum of two squares can overflow. Below 2^-63 even the
+  // larger square can be subnormal. Scale by exact powers of two in those ranges.
+  var scale: f32;
+  if (magnitude > ${getWGSLFloatLiteral(2 ** 63)}) {
+    scale = ${getWGSLFloatLiteral(2 ** -65)};
+  } else if (magnitude > 0.0 && magnitude < ${getWGSLFloatLiteral(2 ** -63)}) {
+    scale = ${getWGSLFloatLiteral(2 ** 86)};
+  } else {
+    return sqrt(deltaX * deltaX + deltaY * deltaY);
+  }
+  let scaledX = deltaX * scale;
+  let scaledY = deltaY * scale;
+  return sqrt(scaledX * scaledX + scaledY * scaledY) / scale;
 }
 `
       : /* wgsl */ `${GEODESIC_WGSL}

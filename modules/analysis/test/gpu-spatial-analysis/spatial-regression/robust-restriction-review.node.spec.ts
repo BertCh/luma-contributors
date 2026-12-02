@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {runInNewContext} from 'node:vm';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
-import {computeRestrictedRegimeRegressionOnCPU} from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-restricted-regime-regression-operation';
+import {
+  computeRestrictedRegimeRegressionOnCPU,
+  type CPURestrictedRegimeKernel
+} from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-restricted-regime-regression-operation';
 import {ROBUST_RESTRICTION_FIXTURE as fixture} from './robust-restriction-fixture';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPURestrictedRegimeRegression} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-restricted-regime-regression';
 import {GPURestrictedRegimeRegressionOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-restricted-regime-regression-operation';
@@ -15,6 +19,12 @@ import {CPURestrictedRegimeRegressionOperation} from '../../../src/gpu-spatial-a
 import {constructRegressionOperationContributor} from './regression-operation-test-utils';
 import {GPUSpatialRegimeRegression} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-regime-regression';
 import {getRegressionTileLayout} from '../../../src/gpu-spatial-analysis/spatial-regression/regression-row-tiles';
+import {computeSpatialWeightsAlgebraOnCPU} from '../../../src/gpu-spatial-analysis/spatial-weights/cpu-spatial-weights-algebra-operation';
+import {GPUSpatialWeightsAlgebra} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-spatial-weights-algebra';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
 
 function createHost() {
   const device = createNullWebGPUDevice();
@@ -52,6 +62,129 @@ function createHost() {
 
 const regimes = Uint32Array.of(0, 1, 0, 1, 0, 1, 0, 1);
 const response = Float32Array.of(0, 1, 4, 9, 3, 12, 10, 10);
+
+function makeCPUVector(values: Float32Array | Uint32Array): GPUCPUVector {
+  return {
+    format: values instanceof Float32Array ? 'float32' : 'uint32',
+    length: values.length,
+    chunks: [{values, length: values.length}],
+    pack: () => values
+  };
+}
+
+const NAMED_OPERATION_PROPS = {
+  rowCount: 8,
+  predictorCount: 1,
+  regimeCount: 2,
+  common: [false, true],
+  predictors: 'predictors',
+  regimes: 'regimes',
+  response: 'response',
+  output: {
+    coefficients: 'coefficients',
+    covariance: 'covariance',
+    fitted: 'fitted',
+    chow: 'chow',
+    status: 'status'
+  }
+};
+
+it('registers inherited robust output names in both named operations', () => {
+  let reads = 0;
+  const robust = {
+    covariance: 'whiteCovariance',
+    chow: 'whiteChow',
+    stability: 'whiteStability',
+    status: 'whiteStatus'
+  };
+  const output = Object.assign(
+    Object.create({
+      get robust() {
+        reads++;
+        return robust;
+      }
+    }),
+    NAMED_OPERATION_PROPS.output
+  ) as typeof NAMED_OPERATION_PROPS.output;
+  const props = {...NAMED_OPERATION_PROPS, robust: {type: 'white'} as const, output};
+
+  const gpu = new GPURestrictedRegimeRegressionOperation(props);
+  expect(reads).toBe(1);
+  expect(gpu.outputs['robustCovariance'].value).toBe(robust.covariance);
+  expect(gpu.outputs['robustChow'].value).toBe(robust.chow);
+  expect(gpu.outputs['robustStability'].value).toBe(robust.stability);
+  expect(gpu.outputs['robustStatus'].value).toBe(robust.status);
+
+  const cpu = new CPURestrictedRegimeRegressionOperation(props);
+  expect(reads).toBe(2);
+  expect(Object.keys(cpu.outputs)).toEqual(expect.arrayContaining(Object.values(robust)));
+});
+
+it.each([
+  GPURestrictedRegimeRegressionOperation,
+  CPURestrictedRegimeRegressionOperation
+])('%s reads the caller ID once', Operation => {
+  let reads = 0;
+  const operation = new Operation({
+    ...NAMED_OPERATION_PROPS,
+    get id() {
+      if (++reads > 1) throw new Error('id read twice');
+      return 'scoped';
+    }
+  });
+  expect(operation.id).toBe('scoped');
+  expect(reads).toBe(1);
+});
+
+it('preserves the inherited HC1 option in the named CPU and GPU operations', async () => {
+  let reads = 0;
+  class WhiteOptions {
+    readonly type = 'white';
+    get smallSample() {
+      reads++;
+      return true;
+    }
+  }
+  const props = {
+    ...NAMED_OPERATION_PROPS,
+    robust: new WhiteOptions(),
+    output: {
+      ...NAMED_OPERATION_PROPS.output,
+      robust: {
+        covariance: 'robustCovariance',
+        chow: 'robustChow',
+        stability: 'robustStability',
+        status: 'robustStatus'
+      }
+    }
+  };
+  const input = {predictors: Float32Array.of(0, 0, 1, 1, 2, 2, 3, 3), response, regimes};
+  const control = computeRestrictedRegimeRegressionOnCPU(input, {
+    ...props,
+    robust: {type: 'white', smallSample: true}
+  });
+  const cpu = new CPURestrictedRegimeRegressionOperation(props);
+  expect(reads).toBe(1);
+  const cpuResult = await cpu.execute({
+    inputs: {
+      predictors: makeCPUVector(input.predictors),
+      response: makeCPUVector(input.response),
+      regimes: makeCPUVector(input.regimes)
+    }
+  });
+  expect(cpuResult).toHaveProperty('robustCovariance', control.robust!.covariance);
+  expect(reads).toBe(1);
+
+  const gpu = new GPURestrictedRegimeRegressionOperation(props);
+  expect(reads).toBe(2);
+  const contributor = constructRegressionOperationContributor(gpu, {
+    predictors: {format: 'float32', length: 8},
+    response: {format: 'float32', length: 8},
+    regimes: {format: 'uint32', length: 8}
+  });
+  expect(contributor).toHaveProperty('props.robust', {type: 'white', smallSample: true});
+  expect(reads).toBe(2);
+});
 
 it('R3 uses restricted residual degrees when no unrestricted residual degrees remain', () => {
   const result = computeRestrictedRegimeRegressionOnCPU(
@@ -298,23 +431,17 @@ it('R7 requires exactly one word for each supplied kernel status through direct 
     };
     const operation = new GPURestrictedRegimeRegressionOperation(operationProps);
     const cpuOperation = new CPURestrictedRegimeRegressionOperation(operationProps);
-    const vector = (values: Float32Array | Uint32Array) => ({
-      format: values instanceof Float32Array ? ('float32' as const) : ('uint32' as const),
-      length: values.length,
-      chunks: [{values, length: values.length}],
-      pack: () => values
-    });
     await expect(
       async () =>
         await cpuOperation.execute({
           inputs: {
-            predictors: vector(Float32Array.of(0, 0, 1, 1, 2, 2, 3, 3)),
-            response: vector(response),
-            regimes: vector(regimes),
-            kernelOffsets: vector(Uint32Array.from({length: 9}, (_, row) => row)),
-            kernelNeighbors: vector(Uint32Array.from({length: 8}, (_, row) => row)),
-            kernelWeights: vector(new Float32Array(8).fill(1)),
-            kernel_overflow: vector(new Uint32Array(2))
+            predictors: makeCPUVector(Float32Array.of(0, 0, 1, 1, 2, 2, 3, 3)),
+            response: makeCPUVector(response),
+            regimes: makeCPUVector(regimes),
+            kernelOffsets: makeCPUVector(Uint32Array.from({length: 9}, (_, row) => row)),
+            kernelNeighbors: makeCPUVector(Uint32Array.from({length: 8}, (_, row) => row)),
+            kernelWeights: makeCPUVector(new Float32Array(8).fill(1)),
+            kernel_overflow: makeCPUVector(new Uint32Array(2))
           }
         })
     ).rejects.toThrow(/status.*length/);
@@ -459,6 +586,208 @@ function identityKernel(capacity = 8) {
     status: {requiredCount: Uint32Array.of(8), complete: Uint32Array.of(1)}
   };
 }
+
+it('rejects unrecognized HAC status keys and honors iterationLimitReached', () => {
+  const host = createHost();
+  const input = {
+    predictors: Float32Array.of(0, 0, 1, 1, 2, 2, 3, 3),
+    regimes,
+    response
+  };
+  const options = {predictorCount: 1, regimeCount: 2, common: [false, true]};
+  const fit = (status: CPURestrictedRegimeKernel['status']) =>
+    computeRestrictedRegimeRegressionOnCPU(input, {
+      ...options,
+      robust: {type: 'hac', kernelWeights: {...identityKernel(), status}}
+    });
+  const informationalStatus = {
+    ...identityKernel().status,
+    iterationCount: Uint32Array.of(4),
+    uncertainCount: Uint32Array.of(1)
+  };
+  expect(fit(informationalStatus).robust!.status[0]).toBe(0);
+  const failed = fit({...informationalStatus, iterationLimitReached: Uint32Array.of(1)}).robust!;
+  expect(failed.status[0]).toBe(2);
+  expect(failed.covariance.every(Number.isNaN)).toBe(true);
+
+  try {
+    let legacyReads = 0;
+    const legacyStatus = new Proxy(
+      {},
+      {
+        get(target, key, receiver) {
+          if (key === 'iterationLimit') {
+            legacyReads++;
+            return Uint32Array.of(1);
+          }
+          return Reflect.get(target, key, receiver);
+        }
+      }
+    );
+    expect(() => fit(legacyStatus)).toThrow(
+      /^computeRestrictedRegimeRegressionOnCPU.*robust\.kernelWeights\.status\.iterationLimit is unrecognized; accepted keys are .*iterationLimitReached/
+    );
+    expect(legacyReads).toBe(1);
+
+    const foreignStatus: NonNullable<CPURestrictedRegimeKernel['status']> = runInNewContext('({})');
+    foreignStatus.overflow = Uint32Array.of(0);
+    expect(fit(foreignStatus).robust!.status[0]).toBe(0);
+
+    for (const {key, inherited} of [
+      {key: 'iterationLimit', inherited: false},
+      {key: 'iterationLimitReachd', inherited: false},
+      {key: 'iterationLimit', inherited: true}
+    ]) {
+      const createStatus = <Value>(status: {iterationCount: Value}, value: Value): typeof status =>
+        inherited
+          ? Object.assign(Object.create(Object.defineProperty({}, key, {value})), status)
+          : {...status, [key]: value};
+      const message = new RegExp(
+        `robust\\.kernelWeights\\.status\\.${key} is unrecognized; accepted keys are .*iterationLimitReached.*iterationCount.*uncertainCount`
+      );
+      expect(() => fit(createStatus(informationalStatus, Uint32Array.of(1)))).toThrow(
+        new RegExp(`^computeRestrictedRegimeRegressionOnCPU.*${message.source}`)
+      );
+      expect(
+        () =>
+          new GPURestrictedRegimeRegression({
+            ...host.props,
+            id: 'kernel-contributor',
+            robust: {
+              type: 'hac',
+              kernelWeights: {
+                offsets: host.uintView(9),
+                neighbors: host.uintView(8),
+                weights: host.floatView(8),
+                status: createStatus({iterationCount: host.uintView(1)}, host.uintView(1))
+              }
+            }
+          })
+      ).toThrow(new RegExp(`^kernel-contributor.*${message.source}`));
+      for (const Operation of [
+        GPURestrictedRegimeRegressionOperation,
+        CPURestrictedRegimeRegressionOperation
+      ]) {
+        expect(
+          () =>
+            new Operation({
+              ...options,
+              id: 'kernel-operation',
+              rowCount: 8,
+              predictors: 'predictors',
+              response: 'response',
+              regimes: 'regimes',
+              robust: {
+                type: 'hac',
+                kernelWeights: {
+                  offsets: 'offsets',
+                  neighbors: 'neighbors',
+                  weights: 'weights',
+                  status: createStatus({iterationCount: 'iterations'}, 'unknown-status')
+                }
+              },
+              output: {
+                coefficients: 'coefficients',
+                covariance: 'covariance',
+                fitted: 'fitted',
+                chow: 'chow',
+                status: 'status',
+                robust: {
+                  covariance: 'robust-covariance',
+                  chow: 'robust-chow',
+                  stability: 'robust-stability',
+                  status: 'robust-status'
+                }
+              }
+            })
+        ).toThrow(new RegExp(`^kernel-operation.*${message.source}`));
+      }
+    }
+  } finally {
+    host.device.destroy();
+  }
+});
+
+it('accepts the CPU weights algebra result directly and honors its inputIncomplete word', () => {
+  const kernel = computeSpatialWeightsAlgebraOnCPU(
+    {
+      weights: {
+        offsets: new Uint32Array(9),
+        neighbors: new Uint32Array(),
+        weights: new Float32Array()
+      }
+    },
+    {operation: 'selfWeight', selfWeight: 1, capacity: 8}
+  );
+  const fit = () =>
+    computeRestrictedRegimeRegressionOnCPU(
+      {predictors: Float32Array.of(0, 0, 1, 1, 2, 2, 3, 3), regimes, response},
+      {
+        predictorCount: 1,
+        regimeCount: 2,
+        common: [false, true],
+        robust: {type: 'hac', kernelWeights: kernel}
+      }
+    ).robust!;
+  expect(kernel.status.inputIncomplete[0]).toBe(0);
+  const complete = fit();
+  expect(complete.status[0]).toBe(0);
+  expect(complete.covariance.every(Number.isFinite)).toBe(true);
+  // Isolate the status word with the same otherwise-valid CSR.
+  kernel.status.inputIncomplete[0] = 1;
+  const incomplete = fit();
+  expect(incomplete.status[0]).toBe(2);
+  expect(incomplete.covariance.every(Number.isNaN)).toBe(true);
+});
+
+it('accepts GPU algebra weights and includes the optional inputIncomplete view in the HAC gate', () => {
+  const host = createHost();
+  try {
+    const inputIncomplete = host.uintView(1);
+    const algebra = new GPUSpatialWeightsAlgebra({
+      operation: 'selfWeight',
+      selfWeight: 1,
+      weights: {offsets: host.uintView(9), neighbors: host.uintView(8), weights: host.floatView(8)},
+      output: {
+        offsets: host.uintView(9),
+        neighbors: host.uintView(8),
+        weights: host.floatView(8),
+        status: {overflow: host.uintView(1), inputIncomplete}
+      }
+    });
+    const direct = new GPURestrictedRegimeRegression({
+      ...host.props,
+      id: 'algebra-direct',
+      robust: {type: 'hac', kernelWeights: algebra.outputWeights}
+    });
+    expect(direct.getCommandNodes(host.graph).length).toBeGreaterThan(0);
+    const withDiagnostic = new GPURestrictedRegimeRegression({
+      ...host.props,
+      id: 'algebra-diagnostic',
+      robust: {
+        type: 'hac',
+        kernelWeights: {
+          ...algebra.outputWeights,
+          status: {...algebra.outputWeights.status, inputIncomplete}
+        }
+      }
+    });
+    const [statusNode] = withDiagnostic
+      .getCommandNodes(host.graph)
+      .filter(node => node.id.includes('robust-kernel-status'));
+    const resource = statusNode.resources?.at(-1);
+    if (!resource || !('buffer' in resource) || !('format' in resource.buffer))
+      throw new Error('Expected the HAC loss status view');
+    const memory = createCPUGraphMemory();
+    for (const value of [0, 1]) {
+      memory.write(inputIncomplete, Uint32Array.of(value));
+      executeCommandNodesOnCPU([statusNode], memory);
+      expect(memory.readUint32(resource.buffer)[0]).toBe(value);
+    }
+  } finally {
+    host.device.destroy();
+  }
+});
 
 it('W5-41 compares requirements with retained edges and honors complete zero on one allocation', () => {
   const kernel = identityKernel(10);

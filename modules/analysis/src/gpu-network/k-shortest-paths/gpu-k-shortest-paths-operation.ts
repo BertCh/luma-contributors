@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateRequirement} from '../../analysis-core/kernels/analysis-validation-error';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPUContributorOperation,
   type GPUContributorOperationOutput
@@ -42,6 +47,7 @@ export class GPUKShortestPathsOperation extends GPUContributorOperation {
     const maximumPathLength = props.maximumPathLength ?? 64;
     const candidateCapacity = props.candidateCapacity;
     const maximumIterations = props.maximumIterations;
+    const {offsets, neighbors, weights, nodePositions} = props.topology;
     const outputs: Record<string, GPUContributorOperationOutput> = {};
     const {status: statusLayout, ...columnLayout} = getGPUKShortestPathsOutputLayout({
       id,
@@ -49,7 +55,24 @@ export class GPUKShortestPathsOperation extends GPUContributorOperation {
       routeCount,
       maximumPathLength
     });
-    const outputByName = {...props.output, ...props.output.status};
+    const {output} = props;
+    const {status} = output;
+    validateRequirement(
+      id,
+      status !== null && typeof status === 'object',
+      'output.status must contain the required status names'
+    );
+    const statusNames = captureWritableStatusFields(
+      id,
+      status,
+      ['converged', 'iterationLimitReached', 'candidateOverflow', 'iterationCount'],
+      'output.status',
+      'resource-names'
+    );
+    const outputByName = {
+      ...captureConstructionFields(output, ['vertices', 'edges', 'lengths', 'costs', 'counts']),
+      ...statusNames
+    };
     for (const [port, descriptor] of Object.entries({...columnLayout, ...statusLayout})) {
       outputs[port] = {
         value: outputByName[port as keyof typeof outputByName] as string,
@@ -57,15 +80,13 @@ export class GPUKShortestPathsOperation extends GPUContributorOperation {
       };
     }
     super({
-      emptyOutputPorts: ['vertices', 'edges', 'lengths', 'costs', 'counts', 'complete'],
+      emptyOutputPorts: ['vertices', 'edges', 'lengths', 'costs', 'counts'],
       id,
       inputs: {
-        offsets: props.topology.offsets,
-        neighbors: props.topology.neighbors,
-        weights: props.topology.weights,
-        ...(props.topology.nodePositions === undefined
-          ? {}
-          : {nodePositions: props.topology.nodePositions}),
+        offsets,
+        neighbors,
+        weights,
+        ...(nodePositions === undefined ? {} : {nodePositions}),
         sources: props.sources,
         targets: props.targets
       },
@@ -82,9 +103,7 @@ export class GPUKShortestPathsOperation extends GPUContributorOperation {
             neighbors: getView('neighbors', 'uint32'),
             weights: getView('weights', 'float32'),
             nodePositions:
-              props.topology.nodePositions === undefined
-                ? undefined
-                : getView('nodePositions', 'float32x2')
+              nodePositions === undefined ? undefined : getView('nodePositions', 'float32x2')
           },
           sources: getView('sources', 'uint32'),
           targets: getView('targets', 'uint32'),

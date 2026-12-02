@@ -18,7 +18,6 @@ export {
   GPU_NEIGHBOR_SEARCH_MAXIMUM_K,
   GPU_NEIGHBOR_SEARCH_MAXIMUM_TIME_BUCKETS
 } from './gpu-neighbor-search';
-export {GPU_NEIGHBOR_SEARCH_BVH_OCCUPANCY_THRESHOLD} from './neighbor-search-kernels';
 export type {
   GPUNeighborSearchOutput,
   GPUNeighborSearchProps,

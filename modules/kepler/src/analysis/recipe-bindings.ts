@@ -508,7 +508,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
               'validCellCount',
               'noDataCellCount',
               'invalidCount',
-              'uncertainCount'
+              'unresolvedCount'
             ]),
           crossValidation:
             output.crossValidation &&

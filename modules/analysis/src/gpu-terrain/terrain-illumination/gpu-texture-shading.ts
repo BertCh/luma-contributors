@@ -152,7 +152,7 @@ export type GPUTextureShadingOutput = TerrainOutputSelection<{
   /** Texture shade per pixel, in elevation units times `gain`. */
   textureShade?: GraphDataView<'float32'>;
   /** Per-pixel 1 where the center elevation is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
   /** Storage texture (`r32float` or `rgba32float`, channel 0) receiving the texture shade. */
   textureShadeTexture?: GraphTextureView<'r32float' | 'rgba32float'>;
 }>;
@@ -273,7 +273,7 @@ export class GPUTextureShading implements GPUCommandNodeProducer, GPURasterHaloS
         return radius + scale * Math.max(1, Math.ceil(3 * (sigma / scale)));
       }, 0) +
       (this.levelScaleLog2[levelCount - 1] === 0 ? 0 : 2 ** this.levelScaleLog2[levelCount - 1]);
-    if (!output.textureShade && !output.outputValidity && !output.textureShadeTexture) {
+    if (!output.textureShade && !output.validity && !output.textureShadeTexture) {
       throw new Error(`${id} requires at least one output`);
     }
     validateTerrainIlluminationView(
@@ -283,13 +283,7 @@ export class GPUTextureShading implements GPUCommandNodeProducer, GPURasterHaloS
       'float32',
       pixelCount
     );
-    validateTerrainIlluminationView(
-      id,
-      'output.outputValidity',
-      output.outputValidity,
-      'uint32',
-      pixelCount
-    );
+    validateTerrainIlluminationView(id, 'output.validity', output.validity, 'uint32', pixelCount);
     validateRasterParameters(id, props.parameters, GPU_TEXTURE_SHADING_PARAMETER_LENGTH);
     validateRasterOutputTexture(
       id,
@@ -300,7 +294,7 @@ export class GPUTextureShading implements GPUCommandNodeProducer, GPURasterHaloS
     );
     validateRasterBuffersDistinct(
       id,
-      [output.textureShade, output.outputValidity],
+      [output.textureShade, output.validity],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
   }
@@ -344,7 +338,7 @@ export class GPUTextureShading implements GPUCommandNodeProducer, GPURasterHaloS
     validateGraphViewsBelongToGraph(id, graph, [
       props.parameters,
       output.textureShade,
-      output.outputValidity
+      output.validity
     ]);
     const pixelCount = width * height;
     const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
@@ -555,10 +549,10 @@ fn getBlurred(numerator: f32, denominator: f32) -> f32 {
         access: 'read_write'
       });
     }
-    if (output.outputValidity) {
+    if (output.validity) {
       bindings.push({
         name: 'validityValues',
-        view: output.outputValidity,
+        view: output.validity,
         type: 'u32',
         access: 'read_write'
       });
@@ -574,7 +568,7 @@ fn getBlurred(numerator: f32, denominator: f32) -> f32 {
         body: `let value = settings[settingsOffset] * accumulator[accumulatorOffset + index];
   let isValid = elevationValidity[elevationValidityOffset + index] != 0u && isFiniteValue(value);
   ${target ? 'textureShade[textureShadeOffset + index] = select(getQuietNaN(index), value, isValid);' : ''}
-  ${output.outputValidity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
+  ${output.validity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
       })
     );
     if (output.textureShadeTexture && target) {

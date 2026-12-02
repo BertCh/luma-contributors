@@ -306,8 +306,10 @@ it('preserves tiny off-axis shell and antipode roles in either orientation (W2-0
       }
 });
 
+// About 18 s on an idle machine at base and now (4 CPU coverings of a 4096-vertex ring); the
+// budget leaves room for the loaded sequential gate.
 it('pins large-ring completion and route-specific exhaustion without changing the DFS prefix (CORE-118)', {
-  timeout: 30000
+  timeout: 120000
 }, () => {
   // The small circle lies strictly inside face 0 and contains its center. Exactly the four
   // level-1 children intersect it. DFS pops face 0, those children, then faces 1..5 (10 visits).

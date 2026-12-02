@@ -51,7 +51,7 @@ export async function measureReachability(
     nodeCount: number;
     edges: readonly NetworkEdge[];
     sources: number[];
-    maxIterations: number;
+    maximumIterations: number;
     localIterations?: number;
     /** Also compute predecessors, which adds the tie-level phase. */
     predecessors?: boolean;
@@ -81,7 +81,7 @@ export async function measureReachability(
       weights: importGraphBuffer(graph, 'weights', weights, 'float32', csr.weights.length)
     },
     startNodes: importGraphBuffer(graph, 'sources', sources, 'uint32', options.sources.length),
-    maximumIterations: options.maxIterations,
+    maximumIterations: options.maximumIterations,
     output: {
       costs: importGraphBuffer(graph, 'costs', costs, 'float32', nodeCount),
       status: {

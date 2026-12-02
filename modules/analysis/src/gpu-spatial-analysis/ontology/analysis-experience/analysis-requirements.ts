@@ -17,6 +17,11 @@ import type {
 /** Bound columns by role id: one name, or several for a role that takes many. */
 export type GPUAnalysisBoundColumns = Readonly<Record<string, string | readonly string[]>>;
 
+/** Data and optional exact facts for the selected weights rule on the retained rows. */
+export type GPUAnalysisRequirementProfile = GPUAnalysisDataProfile & {
+  weights?: {islandCount: number} | {rowOffsets: ArrayLike<number>};
+};
+
 /** Summary of a set of requirement results for one input. */
 export type GPUAnalysisRequirementSummary = {
   /** `blocked`: a blocking requirement failed. `needs-confirmation`: one is unknown. */
@@ -284,18 +289,67 @@ function evaluateRowSemantics(
 
 function evaluateNeighbors(
   requirement: GPUAnalysisRequirementSpec,
-  profile: GPUAnalysisDataProfile
+  profile: GPUAnalysisRequirementProfile,
+  boundColumns: GPUAnalysisBoundColumns,
+  parameters: Readonly<Record<string, unknown>>
 ): GPUAnalysisRequirementResult {
-  if (profile.kind === 'points') {
-    // Every point has a nearest other point as soon as there are two points.
+  const {weights, spacing} = profile;
+  if (weights !== undefined) {
+    let islandCount = 0;
+    if ('islandCount' in weights) {
+      islandCount = weights.islandCount;
+    } else {
+      const {rowOffsets} = weights;
+      for (let row = 1; row < rowOffsets.length; row++) {
+        islandCount += Number(rowOffsets[row] === rowOffsets[row - 1]);
+      }
+    }
     return decidedResult(
       requirement,
-      profile.rowCount >= 2,
+      islandCount === 0,
       'profile',
-      `${formatCount(profile.rowCount, 'point')}; every point has a nearest neighbor when there are at least 2`
+      `${formatCount(islandCount, 'row has', 'rows have')} no neighbor under the selected weights; none may be without one`
     );
   }
-  if (AREA_KINDS.includes(profile.kind)) {
+
+  const {neighborhood, operation, neighborCount, distanceBand, coordinateSystem} = parameters;
+  // Binding a field can change the rows the operation retains. Dataset-wide statistics alone
+  // cannot establish the topology on that subset.
+  const hasBoundFields = Object.values(boundColumns).some(names => names.length > 0);
+  // The weights-algebra union combines a k-nearest-neighbor rule with a distance band.
+  const usesNearestNeighbors =
+    (neighborhood === 'knn' && operation === undefined) ||
+    (neighborhood === undefined && operation === 'union' && typeof distanceBand === 'number');
+  // Spacing counts locations, not rows: a geometry-backed profile (vertexCount present) can hold
+  // multi-point rows or empty rows, and the weights binding keeps one location per retained row.
+  // An absent vertexCount declares one location per row (see GPUAnalysisDataProfile.vertexCount),
+  // the only case in which the point count establishes the correspondence.
+  if (
+    profile.kind === 'points' &&
+    profile.vertexCount === undefined &&
+    !hasBoundFields &&
+    usesNearestNeighbors &&
+    typeof neighborCount === 'number' &&
+    Number.isInteger(neighborCount) &&
+    neighborCount > 0 &&
+    spacing !== undefined &&
+    spacing.pointCount + (spacing.invalidCount ?? 0) === profile.rowCount &&
+    (coordinateSystem === undefined ||
+      coordinateSystem === (spacing.coordinateModel === 'planar' ? 'planar' : 'EPSG:4326'))
+  ) {
+    return decidedResult(
+      requirement,
+      spacing.pointCount >= 2,
+      'profile',
+      `${formatCount(spacing.pointCount, 'valid point')}; every point has a nearest neighbor when there are at least 2`
+    );
+  }
+  if (
+    AREA_KINDS.includes(profile.kind) &&
+    !hasBoundFields &&
+    neighborhood === undefined &&
+    operation === undefined
+  ) {
     if (profile.contiguity === undefined) {
       return unknownResult(
         requirement,
@@ -312,7 +366,7 @@ function evaluateNeighbors(
   }
   return unknownResult(
     requirement,
-    `Neighbors cannot be checked from a profile of ${profile.kind}; every row needs a neighbor`
+    'Neighbor counts for the selected weights and retained rows are unknown; every row needs a neighbor'
   );
 }
 
@@ -329,18 +383,7 @@ function evaluateDuplicates(
   }
   const duplicates = spacing.duplicateLocationCount;
   const fact = `${formatCount(duplicates, 'point shares', 'points share')} a location with an earlier point`;
-  if (!spacing.sampled) {
-    return decidedResult(requirement, duplicates === 0, 'profile', `${fact}; none may`);
-  }
-  const sample = `in a sample of ${formatNumber(spacing.sampleSize)} of ${formatNumber(spacing.pointCount)} points`;
-  // "No duplicates" is universal: a sample can refute it but never establish it.
-  return duplicates > 0
-    ? decidedResult(requirement, false, 'sampled-profile', `${fact} (${sample}); none may`)
-    : unknownResult(
-        requirement,
-        `${fact} (${sample}, which cannot show that no other points do); none may`,
-        'sampled-profile'
-      );
+  return decidedResult(requirement, duplicates === 0, 'profile', `${fact}; none may`);
 }
 
 type ColumnCheck = {
@@ -626,25 +669,29 @@ function evaluateColumnRequirement(
   });
 
   const failed = outcomes.filter(outcome => outcome.state === 'decided' && !outcome.passed);
-  const unknown = outcomes.filter(outcome => outcome.state === 'unknown');
-  const anySampled = outcomes.some(outcome => outcome.state === 'decided' && outcome.sampled);
-  const evidence = anySampled ? 'sampled-profile' : 'profile';
-
   if (failed.length > 0) {
+    const witness = failed.find(outcome => !outcome.sampled) ?? failed[0];
     const others = failed.length - 1;
     const message =
       others === 0
-        ? failed[0].message
-        : `${failed[0].message}; ${others === 1 ? '1 other bound column also fails' : `${formatNumber(others)} other bound columns also fail`}`;
-    return decidedResult(requirement, false, evidence, message);
-  }
-  if (unknown.length > 0) {
-    return unknownResult(
+        ? witness.message
+        : `${witness.message}; ${others === 1 ? '1 other bound column also fails' : `${formatNumber(others)} other bound columns also fail`}`;
+    return decidedResult(
       requirement,
-      unknown[0].message,
-      unknown[0].state === 'unknown' && unknown[0].sampled ? 'sampled-profile' : 'not-checkable'
+      false,
+      witness.sampled ? 'sampled-profile' : 'profile',
+      message
     );
   }
+  const unknown = outcomes.find(outcome => outcome.state === 'unknown');
+  if (unknown) {
+    return unknownResult(
+      requirement,
+      unknown.message,
+      unknown.sampled ? 'sampled-profile' : 'not-checkable'
+    );
+  }
+  const evidence = outcomes.some(outcome => outcome.sampled) ? 'sampled-profile' : 'profile';
   const others = outcomes.length - 1;
   const message =
     others === 0
@@ -680,17 +727,24 @@ function evaluateColumnRequirement(
  *   against `limit`. An estimate alone remains unknown. Bounds that straddle the threshold
  *   require exact refinement. Maximum distinct values expresses category capacity.
  *   Value requirements are `unknown` when no column is bound or the statistic is absent. When a
- *   bound column's statistics are sampled (`sampleSize` below `rowCount`) the evidence is
- *   `sampled-profile` and each id follows one rule. A universal property can be refuted by a
- *   sample but not established: `positive-values`, `non-negative-values`, `numeric-range`, `no-missing-values`
- *   and `no-duplicate-locations` fail when the sample shows a counterexample and are `unknown`
- *   when the sample satisfies them. An existential property can be established but not
- *   refuted: `varying-values` and `minimum-distinct-values` pass when the sample shows enough
- *   variety. Distinct upper bounds add one potential value per uninspected row, so a sampled
- *   capacity passes only when that full-population upper bound fits. The message names the sample.
- * - `every-row-has-a-neighbor`: for areas, `profile.contiguity.islandCount` being 0; for points,
- *   always true from two rows on (each point has a nearest neighbor); unknown for other kinds.
- * - `no-duplicate-locations`: `profile.spacing.duplicateLocationCount` being 0 (sampling above).
+ *   decision relies on sampled column statistics (`sampleSize` below `rowCount`), the evidence is
+ *   `sampled-profile`. A failure cites a failing column, preferring a full-profile check.
+ *   A sample can refute a universal property: `positive-values`, `non-negative-values`,
+ *   `numeric-range` and `no-missing-values` fail on a counterexample and are `unknown` when the
+ *   sample satisfies them. A sample can establish an existential property: `varying-values` and
+ *   `minimum-distinct-values` pass when the sample shows enough variety. Distinct upper bounds
+ *   add one potential value per uninspected row, so a sampled capacity passes only when that
+ *   full-population upper bound fits. The message names the sample.
+ * - `every-row-has-a-neighbor`: zero islands under `profile.weights`, which must describe the
+ *   selected weights rule and retained rows. Without bound fields, a point profile that declares
+ *   one location per row (no `vertexCount`, as for point columns) can establish that all rows have neighbors under
+ *   positive-k nearest-neighbor weights or a union preserving those edges, using the point count
+ *   for the selected coordinate system. A geometry-backed point profile counts locations, not
+ *   retained rows (multi-point and empty rows), so it needs `profile.weights`. An area profile can
+ *   use `profile.contiguity` when contiguity is implicit and there are no bound fields. Otherwise
+ *   the result is unknown.
+ * - `no-duplicate-locations`: `profile.spacing.duplicateLocationCount` being 0. The count covers
+ *   every accepted point, so the evidence is `profile` even when neighbor distances were sampled.
  * - `planar-coordinates`, `geographic-coordinates` also check a declared geographic model against
  *   the extent (`profile.extent`, else `profile.spacing.extent`) with
  *   `checkGPUAnalysisCoordinateDeclaration`: coordinates that cannot be degrees fail it.
@@ -699,7 +753,7 @@ function evaluateColumnRequirement(
  */
 export function evaluateGPUAnalysisRequirement(
   requirement: GPUAnalysisRequirementSpec,
-  profile: GPUAnalysisDataProfile,
+  profile: GPUAnalysisRequirementProfile,
   boundColumns: GPUAnalysisBoundColumns,
   parameters: Readonly<Record<string, unknown>> = {}
 ): GPUAnalysisRequirementResult {
@@ -754,7 +808,7 @@ export function evaluateGPUAnalysisRequirement(
     case 'maximum-distinct-values':
       return evaluateColumnRequirement(requirement, profile, boundColumns);
     case 'every-row-has-a-neighbor':
-      return evaluateNeighbors(requirement, profile);
+      return evaluateNeighbors(requirement, profile, boundColumns, parameters);
     case 'no-duplicate-locations':
       return evaluateDuplicates(requirement, profile);
     case 'connected-weights':
@@ -773,7 +827,7 @@ export function evaluateGPUAnalysisRequirement(
 /** Evaluates every requirement of one input, in order. */
 export function evaluateGPUAnalysisRequirements(
   requirements: readonly GPUAnalysisRequirementSpec[],
-  profile: GPUAnalysisDataProfile,
+  profile: GPUAnalysisRequirementProfile,
   boundColumns: GPUAnalysisBoundColumns,
   parameters: Readonly<Record<string, unknown>> = {}
 ): readonly GPUAnalysisRequirementResult[] {

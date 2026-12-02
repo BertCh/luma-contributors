@@ -7,6 +7,7 @@ import {
   validateTrajectoryWritableDispatches,
   validateTrajectoryOutputRanges
 } from '../trajectory-analysis/trajectory-binding-validation';
+import {validateGeometryRetainedViews} from '../geometry-edit/geometry-storage-validation';
 import {
   createTransientView,
   type GPUCommandGraph,
@@ -26,15 +27,23 @@ import type {
 import {
   validateCapacity,
   validateGPUStorageBindingByteLength,
-  validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
   validateMaximumCount,
   validateSinglePackedView,
   validateRequirement,
-  validateViewLength
+  validateViewLength,
+  validateWritableBuffersDisjointFromReadOnly
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {resolveGPUTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
+import {
+  resolveGPUTrajectoryTemporalContext,
+  snapshotTrajectoryTemporalContext
+} from '../trajectory-analysis/trajectory-common';
 import {
   getTrajectoryTimeBindings,
   getTrajectoryTimeMode,
@@ -116,9 +125,10 @@ export type GPUTrajectoryRecursionsProps = GPUTrajectoryGeometryFields & {
  * `recurse::getRecursions`), and a forward first passage time: for the circle of radius `r` around
  * each fix, how often the track returns, how long it stays, and how long it takes to leave.
  *
- * The path between fixes is the straight segment traversed at constant speed, so crossings of the
- * circle are exact (a quadratic per segment) and times are linear interpolations; residence
- * and passage times are not limited to fix resolution. Definitions used:
+ * The path between fixes is the straight segment traversed at constant speed. A float32 quadratic
+ * estimates circle crossings and linear interpolation gives times between fixes. Long segments
+ * relative to the radius can lose crossings or time inside the circle. See the roadmap for
+ * the known extreme-magnitude cases. Definitions used:
  * - A visit is a maximal part of the path inside the closed disc. The visit containing the focal
  *   fix always exists, so `revisits = visits - 1`. A segment that starts outside and touches the
  *   disc starts a visit.
@@ -151,8 +161,36 @@ export class GPUTrajectoryRecursions implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPUTrajectoryRecursionsProps;
 
-  constructor(props: GPUTrajectoryRecursionsProps) {
-    const id = props.id ?? 'trajectory-recursions';
+  constructor(input: GPUTrajectoryRecursionsProps) {
+    const fields = captureConstructionFields(input, [
+      'id',
+      'positions',
+      'timestamps',
+      'trackOffsets',
+      'spatialContext',
+      'temporalContext',
+      'radii',
+      'maximumTrackSegments',
+      'output'
+    ]);
+    const {status, ...columns} = captureConstructionFields(fields.output, [
+      'revisits',
+      'residenceTimes',
+      'firstPassageTimes',
+      'firstPassageCensored',
+      'status'
+    ]);
+    const id = fields.id ?? 'trajectory-recursions';
+    const props = {
+      ...fields,
+      spatialContext:
+        fields.spatialContext && snapshotConstructionSpatialContext(fields.spatialContext),
+      temporalContext: snapshotTrajectoryTemporalContext(fields.temporalContext),
+      output: {
+        ...columns,
+        status: status && captureWritableStatusFields(id, status, ['candidateOverflow'])
+      }
+    };
     resolveGPUSpatialContext(id, props.spatialContext, GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT);
     const {positions, timestamps, trackOffsets, radii, output} = props;
     validateSinglePackedView(positions, ['float32x2'], `${id} positions`);
@@ -207,22 +245,36 @@ export class GPUTrajectoryRecursions implements GPUCommandNodeProducer {
       !output.firstPassageCensored || Boolean(output.firstPassageTimes),
       'output.firstPassageCensored requires output.firstPassageTimes'
     );
+    const candidateOverflow = output.status?.candidateOverflow;
+    if (candidateOverflow !== undefined) {
+      const path = 'output.status.candidateOverflow';
+      validateRequirement(
+        id,
+        candidateOverflow?.format === 'uint32' && candidateOverflow.length === 1,
+        `${path} must contain exactly one uint32 row`
+      );
+      validateSinglePackedView(candidateOverflow, ['uint32'], `${id} ${path}`);
+    }
     this.id = id;
     this.props = props;
+    const visitWrites = {
+      'output.revisits': output.revisits,
+      'output.residenceTimes': output.residenceTimes
+    };
+    const passageWrites = {
+      'output.firstPassageTimes': output.firstPassageTimes,
+      'output.firstPassageCensored': output.firstPassageCensored
+    };
+    const timeAndGeometryReads = {positions, timestamps, radii};
+    validateWritableBuffersDisjointFromReadOnly(id, visitWrites, timeAndGeometryReads);
+    validateWritableBuffersDisjointFromReadOnly(id, passageWrites, timeAndGeometryReads);
     validateTrajectoryOutputRanges(this.id, this.props.output);
-    validateTrajectoryWritableDispatches(this.id, [
-      {revisits: output.revisits, residenceTimes: output.residenceTimes},
-      {
-        firstPassageTimes: output.firstPassageTimes,
-        firstPassageCensored: output.firstPassageCensored
-      }
-    ]);
-    validateGraphOutputsDisjointFromInputs(id, this.getOutputViews(), [
-      positions,
-      timestamps,
-      trackOffsets,
-      radii
-    ]);
+    validateTrajectoryWritableDispatches(this.id, [visitWrites, passageWrites]);
+    validateGeometryRetainedViews(
+      id,
+      [positions, timestamps, trackOffsets, radii],
+      this.getOutputViews()
+    );
   }
 
   private getOutputViews(): (GraphDataView | undefined)[] {
@@ -419,9 +471,8 @@ ${output.residenceTimes ? '  residenceTimes[residenceTimesOffset + index] = resi
     let center = fixPosition(row);
     let window = getWindow(row);
     let last = min(window.y, trackEnd - 1u);
-    var segment = max(row, window.x);
     var found = false;
-    for (; segment < last; segment = segment + 1u) {
+    for (var segment = max(row, window.x); segment < last; segment = segment + 1u) {
       let pathEnd = fixPosition(segment + 1u);
       if (distance(pathEnd, center) > radius) {
         // The segment starts inside the disc and ends outside: it leaves at the larger root.

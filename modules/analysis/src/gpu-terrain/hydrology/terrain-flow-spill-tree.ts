@@ -192,7 +192,7 @@ export function createTerrainFlowSpillTreeNodes<Parameters>(
     gateId: `${props.id}-spill-tree-rank-gate`,
     operation: props.operation,
     state: rankState,
-    maxIterations: getSpillRoundCount(halfEdgeCount),
+    maximumIterations: getSpillRoundCount(halfEdgeCount),
     createRound: ({nodeId, iteration, slotBinding, markChangedWGSL, condition, extraResources}) => {
       // Even rounds read the primary pair and write the scratch pair, odd rounds the reverse. The
       // kernel text is the same, so both directions share one pipeline.
@@ -268,7 +268,7 @@ export function createTerrainFlowSpillTreeNodes<Parameters>(
     gateId: `${props.id}-spill-tree-path-gate`,
     operation: props.operation,
     state: pathState,
-    maxIterations: getSpillRoundCount(nodeCount),
+    maximumIterations: getSpillRoundCount(nodeCount),
     createRound: ({nodeId, iteration, slotBinding, markChangedWGSL, condition, extraResources}) => {
       const [fromParent, fromKey, toParent, toKey] =
         iteration % 2 === 0

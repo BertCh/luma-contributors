@@ -144,8 +144,31 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
   if (index >= treeParameters[0].x) { return; }
   ${props.body}
 }`;
+  const shaderBindings = [
+    ...props.bindings.map((binding, location) =>
+      Object.freeze({
+        name: binding.name,
+        group: 0,
+        location,
+        type: binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
+      })
+    ),
+    Object.freeze({
+      name: 'treeParameters',
+      group: 0,
+      location: props.bindings.length,
+      type: 'uniform' as const
+    })
+  ];
+  const kernelDescription = Object.freeze({
+    entryPoint: 'main',
+    workgroupSize: Object.freeze([UTILIZATION_PREFIX_BLOCK_SIZE, 1, 1] as const),
+    bindings: Object.freeze(shaderBindings),
+    source
+  });
   return createGPUComputeCommandNode<Parameters>({
     id: props.id,
+    kernel: kernelDescription,
     resources: props.bindings.map(binding => ({
       buffer: binding.view,
       usage: binding.access === 'read' ? 'storage-read' : 'storage-read-write'
@@ -163,22 +186,18 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
         usage: Buffer.UNIFORM | Buffer.COPY_DST,
         data: parameters
       });
-      const kernel = new Kernel(device, {
-        id: props.id,
-        source,
-        shaderLayout: {
-          bindings: [
-            ...props.bindings.map((binding, location) => ({
-              name: binding.name,
-              group: 0,
-              location,
-              type:
-                binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
-            })),
-            {name: 'treeParameters', group: 0, location: props.bindings.length, type: 'uniform'}
-          ]
-        }
-      });
+      let kernel: Kernel;
+      try {
+        kernel = new Kernel(device, {
+          id: props.id,
+          source,
+          shaderLayout: {bindings: [...shaderBindings]}
+        });
+      } catch (error) {
+        uniform.destroy();
+        throw error;
+      }
+      let uniformReleased = false;
       return {
         encode: ({computePass, getBuffer}) => {
           const bindings: Record<string, Binding> = {treeParameters: uniform};
@@ -188,8 +207,15 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           kernel.dispatch(computePass, {bindings, ...layout});
         },
         destroy: () => {
-          kernel.destroy();
-          uniform.destroy();
+          try {
+            kernel.destroy();
+          } finally {
+            // A graph teardown can retry the node after a kernel release throws.
+            if (!uniformReleased) {
+              uniform.destroy();
+              uniformReleased = true;
+            }
+          }
         }
       };
     }

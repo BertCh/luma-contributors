@@ -250,7 +250,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
                 forms: view('uint32', count),
                 ternary: view('uint32', count),
                 pattern: view('uint32', count),
-                outputValidity: view('uint32', count)
+                validity: view('uint32', count)
               }
             })
           );
@@ -663,10 +663,10 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
             outputs === 'relief only'
               ? {relief: view('float32', count, 'relief-output')}
               : outputs === 'validity only'
-                ? {outputValidity: view('uint32', count, 'validity-output')}
+                ? {validity: view('uint32', count, 'validity-output')}
                 : {
                     relief: view('float32', count, 'relief-output'),
-                    outputValidity: view('uint32', count, 'validity-output')
+                    validity: view('uint32', count, 'validity-output')
                   };
           graph.add(
             new GPUSimpleLocalRelief({
@@ -697,7 +697,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
             featureMinimum: 1,
             featureMaximum: grid === LARGE ? 2001 : 41,
             scalingFactor: grid === LARGE ? 2 : 1,
-            output: {relief: view('float32', count), outputValidity: view('uint32', count)}
+            output: {relief: view('float32', count), validity: view('uint32', count)}
           })
         );
       }
@@ -721,7 +721,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
             maximumRadius: maximal ? Math.floor(GPU_LOCAL_DOMINANCE_MAXIMUM_SHIFT_COUNT / 360) : 20,
             radiusIncrement: 1,
             angularResolution: maximal ? 1 : 15,
-            output: {dominance: view('float32', count), outputValidity: view('uint32', count)}
+            output: {dominance: view('float32', count), validity: view('uint32', count)}
           })
         );
       }
@@ -745,7 +745,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
               output: {
                 blend: view('float32', count),
                 color: view('uint32', count),
-                outputValidity: view('uint32', count)
+                validity: view('uint32', count)
               }
             })
           );
@@ -776,7 +776,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
                 slope: view('float32', count),
                 aspect: view('float32', count),
                 hillshade: view('float32', count),
-                outputValidity: view('uint32', count),
+                validity: view('uint32', count),
                 ...(grid === LARGE
                   ? {}
                   : {
@@ -1027,7 +1027,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
                 output: {
                   curvatures,
                   ringCurvature: view('float32', count),
-                  outputValidity: view('uint32', count)
+                  validity: view('uint32', count)
                 }
               })
             );
@@ -1064,7 +1064,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
                 noDataRGB: [0, 0, 0],
                 validRange: [-11000, 9000],
                 clampBathymetry: true,
-                output: {values: view('float32', count), outputValidity: view('uint32', count)}
+                output: {values: view('float32', count), validity: view('uint32', count)}
               })
             );
           }
@@ -1098,7 +1098,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
             maximumComponentIterations: 1024,
             output: {
               values: view('float32', count),
-              outputValidity: view('uint32', count),
+              validity: view('uint32', count),
               labels: view('uint32', count),
               statistics: view('uint32', GPU_TERRAIN_SPIKE_REPAIR_STATISTICS_LENGTH)
             }
@@ -1349,7 +1349,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
                   positiveOpenness: view('float32', count),
                   negativeOpenness: view('float32', count),
                   anisotropicSkyViewFactor: view('float32', count),
-                  outputValidity: view('uint32', count),
+                  validity: view('uint32', count),
                   skyViewFactorTexture: graph.createTextureView(
                     texture('r32float', grid.width, grid.height),
                     {mipLevelCount: 1}
@@ -1421,7 +1421,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
               output: {
                 sunVisibility: view('float32', count),
                 horizonAngle: view('float32', count),
-                outputValidity: view('uint32', count),
+                validity: view('uint32', count),
                 ...(grid === LARGE
                   ? {}
                   : {
@@ -1491,7 +1491,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
               output: {
                 sunHours: view('float32', count),
                 insolation: view('float32', count),
-                outputValidity: view('uint32', count),
+                validity: view('uint32', count),
                 ...(maximal
                   ? {}
                   : {
@@ -1585,7 +1585,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
                   hillshade: view('float32', count),
                   relief: view('float32', count),
                   color: view('uint32', count),
-                  outputValidity: view('uint32', count),
+                  validity: view('uint32', count),
                   ...(grid === LARGE
                     ? {}
                     : {
@@ -1628,7 +1628,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
                 downsampleLevels,
                 output: {
                   textureShade: view('float32', count),
-                  outputValidity: view('uint32', count),
+                  validity: view('uint32', count),
                   ...(grid === LARGE
                     ? {}
                     : {
@@ -1666,7 +1666,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
                   topographicPositionIndex: view('float32', count),
                   terrainRuggednessIndex: view('float32', count),
                   roughness: view('float32', count),
-                  outputValidity: view('uint32', count)
+                  validity: view('uint32', count)
                 }
               })
             );
@@ -1697,7 +1697,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
                 borderMode,
                 output: {
                   vectorRuggedness: view('float32', count),
-                  outputValidity: view('uint32', count)
+                  validity: view('uint32', count)
                 }
               })
             );
@@ -1725,7 +1725,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
             deviationFromMean: view('float32', count * 3),
             maximumDeviation: view('float32', count),
             maximumDeviationRadius: view('uint32', count),
-            outputValidity: view('uint32', count)
+            validity: view('uint32', count)
           }
         })
       );
@@ -1751,7 +1751,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
             deviationFromMean: view('float32', count * scaleCount),
             maximumDeviation: view('float32', count),
             maximumDeviationRadius: view('uint32', count),
-            outputValidity: view('uint32', count)
+            validity: view('uint32', count)
           }
         })
       );
@@ -1775,7 +1775,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
             deviationFromMean: view('float32', count * 2),
             maximumDeviation: view('float32', count),
             maximumDeviationRadius: view('uint32', count),
-            outputValidity: view('uint32', count)
+            validity: view('uint32', count)
           }
         })
       );
@@ -1810,7 +1810,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
                 output: {
                   landforms: view('uint32', count),
                   standardizedPosition: view('float32', 2 * count),
-                  outputValidity: view('uint32', count)
+                  validity: view('uint32', count)
                 }
               })
             );
@@ -1837,7 +1837,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
           elevation: elevationBand(context, grid),
           output: {
             values: view('float32', count),
-            outputValidity: view('uint32', count)
+            validity: view('uint32', count)
           }
         })
       );
@@ -1897,7 +1897,7 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
           grid,
           elevation: elevationBand(context, grid),
           scales: [{radius: 2}],
-          output: {outputValidity: view('uint32', cellCount(grid))}
+          output: {validity: view('uint32', cellCount(grid))}
         })
       );
     }

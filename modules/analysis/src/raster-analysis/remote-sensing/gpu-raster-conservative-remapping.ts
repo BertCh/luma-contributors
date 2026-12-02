@@ -9,6 +9,7 @@ import {
   type GPUCommandNode,
   type GPUCommandNodeProducer
 } from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral
@@ -32,6 +33,8 @@ export const MAXIMUM_CONSERVATIVE_CANDIDATE_CELLS = 256;
 
 /** Largest denominator tried when looking for a rational spacing ratio and origin offset. */
 const MAXIMUM_COMMENSURATE_DENOMINATOR = 4096;
+/** Tolerance for recovering intended decimal ratios and offsets from binary64 inputs. */
+const COMMENSURATE_TOLERANCE = 1e-12;
 /** Units of the binary fixed-point fraction used for grids that are not commensurate. */
 const FIXED_POINT_UNITS = 2 ** 32;
 /** Signed 32-bit bound for the cell and unit positions formed on the GPU. */
@@ -43,8 +46,8 @@ const MAXIMUM_SIGNED_POSITION = 2 ** 31 - 1;
  * `rational`: the spacing ratio is `numerator / denominator` and the origin offset is
  * `offsetUnits / denominator` source cells, so every edge is an integer number of units and
  * overlaps are exact. `fixed`: whole cells plus a `2^-32` fraction; an edge is within
- * `destination width * 2^-33` source cells of its binary64 position, and overlaps of at most
- * `minimumOverlap` source cells are dropped.
+ * `(destination axis cell count + 1) * 2^-33` source cells of its binary64 position, and overlaps
+ * of at most `minimumOverlap` source cells are dropped.
  */
 type ConservativeAxisPlan =
   | {kind: 'rational'; denominator: number; numerator: number; offsetUnits: number}
@@ -80,29 +83,36 @@ function getConservativeAxisPlan(
 ): ConservativeAxisPlan {
   const ratio = destinationSpacing / sourceSpacing;
   const offset = (destinationOrigin - sourceOrigin) / sourceSpacing;
-  // Rounding of the binary64 origin difference, in source cells.
-  const offsetTolerance =
-    (4 * Number.EPSILON * (Math.abs(destinationOrigin) + Math.abs(sourceOrigin))) / sourceSpacing +
-    1e-12;
+  // Test offsets in source cells so a common translation cannot change the tolerance.
+  const offsetTolerance = COMMENSURATE_TOLERANCE * (1 + Math.abs(offset));
+  let approximatePlan: ConservativeAxisPlan | undefined;
   for (let denominator = 1; denominator <= MAXIMUM_COMMENSURATE_DENOMINATOR; denominator++) {
-    const scaledRatio = ratio * denominator;
-    const numerator = Math.round(scaledRatio);
-    const scaledOffset = offset * denominator;
-    const offsetUnits = Math.round(scaledOffset);
+    const numerator = Math.round(ratio * denominator);
+    const offsetUnits = Math.round(offset * denominator) + 0;
     if (
-      numerator >= 1 &&
-      Math.abs(scaledRatio - numerator) <= 1e-12 * scaledRatio &&
-      Math.abs(scaledOffset - offsetUnits) <=
-        denominator * offsetTolerance + 1e-12 * Math.abs(scaledOffset)
+      !(
+        numerator >= 1 &&
+        Math.abs(offsetUnits) + (destinationCellCount + 1) * numerator <= MAXIMUM_SIGNED_POSITION
+      )
     ) {
-      if (
-        Math.abs(offsetUnits) + (destinationCellCount + 1) * numerator <=
-        MAXIMUM_SIGNED_POSITION
-      ) {
-        return {kind: 'rational', denominator, numerator, offsetUnits: offsetUnits + 0};
-      }
-      break;
+      continue;
     }
+    const candidateRatio = numerator / denominator;
+    const candidateOffset = offsetUnits / denominator;
+    if (candidateRatio === ratio && candidateOffset === offset) {
+      return {kind: 'rational', denominator, numerator, offsetUnits};
+    }
+    // Keep the first nearby fraction for decimal grids, but keep looking for an exact pair.
+    if (
+      !approximatePlan &&
+      Math.abs(candidateRatio - ratio) <= COMMENSURATE_TOLERANCE * ratio &&
+      Math.abs(candidateOffset - offset) <= offsetTolerance
+    ) {
+      approximatePlan = {kind: 'rational', denominator, numerator, offsetUnits};
+    }
+  }
+  if (approximatePlan) {
+    return approximatePlan;
   }
   const ratioParts = getFixedPointParts(ratio);
   const offsetParts = getFixedPointParts(offset);
@@ -213,16 +223,61 @@ export type GPURasterConservativeRemappingProps = {
   };
 };
 
+function snapshotRectilinearGrid(grid: GPURasterRectilinearGrid) {
+  if (!grid || typeof grid !== 'object') return grid;
+  const {width, height, origin, spacing} = captureConstructionFields(grid, [
+    'width',
+    'height',
+    'origin',
+    'spacing'
+  ]);
+  return Object.freeze({
+    width,
+    height,
+    origin: Object.freeze([origin?.[0], origin?.[1]] as const),
+    spacing: Object.freeze([spacing?.[0], spacing?.[1]] as const)
+  });
+}
+
+function snapshotConservativeRemappingProps(input: GPURasterConservativeRemappingProps) {
+  const captured = captureConstructionFields(input, [
+    'id',
+    'source',
+    'destination',
+    'values',
+    'mask',
+    'preparedWeights',
+    'weightMode',
+    'normalization',
+    'output'
+  ]);
+  const {preparedWeights, output} = captured;
+  return Object.freeze({
+    ...captured,
+    source: snapshotRectilinearGrid(captured.source),
+    destination: snapshotRectilinearGrid(captured.destination),
+    ...(preparedWeights &&
+      typeof preparedWeights === 'object' && {
+        preparedWeights: captureConstructionFields(preparedWeights, ['indices', 'areas'])
+      }),
+    output:
+      output && typeof output === 'object'
+        ? captureConstructionFields(output, ['values', 'coveredArea', 'status'])
+        : output
+  });
+}
+
 /** Rectangle overlap integration, bounded to 256 candidate source cells per destination.
  *
- * Cell edges are placed from integers, never from float32 coordinates. On an axis where the
- * spacing ratio and the origin offset (in source cells) are rational with a denominator of at
- * most 4096, edges are exact, so a destination cell gets no weight from a source cell it only
- * touches, at any distance from the origin (nested grids, `0.1` into `0.3`, half-cell shifts).
- * Otherwise edges are whole cells plus a `2^-32` fraction, within `destination width * 2^-33`
- * source cells of their binary64 position, and an overlap of at most
- * `max(1e-6 of the smaller cell, destination width * 2^-31)` source cells is dropped. Overlap
- * areas and the accumulated value are float32.
+ * Cell edges are placed from integers. Each axis prefers an exact common denominator of at most
+ * 4096 for the spacing ratio and relative origin offset in source cells, subject to signed
+ * integer range. A nearby fraction can recover a decimal nested grid such as `0.1` into `0.3`.
+ * Rational edges assign zero weight to cells that only touch. Other edges use a `2^-32` fraction
+ * and drop overlaps of at most `max(1e-6 of the smaller cell, axis cell count * 2^-31)` source
+ * cells. Overlap areas and the accumulated value are float32.
+ *
+ * Grids, modes, and view bindings are captured at construction. Values and mask contents can
+ * change each execution.
  *
  * Compact fixed-stride weights can be retained in explicit caller-owned storage; observation
  * masks are applied during accumulation. Extensive values are source-cell totals. Status 1
@@ -232,9 +287,13 @@ export class GPURasterConservativeRemapping implements GPUCommandNodeProducer {
   readonly id: string;
   readonly candidateWidth: number;
   readonly candidateHeight: number;
+  readonly props: ReturnType<typeof snapshotConservativeRemappingProps>;
   private readonly axisPlans: readonly [ConservativeAxisPlan, ConservativeAxisPlan];
-  constructor(readonly props: GPURasterConservativeRemappingProps) {
-    validateGraphPorts(props.id ?? 'raster-conservative-remapping', props, {
+  constructor(input: GPURasterConservativeRemappingProps) {
+    const props = snapshotConservativeRemappingProps(input);
+    this.props = props;
+    this.id = props.id ?? 'raster-conservative-remapping';
+    validateGraphPorts(this.id, props, {
       values: {required: true, viewType: 'data', formats: ['float32']},
       mask: {required: false, viewType: 'data', formats: ['uint32']},
       'preparedWeights.indices': {
@@ -251,11 +310,15 @@ export class GPURasterConservativeRemapping implements GPUCommandNodeProducer {
       'output.coveredArea': {required: true, viewType: 'data', formats: ['float32']},
       'output.status': {required: true, viewType: 'data', formats: ['uint32']}
     });
-    this.id = props.id ?? 'raster-conservative-remapping';
     for (const [gridName, grid] of [
       ['source', props.source],
       ['destination', props.destination]
     ] as const) {
+      validateRequirement(
+        this.id,
+        grid && typeof grid === 'object',
+        `${gridName} must be a rectilinear grid`
+      );
       validateCapacity(this.id, `${gridName}.width`, grid.width);
       validateCapacity(this.id, `${gridName}.height`, grid.height);
       validateCapacity(this.id, `${gridName} cell count`, grid.width * grid.height);

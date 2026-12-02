@@ -96,19 +96,55 @@ function roundProfileBound(value: number, direction: 1 | -1): number {
   return words[0];
 }
 
+function getFarProfileBound(
+  origin: number,
+  cellSize: number,
+  count: number,
+  direction: 1 | -1
+): number {
+  // Decode the authored binary64 values before multiplying and adding. The exact
+  // span can differ from the origin even when their rounded binary64 words agree.
+  const encoding = new DataView(new ArrayBuffer(8));
+  const [edge, cell] = [direction * origin, cellSize].map(value => {
+    encoding.setFloat64(0, value);
+    const word = encoding.getBigUint64(0);
+    const exponentBits = Number((word >> 52n) & 0x7ffn);
+    const magnitude = (word & 0x000fffffffffffffn) | (exponentBits ? 1n << 52n : 0n);
+    return {
+      significand: word >> 63n ? -magnitude : magnitude,
+      exponent: Math.max(1, exponentBits) - 1075
+    };
+  });
+  const exponent = Math.min(edge.exponent, cell.exponent);
+  const exact =
+    (edge.significand << BigInt(edge.exponent - exponent)) +
+    ((cell.significand * BigInt(count)) << BigInt(cell.exponent - exponent));
+  if (exact === 0n) return 0;
+
+  // Round up on the oriented axis, using the larger of the normal float32 step
+  // and the subnormal step. Shift before converting so no bits can be rounded twice.
+  const magnitude = exact < 0n ? -exact : exact;
+  const shift = Math.max(0, magnitude.toString(2).length - 24, -149 - exponent);
+  const quantum = 1n << BigInt(shift);
+  const units = exact > 0n ? (exact + quantum - 1n) / quantum : exact / quantum;
+  const rounded = Number(units) * 2 ** (exponent + shift);
+  return direction * (units === 0n ? -0 : rounded);
+}
+
 /**
  * Packs the west, north, east and south bounds of the grid used to build the frame.
  * East and west round toward positive infinity. North and south round toward negative
  * infinity. The half-open comparisons then agree with the authored bounds for float32 stations,
- * including when only a rounded reciprocal cell size is available in the camera.
+ * using the exact binary values of the supplied origin and cell size.
+ * Supply these bounds to override the nominal extent derived from the packed camera.
  */
 export function getGPUSplatElevationProfileGridBounds(grid: GPUSplatRasterGrid): Float32Array {
   validateSplatRasterGrid(IDENTIFIER, grid);
   return Float32Array.of(
     roundProfileBound(grid.westEdge, 1),
     roundProfileBound(grid.northEdge, -1),
-    roundProfileBound(grid.westEdge + grid.width * grid.cellSize, 1),
-    roundProfileBound(grid.northEdge - grid.height * grid.cellSize, -1)
+    getFarProfileBound(grid.westEdge, grid.cellSize, grid.width, 1),
+    getFarProfileBound(grid.northEdge, grid.cellSize, grid.height, -1)
   );
 }
 

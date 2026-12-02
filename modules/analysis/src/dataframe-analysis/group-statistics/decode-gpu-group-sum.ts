@@ -10,13 +10,13 @@ import {getWideNumericWordPair} from '../column-profile/wide-numeric-word-readba
 export type DecodedGPUGroupSum = {scaledInteger: bigint; value: number};
 
 /**
- * Decode one row of GPUGroupStatistics columns[].sums using that producer's sumScale.
+ * Decode one row of `GPUGroupStatistics` `columns[i].output.fixedPointSum` using its `sumScale`.
  * Words are signed int64 little-endian (low word then high word), also used by key-join and
  * cell-table scaled sums. Byte readbacks honor their logical offset and length, including
  * unaligned byte views. Partial words or pairs and missing rows are rejected. Each call reads
  * only the requested pair, so traversing every row does not copy the entire column repeatedly.
- * `scaledInteger` retains every bit; `value` can round beyond binary64 precision. This decodes
- * the quantized `sums` statistic, not the independently computed floating-point `sumValues`.
+ * `scaledInteger` retains every bit; `value` can round beyond binary64 precision.
+ * The independent `columns[i].output.sum` is already float32.
  * Check the producer's sumOverflow separately before interpreting a wrapped/clamped total.
  */
 export function decodeGPUGroupSum(

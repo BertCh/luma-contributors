@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {computeLongitudeDelta} from '../../../src/analysis-core/kernels/cpu-geodesic';
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
+import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   computeGeodesicPairsOnCPU,
   CPUGeodesicPairsOperation
@@ -12,6 +15,12 @@ import {
   GPUGeodesicPairsOperation,
   type GeodesicPairsOperationProps
 } from '../../../src/gpu-spatial-analysis/geometry-measures/gpu-geodesic-pairs-operation';
+import {GEODESIC_WGSL} from '../../../src/gpu-spatial-analysis/geometry-measures/geodesic-wgsl';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
 import fixtures from './geodesic-pairs-fixture.json';
 
 it('reduces extreme equivalent longitudes before solving each inverse model', () => {
@@ -52,6 +61,101 @@ it('preserves a tiny trip from equivalent zero and whole-turn origins', () => {
     expect(Array.from(result.approximation)).toEqual([0, 0]);
     expect(Array.from(result.iterationLimitReached)).toEqual([0, 0]);
   }
+});
+
+it('preserves sub-ulp displacements and both bearings after removing a whole turn', () => {
+  const displacement = 2 ** -50;
+  for (const origin of [0, 360]) {
+    expect(computeLongitudeDelta(origin, displacement)).toBe(displacement);
+    expect(computeLongitudeDelta(displacement, origin)).toBe(-displacement);
+  }
+  const result = computeGeodesicPairsOnCPU(
+    {
+      origins: Float32Array.of(360, 0, 0, 0, displacement, 0, displacement, 0),
+      targets: Float32Array.of(displacement, 0, displacement, 0, 360, 0, 0, 0)
+    },
+    {coordinateSpace: 'longitude-latitude', metric: 'great-circle', units: 'meters'}
+  );
+  const distance = Math.fround((displacement * Math.PI * 6371008.8) / 180);
+  expect([...result.distances]).toEqual([distance, distance, distance, distance]);
+  expect([...result.initialBearings]).toEqual([90, 90, -90, -90]);
+  expect([...result.finalBearings]).toEqual([90, 90, -90, -90]);
+});
+
+it('retains removed-turn parity for exact half-turn longitude ties', () => {
+  for (const [source, destination, expected] of [
+    [0, 180, 180],
+    [0, 540, -180],
+    [360, 180, -180],
+    [360, 540, 180],
+    [0, -540, 180],
+    [120, -420, 180],
+    [-110, 790, 180]
+  ]) {
+    expect(computeLongitudeDelta(source, destination)).toBe(expected);
+    expect(computeLongitudeDelta(destination, source)).toBe(-expected);
+  }
+});
+
+it('uses the WGSL half-turn direction for float32 rhumb endpoints on either side of a rounded tie', () => {
+  const tiny = 2 ** -25;
+  const sources = Float32Array.of(180, 180, -tiny, tiny, 540);
+  const destinations = Float32Array.of(-tiny, tiny, 180, 180, -tiny);
+  const expected = Float32Array.of(-180, -180, 180, 180, 180);
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const memory = createCPUGraphMemory();
+  try {
+    const start = createTransientView(graph, 'starts', 'float32', sources.length);
+    const end = createTransientView(graph, 'ends', 'float32', sources.length);
+    const deltas = createTransientView(graph, 'deltas', 'float32', sources.length);
+    memory.write(start, sources);
+    memory.write(end, destinations);
+    executeCommandNodesOnCPU(
+      [
+        createWGSLKernelNode(graph, {
+          id: 'half-turn-deltas',
+          operation: 'GPUGeodesicPairs',
+          invocationCount: sources.length,
+          bindings: [
+            {name: 'starts', view: start, type: 'f32', access: 'read'},
+            {name: 'ends', view: end, type: 'f32', access: 'read'},
+            {name: 'deltas', view: deltas, type: 'f32', access: 'read_write'}
+          ],
+          declarations: GEODESIC_WGSL,
+          body: 'deltas[deltasOffset + index] = geodesicLongitudeDelta(starts[startsOffset + index], ends[endsOffset + index]);'
+        })
+      ],
+      memory
+    );
+    expect(memory.readFloat32(deltas)).toEqual(expected);
+    expect(sources.map((source, row) => computeLongitudeDelta(source, destinations[row]))).toEqual(
+      expected
+    );
+
+    const result = computeGeodesicPairsOnCPU(
+      {origins: Float32Array.of(180, 0), targets: Float32Array.of(-tiny, 0)},
+      {coordinateSpace: 'longitude-latitude', metric: 'rhumb'}
+    );
+    expect(result.initialBearings).toEqual(Float32Array.of(-90));
+    expect(result.finalBearings).toEqual(Float32Array.of(-90));
+    expect(result.midpoints).toEqual(Float32Array.of(90, 0));
+    // This target is a binary64 value between two float32 values.
+    expect(computeLongitudeDelta(180, -tiny - 2 ** -55)).toBe(180 - tiny);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('retains the previous longitude delta words on ordinary inputs', () => {
+  const sources = Float32Array.from({length: 25}, (_, sample) => -177 + sample * 14.37);
+  const destination = Math.fround(23.764);
+  const previous = sources.map(source => {
+    const difference = destination - source;
+    return difference - 360 * Math.round(difference / 360);
+  });
+  const actual = sources.map(source => computeLongitudeDelta(source, destination));
+  expect(new Uint32Array(actual.buffer)).toEqual(new Uint32Array(previous.buffer));
 });
 
 it('documents the CPU longitude convention for a coincident north-pole midpoint', () => {

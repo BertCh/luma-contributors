@@ -27,6 +27,7 @@ import {
 } from '../../analysis-core/operations/cpu-trajectory-rows';
 import {
   GPUTrajectoryKalmanOperation,
+  snapshotKalmanOperationProps,
   type TrajectoryKalmanOperationProps
 } from './gpu-trajectory-kalman-operation';
 
@@ -457,7 +458,8 @@ export function computeTrajectoryKalmanOnCPU(
 
 /** CPU Kalman twin; validates scalar/shape props at construction and arrays at execution. */
 export class CPUTrajectoryKalmanOperation extends GPUCPUOperation {
-  constructor(props: TrajectoryKalmanOperationProps) {
+  constructor(input: TrajectoryKalmanOperationProps) {
+    const props = snapshotKalmanOperationProps(input);
     const id = props.id ?? 'trajectory-kalman';
     validateCapacity(id, 'rowCount', props.rowCount);
     validateRequirement(
@@ -471,13 +473,6 @@ export class CPUTrajectoryKalmanOperation extends GPUCPUOperation {
       id,
       Boolean(props.output.smoothedState) === Boolean(props.output.smoothedCovariance),
       'output.smoothedState and output.smoothedCovariance must be given together'
-    );
-    validateRequirement(
-      id,
-      Boolean(props.timestamps || props.trackOffsets) !== Boolean(props.times || props.offsets) &&
-        Boolean(props.timestamps ?? props.times) &&
-        Boolean(props.trackOffsets ?? props.offsets),
-      'takes either timestamps and trackOffsets, or times and offsets'
     );
     resolveKalmanOptions(id, props, props.timestampFormat === 'uint32x2');
     const operation = new GPUTrajectoryKalmanOperation(props);

@@ -33,11 +33,11 @@ export function validateCellTableWritableViews(
 ): void {
   const columns = {
     cells: table.cells,
-    counts: table.counts,
-    sums: table.sums,
-    sumValues: table.sumValues,
-    minimums: table.minimums,
-    maximums: table.maximums
+    rowCount: table.rowCount,
+    fixedPointSum: table.fixedPointSum,
+    sum: table.sum,
+    minimum: table.minimum,
+    maximum: table.maximum
   };
   const finalStatus = {
     count: table.status.count,
@@ -49,20 +49,22 @@ export function validateCellTableWritableViews(
   const counts = Object.fromEntries(
     extraCounts.map((view, index) => [`extraCounts[${index}]`, view])
   );
-  const finish = {sumValues: table.sumValues, minimums: table.minimums, maximums: table.maximums};
+  const finish = {sum: table.sum, minimum: table.minimum, maximum: table.maximum};
   validateCellDispatchOutputs(
     id,
     {...columns, ...finalStatus, candidateOverflow, sumOverflow, ...counts},
     [
-      ...(options.separateColumns ? [] : [{cells: table.cells, counts: table.counts}, finish]),
-      ...(options.rollup && table.sums ? [{counts: table.counts, sums: table.sums}] : []),
+      ...(options.separateColumns ? [] : [{cells: table.cells, rowCount: table.rowCount}, finish]),
+      ...(options.rollup && table.fixedPointSum
+        ? [{rowCount: table.rowCount, fixedPointSum: table.fixedPointSum}]
+        : []),
       {...finalStatus, ...counts},
       {candidateOverflow},
       {sumOverflow}
     ]
   );
-  if (!options.separateColumns && table.sumValues && table.sums)
-    validateCellReadWriteDispatch(id, {sums: table.sums}, finish);
+  if (!options.separateColumns && table.sum && table.fixedPointSum)
+    validateCellReadWriteDispatch(id, {fixedPointSum: table.fixedPointSum}, finish);
 }
 
 /** Rejects writable cell-column aliases, including aliases between separate dispatches. @internal */

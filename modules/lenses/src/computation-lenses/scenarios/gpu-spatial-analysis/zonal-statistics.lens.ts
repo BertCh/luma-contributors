@@ -71,23 +71,23 @@ defineLensScenario({
                   meaning: 'Community-area row of each tract (nominal)'
                 },
                 values: {role: 'input', meaning: 'People below 150% of the poverty line (count)'},
-                counts: {role: 'intermediate', keySpace: 'zone', meaning: 'Tracts per zone'},
-                valueCounts: {
+                pointCount: {role: 'intermediate', keySpace: 'zone', meaning: 'Tracts per zone'},
+                validCount: {
                   role: 'intermediate',
                   keySpace: 'zone',
                   meaning: 'Tracts with a finite value per zone'
                 },
-                sums: {
+                sum: {
                   role: 'output',
                   keySpace: 'zone',
                   meaning: 'People below 150% of the poverty line per community area'
                 },
-                means: {
+                mean: {
                   role: 'intermediate',
                   keySpace: 'zone',
                   meaning: 'Mean tract count per community area'
                 },
-                standardDeviations: {
+                standardDeviation: {
                   role: 'intermediate',
                   keySpace: 'zone',
                   meaning: 'Sample deviation of the tract counts per community area'
@@ -109,7 +109,7 @@ defineLensScenario({
             index === 0
               ? {
                   ...graph,
-                  attrs: {...graph.attrs, sumBefore: total('values'), sumAfter: total('sums')}
+                  attrs: {...graph.attrs, sumBefore: total('values'), sumAfter: total('sum')}
                 }
               : graph
           )

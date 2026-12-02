@@ -325,6 +325,21 @@ function identityKernel(capacity = 8): CPURestrictedRegimeKernel {
   };
 }
 
+it.each([0, 1])('honors HAC inputIncomplete = %i in both named forms', async inputIncomplete => {
+  const kernel = identityKernel();
+  const results = await runScene(
+    {predictors: Float32Array.of(0, 0, 1, 1, 2, 2, 3, 3), regimes, response},
+    [false, true],
+    {...kernel, status: {...kernel.status, inputIncomplete: Uint32Array.of(inputIncomplete)}}
+  );
+  for (const result of results) {
+    expectRows(result['robustStatus'], [inputIncomplete ? 2 : 0], 0);
+    expect(
+      Array.from(result['robustCovariance']).every(inputIncomplete ? Number.isNaN : Number.isFinite)
+    ).toBe(true);
+  }
+});
+
 it('W5-41 rejects retained-edge loss without count and recovers on persistent GPU storage', async () => {
   for (const withCount of [false, true]) {
     const context = await createRegressionTestContext();

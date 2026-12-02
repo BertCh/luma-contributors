@@ -58,9 +58,9 @@ it('final2 G1 temporal publication keeps cell 7 and original status after a call
     cellCount: 8,
     bucketCount: 1,
     output: {
-      counts: fixture.output('counts', 'uint32', 8).view,
-      minimums: fixture.output('minimums', 'float32', 8).view,
-      maximums: fixture.output('maximums', 'float32', 8).view,
+      validCount: fixture.output('counts', 'uint32', 8).view,
+      minimum: fixture.output('minimums', 'float32', 8).view,
+      maximum: fixture.output('maximums', 'float32', 8).view,
       first: fixture.output('first', 'float32', 8).view,
       last: fixture.output('last', 'float32', 8).view,
       occupiedSlots: {ids: ids.view, status}
@@ -146,9 +146,9 @@ function createFixture(device: Device, scene: Scene): Fixture {
       : scene.timestamps
   );
   const outputs = {
-    counts: output(slotCount),
-    minimums: output(slotCount),
-    maximums: output(slotCount),
+    validCount: output(slotCount),
+    minimum: output(slotCount),
+    maximum: output(slotCount),
     first: output(slotCount),
     last: output(slotCount),
     ids: output(capacity),
@@ -174,9 +174,9 @@ function createFixture(device: Device, scene: Scene): Fixture {
       cellCount: scene.cellCount,
       bucketCount: scene.bucketCount,
       output: {
-        counts: importGraphBuffer(graph, 'o-counts', outputs.counts, 'uint32', slotCount),
-        minimums: importGraphBuffer(graph, 'o-min', outputs.minimums, 'float32', slotCount),
-        maximums: importGraphBuffer(graph, 'o-max', outputs.maximums, 'float32', slotCount),
+        validCount: importGraphBuffer(graph, 'o-counts', outputs.validCount, 'uint32', slotCount),
+        minimum: importGraphBuffer(graph, 'o-min', outputs.minimum, 'float32', slotCount),
+        maximum: importGraphBuffer(graph, 'o-max', outputs.maximum, 'float32', slotCount),
         first: importGraphBuffer(graph, 'o-first', outputs.first, 'float32', slotCount),
         last: importGraphBuffer(graph, 'o-last', outputs.last, 'float32', slotCount),
         occupiedSlots: {
@@ -202,9 +202,9 @@ function createFixture(device: Device, scene: Scene): Fixture {
       const [occupiedCount] = await readUint32(outputs.count, 1);
       const [occupiedOverflow] = await readUint32(outputs.overflow, 1);
       return {
-        count: Uint32Array.from(await readUint32(outputs.counts, slotCount)),
-        minimums: Float32Array.from(await readFloat32(outputs.minimums, slotCount)),
-        maximums: Float32Array.from(await readFloat32(outputs.maximums, slotCount)),
+        validCount: Uint32Array.from(await readUint32(outputs.validCount, slotCount)),
+        minimum: Float32Array.from(await readFloat32(outputs.minimum, slotCount)),
+        maximum: Float32Array.from(await readFloat32(outputs.maximum, slotCount)),
         first: Float32Array.from(await readFloat32(outputs.first, slotCount)),
         last: Float32Array.from(await readFloat32(outputs.last, slotCount)),
         occupiedSlots: [],
@@ -231,8 +231,8 @@ function expectParity(
   width: number | bigint
 ) {
   const expected = reduceTemporalBucketsOnCPU({...scene, origin, width});
-  expect(Array.from(actual.count)).toEqual(Array.from(expected.count));
-  for (const name of ['minimums', 'maximums', 'first', 'last'] as const) {
+  expect(Array.from(actual.validCount)).toEqual(Array.from(expected.validCount));
+  for (const name of ['minimum', 'maximum', 'first', 'last'] as const) {
     const actualBits = Array.from(new Uint32Array(actual[name].buffer));
     const expectedBits = Array.from(new Uint32Array(expected[name].buffer));
     const bits = (values: number[]) => values.map(bit => (bit === 0x7fc00000 ? 'nan' : bit));
@@ -296,11 +296,11 @@ it('GPUTemporalReduction handles ties, empty buckets, and out-of-range rows', as
   const fixture = createFixture(device, scene);
   const actual = await fixture.run(0, 4);
   const expected = expectParity(actual, scene, 0, 4);
-  expect(Array.from(expected.count)).toEqual([0, 4, 0, 0, 0, 2]);
+  expect(Array.from(expected.validCount)).toEqual([0, 4, 0, 0, 0, 2]);
   // First = lowest row among earliest time (row 0, value 3); last = lowest row among latest (row 2).
-  expect([expected.first[1], expected.last[1], expected.minimums[1], expected.maximums[1]]).toEqual(
-    [3, 7, -2, 9]
-  );
+  expect([expected.first[1], expected.last[1], expected.minimum[1], expected.maximum[1]]).toEqual([
+    3, 7, -2, 9
+  ]);
   expect(actual.occupiedIds).toEqual([1, 5]);
   fixture.destroy();
 });
@@ -323,7 +323,7 @@ it('GPUTemporalReduction changes the bucketing between encodings without recompi
   // A non-finite width drops every row.
   const empty = await fixture.run(0, 0);
   expect(empty.occupiedCount).toBe(0);
-  expect(Array.from(empty.count).every(count => count === 0)).toBe(true);
+  expect(Array.from(empty.validCount).every(count => count === 0)).toBe(true);
   fixture.destroy();
 });
 
@@ -419,9 +419,9 @@ it('GPUTemporalReduction makes hourly buckets of nanosecond data (width above 2^
   const fixture = createFixture(device, scene);
   const actual = await fixture.run(origin, width);
   // Expected values written down from the rows above, not computed by the kernel or the oracle.
-  expect(Array.from(actual.count)).toEqual([2, 4, 1]);
-  expect(Array.from(actual.minimums)).toEqual([10, 30, 70]);
-  expect(Array.from(actual.maximums)).toEqual([20, 60, 70]);
+  expect(Array.from(actual.validCount)).toEqual([2, 4, 1]);
+  expect(Array.from(actual.minimum)).toEqual([10, 30, 70]);
+  expect(Array.from(actual.maximum)).toEqual([20, 60, 70]);
   expect(Array.from(actual.first)).toEqual([10, 50, 70]);
   expect(Array.from(actual.last)).toEqual([20, 30, 70]);
   expect(actual.occupiedIds).toEqual([0, 1, 2]);
@@ -450,7 +450,7 @@ it('GPUTemporalReduction divides by widths up to 2^63 with a full 64-bit remaind
   };
   const fixture = createFixture(device, scene);
   const actual = await fixture.run(minimum, width);
-  expect(Array.from(actual.count)).toEqual([2, 1, 1, 1]);
+  expect(Array.from(actual.validCount)).toEqual([2, 1, 1, 1]);
   expect(Array.from(actual.first)).toEqual([1, 3, 4, 5]);
   expect(Array.from(actual.last)).toEqual([2, 3, 4, 5]);
   expectParity(actual, scene, minimum, width);

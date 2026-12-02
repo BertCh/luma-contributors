@@ -7,19 +7,29 @@ import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {describe, expect, test} from 'vitest';
 import {getGPUPathBoundInputs} from '../../../../examples/deck/kepler-compute/gpu-layers/layers/gpu-path-layer';
 
-function makePathVector(chunkLengths: number[]): GPUVector<'float32x2'> {
+type PathFormat = 'vertex-list<float32x2>';
+
+function makePathVector(chunkLengths: number[]): GPUVector<PathFormat> {
   const data = chunkLengths.map(
     length =>
-      new GPUData<'float32x2'>({
+      new GPUData<PathFormat>({
         buffer: {byteLength: length * 8, destroy() {}} as unknown as Buffer,
-        format: 'float32x2',
+        format: 'vertex-list<float32x2>',
         length,
+        valueLength: length,
+        valueOffsets: Int32Array.from({length: length + 1}, (_, index) => index),
         byteStride: 8,
         rowByteLength: 8,
         ownsBuffer: false
       })
   );
-  return new GPUVector({type: 'data', name: 'paths', format: 'float32x2', data, ownsData: false});
+  return new GPUVector({
+    type: 'data',
+    name: 'paths',
+    format: 'vertex-list<float32x2>',
+    data,
+    ownsData: false
+  });
 }
 
 function isSameSignature(first: unknown[], second: unknown[]): boolean {
@@ -45,7 +55,7 @@ describe('GPUPathLayer bound inputs', () => {
     const getPath = makePathVector([2]);
     const before = getGPUPathBoundInputs({id: 'path', getPath});
     const [appended] = makePathVector([3]).data;
-    (getPath.data as GPUData<'float32x2'>[]).push(appended);
+    getPath.data.push(appended);
     expect(isSameSignature(before, getGPUPathBoundInputs({id: 'path', getPath}))).toBe(false);
   });
 });

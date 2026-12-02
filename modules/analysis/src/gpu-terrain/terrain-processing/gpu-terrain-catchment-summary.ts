@@ -431,7 +431,10 @@ profiles[profilesOffset + index * 3u + 2u] = select(getNaN(), gradient, result =
         operation: 'GPUTerrainCatchmentSummary',
         states: props.output.profileStatus,
         status: props.output.status,
-        iterationLimit: {source: profileLimitCount, expression: 'u32(source[sourceOffset] != 0u)'}
+        iterationLimitReached: {
+          source: profileLimitCount,
+          expression: 'u32(source[sourceOffset] != 0u)'
+        }
       })
     );
     return nodes;

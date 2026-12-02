@@ -34,7 +34,9 @@ Finished Yen batches gate every composed shortest-path pass as well as edge filt
 reconstruction on the GPU. Batch predicates are combined with the live frontier dispatches, so
 skipped initialization cannot reuse stale dispatch arguments from an earlier encoding. No status
 is read back inside the contributor. All input view contents are per-frame, including topology weights and
-query endpoints; capacities and view lengths are compile-time.
+query endpoints. The direct constructor captures capacities, topology, query and output bindings,
+and the nested status bindings, including inherited fields. The command estimate, output layout and
+lowering all use these captured properties.
 
 Use `getGPUKShortestPathsOutputLayout(options)` from the same entry point to obtain the scalar
 format and required row count of every output before allocating caller-owned buffers. The
@@ -69,7 +71,8 @@ the last vertex has no edge. Lengths and costs have query × route slots: empty 
 zero and cost positive infinity. The fixed requested top-k layout does not promise to count all simple paths.
 Every output uses its own buffer, separate from inputs.
 
-`output.status` contains four required one-row uint32 views:
+`output.status` accepts these four required one-row uint32 views. Additional status fields are
+rejected at construction.
 
 | Port | Meaning |
 | --- | --- |

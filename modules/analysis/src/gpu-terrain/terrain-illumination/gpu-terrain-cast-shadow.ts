@@ -202,7 +202,7 @@ export type GPUTerrainCastShadowOutput = TerrainOutputSelection<{
   /** Horizon angle in degrees along the sun azimuth. */
   horizonAngle?: GraphDataView<'float32'>;
   /** Per-pixel 1 where the center elevation is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
   /** Storage texture (`r32float` or `rgba32float`, channel 0) receiving `sunVisibility`. */
   sunVisibilityTexture?: GraphTextureView<'r32float' | 'rgba32float'>;
 }>;
@@ -315,7 +315,7 @@ export class GPUTerrainCastShadow implements GPUCommandNodeProducer {
     if (
       !output.sunVisibility &&
       !output.horizonAngle &&
-      !output.outputValidity &&
+      !output.validity &&
       !output.sunVisibilityTexture
     ) {
       throw new Error(`${id} requires at least one output`);
@@ -334,13 +334,7 @@ export class GPUTerrainCastShadow implements GPUCommandNodeProducer {
       'float32',
       pixelCount
     );
-    validateTerrainIlluminationView(
-      id,
-      'output.outputValidity',
-      output.outputValidity,
-      'uint32',
-      pixelCount
-    );
+    validateTerrainIlluminationView(id, 'output.validity', output.validity, 'uint32', pixelCount);
     validateRasterParameters(
       id,
       props.parameters,
@@ -362,7 +356,7 @@ export class GPUTerrainCastShadow implements GPUCommandNodeProducer {
     this.rowDirection = resolveTerrainRowDirection(id, props.grid, props.rowDirection);
     validateRasterBuffersDistinct(
       id,
-      [output.sunVisibility, output.horizonAngle, output.outputValidity],
+      [output.sunVisibility, output.horizonAngle, output.validity],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
   }
@@ -392,7 +386,7 @@ export class GPUTerrainCastShadow implements GPUCommandNodeProducer {
       props.parameters,
       output.sunVisibility,
       output.horizonAngle,
-      output.outputValidity
+      output.validity
     ]);
     const pixelCount = width * height;
     const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
@@ -419,10 +413,10 @@ export class GPUTerrainCastShadow implements GPUCommandNodeProducer {
         access: 'read_write'
       });
     }
-    if (output.outputValidity) {
+    if (output.validity) {
       outputBindings.push({
         name: 'validityValues',
-        view: output.outputValidity,
+        view: output.validity,
         type: 'u32',
         access: 'read_write'
       });
@@ -463,7 +457,7 @@ export class GPUTerrainCastShadow implements GPUCommandNodeProducer {
       }
       ${visibilityTarget ? 'visibilityValues[visibilityValuesOffset + pixel] = select(invalidValue, visibility, isValid);' : ''}
       ${output.horizonAngle ? 'horizonValues[horizonValuesOffset + pixel] = horizonAngle;' : ''}
-      ${output.outputValidity ? 'validityValues[validityValuesOffset + pixel] = select(0u, 1u, isValid);' : ''}`
+      ${output.validity ? 'validityValues[validityValuesOffset + pixel] = select(0u, 1u, isValid);' : ''}`
       })
     );
     if (output.sunVisibilityTexture && visibilityTarget) {

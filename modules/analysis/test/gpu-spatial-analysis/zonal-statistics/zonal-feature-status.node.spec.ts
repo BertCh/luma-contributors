@@ -26,7 +26,7 @@ it('feature-row membership status requires matching output diagnostics', () => {
       () =>
         new GPUZonalStatistics({
           features: {kind: 'feature-rows', pointFeatureRows: rows, featureCount: 1, status},
-          output: {counts}
+          output: {pointCount: counts}
         })
     ).toThrow(new RegExp(`output.status.${name}`));
   }
@@ -47,7 +47,7 @@ it('feature-row membership status snapshots and validates separate scalar views'
       featureCount: 1,
       status
     },
-    output: {counts: scalar('counts'), status: outputStatus}
+    output: {pointCount: scalar('counts'), status: outputStatus}
   };
   const contributor = new GPUZonalStatistics(props);
   status.candidateOverflow = scalar('replacement');
@@ -153,9 +153,9 @@ it('feature-row snapshots retain inherited output views', () => {
       featureCount: 1,
       pointFeatureRows: createTransientView(graph, 'rows', 'uint32', 2)
     },
-    output: Object.create({counts})
+    output: Object.create({pointCount: counts})
   });
-  expect(contributor.props.output.counts).toBe(counts);
+  expect(contributor.props.output.pointCount).toBe(counts);
   expect(
     contributor.getCommandNodes(graph).some(node => node.id.endsWith('-count-aggregation-clear'))
   ).toBe(true);

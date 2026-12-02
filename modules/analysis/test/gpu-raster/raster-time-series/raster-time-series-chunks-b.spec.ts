@@ -259,7 +259,7 @@ describe('SC3-RTS-B chunked raster series GPU oracles', () => {
           initializeOutput(harness.output(`mean-${index}`, 'float32', count))
         )
       ),
-      counts: makeVector(
+      validCount: makeVector(
         'counts',
         cellCounts.map((count, index) =>
           initializeOutput(harness.output(`counts-${index}`, 'uint32', count))

@@ -13,7 +13,7 @@
     "value": "3/3"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.terrain-ruggedness.riley</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{ruggedness}{\\mathrm{TRI}} = \\sqrt{\\sum_{k=1}^{9}\\left(\\term{windowValue}{z_k} - \\term{centerValue}{z_c}\\right)^2}</pre><p class=\"lens-ascii\">Riley: TRI = sqrt(sum over the 3x3 window of (z_k - z_centre)^2), in elevation units (the centre term is 0). terrainRuggednessAlgorithm wilson uses sum(|z_k - z_centre|)/8 instead. With edgeMode nodata the outer ring and any window with an invalid sample are NaN; extrapolate (gdaldem -compute_edges) extends outside samples linearly (2a - b) and replaces invalid neighbours by the centre.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-ruggedness-compiled:terrain-ruggedness-window\" data-value=\"ruggedness\">TRI · output · ruggedness</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-ruggedness-compiled:terrain-ruggedness-window\" data-value=\"windowValue\">window height · input · windowValues</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-ruggedness-compiled:terrain-ruggedness-window\" data-value=\"centerValue\">centre height · input · centerValue</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.terrain-ruggedness.riley</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{ruggedness}{\\mathrm{TRI}} = \\sqrt{\\sum_{k=1}^{9}\\left(\\term{windowValue}{z_k} - \\term{centerValue}{z_c}\\right)^2}</pre><p class=\"lens-ascii\">Riley: TRI = sqrt(sum over the 3x3 window of (z_k - z_centre)^2), in elevation units (the centre term is 0). terrainRuggednessAlgorithm wilson uses sum(|z_k - z_centre|)/8 instead. With edgeMode nodata the outer ring and any window with an invalid sample are NaN; extrapolate (gdaldem -compute_edges) extends outside samples linearly (2a - b) and replaces invalid neighbours by the centre.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-ruggedness-compiled:terrain-ruggedness-window\" data-value=\"gpu-terrain-terrain-ruggedness-compiled:terrain-ruggedness-window\" data-symbol-id=\"ruggedness\">TRI · output · ruggedness</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-ruggedness-compiled:terrain-ruggedness-window\" data-value=\"gpu-terrain-terrain-ruggedness-compiled:terrain-ruggedness-window\" data-symbol-id=\"windowValue\">window height · input · windowValues</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-ruggedness-compiled:terrain-ruggedness-window\" data-value=\"gpu-terrain-terrain-ruggedness-compiled:terrain-ruggedness-window\" data-symbol-id=\"centerValue\">centre height · input · centerValue</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -61,8 +61,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:35.024Z",
-    "runId": "run-885e6634",
+    "date": "2026-12-02T09:41:05.297Z",
+    "runId": "run-b9a769aa",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -70,7 +70,7 @@
     ]
   },
   "state": {
-    "runId": "run-885e6634",
+    "runId": "run-b9a769aa",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

@@ -23,6 +23,7 @@ import {
 import {GPUMapMatching, type GPUMapMatchingProps} from '../map-matching/gpu-map-matching';
 import {snapshotMapMatchingConstructionProps} from '../map-matching/map-matching-construction';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {resolveGPUTrajectoryTemporalContext} from '../../gpu-spatial-analysis/trajectory-analysis/trajectory-common';
 import type {
   GPURecipeStageStatusPort,
@@ -32,7 +33,7 @@ import {createRecipeKernelNode as createWGSLKernelNode} from '../../gpu-spatial-
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {RecipeBuilder} from '../../gpu-spatial-analysis/recipes/recipe-utils';
 
-/** Raw-observation flags. First observations have no elapsed-time/speed/gap test. */
+/** Raw-observation flags. First observations have no arriving time step to check. */
 export const GPU_TRACK_QUALITY_FLAGS = {
   invalidPosition: 1,
   invalidTime: 2,
@@ -46,12 +47,14 @@ export type GPUTrackQualityRecipeProps = {
   /** Two live rows: maximum speed and maximum time gap, in trajectory units. */
   thresholds: GraphDataView<'float32'>;
   /**
-   * How `excessiveSpeed` (bit 4) is decided. `'step'` (default, the documented contract) tests the
-   * step ending at each row, so the valid fix after an outlier is flagged too and the first row is
-   * never tested. `'point-centred'` flags a fix only when the speed test fails on both of its
-   * adjacent steps; a track-end fix has one step, and is flagged when that step fails unless its
-   * inner neighbour's outgoing step also fails (the neighbour is then the outlier). Two adjacent
-   * steps that displace two consecutive fixes together are not caught by a single pass.
+   * How `excessiveSpeed` (bit 4) is decided. `'point-centred'` (default) flags an interior fix
+   * only when both adjacent steps fail the speed test. It flags either endpoint if its sole step
+   * fails and the next step inward is absent or passes. A fast two-fix track flags both endpoints,
+   * and a one-fix track has no speed flag. When two consecutive interior fixes are displaced
+   * together and the step between them passes, the single pass flags neither. Two fast steps
+   * alone cannot distinguish a displaced fix from other causes of excessive speed.
+   * Use `'step'` to audit arriving segments. It flags the row at the end of each failing step,
+   * including the recovery fix after an isolated outlier, and skips each track's first row.
    */
   speedOutlierMode?: 'step' | 'point-centred';
   /** Reference-route comparison preserves raw observations; densification is explicitly selectable. */
@@ -92,14 +95,7 @@ export function addTrackQualityRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUTrackQualityRecipeProps
 ) {
-  return addPreparedRecipe(graph, props, declareTrackQualityRecipe);
-}
-
-function declareTrackQualityRecipe<Parameters>(
-  graph: GPUCommandGraph<Parameters>,
-  originalProps: GPUTrackQualityRecipeProps
-) {
-  const snapshot = captureConstructionFields(originalProps, [
+  const snapshot = captureConstructionFields(props, [
     'id',
     'trajectory',
     'thresholds',
@@ -107,6 +103,21 @@ function declareTrackQualityRecipe<Parameters>(
     'similarity',
     'mapMatching'
   ]);
+  const {speedOutlierMode} = snapshot;
+  validateRequirement(
+    snapshot.id ?? 'track-quality-recipe',
+    speedOutlierMode === undefined ||
+      speedOutlierMode === 'point-centred' ||
+      speedOutlierMode === 'step',
+    "speedOutlierMode must be 'point-centred' or 'step'"
+  );
+  return addPreparedRecipe(graph, snapshot, declareTrackQualityRecipe);
+}
+
+function declareTrackQualityRecipe<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  snapshot: Readonly<GPUTrackQualityRecipeProps>
+) {
   const props = Object.freeze({
     ...snapshot,
     trajectory: captureConstructionFields(snapshot.trajectory, [
@@ -142,7 +153,7 @@ function declareTrackQualityRecipe<Parameters>(
     maximumSpeeds: getOrCreateView(graph, `${id}-maximum-speeds`, 'float32', trackCount)
   };
   builder.add(new GPUTrajectoryMetrics({...trajectory, id: `${id}-metrics`, output: metrics}));
-  const isPointCentred = props.speedOutlierMode === 'point-centred';
+  const isPointCentred = (props.speedOutlierMode ?? 'point-centred') === 'point-centred';
   const flags = getOrCreateView(graph, `${id}-flags`, 'uint32', count);
   const flaggedCounts = getOrCreateView(graph, `${id}-flagged-counts`, 'uint32', trackCount);
   builder.addGlue(

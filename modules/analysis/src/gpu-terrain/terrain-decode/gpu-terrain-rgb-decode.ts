@@ -62,7 +62,7 @@ export type GPUTerrainRGBDecodeOutput = {
   /** Float32 heights, one per pixel. Nodata pixels hold NaN bits `0x7fc00000`. */
   values: GraphDataView<'float32'>;
   /** Uint32 validity, one per pixel: 1 for decoded heights, 0 for nodata. */
-  outputValidity: GraphDataView<'uint32'>;
+  validity: GraphDataView<'uint32'>;
 };
 
 /**
@@ -191,8 +191,8 @@ export class GPUTerrainRGBDecode implements GPUCommandNodeProducer {
       }
     }
     validateSinglePackedView(output.values, ['float32'], `${id} output.values`);
-    validateSinglePackedView(output.outputValidity, ['uint32'], `${id} output.outputValidity`);
-    if (output.values.length !== pixelCount || output.outputValidity.length !== pixelCount) {
+    validateSinglePackedView(output.validity, ['uint32'], `${id} output.validity`);
+    if (output.values.length !== pixelCount || output.validity.length !== pixelCount) {
       throw new Error(`${id} outputs must contain one value per pixel`);
     }
     if (props.noDataRGB) {
@@ -208,11 +208,7 @@ export class GPUTerrainRGBDecode implements GPUCommandNodeProducer {
     if (Number.isNaN(rangeMinimum) || Number.isNaN(rangeMaximum) || rangeMinimum > rangeMaximum) {
       throw new Error(`${id} validRange must be [minimum, maximum] with minimum <= maximum`);
     }
-    validateRasterBuffersDistinct(
-      id,
-      [output.values, output.outputValidity],
-      [buffer, props.validity]
-    );
+    validateRasterBuffersDistinct(id, [output.values, output.validity], [buffer, props.validity]);
   }
 
   /** Returns the single decode node. */
@@ -226,7 +222,7 @@ export class GPUTerrainRGBDecode implements GPUCommandNodeProducer {
       props.input.buffer,
       props.validity,
       output.values,
-      output.outputValidity
+      output.validity
     ]);
     // Both outputs store four bytes per pixel and bind whole: fail early when the raster exceeds
     // the device storage binding limit instead of surfacing a device validation error.
@@ -263,7 +259,7 @@ export class GPUTerrainRGBDecode implements GPUCommandNodeProducer {
       },
       {
         name: 'outputValidity',
-        view: output.outputValidity,
+        view: output.validity,
         type: 'u32' as const,
         access: 'read_write' as const
       }
@@ -342,7 +338,7 @@ fn applySeaClamp(height: f32) -> f32 {
       variant: `${props.encoding}-texture`,
       bindings: [
         {name: 'outputValues', view: output.values, type: 'f32', access: 'read_write'},
-        {name: 'outputValidity', view: output.outputValidity, type: 'u32', access: 'read_write'}
+        {name: 'outputValidity', view: output.validity, type: 'u32', access: 'read_write'}
       ],
       textures: [{name: 'sourceTexture', texture, sampleType: 'float'}],
       invocationCount: props.grid.width * props.grid.height,

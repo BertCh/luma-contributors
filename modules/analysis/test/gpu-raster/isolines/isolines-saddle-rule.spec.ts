@@ -12,6 +12,7 @@ import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/in
 import {
   getGPUIsobandsParameterValues,
   getGPUIsolinesParameterValues,
+  GPU_ISOLINES_PARAMETER_LENGTH,
   GPUIsobands,
   GPUIsolines
 } from '../../../src/raster-analysis/isolines/index';
@@ -23,6 +24,7 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {makeContourTestGrid} from './isolines-oracle';
 
 // raster-fields-06 and luma-official-01. A saddle cell (high corners on one diagonal) is resolved
 // by the bilinear (asymptotic) decider, as the published GPURasterContours does: the high corners
@@ -89,10 +91,13 @@ async function runContours(
         graph,
         'isoline-parameters',
         track(
-          createInputBuffer(device, getGPUIsolinesParameterValues({levelCount: 1, extent}, grid))
+          createInputBuffer(
+            device,
+            getGPUIsolinesParameterValues({levelCount: 1}, makeContourTestGrid(grid, extent))
+          )
         ),
         'float32',
-        8
+        GPU_ISOLINES_PARAMETER_LENGTH
       ),
       output: {
         segments: importGraphBuffer(graph, 'segments', segmentsBuffer, 'float32x4', capacity),
@@ -143,7 +148,10 @@ async function runContours(
   const trianglesBuffer = track(createOutputBuffer(device, 6 * triangleCapacity));
   const triangleBandsBuffer = track(createOutputBuffer(device, triangleCapacity));
   const triangleCountBuffer = track(createOutputBuffer(device, 1));
-  const isobandParameterValues = getGPUIsobandsParameterValues({breakCount: 1, extent}, grid);
+  const isobandParameterValues = getGPUIsobandsParameterValues(
+    {breakCount: 1},
+    makeContourTestGrid(grid, extent)
+  );
   graph.add(
     new GPUIsobands({
       id: 'bands',

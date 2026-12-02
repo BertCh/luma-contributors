@@ -329,9 +329,9 @@ export default defineScene<OsmContributorsOptions>({
     columns: [{
       values: days,
       statistics: ['minimum', 'maximum', 'count', 'mean', 'median', 'standardDeviation', 'skewness', 'kurtosis', 'zScore'],
-      output: {counts: dayCounts, minimums, maximums, means, medians, standardDeviations, skewness, kurtosis, zScores}
+      output: {validCount: dayCounts, minimum: minimums, maximum: maximums, mean: means, median: medians, standardDeviation: standardDeviations, skewness, kurtosis, zScores}
     }],
-    output: {keys, counts, status: {count, overflow}}
+    output: {keys, rowCount: counts, status: {count, overflow}}
   })
 );
 // after readback: sort counts ascending on the CPU -> Lorenz curve, Gini`,

@@ -989,7 +989,7 @@ describe('network, aggregation and raster descriptors: the engines agree with th
     const condition = getDescriptor('recipe-points-in-polygons-choropleth').inputs[0].fields[0]
       .required;
     expect(condition).toEqual({
-      whenParameter: 'statistic',
+      parameter: 'statistic',
       equals: ['sum', 'mean', 'minimum', 'maximum']
     });
     // DGGS compare: only the sum measure reads the column.
@@ -1556,7 +1556,7 @@ describe('network, aggregation and raster descriptors: fix round', () => {
       const field = getDescriptor(id)
         .inputs.flatMap(input => input.fields)
         .find(candidate => candidate.role === 'forward-cost')!;
-      expect(field.required).toEqual({whenParameter: 'costMode', equals: ['property']});
+      expect(field.required).toEqual({parameter: 'costMode', equals: ['property']});
     }
   });
 

@@ -10,9 +10,13 @@ import {
   GPUIsolinesOperation,
   type IsolinesOperationProps
 } from '../../../src/raster-analysis/isolines/gpu-isolines-operation';
-import {getGPUIsolinesParameterValues} from '../../../src/raster-analysis/isolines/isolines-parameters';
+import {
+  getGPUIsolinesParameterValues,
+  GPU_ISOLINES_PARAMETER_LENGTH
+} from '../../../src/raster-analysis/isolines/isolines-parameters';
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
+import {makeContourTestGrid} from './isolines-oracle';
 
 for (const capacity of [32, 1])
   it(`isolines operations agree with segment capacity ${capacity}`, async () => {
@@ -74,7 +78,10 @@ for (const capacity of [32, 1])
             levels: {format: 'float32', values: Float32Array.of(1, 2)},
             parameters: {
               format: 'float32',
-              values: getGPUIsolinesParameterValues({levelCount: 2, extent: [0, 0, 4, 3]}, grid)
+              values: getGPUIsolinesParameterValues(
+                {levelCount: 2},
+                makeContourTestGrid(grid, [0, 0, 4, 3])
+              )
             }
           },
           operations: [new Operation(props)],
@@ -134,7 +141,10 @@ it('isolines operations use every active input level despite a stale maximumLeve
         levels: {format: 'float32', values: Float32Array.of(0.5, 1.5)},
         parameters: {
           format: 'float32',
-          values: getGPUIsolinesParameterValues({levelCount: 2, extent: [0, 0, 2, 2]}, grid)
+          values: getGPUIsolinesParameterValues(
+            {levelCount: 2},
+            makeContourTestGrid(grid, [0, 0, 2, 2])
+          )
         }
       },
       operations: [new Operation(props)],
@@ -160,7 +170,10 @@ it('WRT-01 named operations rewrite combined segment loss without stitching on r
     const graph = new GPUGraph({id: 'combined-loss-reuse'});
     graph.addInput('values', gpuGraph.vector('float32', {length: 4}));
     graph.addInput('levels', gpuGraph.vector('float32', {length: 1}));
-    graph.addInput('parameters', gpuGraph.vector('float32', {length: 8}));
+    graph.addInput(
+      'parameters',
+      gpuGraph.vector('float32', {length: GPU_ISOLINES_PARAMETER_LENGTH})
+    );
     const operation = new Operation({
       grid,
       segmentCapacity: 1,
@@ -187,7 +200,10 @@ it('WRT-01 named operations rewrite combined segment loss without stitching on r
             levels: makeCPUVector('float32', Float32Array.of(0.5)),
             parameters: makeCPUVector(
               'float32',
-              getGPUIsolinesParameterValues({levelCount: 1, extent: [0, 0, 2, 2]}, grid)
+              getGPUIsolinesParameterValues(
+                {levelCount: 1},
+                makeContourTestGrid(grid, [0, 0, 2, 2])
+              )
             )
           }
         });

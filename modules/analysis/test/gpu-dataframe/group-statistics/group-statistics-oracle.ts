@@ -27,14 +27,14 @@ export function createRandom(seed: number): () => number {
 /** Statistics of one value column within one group. */
 export type OracleColumnStatistics = {
   /** Finite values. */
-  count: number;
+  validCount: number;
   /** Signed int64 publication of caller-scale, row-clamped values, wrapped once at the end. */
-  sum: bigint;
+  fixedPointSum: bigint;
   /** Exact caller-scale total before wrapping, retained for numeric-loss detection. */
   wideSum: bigint;
   sumOverflow: boolean;
-  /** Float64 decoding of the exact sum of float32 units (`sumValues` reference). */
-  sumValue: number;
+  /** Float64 decoding of the exact sum of float32 units (`sum` reference). */
+  sum: number;
   mean: number;
   minimum: number;
   maximum: number;
@@ -52,7 +52,7 @@ export type OracleColumnStatistics = {
 export type OracleGroup = {
   key: bigint;
   /** Valid rows (mask set, key valid). */
-  count: number;
+  rowCount: number;
   columns: OracleColumnStatistics[];
 };
 
@@ -155,11 +155,11 @@ export function computeColumnStatistics(
     start = end;
   }
   return {
-    count,
-    sum,
+    validCount: count,
+    fixedPointSum: sum,
     wideSum,
     sumOverflow,
-    sumValue,
+    sum: sumValue,
     mean,
     minimum: count > 0 ? sorted[0] : NaN,
     maximum: count > 0 ? sorted[count - 1] : NaN,
@@ -207,14 +207,14 @@ export function computeGroupStatisticsOnCPU(
         input
       )
     );
-    groups.push({key, count: groupRows.length, columns});
+    groups.push({key, rowCount: groupRows.length, columns});
     for (const [columnIndex, column] of input.columns.entries()) {
       const statistics = columns[columnIndex];
       for (const row of groupRows) {
         if (!Number.isFinite(column[row])) {
           continue;
         }
-        const {standardDeviation, count} = statistics;
+        const {standardDeviation, validCount: count} = statistics;
         const isUndefined =
           (input.variance === 'sample' && count < 2) ||
           !(standardDeviation > 0) ||

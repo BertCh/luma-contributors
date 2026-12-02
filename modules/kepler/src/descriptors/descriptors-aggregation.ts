@@ -150,7 +150,7 @@ const OPTIONAL_VALUE_FIELD: KeplerOperationFieldDescriptor = {
  */
 const LATTICE_COMPARE_VALUE_FIELD: KeplerOperationFieldDescriptor = {
   ...OPTIONAL_VALUE_FIELD,
-  required: {whenParameter: 'statistic', equals: ['sum', 'mean']}
+  required: {parameter: 'statistic', equals: ['sum', 'mean']}
 };
 
 /** The value column of the grid-cell compare: read from both layers, for the sum measure only. */
@@ -161,13 +161,13 @@ const DGGS_COMPARE_VALUE_FIELD: KeplerOperationFieldDescriptor = {
   accepts: ['number', 'integer'],
   // The column is read only for the sum measure, which adds it up per cell.
   measurement: ['count', 'amount'],
-  required: {whenParameter: 'measure', equals: ['sum']}
+  required: {parameter: 'measure', equals: ['sum']}
 };
 
 const COMPARE_COLUMN_NOTE =
   'The value column is read from both layers, so a column with that name must exist in both; both inputs declare the role, and the curated mapping offers only columns present in both. A cell present in only one period counts as 0 there, for a mean as well, so a mean can show a change that is only an absence.';
 const OVERLAP_NOTE =
-  'A point that lies in two polygons joins only the polygon that comes first in the layer; the later polygon gets 0 for it, silently.';
+  'When a point lies in overlapping polygons, it counts once in the containing polygon with the lowest source row index.';
 
 const OVERLAP_COUNTED_IN_EACH_NOTE =
   'A point that lies in two overlapping polygons counts in each of them, so the polygon counts can add up to more than the number of points; multipleMatchCount in the summary says how many points that is.';
@@ -392,7 +392,7 @@ export const AGGREGATION_OPERATION_DESCRIPTORS: readonly KeplerOperationDescript
       {
         tableId: 'cells',
         kind: 'cells',
-        presentation: {column: 'count', scale: 'sequential'},
+        presentation: {column: 'rowCount', scale: 'sequential'},
         interpretation: {summary: 'count-per-area', cautions: []},
         next: ['where-significant', 'how-related']
       }
@@ -492,7 +492,7 @@ export const AGGREGATION_OPERATION_DESCRIPTORS: readonly KeplerOperationDescript
             accepts: ['number', 'integer'],
             // The contract cannot tie the measurement level to a statistic (a sum wants a count or an
             // amount, a mean also accepts a rate), so the level is left open.
-            required: {whenParameter: 'statistic', equals: ['sum', 'mean', 'minimum', 'maximum']}
+            required: {parameter: 'statistic', equals: ['sum', 'mean', 'minimum', 'maximum']}
           }
         ]
       },

@@ -13,20 +13,26 @@ import type {GPUAnalysisParameterCondition} from '../../../../src/gpu-spatial-an
 const ROUND_STYLE: GPUAnalysisParameterCondition = {
   anyOf: [
     {parameter: 'capStyle', equals: ['round']},
-    {whenParameter: 'joinStyle', equals: ['round']}
+    {parameter: 'joinStyle', equals: ['round']}
   ]
 };
 
 describe('shared parameter conditions', () => {
-  it('preserves same-parameter any-value comparisons and legacy field-role comparisons', () => {
-    for (const condition of [
-      {parameter: 'mode', equals: ['sum', 'mean']},
-      {whenParameter: 'mode', equals: ['sum', 'mean']}
-    ]) {
-      expect(evaluateGPUAnalysisParameterCondition(condition, {mode: 'sum'})).toBe(true);
-      expect(evaluateGPUAnalysisParameterCondition(condition, {mode: 'mean'})).toBe(true);
-      expect(evaluateGPUAnalysisParameterCondition(condition, {mode: 'count'})).toBe(false);
-    }
+  it('ignores the former comparison key on untyped input', () => {
+    expect(
+      evaluateGPUAnalysisParameterCondition(
+        // @ts-expect-error A comparison requires the parameter key.
+        {whenParameter: 'costMode', equals: ['property']},
+        {costMode: 'property'}
+      )
+    ).toBe(false);
+  });
+
+  it('compares a parameter against each allowed value', () => {
+    const condition = {parameter: 'mode', equals: ['sum', 'mean']};
+    expect(evaluateGPUAnalysisParameterCondition(condition, {mode: 'sum'})).toBe(true);
+    expect(evaluateGPUAnalysisParameterCondition(condition, {mode: 'mean'})).toBe(true);
+    expect(evaluateGPUAnalysisParameterCondition(condition, {mode: 'count'})).toBe(false);
   });
 
   it('supports OR across different parameters, nesting and absent controllers', () => {

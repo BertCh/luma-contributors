@@ -6,6 +6,7 @@ import {expect, it} from 'vitest';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {
   GPU_POINT_CLOUD_CHANGE_STATUS_GRID_INCOMPLETE,
+  GPU_POINT_CLOUD_CHANGE_STATUS_VALID,
   GPUPointCloudChange
 } from '@luma-contributors/analysis/pointcloud-analysis';
 import type {GPUPointCloudChangeProps} from '@luma-contributors/analysis/pointcloud-analysis';
@@ -274,3 +275,52 @@ it('a core whose cylinder leaves the grid reports the incomplete-grid flag', asy
     fixture.destroy();
   }
 });
+
+it.each([
+  false,
+  true
+])('keeps the lower confidence bound negative at 5,000 coincident points, indexed=%s', async indexed => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const reference = fixture.view('float32x3', new Float32Array(5000 * 3));
+    const comparison = fixture.view('float32x3', Float32Array.of(0, 0, 0.9, 0, 0, 0.9, 0, 0, 0.9));
+    const cores = fixture.view('float32x3', Float32Array.of(0, 0, 0));
+    const normals = fixture.view('float32x3', Float32Array.of(0, 0, 1));
+    const changes = fixture.view('float32x3', new Float32Array(3));
+    const roughness = fixture.view('float32x3', new Float32Array(3));
+    const counts = fixture.view('uint32', new Uint32Array(2));
+    const status = fixture.view('uint32', new Uint32Array(1));
+    fixture.graph.add(
+      new GPUPointCloudChange({
+        reference: reference.view,
+        comparison: comparison.view,
+        cores: cores.view,
+        normals: normals.view,
+        alignment: 'already-aligned',
+        radius: 1,
+        halfDepth: 2,
+        confidenceMultiplier: 1,
+        samplingCovariance: {referenceVariance: 1, comparisonVariance: 0, correlationLength: 1},
+        grid: indexed ? {origin: [-3, -3, -3], cellSize: 6, dimensions: [1, 1, 1]} : undefined,
+        output: {
+          changes: changes.view,
+          roughness: roughness.view,
+          counts: counts.view,
+          status: status.view
+        }
+      })
+    );
+    await fixture.run();
+    expect(await readIntegers(counts.buffer)).toEqual([5000, 3]);
+    expect(await readIntegers(status.buffer)).toEqual([GPU_POINT_CLOUD_CHANGE_STATUS_VALID]);
+    const [, lowerBound] = await readFloats(changes.buffer);
+    const [, , detectionLimit] = await readFloats(roughness.buffer);
+    expect(detectionLimit).toBeCloseTo(1, 6);
+    expect(lowerBound).toBeLessThan(0);
+    expect(lowerBound).toBeCloseTo(-0.1, 6);
+  } finally {
+    fixture.destroy();
+  }
+}, 60000);

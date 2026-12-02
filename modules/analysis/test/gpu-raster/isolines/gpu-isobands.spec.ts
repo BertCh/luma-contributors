@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isobands-parameters';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
+import {makeContourTestGrid} from './isolines-oracle';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {
   GPUParameterBuffer,
@@ -87,7 +89,7 @@ it('GPUIsobands matches the CPU oracle as breaks, counts and windows change with
   const parameterBuffer = new GPUParameterBuffer(device, {
     id: 'isobands-parameters',
     format: 'float32',
-    length: 12
+    length: GPU_ISOBANDS_PARAMETER_LENGTH
   });
   const classesBuffer = createOutputBuffer(device, sampleCount);
   const trianglesBuffer = createOutputBuffer(device, CAPACITY * 6);
@@ -122,11 +124,11 @@ it('GPUIsobands matches the CPU oracle as breaks, counts and windows change with
   let compileCount = 0;
   const compiled = graph.compile();
   compileCount++;
-  const baseSettings = {extent: [10, -5, 44, 21]} as const;
+  const baseGrid = makeContourTestGrid(grid, [10, -5, 44, 21]);
   const frames: {
     breaks: number[];
-    settings: Omit<GPUIsobandsSettings, 'extent'>;
-    extent?: GPUIsobandsSettings['extent'];
+    settings: GPUIsobandsSettings;
+    grid?: typeof grid;
     capacity?: number;
   }[] = [
     {breaks: [1, 2, 3, 4, 5, 0], settings: {breakCount: 5}},
@@ -137,18 +139,18 @@ it('GPUIsobands matches the CPU oracle as breaks, counts and windows change with
     // A degenerate equal pair makes band 2 empty; breakCount 0 is one whole-cell band.
     {breaks: [1, 3, 3, 4, 0, 0], settings: {breakCount: 4}},
     {breaks: [0, 0, 0, 0, 0, 0], settings: {breakCount: 0}},
-    {breaks: [1, 2, 3, 4, 5, 0], settings: {breakCount: 5}, extent: [-3, 4, 11, 9]}
+    {
+      breaks: [1, 2, 3, 4, 5, 0],
+      settings: {breakCount: 5},
+      grid: makeContourTestGrid(grid, [-3, 4, 11, 9])
+    }
   ];
   let outputIndex = 0;
   for (const frame of frames) {
     scene.breaks.set(frame.breaks);
     breaksBuffer.write(scene.breaks);
-    const settings: GPUIsobandsSettings = {
-      ...baseSettings,
-      extent: frame.extent ?? baseSettings.extent,
-      ...frame.settings
-    };
-    const parameters = getGPUIsobandsParameterValues(settings, grid);
+    const {settings} = frame;
+    const parameters = getGPUIsobandsParameterValues(settings, frame.grid ?? baseGrid);
     parameterBuffer.write(parameters);
     submitGraph(device, compiled, undefined);
     const label = `frame ${outputIndex++}`;
@@ -207,7 +209,7 @@ it('GPUIsobands matches the CPU oracle as breaks, counts and windows change with
   const smallCompiled = smallGraph.compile();
   scene.breaks.set([1, 2, 3, 4, 5, 0]);
   breaksBuffer.write(scene.breaks);
-  const overflowParameters = getGPUIsobandsParameterValues({...baseSettings, breakCount: 5}, grid);
+  const overflowParameters = getGPUIsobandsParameterValues({breakCount: 5}, baseGrid);
   parameterBuffer.write(overflowParameters);
   submitGraph(device, smallCompiled, undefined);
   // The small graph's scene has no validity buffer, so compare against a validity-free oracle.

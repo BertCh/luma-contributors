@@ -145,11 +145,17 @@ it('FLT-10 LIC scalar values survive a ten-million-unit translation', async () =
     const rig = createParityGraph(device);
     recordWGSLKernelNodes(rig.graph);
     const values = rig.output('values', 8, 'float32');
+    const grid = makeGPURasterMetadata({
+      width: 8,
+      height: 1,
+      origin: [origin, 0],
+      rowDirection: 'north'
+    });
     const nodes = new GPULineIntegralConvolution({
       id: 'translation-lic',
       fieldWidth: 8,
       fieldHeight: 1,
-      grid: makeGPURasterMetadata({width: 8, height: 1}),
+      grid,
       stepCount: 4,
       velocities: rig.input(
         'velocities',
@@ -159,13 +165,15 @@ it('FLT-10 LIC scalar values survive a ten-million-unit translation', async () =
       parameters: rig.input(
         'parameters',
         Array.from(
-          getGPULineIntegralConvolutionParameterValues({
-            fieldPlacement: {origin: [origin, 0], cellSize: [1, 1]},
-            outputPlacement: {origin: [origin, 0], cellSize: [1, 1]},
-            localOrigin: [origin, 0],
-            stepLength: 0.25,
-            period: 0
-          })
+          getGPULineIntegralConvolutionParameterValues(
+            {
+              fieldPlacement: {origin: [origin, 0], cellSize: [1, 1]},
+              localOrigin: [origin, 0],
+              stepLength: 0.25,
+              period: 0
+            },
+            grid
+          )
         ),
         'float32'
       ).view,
@@ -372,14 +380,20 @@ it('PCK-11 runs the valid vertical control and refuses a nonfinite reciprocal be
 it('B2 B3 LIC decimal cells land in output columns 3 and 4 for manual world and local packets', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
+  const grid = makeGPURasterMetadata({
+    width: 7,
+    height: 1,
+    origin: [13, -5],
+    cellSize: [0.1, 1],
+    rowDirection: 'north'
+  });
   const packets = [
-    // Manually supplied legacy world-frame packet: no packer can hide shader-coordinate errors.
-    Float32Array.of(13, -5, 0.1, 1, 13, -5, 0.1, 1, 0.5, 0, 0, 0),
-    getGPULineIntegralConvolutionParameterValues({
-      fieldPlacement: {origin: [13, -5], cellSize: [0.1, 1]},
-      outputPlacement: {origin: [13, -5], cellSize: [0.1, 1]},
-      localOrigin: [13, -5]
-    })
+    // Manually supplied world-frame packet keeps the shader-coordinate check independent.
+    Float32Array.of(13, -5, 0.1, 1, 13, -5, 0.1, 1, 0.5, 0, 0, 0, 0, 0, 0.1, 0),
+    getGPULineIntegralConvolutionParameterValues(
+      {fieldPlacement: {origin: [13, -5], cellSize: [0.1, 1]}, localOrigin: [13, -5]},
+      grid
+    )
   ];
   for (const parameters of packets) {
     const rig = createParityGraph(device);
@@ -388,7 +402,7 @@ it('B2 B3 LIC decimal cells land in output columns 3 and 4 for manual world and 
       new GPULineIntegralConvolution({
         fieldWidth: 7,
         fieldHeight: 1,
-        grid: makeGPURasterMetadata({width: 7, height: 1}),
+        grid,
         stepCount: 1,
         velocities: rig.input(
           'velocities',

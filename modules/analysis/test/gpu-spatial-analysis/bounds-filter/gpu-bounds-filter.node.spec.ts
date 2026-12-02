@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {Buffer} from '@luma.gl/core';
+import {Buffer, type ComputePipeline} from '@luma.gl/core';
+import {Kernel} from '@luma.gl/graph';
 import {planBoundsFilterCompaction} from '../../../src/gpu-spatial-analysis/bounds-filter/bounds-filter-compaction';
 import {getReservedWGSLWords} from '../spatial-join/wgsl-reserved-words';
 import {getChunkDispatches} from '../spatial-join/chunk-dispatch-test-utils';
@@ -413,6 +414,70 @@ it('bounds accepts aligned packed writable fields and preflights STORAGE usage b
     expect(() => invalid.getCommandNodes(graph)).toThrow(/STORAGE/);
     expect(allocation).not.toHaveBeenCalled();
   } finally {
+    device.destroy();
+  }
+});
+
+it('publishes the direct mask kernel layout and releases its settings on compile and teardown failures', () => {
+  const {device, graph, props} = createFixture([1]);
+  const mask = new GPUBoundsFilter(props)
+    .getCommandNodes(graph)
+    .find(node => node.id === 'bounds-test-mask-0');
+  if (mask?.type !== 'compute') throw new Error('Expected the bounds mask compute node');
+  expect(mask.kernel).toMatchObject({
+    entryPoint: 'main',
+    workgroupSize: [256, 1, 1],
+    bindings: [
+      {name: 'bounds', type: 'read-only-storage', group: 0, location: 0},
+      {name: 'box', type: 'read-only-storage', group: 0, location: 1},
+      {name: 'maskOut', type: 'storage', group: 0, location: 2},
+      {name: 'boundsSettings', type: 'uniform', group: 0, location: 3}
+    ]
+  });
+  expect(mask.kernel?.source).toContain('@compute @workgroup_size(256)');
+  Object.defineProperty(device, 'props', {
+    value: {...device.props, _cachePipelines: false, _cacheShaders: false}
+  });
+  const allocations = vi.spyOn(device, 'createBuffer');
+  const compilationError = new Error('Injected createShader failure');
+  const shader = vi.spyOn(device, 'createShader').mockImplementation(() => {
+    throw compilationError;
+  });
+  const settings = () => allocations.mock.results.map(result => result.value as Buffer);
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        mask.compile({device});
+        throw new Error('Expected mask compilation to fail');
+      } catch (error) {
+        expect(error).toBe(compilationError);
+      }
+    }
+    expect(shader).toHaveBeenCalledTimes(2);
+    expect(settings().map(buffer => buffer.destroyed)).toEqual([true, true]);
+    expect(new Set(settings()).size).toBe(2);
+    shader.mockRestore();
+
+    const pipeline = vi
+      .spyOn(device, 'createComputePipeline')
+      .mockReturnValue({hash: '', destroy() {}} as unknown as ComputePipeline);
+    const executable = mask.compile({device});
+    const teardownError = new Error('Injected kernel.destroy failure');
+    const destroy = vi.spyOn(Kernel.prototype, 'destroy').mockImplementationOnce(() => {
+      throw teardownError;
+    });
+    try {
+      expect(settings().map(buffer => buffer.destroyed)).toEqual([true, true, false]);
+      expect(() => executable.destroy?.()).toThrow(teardownError);
+      expect(settings().map(buffer => buffer.destroyed)).toEqual([true, true, true]);
+    } finally {
+      destroy.mockRestore();
+      executable.destroy?.();
+      pipeline.mockRestore();
+    }
+  } finally {
+    shader.mockRestore();
+    allocations.mockRestore();
     device.destroy();
   }
 });

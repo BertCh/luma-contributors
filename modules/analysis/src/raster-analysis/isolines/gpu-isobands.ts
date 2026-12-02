@@ -28,6 +28,7 @@ import {
   validateRasterAlgebraView
 } from '../raster-algebra/raster-algebra-utils';
 import {validateRasterGrid} from '../raster-band-utils';
+import {getContourDeterminants} from './contour-placement';
 import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
   getRasterAlgebraInputNodes,
@@ -101,7 +102,7 @@ export type GPUIsobandsStatus = {
  * Properties for {@link GPUIsobands}.
  *
  * Per-frame (no recompile): the contents of `values`, band validity, `mask`, `breaks` and `parameters` (active
- * break count, extent, optional band window). Topology: `grid` size, `breaks.length` (the
+ * break count, grid affine, optional band window). Topology: `grid` size, `breaks.length` (the
  * maximum break count), `noDataValue`, band metadata, the optional views and the output capacity.
  */
 export type GPUIsobandsProps = {
@@ -141,23 +142,18 @@ export type GPUIsobandsProps = {
  * corner emit nothing.
  *
  * Triangles are ordered by cell, band, piece and fan index (per-cell counts, `GPUScan`, scatter), so
- * output is deterministic. Changing breaks, `breakCount`, the extent or the band window never
+ * output is deterministic. Changing breaks, `breakCount`, affine placement or the band window never
  * recompiles the graph.
  *
- * Precision: vertices are `minX + (gridX + 0.5) * cellWidth` in float32 relative to the packer's
- * `localOrigin`. Absolute vertices (the default origin `[0, 0]`) are quantized to the float32 ulp,
- * 0.5 m at a UTM northing of 4.6e6 m (2 m at 2e7 m in EPSG:3857). With `localOrigin` set to the
- * raster or tile corner, a vertex is within about `1.2e-7` of its distance from that corner of the
- * float64 crossing (1.2 cm at 100 km); add the origin back on the CPU or as the layer's coordinate
- * origin.
+ * The frame grid's affine maps area-pixel centers or point samples to world positions, with
+ * rotation and reflection. Triangles wind counterclockwise and boundary edges keep the band on
+ * their left. Geometry requires an invertible affine with the same winding in float32.
+ * Raster classes stay in source index order. When producing only bandClasses, pass
+ * geometry: false to the parameter packer to allow a singular affine.
  *
- * Row direction: row-zero sample centers are half a cell above `minY` of the outer extent; rows advance
- * toward larger y. Placement uses only the width and height of `grid`; `grid.affine` is checked
- * for finite values at construction but is not used for placement. A north-up grid (row 0 at the top, the default of
- * `makeGPURasterMetadata`) therefore comes out mirrored north to south unless the caller reverses
- * the row order of the raster before upload. Mirroring the output instead (`y' = minY + maxY - y`)
- * also swaps the documented side: high values are then on the right of a segment, and ring
- * windings are reversed. Following the grid affine is deferred (roadmap 12.4).
+ * Use `localOrigin` to retain float32 precision for large projected coordinates. Sample anchors
+ * are subtracted in integer arithmetic, and the affine translation is made relative to the
+ * origin in float64 before packing.
  */
 export class GPUIsobands implements GPUCommandNodeProducer, GPURasterHaloStage {
   /** Prefix for every node ID. */
@@ -228,6 +224,9 @@ export class GPUIsobands implements GPUCommandNodeProducer, GPURasterHaloStage {
     }
     if (!output.bandClasses && !hasGeometry && !hasEdges) {
       throw new Error(`${id} needs output.bandClasses, the geometry output or the edge output`);
+    }
+    if (hasGeometry || hasEdges) {
+      getContourDeterminants(id, props.grid);
     }
     this.edgeCapacity = output.edgeBands?.length ?? 0;
     if (hasEdges) {
@@ -379,7 +378,7 @@ ${getBreakSearchWGSL('countBreaksBelow', 'breaks')}`;
       output.status?.count &&
       output.status?.overflow
     ) {
-      const cellWGSL = getIsobandsCellWGSL(Boolean(props.mask));
+      const cellWGSL = getIsobandsCellWGSL(width, Boolean(props.mask));
       const cellCounts = createTransientView(graph, `${id}-cell-counts`, 'uint32', cellCount);
       const cellOffsets = createTransientView(graph, `${id}-cell-offsets`, 'uint32', cellCount);
       const total = createTransientView(graph, `${id}-total`, 'uint32', 1);
@@ -487,7 +486,7 @@ ${cellWGSL}`,
       output.status?.edgeCount &&
       output.status?.edgeOverflow
     ) {
-      const cellWGSL = getIsobandsCellWGSL(Boolean(props.mask));
+      const cellWGSL = getIsobandsCellWGSL(width, Boolean(props.mask));
       const edgeCounts = createTransientView(graph, `${id}-edge-cell-counts`, 'uint32', cellCount);
       const edgeOffsets = createTransientView(
         graph,

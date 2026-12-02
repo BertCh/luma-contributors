@@ -12,6 +12,7 @@ function fixture() {
   const device = {};
   const paths = new GPUVector({
     type: 'data',
+    name: 'paths',
     format: 'vertex-list<float32x3>',
     ownsData: false,
     data: [1, 2].map(

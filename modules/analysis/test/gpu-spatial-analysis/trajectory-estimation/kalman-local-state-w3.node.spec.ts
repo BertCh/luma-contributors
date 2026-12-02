@@ -38,8 +38,8 @@ it.each([
     const contributor = new GPUTrajectoryKalman({
       covarianceMode,
       positions: createTransientView(graph, 'positions', 'float32x2', 0),
-      times: createTransientView(graph, 'times', 'float32', 0),
-      offsets: createTransientView(graph, 'offsets', 'uint32', 1),
+      timestamps: createTransientView(graph, 'times', 'float32', 0),
+      trackOffsets: createTransientView(graph, 'offsets', 'uint32', 1),
       parameters: createTransientView(
         graph,
         'parameters',
@@ -115,8 +115,8 @@ it.each([
     const contributor = new GPUTrajectoryKalman({
       covarianceMode,
       positions: createTransientView(graph, 'positions', 'float32x2', 9),
-      times: createTransientView(graph, 'times', 'float32', 9),
-      offsets: createTransientView(graph, 'offsets', 'uint32', 2),
+      timestamps: createTransientView(graph, 'times', 'float32', 9),
+      trackOffsets: createTransientView(graph, 'offsets', 'uint32', 2),
       parameters: createTransientView(
         graph,
         'parameters',

@@ -519,7 +519,7 @@ graph.add(new GPUCellPyramid({
   family: 'quadbin', positions, mask, values: researchGrade,
   resolutions: [17, 16, /* ... */ 4],      // finest first, strictly decreasing
   output: {
-    levels,       // one table per resolution: {cells, counts, sums, status: {count, overflow, candidateOverflow}}
+    levels,       // one table per resolution: {cells, rowCount, fixedPointSum, status: {count, overflow, candidateOverflow}}
     levelCounts
   }
 }));
@@ -534,13 +534,13 @@ graph.add(new GPUCellLevelSelection({
     if (state.view === 'rollup') {
       return `import {GPUCellRollup, GPU_CELL_DEFAULT_SUM_SCALE} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
-// Roll the finest table up to res ${state.rollupResolution}. Counts and fixed-point sums are integers,
+// Roll the finest table up to res ${state.rollupResolution}. Row counts and fixed-point sums are integers,
 // so counts are conserved on complete tables; sums also require sumOverflow == 0.
 graph.add(new GPUCellRollup({
   family: 'quadbin', sourceResolution: 17, resolution: ${state.rollupResolution},
   source: finestTable,                    // forward count, overflow, candidateOverflow and sumOverflow
   sumScale: GPU_CELL_DEFAULT_SUM_SCALE,   // 65536 = 16 fractional bits
-  output: {cells, counts, sums, sumValues, status: {count: drawRecordInstanceCount, overflow, candidateOverflow, sumOverflow}}
+  output: {cells, rowCount, fixedPointSum, sum, status: {count: drawRecordInstanceCount, overflow, candidateOverflow, sumOverflow}}
 }));`;
     }
     if (state.view === 'classes') {
@@ -548,7 +548,7 @@ graph.add(new GPUCellRollup({
 import {addShowcaseCellTableColumnsNode} from './cell-pyramid-sums';
 
 // Certify the compact prefix; count columns check capacity loss, sum columns also check sumOverflow.
-addShowcaseCellTableColumnsNode(graph, 'classes', {counts, ${state.classValue === 'confirmed' ? 'sumValues, ' : ''}status: {count, overflow, candidateOverflow, sumOverflow}}, {values, mask});
+addShowcaseCellTableColumnsNode(graph, 'classes', {rowCount, ${state.classValue === 'confirmed' ? 'sum, ' : ''}status: {count, overflow, candidateOverflow, sumOverflow}}, {values, mask});
 
 graph.add(new GPUClassBreaks({
   values, mask, parameters,               // getGPUClassBreaksParameterValues({method: '${state.classMethod}', classCount: ${state.classCount}}, 8)

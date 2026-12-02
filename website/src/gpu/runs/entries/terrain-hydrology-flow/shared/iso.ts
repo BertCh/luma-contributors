@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// Shared inputs for the contouring runs. The operations place row 0 at the smallest y of the extent,
-// while the raster layer draws row 0 at the top, so the field exists twice: bottom-up for the
-// operation and top-down for the context raster.
+// The contour operations and the context raster share the native north-first elevation rows.
 
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import type {RunInputContext} from '../../../define-run';
@@ -21,12 +19,9 @@ export type IsoInputs = {
   rows: number;
   cellCount: number;
   grid: RasterGrid;
-  /** World extent `[minX, minY, maxX, maxY]`; row 0 is at minY. */
+  /** World extent `[minX, minY, maxX, maxY]` used for picking. */
   extent: readonly [number, number, number, number];
-  /** Row 0 at the bottom: what the operations read. */
-  valuesBottomUp: Float32Array;
-  /** Row 0 at the top: what the raster layer draws. */
-  valuesTopDown: Float32Array;
+  values: Float32Array;
 };
 
 export function createIsoInputs(context: RunInputContext, rows = 40): IsoInputs {
@@ -34,23 +29,19 @@ export function createIsoInputs(context: RunInputContext, rows = 40): IsoInputs 
   const columns = Math.max(24, Math.round(rows * world.width));
   const elevation = normalizeElevation(sampleElevation(columns, rows).elevation);
   const cellCount = columns * rows;
-  const valuesBottomUp = new Float32Array(cellCount);
-  const valuesTopDown = new Float32Array(cellCount);
-  for (let row = 0; row < rows; row++) {
-    for (let column = 0; column < columns; column++) {
-      const value = FIELD_MAXIMUM * elevation[(rows - 1 - row) * columns + column];
-      valuesBottomUp[row * columns + column] = value;
-      valuesTopDown[(rows - 1 - row) * columns + column] = value;
-    }
-  }
+  const values = elevation.map(value => FIELD_MAXIMUM * value);
   return {
     columns,
     rows,
     cellCount,
-    grid: makeGPURasterMetadata({width: columns, height: rows}),
+    grid: makeGPURasterMetadata({
+      width: columns,
+      height: rows,
+      cellSize: [world.width / columns, world.height / rows],
+      origin: [0, world.height]
+    }),
     extent: [0, 0, world.width, world.height],
-    valuesBottomUp,
-    valuesTopDown
+    values
   };
 }
 
@@ -62,7 +53,7 @@ export function getLevels(first: number, interval: number): Float32Array {
 /** The field value under a drawing-world position (nearest cell). */
 export function sampleValue(inputs: IsoInputs, x: number, y: number): number {
   const cell = getRasterCell(inputs.columns, inputs.rows, inputs.extent, x, y);
-  return inputs.valuesTopDown[cell.index];
+  return inputs.values[cell.index];
 }
 
 /** Levels that contain `anchor` first, then alternate above and below it: anchor, +1, -1, +2, ... */

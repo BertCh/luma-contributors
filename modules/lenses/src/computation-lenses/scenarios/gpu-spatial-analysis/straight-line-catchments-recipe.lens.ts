@@ -125,9 +125,15 @@ defineLensScenario({
                 }
               }
             };
-            for (const name of ['cellCounts', 'valueCounts', 'sums', 'means'] as const) {
+            // Capture names stay as recorded; they read the singular statistic ports.
+            for (const [name, port] of [
+              ['cellCounts', 'cellCount'],
+              ['valueCounts', 'validCount'],
+              ['sums', 'sum'],
+              ['means', 'mean']
+            ] as const) {
               captures[name] = {
-                view: result.statistics[name],
+                view: result.statistics[port],
                 role: 'output',
                 keySpace: 'facility'
               };

@@ -33,18 +33,18 @@ export type GPURasterEmbeddingKMeansOutput = {
   centroids: GraphDataView<'float32'>;
   /** Pixels in each cluster, `clusterCount` entries. */
   counts: GraphDataView<'uint32'>;
-  /** Optional `[executedIterations, changedLabels, converged]`. */
+  /** Optional `[iterationCount, changedLabels, converged]`. */
   status?: GraphDataView<'uint32'>;
 };
 
 /** Named stopping evidence for the last completed Lloyd assignment. */
 export type GPURasterEmbeddingKMeansStatus = {
-  executedIterations: number;
+  iterationCount: number;
   changedLabels: number;
   converged: boolean;
 };
 
-/** Decodes `[executedIterations, changedLabels, converged]`; convergence means no changed labels. */
+/** Decodes `[iterationCount, changedLabels, converged]`; convergence means no changed labels. */
 export function decodeGPURasterEmbeddingKMeansStatus(
   data: Uint32Array | Uint8Array | ArrayBuffer
 ): GPURasterEmbeddingKMeansStatus {
@@ -61,7 +61,7 @@ export function decodeGPURasterEmbeddingKMeansStatus(
       ? new DataView(data)
       : new DataView(data.buffer, data.byteOffset, byteLength);
   return {
-    executedIterations: bytes.getUint32(0, true),
+    iterationCount: bytes.getUint32(0, true),
     changedLabels: bytes.getUint32(4, true),
     converged: bytes.getUint32(8, true) !== 0
   };

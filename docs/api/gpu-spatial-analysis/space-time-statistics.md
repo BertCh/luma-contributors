@@ -140,6 +140,11 @@ products must fit uint32.
 
 For each cell and lag `l` (distinct integers, `|l| <= periodCount - 4`, at most 64) the Pearson correlation of
 the overlapping pairs `(first[t], second[t + l])`, so a positive lag asks whether `second` follows `first`.
+When a series lies on one side of zero with a spread of at most `2^-14` times its largest absolute
+observation, that series subtracts its minimum before normalizing (exact in float32), and both series
+of the pair are then scaled by powers of two only. A large common offset (for example
+`12000000 + [1, 2, 3, 4]`) therefore keeps a perfect correlation. Pairs without such a series use the
+original normalization.
 The p-value is Fisher's z test, `erfc(|atanh r| sqrt(n - 3) / sqrt 2)`. It assumes serially independent
 observations: autocorrelated series give p-values that are too small, so difference or prewhiten first.
 Pairs with a non-finite value, fewer than 4 overlapping periods or a constant series are NaN and outside the

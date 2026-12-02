@@ -84,7 +84,7 @@ for (const scenario of [
     const mask = input('mask', 'uint32', Uint32Array.of(1, 1, 1, 1, 1, 1));
     const tables: GPUCellTable[] = scenario.capacities.map((capacity, level) => ({
       cells: output(`cells-${level}`, 'uint32x2', capacity),
-      counts: output(`counts-${level}`, 'uint32', capacity),
+      rowCount: output(`counts-${level}`, 'uint32', capacity),
       status: {
         count: output(`count-${level}`, 'uint32', 1),
         requiredCount: output(`required-${level}`, 'uint32', 1),
@@ -121,7 +121,7 @@ for (const scenario of [
           )
         );
         const result = await fixture.submitTwice(compiled, async () => ({
-          counts: await Promise.all(tables.map(table => fixture.read(table.counts))),
+          counts: await Promise.all(tables.map(table => fixture.read(table.rowCount))),
           status: await Promise.all(
             tables.map(table =>
               fixture.readRows([

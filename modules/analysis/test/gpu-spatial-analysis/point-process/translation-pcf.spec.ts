@@ -26,6 +26,7 @@ type Input = {
   intensity?: number[];
   bandwidth?: number;
   selfContribution?: 'include' | 'exclude';
+  edgeCorrection?: GPUInhomogeneousPointPatternProps['edgeCorrection'];
   pairCorrelation?: GPUInhomogeneousPointPatternProps['pairCorrelation'];
   maximumOverlapEdgePairs?: number;
 };
@@ -64,16 +65,17 @@ function prepare(device: Device, input: Input) {
   const k = view('float32', new Array(input.radii.length).fill(0));
   const pairCorrelation = view('float32', new Array(input.radii.length).fill(0));
   const status = view('uint32', new Array(input.radii.length).fill(0));
+  const radii = view('float32', input.radii);
   const supplied = input.intensity ? view('float32', input.intensity) : undefined;
   graph.add(
     new GPUInhomogeneousPointPattern({
       positions: view('float32x2', input.positions.flat()).view,
       studyWindow: window,
-      edgeCorrection: 'translation',
+      edgeCorrection: input.edgeCorrection ?? 'translation',
       ...(input.intensity
         ? {suppliedIntensity: supplied!.view}
         : {bandwidth: input.bandwidth, selfContribution: input.selfContribution}),
-      radii: view('float32', input.radii).view,
+      radii: radii.view,
       pairCorrelation: input.pairCorrelation,
       maximumOverlapEdgePairs: input.maximumOverlapEdgePairs,
       output: {
@@ -88,6 +90,7 @@ function prepare(device: Device, input: Input) {
   return {
     execute: () => submitGraph(device, compiled, undefined),
     updateIntensity: (values: number[]) => supplied!.buffer.write(Float32Array.from(values)),
+    updateRadii: (values: number[]) => radii.buffer.write(Float32Array.from(values)),
     async read() {
       return {
         intensity: await readFloat32(intensity.buffer, input.positions.length),
@@ -172,6 +175,72 @@ const rectangle = {
   ringOffsets: [0, 5],
   polygonOffsets: [0, 1]
 };
+it.each([
+  'border',
+  'translation'
+] as const)('%s validates the whole radius curve on every submission and preserves tiny zero annuli', async edgeCorrection => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const radii = [2 ** -100, 1, 5];
+  const state = prepare(device, {
+    ...rectangle,
+    positions: [
+      [4, 5],
+      [5, 5]
+    ],
+    intensity: [1, 1],
+    edgeCorrection,
+    radii
+  });
+  try {
+    state.execute();
+    const valid = await state.read();
+    expect(valid.status).toEqual([0, 0, edgeCorrection === 'border' ? 1 : 0]);
+    expect(valid.k[0]).toBe(0);
+    expect(valid.pairCorrelation[0]).toBe(0);
+
+    state.updateRadii([1, 1, 2]);
+    state.execute();
+    const invalid = await state.read();
+    expect(invalid.status).toEqual([2, 2, 2]);
+    expect(invalid.k).toEqual([NaN, NaN, NaN]);
+    expect(invalid.pairCorrelation).toEqual([NaN, NaN, NaN]);
+
+    state.updateRadii(radii);
+    state.execute();
+    expect(await state.read()).toEqual(valid);
+  } finally {
+    state.destroy();
+  }
+});
+it.each([
+  'border',
+  'translation'
+] as const)('%s scales a tiny annulus with a nonzero K increment', async edgeCorrection => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const radius = 2 ** -70;
+  const state = prepare(device, {
+    ...rectangle,
+    positions: [
+      [4, 5],
+      [4, 5]
+    ],
+    intensity: [2 ** 28, 2 ** 28],
+    edgeCorrection,
+    radii: [radius]
+  });
+  try {
+    state.execute();
+    const actual = await state.read();
+    expect(actual.status).toEqual([0]);
+    expect(actual.k[0]).toBeGreaterThan(0);
+    const expected = actual.k[0] / (Math.PI * radius * radius);
+    expect(actual.pairCorrelation[0] / expected).toBeCloseTo(1, 6);
+  } finally {
+    state.destroy();
+  }
+});
 it('translation boundary distances, duplicate events, outside/missing points and annular compatibility', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

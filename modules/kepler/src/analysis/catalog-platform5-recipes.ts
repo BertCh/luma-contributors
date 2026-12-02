@@ -580,7 +580,8 @@ function buildDistributionOutput(
     summary: {
       polygonCount: polygons.featureCount,
       pointCount: points.count,
-      probabilities: probabilities.join(',')
+      probabilities: probabilities.join(','),
+      overlapRule: 'lowest-row'
     },
     ...(dispatchedContributors ? {dispatchedContributors} : {})
   };
@@ -633,7 +634,7 @@ const ZONAL_DISTRIBUTION_BINDING: CatalogOperationBinding = {
   ],
   cleanup: RECIPE_CLEANUP,
   declaredBehavior: [
-    'Each point joins the smallest-row polygon feature that contains it; points outside every polygon are ignored.',
+    'Each point joins the containing polygon with the lowest source row index; points outside every polygon are ignored.',
     'row_count counts all assigned points; the statistics use only points with a finite numeric value (valid_count). Empty polygons keep zero counts and null order statistics.',
     'Median and quantiles use linear interpolation of the sorted values; the mode is the most frequent value with ties resolved to the smallest value; values are compared after float32 rounding.',
     'Points exactly on a polygon edge may differ between the engines.',
@@ -671,12 +672,12 @@ const ZONAL_DISTRIBUTION_BINDING: CatalogOperationBinding = {
 
 type CatchmentTotals = {
   allocatedCellCount: number;
-  cellCounts: number[];
-  valueCounts: number[];
-  sums: number[];
-  means: number[];
-  minimums: number[];
-  maximums: number[];
+  cellCount: number[];
+  validCount: number[];
+  sum: number[];
+  mean: number[];
+  minimum: number[];
+  maximum: number[];
 };
 
 type CatchmentGrid = {
@@ -793,12 +794,12 @@ function computeCatchmentsCpu(grid: CatchmentGrid): CatchmentTotals {
   const count = grid.facilities.count;
   const totals: CatchmentTotals = {
     allocatedCellCount: 0,
-    cellCounts: new Array<number>(count).fill(0),
-    valueCounts: new Array<number>(count).fill(0),
-    sums: new Array<number>(count).fill(0),
-    means: new Array<number>(count).fill(Number.NaN),
-    minimums: new Array<number>(count).fill(Number.NaN),
-    maximums: new Array<number>(count).fill(Number.NaN)
+    cellCount: new Array<number>(count).fill(0),
+    validCount: new Array<number>(count).fill(0),
+    sum: new Array<number>(count).fill(0),
+    mean: new Array<number>(count).fill(Number.NaN),
+    minimum: new Array<number>(count).fill(Number.NaN),
+    maximum: new Array<number>(count).fill(Number.NaN)
   };
   for (let row = 0; row < grid.rows; row++)
     for (let column = 0; column < grid.columns; column++) {
@@ -813,20 +814,20 @@ function computeCatchmentsCpu(grid: CatchmentGrid): CatchmentTotals {
         }
       }
       totals.allocatedCellCount++;
-      totals.cellCounts[best]++;
+      totals.cellCount[best]++;
       const value = grid.cellValues[row * grid.columns + column];
       if (!Number.isFinite(value)) continue;
-      totals.valueCounts[best]++;
-      totals.sums[best] += value;
-      totals.minimums[best] = Number.isNaN(totals.minimums[best])
+      totals.validCount[best]++;
+      totals.sum[best] += value;
+      totals.minimum[best] = Number.isNaN(totals.minimum[best])
         ? value
-        : Math.min(totals.minimums[best], value);
-      totals.maximums[best] = Number.isNaN(totals.maximums[best])
+        : Math.min(totals.minimum[best], value);
+      totals.maximum[best] = Number.isNaN(totals.maximum[best])
         ? value
-        : Math.max(totals.maximums[best], value);
+        : Math.max(totals.maximum[best], value);
     }
-  totals.means = totals.sums.map((sum, facility) =>
-    totals.valueCounts[facility] ? sum / totals.valueCounts[facility] : Number.NaN
+  totals.mean = totals.sum.map((sum, facility) =>
+    totals.validCount[facility] ? sum / totals.validCount[facility] : Number.NaN
   );
   return totals;
 }
@@ -868,12 +869,12 @@ async function computeCatchmentsGpu(device: Device, grid: CatchmentGrid): Promis
         allocation: allocation.view,
         distances: distances.view,
         statistics: {
-          cellCounts: cellCounts.view,
-          valueCounts: valueCounts.view,
-          sums: sums.view,
-          means: means.view,
-          minimums: minimums.view,
-          maximums: maximums.view,
+          cellCount: cellCounts.view,
+          validCount: valueCounts.view,
+          sum: sums.view,
+          mean: means.view,
+          minimum: minimums.view,
+          maximum: maximums.view,
           status: {overflow: overflow.view}
         }
       }
@@ -885,12 +886,12 @@ async function computeCatchmentsGpu(device: Device, grid: CatchmentGrid): Promis
     const cellCountValues = Array.from(await session.readUint32(cellCounts));
     return {
       allocatedCellCount: cellCountValues.reduce((sum, value) => sum + value, 0),
-      cellCounts: cellCountValues,
-      valueCounts: Array.from(await session.readUint32(valueCounts)),
-      sums: Array.from(await session.readFloat32(sums)),
-      means: Array.from(await session.readFloat32(means)),
-      minimums: Array.from(await session.readFloat32(minimums)),
-      maximums: Array.from(await session.readFloat32(maximums))
+      cellCount: cellCountValues,
+      validCount: Array.from(await session.readUint32(valueCounts)),
+      sum: Array.from(await session.readFloat32(sums)),
+      mean: Array.from(await session.readFloat32(means)),
+      minimum: Array.from(await session.readFloat32(minimums)),
+      maximum: Array.from(await session.readFloat32(maximums))
     };
   });
 }
@@ -909,7 +910,7 @@ function buildCatchmentsOutput(
     {
       facility_index: 'int32',
       cell_count: 'int32',
-      value_count: 'int32',
+      valid_count: 'int32',
       sum: 'float64',
       mean: 'float64',
       minimum: 'float64',
@@ -921,12 +922,12 @@ function buildCatchmentsOutput(
   for (let facility = 0; facility < grid.facilities.count; facility++)
     appendCatalogRow(table, {
       facility_index: facility,
-      cell_count: totals.cellCounts[facility],
-      value_count: totals.valueCounts[facility],
-      sum: totals.sums[facility],
-      mean: nullIfNaN(totals.means[facility]),
-      minimum: nullIfNaN(totals.minimums[facility]),
-      maximum: nullIfNaN(totals.maximums[facility]),
+      cell_count: totals.cellCount[facility],
+      valid_count: totals.validCount[facility],
+      sum: totals.sum[facility],
+      mean: nullIfNaN(totals.mean[facility]),
+      minimum: nullIfNaN(totals.minimum[facility]),
+      maximum: nullIfNaN(totals.maximum[facility]),
       geometry: getFeatureGeometryText(
         inputs['facilities'].features[grid.facilities.sourceIndex[facility]]
       )

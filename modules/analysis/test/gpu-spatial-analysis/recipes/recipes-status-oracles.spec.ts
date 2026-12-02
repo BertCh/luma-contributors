@@ -182,7 +182,7 @@ it('fleet event recipe publishes complete crossing counts and clears event overf
       output: {
         events: {status: {count: count.view, overflow: overflow.view}},
         visitCounts: visits.view,
-        table: {counts: tableCounts.view, status: {count: tableCount.view}}
+        table: {rowCount: tableCounts.view, status: {count: tableCount.view}}
       }
     });
     // x(t)=-2+t enters at t=1 and exits at t=3: two events, one visit,
@@ -538,6 +538,7 @@ it('space time recipe counts all hot slices from closed form Gi star scores', as
         height: 5,
         bounds: [0, 0, 5, 5]
       },
+      occupiedCellsOnly: false,
       settings: {
         radius: 0,
         temporalWindow: 0,

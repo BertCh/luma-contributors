@@ -80,13 +80,14 @@ export function getGPUTrajectorySplitParameterValues(
   settings: GPUTrajectorySplitSettings,
   target: Float32Array = new Float32Array(GPU_TRAJECTORY_SPLIT_PARAMETER_LENGTH)
 ): Float32Array {
-  validateFiniteNumber(OPERATION, 'maximumGap', settings.maximumGap, 0);
+  const {maximumGap} = settings;
+  validateFiniteNumber(OPERATION, 'maximumGap', maximumGap, 0);
   validateRequirement(
     OPERATION,
     target.length >= GPU_TRAJECTORY_SPLIT_PARAMETER_LENGTH,
     `parameter target must contain ${GPU_TRAJECTORY_SPLIT_PARAMETER_LENGTH} float32 values`
   );
-  target.set([settings.maximumGap, 0, 0, 0]);
+  target.set([maximumGap, 0, 0, 0]);
   return target;
 }
 
@@ -94,14 +95,18 @@ export function getGPUTrajectorySplitParameterValues(
 export type GPUTrajectorySplitOutput = {
   /**
    * New track offsets: segment `s` owns `rowIds[segmentOffsets[s]..segmentOffsets[s + 1])`.
-   * `segmentCapacity + 1` rows; rows past the count hold the sentinel.
+   * `segmentCapacity + 1` rows; the offset at `status.count` is the number of retained
+   * rows, and offsets past it hold the sentinel.
    */
   segmentOffsets: GraphDataView<'uint32'>;
   /** Source track of each segment, `segmentCapacity` rows. */
   segmentTracks: GraphDataView<'uint32'>;
   /** Source row of each retained output row, `rowCapacity` rows. Read [0, segmentOffsets[status.count]); the unused capacity tail is unspecified. */
   rowIds: GraphDataView<'uint32'>;
-  /** Segment count; `overflow` is 1 when segments or rows exceeded a capacity. */
+  /**
+   * Count of retained whole segments. `requiredCount` is the count before truncation.
+   * `overflow` is 1 if any segment was discarded for capacity.
+   */
   status: GPUCardinalityPort & GPUOverflowStatusPort & GPUCandidateStatusPort;
   /** Optional copied positions of the output rows, `rowCapacity` rows. */
   positions?: GraphDataView<'float32x2'>;
@@ -142,7 +147,8 @@ export type GPUTrajectorySplitProps = GPUTrajectoryGeometryFields & {
  *
  * A segment needs at least two rows; shorter ones are dropped (`len(df) > 1` in MovingPandas). The
  * rows of the new port are `rowIds`, optionally with copied `positions` and `timestamps`, so the
- * output feeds another trajectory contributor without readback. In stop mode, wire the source
+ * output feeds another trajectory contributor without readback. Both capacities bound a single
+ * prefix of whole segments, in track and row order. In stop mode, wire the source
  * staypoint loss flags through `staypointStatus` into `output.status.candidateOverflow`.
  *
  * Two walks per track: count, then write after parallel saturated prefix scans.
@@ -374,7 +380,9 @@ export class GPUTrajectorySplit implements GPUCommandNodeProducer {
     );
     const rowOffsets = createTransientView(graph, `${id}-track-row-offsets`, 'uint32', trackCount);
     const totalSegments = createTransientView(graph, `${id}-total-segments`, 'uint32', 1);
+    // Status reuses the row scan's total word to pass the retained row count to the gather.
     const totalRows = createTransientView(graph, `${id}-total-rows`, 'uint32', 1);
+    const gatherGeometry = Boolean(output.positions || output.timestamps);
     // `stepTimeDifference` is declared only in gap mode, so non-gap walks need no time buffer.
     const modeSource = `${SCAN_TOTAL_WGSL}
 ${mode === 'gap' ? getTrajectoryTimeSource(timeMode) : ''}
@@ -416,7 +424,8 @@ fn isExcludedRow(row: u32) -> bool {
   ${
     emit
       ? `let segmentBase = trackSegmentOffsets[trackSegmentOffsetsOffset + index];
-  let rowBase = trackRowOffsets[trackRowOffsetsOffset + index];`
+  let rowBase = trackRowOffsets[trackRowOffsetsOffset + index];
+  if (segmentBase >= ${segmentCapacity}u || rowBase >= ${rowCapacity}u) { return; }`
       : ''
   }
   var runStart = begin;
@@ -431,15 +440,22 @@ fn isExcludedRow(row: u32) -> bool {
         emit
           ? `let segmentIndex = getSaturatedScanSum(segmentBase, segmentTotal);
       let firstOut = getSaturatedScanSum(rowBase, rowTotal);
-      if (segmentIndex < ${segmentCapacity}u) {
-        segmentOffsetsOut[segmentOffsetsOutOffset + segmentIndex] = firstOut;
-        segmentTracks[segmentTracksOffset + segmentIndex] = index;
+      if (segmentIndex >= ${segmentCapacity}u || emittedRows > ${rowCapacity}u - firstOut) {
+        break;
       }
+      let endOut = firstOut + emittedRows;
+      segmentOffsetsOut[segmentOffsetsOutOffset + segmentIndex + 1u] = endOut;
+      ${
+        rowCapacity === SPLIT_MAXIMUM_ROW_COUNT
+          ? `// An end at the sentinel value can only belong to the last retained segment.
+      if (endOut == ${MOVEMENT_SENTINEL_WGSL}) {
+        segmentOffsetsOut[segmentOffsetsOutOffset] = segmentIndex + 1u;
+      }`
+          : ''
+      }
+      segmentTracks[segmentTracksOffset + segmentIndex] = index;
       for (var offset = 0u; offset < emittedRows; offset++) {
-        let target0 = getSaturatedScanSum(firstOut, offset);
-        if (target0 < ${rowCapacity}u) {
-          rowIds[rowIdsOffset + target0] = runStart + offset;
-        }
+        rowIds[rowIdsOffset + firstOut + offset] = runStart + offset;
       }`
           : ''
       }
@@ -521,10 +537,13 @@ fn isExcludedRow(row: u32) -> bool {
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-status`,
         operation: OPERATION,
+        // contract-allow: single-invocation -- the uint32 prefix binary search takes at most 32 steps.
         invocationCount: 1,
         bindings: [
           {name: 'totalSegments', view: totalSegments, type: 'u32', access: 'read'},
-          {name: 'totalRows', view: totalRows, type: 'u32', access: 'read'},
+          ...(gatherGeometry
+            ? [{name: 'retainedRows', view: totalRows, type: 'u32', access: 'read_write'} as const]
+            : []),
           {
             name: 'segmentOffsetsOut',
             view: output.segmentOffsets,
@@ -545,15 +564,32 @@ fn isExcludedRow(row: u32) -> bool {
             : [])
         ],
         body: `let segments = totalSegments[totalSegmentsOffset];
-  let rows = totalRows[totalRowsOffset];
-  let clampedSegments = min(segments, ${segmentCapacity}u);
-  count[countOffset] = clampedSegments;
-  overflow[overflowOffset] = select(0u, 1u, segments > ${segmentCapacity}u || rows > ${rowCapacity}u);
-  segmentOffsetsOut[segmentOffsetsOutOffset + clampedSegments] = min(rows, ${rowCapacity}u);
+  // Each retained segment wrote its end offset. Find the first untouched slot.
+  var low = 0u;
+  var high = min(segments, ${segmentCapacity}u);
+  for (var step = 0u; step < 32u; step++) {
+    if (low >= high) { break; }
+    let middle = low + (high - low) / 2u;
+    if (segmentOffsetsOut[segmentOffsetsOutOffset + middle + 1u] == ${MOVEMENT_SENTINEL_WGSL}) {
+      high = middle;
+    } else {
+      low = middle + 1u;
+    }
+  }
+  ${
+    rowCapacity === SPLIT_MAXIMUM_ROW_COUNT
+      ? `let markedCount = segmentOffsetsOut[segmentOffsetsOutOffset];
+  if (markedCount != ${MOVEMENT_SENTINEL_WGSL}) { low = markedCount; }`
+      : ''
+  }
+  segmentOffsetsOut[segmentOffsetsOutOffset] = 0u;
+  count[countOffset] = low;
+  overflow[overflowOffset] = select(0u, 1u, low < segments);
+  ${gatherGeometry ? 'retainedRows[retainedRowsOffset] = segmentOffsetsOut[segmentOffsetsOutOffset + low];' : ''}
   ${output.status.requiredCount ? 'requiredCount[requiredCountOffset] = segments;' : ''}`
       })
     ];
-    if (output.positions || output.timestamps) {
+    if (gatherGeometry) {
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
           id: `${id}-gather`,
@@ -561,7 +597,7 @@ fn isExcludedRow(row: u32) -> bool {
           invocationCount: rowCapacity,
           bindings: [
             {name: 'rowIds', view: output.rowIds, type: 'u32', access: 'read'},
-            {name: 'totalRows', view: totalRows, type: 'u32', access: 'read'},
+            {name: 'retainedRows', view: totalRows, type: 'u32', access: 'read'},
             ...(output.positions
               ? [
                   {name: 'positions', view: positions, type: 'f32', access: 'read'} as const,
@@ -585,7 +621,7 @@ fn isExcludedRow(row: u32) -> bool {
                 ]
               : [])
           ],
-          body: `if (index < min(totalRows[totalRowsOffset], ${rowCapacity}u)) {
+          body: `if (index < retainedRows[retainedRowsOffset]) {
     let row = rowIds[rowIdsOffset + index];
     ${
       output.positions

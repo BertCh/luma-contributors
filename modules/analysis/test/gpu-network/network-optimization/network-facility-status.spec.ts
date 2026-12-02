@@ -7,6 +7,46 @@ import {GPUNetworkFacilityOptimization} from '../../../src/gpu-network/network-o
 import {requireTestDevice} from '../../utils/require-test-device';
 import {createOptimizationHarness} from './optimization-test-harness';
 
+it.each([
+  {demand: [16777216, 1], capacity: 16777216, feasible: false},
+  // The original loop rounds each 1.25 addition up to 2, though the exact load fits.
+  {demand: [16777216, 1.25, 1.25, 1.25], capacity: 16777220, feasible: true},
+  {demand: [3e38, 3e38], capacity: 3.4028234663852886e38, feasible: false},
+  {demand: [2 ** -149, 2 ** -149], capacity: 2 ** -149, feasible: false},
+  {demand: [2 ** -149, 2 ** -149], capacity: 2 ** -148, feasible: true},
+  {demand: [3.4028234663852886e38, 2 ** -149], capacity: 3.4028234663852886e38, feasible: false}
+])('compares the exact load of $demand with capacity $capacity', async ({
+  demand,
+  capacity,
+  feasible
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = createOptimizationHarness(device);
+  const output = {
+    selectedFacilities: harness.output('uint32', 1),
+    assignments: harness.output('uint32', demand.length),
+    objective: harness.output('float32', 1),
+    summary: harness.output('uint32', 4)
+  };
+  const result = await harness.run(
+    new GPUNetworkFacilityOptimization({
+      operation: 'capacitated-p-median',
+      facilityCount: 1,
+      selectCount: 1,
+      costs: harness.input('float32', new Float32Array(demand.length)),
+      demand: harness.input('float32', Float32Array.from(demand)),
+      capacities: harness.input('float32', Float32Array.of(capacity)),
+      threshold: harness.input('float32', Float32Array.of(0)),
+      output
+    })
+  );
+  expect(result(output.summary)).toEqual([1, Number(feasible), 1, 1]);
+  expect(result(output.assignments)).toEqual(demand.map(() => (feasible ? 0 : 0xffffffff)));
+  expect(result(output.selectedFacilities)).toEqual([Number(feasible)]);
+  expect(result(output.objective)).toEqual([feasible ? 0 : NaN]);
+});
+
 // The four assignment codes are [0,0], [1,0], [0,1], [1,1]. Only [1,0] is feasible:
 // the inflexible second demand needs facility 0, so the flexible first demand uses facility 1.
 for (const maximumCandidates of [0, 1, 2, 4]) {

@@ -93,7 +93,8 @@ export type GPURasterWalkingCostSettings = {
  * `GPUParameterBuffer` between encodings to change the georeference, friction weight or GRASS
  * coefficients without recompiling. Only differences of the affine are used, so the origin needs
  * no float64 subtraction; the edges are used only by the `'web-mercator'` and `'geographic'`
- * cell size modes.
+ * cell size modes. GRASS coefficients must remain finite and the threshold must remain finite
+ * and negative when encoded as float32.
  *
  * @param settings Per-frame settings. A Tobler model packs zero coefficients.
  * @param grid Grid whose georeference is packed. Its width and height must match the compiled one.
@@ -107,18 +108,31 @@ export function getGPURasterWalkingCostParameterValues(
 ): Float32Array {
   const id = 'getGPURasterWalkingCostParameterValues';
   validateParameterTarget(id, target, GPU_RASTER_WALKING_COST_PARAMETER_LENGTH);
-  validateWalkingCostSettings(id, settings);
+  const frictionWeight = settings.frictionWeight ?? 1;
+  const model = snapshotRasterWalkingModel(settings.model, id);
+  validateFiniteNumber(id, 'frictionWeight', frictionWeight, 0);
+  let grassParameters: number[] | undefined;
+  if (model?.kind === 'grass') {
+    model.coefficients.forEach((coefficient, index) =>
+      validateFiniteNumber(id, `model.coefficients[${index}]`, coefficient)
+    );
+    const threshold = Math.fround(model.downhillSlopeThreshold);
+    validateRequirement(
+      id,
+      Number.isFinite(threshold) && threshold < 0,
+      'model.downhillSlopeThreshold must encode as a finite float32 value less than 0'
+    );
+    grassParameters = [...model.coefficients, threshold];
+  }
   const [a, b, , d, e] = grid.affine;
   const {northEdge, southEdge} = getRasterGridGeoreference(grid);
   target.fill(0, 0, GPU_RASTER_WALKING_COST_PARAMETER_LENGTH);
-  target.set([a, b, d, e, northEdge, southEdge, settings.frictionWeight ?? 1], 0);
-  if (settings.model?.kind === 'grass') {
-    target.set([...settings.model.coefficients, settings.model.downhillSlopeThreshold], 8);
-  }
+  target.set([a, b, d, e, northEdge, southEdge, frictionWeight], 0);
+  if (grassParameters) target.set(grassParameters, 8);
   return target;
 }
 
-/** Validates the per-frame settings shared by the props and the packer. */
+/** Validates the model settings supplied to the contributor. */
 function validateWalkingCostSettings(id: string, settings: GPURasterWalkingCostSettings): void {
   validateRequirement(
     id,
@@ -406,6 +420,9 @@ export class GPURasterWalkingCost implements GPUCommandNodeProducer {
       })
     ];
     const cellSizeMode = props.cellSizeMode ?? 'uniform';
+    // Against the retained 35-cell old-kernel fixture on the measured Metal adapter, live
+    // parameters gave bit-identical Tobler costs and a one-ULP difference in eight GRASS cells.
+    // The portable comparison allows four ULPs.
     const setting = (slot: number): string => `settings[settingsOffset + ${slot}u]`;
     const energyWGSL =
       props.model?.kind === 'grass'

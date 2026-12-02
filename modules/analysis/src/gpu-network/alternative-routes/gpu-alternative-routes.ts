@@ -14,6 +14,7 @@ import {
   validateGPUNetworkTopology,
   getGPUNetworkTopologyViews
 } from '../../analysis-core/contracts/network-topology';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateSinglePackedView,
@@ -70,6 +71,40 @@ export type GPUAlternativeRoutesProps = {
   };
 };
 
+const ALTERNATIVE_ROUTES_OUTPUT_FIELDS = [
+  'vertices',
+  'edges',
+  'lengths',
+  'costs',
+  'counts',
+  'complete'
+] as const;
+
+function snapshotAlternativeRoutesProps(originalProps: GPUAlternativeRoutesProps) {
+  const props = captureConstructionFields(originalProps, [
+    'id',
+    'topology',
+    'sources',
+    'targets',
+    'routeCount',
+    'maximumExpansions',
+    'maximumFrontierSize',
+    'output'
+  ]);
+  return Object.freeze({
+    ...props,
+    topology:
+      props.topology &&
+      captureConstructionFields(props.topology, [
+        'offsets',
+        'neighbors',
+        'weights',
+        'nodePositions'
+      ]),
+    output: captureConstructionFields(props.output, ALTERNATIVE_ROUTES_OUTPUT_FIELDS)
+  });
+}
+
 /** Bounded reference-tier uniform-cost search over simple edge paths, independent queries on the GPU.
  * A storage-buffer min heap orders prefixes by float32 cost then lexicographic CSR edge IDs.
  * Nonnegative finite weights make each popped destination the next shortest simple route.
@@ -97,10 +132,13 @@ export type GPUAlternativeRoutesProps = {
  */
 export class GPUAlternativeRoutes implements GPUCommandNodeProducer {
   readonly id: string;
+  readonly props: ReturnType<typeof snapshotAlternativeRoutesProps>;
   readonly nodeCount: number;
   readonly maximumExpansions: number;
   readonly maximumFrontierSize: number;
-  constructor(readonly props: GPUAlternativeRoutesProps) {
+  constructor(originalProps: GPUAlternativeRoutesProps) {
+    const props = snapshotAlternativeRoutesProps(originalProps);
+    this.props = props;
     this.id = props.id ?? 'alternative-routes';
     this.nodeCount = validateGPUNetworkTopology(this.id, props.topology, {weights: true}).nodeCount;
     validateCapacity(
@@ -147,7 +185,8 @@ export class GPUAlternativeRoutes implements GPUCommandNodeProducer {
       frontierWords: props.sources.length * this.maximumFrontierSize * (2 + 2 * this.nodeCount)
     }))
       validateCapacity(this.id, name, length, 0);
-    for (const [name, view] of Object.entries(props.output)) {
+    for (const name of ALTERNATIVE_ROUTES_OUTPUT_FIELDS) {
+      const view = props.output[name];
       validateSinglePackedView(
         view,
         [name === 'costs' ? 'float32' : 'uint32'],

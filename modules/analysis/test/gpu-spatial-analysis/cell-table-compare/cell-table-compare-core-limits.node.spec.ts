@@ -96,8 +96,8 @@ function expectWithinCoreLimits(inspected: InspectedGraph, nodes: readonly GPUCo
 function createTable({view}: InspectedGraph, capacity: number): GPUCellTable {
   return {
     cells: view('uint32x2', capacity),
-    counts: view('uint32', capacity),
-    sums: view('uint32x2', capacity),
+    rowCount: view('uint32', capacity),
+    fixedPointSum: view('uint32x2', capacity),
     status: {count: view('uint32', 1), overflow: view('uint32', 1)}
   };
 }

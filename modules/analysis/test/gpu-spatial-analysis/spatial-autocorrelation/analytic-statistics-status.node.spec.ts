@@ -34,6 +34,7 @@ function setupStatusValidation(chunked: boolean) {
     device,
     graph,
     view,
+    weights,
     props: {
       id: 'analytic-status-validation',
       values: view('float32', 4),
@@ -46,6 +47,121 @@ function setupStatusValidation(chunked: boolean) {
 }
 
 for (const contributorClass of [GPULocalMoran, GPUHotSpotAnalysis, GPULocalGeary]) {
+  for (const scope of ['packed', 'chunk root', 'chunk local'] as const) {
+    for (const field of [
+      'iterationLimitReached',
+      'unresolvedCount',
+      'converged',
+      'requiredCount',
+      'complete'
+    ] as const) {
+      it(`${contributorClass.name} validates ${field} on ${scope} weights`, () => {
+        const {device, graph, view, weights, props} = setupStatusValidation(false);
+        try {
+          const evidence = view('uint32', 1);
+          const status = {[field]: evidence};
+          const weightedProps = {
+            ...props,
+            weights:
+              scope === 'packed'
+                ? {...weights, status}
+                : {
+                    rowCount: 4,
+                    status: scope === 'chunk root' ? status : undefined,
+                    chunks: [
+                      {
+                        rowStart: 0,
+                        rowCount: 4,
+                        weights: scope === 'chunk local' ? {...weights, status} : weights
+                      }
+                    ]
+                  }
+          };
+          if (field === 'requiredCount' && contributorClass === GPULocalMoran) {
+            const nodes = new contributorClass(weightedProps).getCommandNodes(graph);
+            expect(
+              nodes.some(node =>
+                node.resources?.some(
+                  resource =>
+                    'buffer' in resource &&
+                    resource.buffer === evidence &&
+                    resource.usage === 'storage-read'
+                )
+              )
+            ).toBe(true);
+          } else {
+            const path =
+              scope === 'chunk local' && field !== 'complete'
+                ? 'weights.chunks[0].weights.status'
+                : 'weights.status';
+            expect(() => new contributorClass(weightedProps)).toThrow(`${path}.${field}`);
+            if (field === 'requiredCount') {
+              const qualified = new contributorClass({
+                ...weightedProps,
+                weights: {
+                  ...weightedProps.weights,
+                  status: {...weightedProps.weights.status, overflow: view('uint32', 1)}
+                }
+              });
+              expect(() => graph.add(qualified)).not.toThrow();
+            }
+          }
+        } finally {
+          device.destroy();
+        }
+      });
+    }
+  }
+
+  it(`${contributorClass.name} rejects unwritten output status fields and reads each getter once`, () => {
+    const {device, graph, view, props} = setupStatusValidation(false);
+    try {
+      const invalidCount = view('uint32', 1);
+      const complete = view('uint32', 1);
+      const readInvalidCount = vi.fn(() => invalidCount);
+      const readComplete = vi.fn(() => complete);
+      const readExtra = vi.fn(() => complete);
+      const allowed = Object.defineProperty({}, 'invalidCount', {get: readInvalidCount}) as {
+        invalidCount: GraphDataView<'uint32'>;
+      };
+      const inherited: typeof allowed = Object.create(
+        Object.defineProperty(allowed, 'complete', {get: readComplete})
+      );
+      const hidden = Object.defineProperty({invalidCount}, 'diagnostic', {get: readExtra});
+      const enumerable = {invalidCount, complete};
+      for (const [status, field] of [
+        [enumerable, 'complete'],
+        [inherited, 'complete'],
+        [hidden, 'diagnostic']
+      ] as const) {
+        expect(() => new contributorClass({...props, output: {...props.output, status}})).toThrow(
+          `analytic-status-validation output.status.${field} has no writer`
+        );
+      }
+      expect(readInvalidCount).toHaveBeenCalledTimes(1);
+      expect(readComplete).toHaveBeenCalledTimes(1);
+      expect(readExtra).toHaveBeenCalledTimes(1);
+
+      const readUndefined = vi.fn(() => undefined);
+      const readAllowed = vi.fn(() => invalidCount);
+      const status = {
+        get invalidCount() {
+          return readAllowed();
+        },
+        get complete() {
+          return readUndefined();
+        }
+      };
+      const contributor = new contributorClass({...props, output: {...props.output, status}});
+      expect(contributor.props.output.status?.invalidCount).toBe(invalidCount);
+      expect(() => graph.add(contributor)).not.toThrow();
+      expect(readAllowed).toHaveBeenCalledTimes(1);
+      expect(readUndefined).toHaveBeenCalledTimes(1);
+    } finally {
+      device.destroy();
+    }
+  });
+
   it(`${contributorClass.name} accepts disjoint writable fields in one imported layout`, () => {
     const {device, graph, props} = setupStatusValidation(false);
     const storage = device.createBuffer({byteLength: 133 * 4, usage: Buffer.STORAGE});

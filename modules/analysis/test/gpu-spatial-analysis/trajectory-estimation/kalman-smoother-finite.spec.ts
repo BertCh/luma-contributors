@@ -28,8 +28,8 @@ it.each([
     const contributor = new GPUTrajectoryKalman({
       covarianceMode,
       positions: fixture.input('positions', new Float32Array(4), 'float32x2', 2),
-      times: fixture.input('times', Float32Array.of(0, 1), 'float32', 2),
-      offsets: fixture.input('offsets', Uint32Array.of(0, 2), 'uint32', 2),
+      timestamps: fixture.input('times', Float32Array.of(0, 1), 'float32', 2),
+      trackOffsets: fixture.input('offsets', Uint32Array.of(0, 2), 'uint32', 2),
       parameters: fixture.input(
         'parameters',
         covarianceMode === 'full'
@@ -94,13 +94,13 @@ it.each([
           'float32x2',
           count
         ),
-        times: fixture.input(
+        timestamps: fixture.input(
           'times',
           Float32Array.from({length: count}, (_, row) => row * 3600),
           'float32',
           count
         ),
-        offsets: fixture.input('offsets', Uint32Array.of(0, count), 'uint32', 2),
+        trackOffsets: fixture.input('offsets', Uint32Array.of(0, count), 'uint32', 2),
         parameters: fixture.input(
           'parameters',
           covarianceMode === 'full'
@@ -172,13 +172,13 @@ it.each([
         new GPUTrajectoryKalman({
           covarianceMode,
           positions: fixture.input('positions', positions, 'float32x2', count),
-          times: fixture.input(
+          timestamps: fixture.input(
             'times',
             Float32Array.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 20, 21),
             'float32',
             count
           ),
-          offsets: fixture.input('offsets', Uint32Array.of(0, count), 'uint32', 2),
+          trackOffsets: fixture.input('offsets', Uint32Array.of(0, count), 'uint32', 2),
           parameters: fixture.input(
             'parameters',
             covarianceMode === 'full'
@@ -277,8 +277,8 @@ it.each([
     const contributor = new GPUTrajectoryKalman({
       covarianceMode,
       positions: fixture.input('positions', new Float32Array(10), 'float32x2', 5),
-      times: fixture.input('times', new Float32Array(5), 'float32', 5),
-      offsets: fixture.input('offsets', Uint32Array.of(0, 3, 5), 'uint32', 3),
+      timestamps: fixture.input('times', new Float32Array(5), 'float32', 5),
+      trackOffsets: fixture.input('offsets', Uint32Array.of(0, 3, 5), 'uint32', 3),
       parameters: fixture.input(
         'parameters',
         covarianceMode === 'full'
@@ -344,8 +344,8 @@ it.each([
     const contributor = new GPUTrajectoryKalman({
       covarianceMode,
       positions: fixture.input('positions', new Float32Array(4), 'float32x2', 2),
-      times: fixture.input('times', Float32Array.of(0, 2), 'float32', 2),
-      offsets: fixture.input('offsets', Uint32Array.of(0, 2), 'uint32', 2),
+      timestamps: fixture.input('times', Float32Array.of(0, 2), 'float32', 2),
+      trackOffsets: fixture.input('offsets', Uint32Array.of(0, 2), 'uint32', 2),
       parameters: fixture.input(
         'parameters',
         covarianceMode === 'full'
@@ -414,8 +414,8 @@ it.each([
       new GPUTrajectoryKalman({
         covarianceMode,
         positions: fixture.input('positions', positions, 'float32x2', 10),
-        times: fixture.input('times', new Float32Array(10), 'float32', 10),
-        offsets: fixture.input('offsets', Uint32Array.of(0, 10), 'uint32', 2),
+        timestamps: fixture.input('times', new Float32Array(10), 'float32', 10),
+        trackOffsets: fixture.input('offsets', Uint32Array.of(0, 10), 'uint32', 2),
         parameters: fixture.input(
           'parameters',
           covarianceMode === 'full'

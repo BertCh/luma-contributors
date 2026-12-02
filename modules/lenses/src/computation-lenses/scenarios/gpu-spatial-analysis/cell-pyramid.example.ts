@@ -26,7 +26,7 @@ export async function runExample(
   const scalar = (name: string) => createTransientView(graph, name, 'uint32', 1, usage);
   const levels = capacities.map((capacity, level) => ({
     cells: createTransientView(graph, `level${level}Cells`, 'uint32x2', capacity, usage),
-    counts: createTransientView(graph, `level${level}Counts`, 'uint32', capacity, usage),
+    rowCount: createTransientView(graph, `level${level}Counts`, 'uint32', capacity, usage),
     status: {
       count: scalar(`level${level}Count`),
       overflow: scalar(`level${level}Overflow`),

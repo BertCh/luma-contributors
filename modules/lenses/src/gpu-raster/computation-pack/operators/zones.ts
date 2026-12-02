@@ -35,7 +35,7 @@ export const RASTER_ZONES_OPERATORS: RasterOperatorTable = {
       derivation: 'curated',
       tex: String.raw`\term{mean}{\bar v_z}=\frac{\term{sum}{\sum_{c:\,\mathrm{zone}(c)=z,\ \mathrm{valid}} v_c}}{\term{count}{n_z}},\quad \term{minimum}{v_z^{\min}}=\min_{c\in z,\ \mathrm{valid}} v_c,\quad \term{maximum}{v_z^{\max}}=\max_{c\in z,\ \mathrm{valid}} v_c`,
       ascii:
-        'Cell c is in zone z when its zone ID is below zoneCapacity and not ignoredZone; it is valid when its calibrated value is finite and validity is nonzero. sums = valid values added in a fixed sorted tree (sumOrder sorted), means = sum / valueCount, minimums/maximums over valid cells; a zone with no valid cell gives sum 0 and NaN mean, minimum and maximum; cellCounts counts every in-zone cell. Uniform cell weights (projected grid).',
+        'Cell c is in zone z when its zone ID is below zoneCapacity and not ignoredZone; it is valid when its calibrated value is finite and validity is nonzero. sum = valid values added in a fixed sorted tree (sumOrder sorted), mean = sum / validCount, minimum/maximum over valid cells; a zone with no valid cell gives sum 0 and NaN mean, minimum and maximum; cellCount counts every in-zone cell. Uniform cell weights (projected grid).',
       symbols: [
         {id: 'mean', role: 'output', label: 'mean', binding: 'wgsl:means'},
         {id: 'sum', role: 'intermediate', label: 'sum', binding: 'wgsl:sums'},

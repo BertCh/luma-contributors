@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-network.k-function.k</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{k}{K(d_k)}=2\\,\\term{cumulative}{P(d_k)}\\,\\term{networkLength}{L}\\,/\\,\\term{count}{n}^{2}\\qquad(n\\ge 2,\\ \\text{else }0)</pre><p class=\"lens-ascii\">K(d_k) = 2 * cumulative * networkLength / (count * count) for count &gt;= 2 snapped events, else 0. cumulative is the number of unordered event pairs whose network distance is strictly below the band threshold d_k = maximumDistance * k / (bandCount - 1) (a prefix sum of the per-band pair histogram); networkLength is the length of every road counted once. The denominator is count squared (the spaghetti GlobalAutoK normalisation), not count * (count - 1). With zero simulations only the observed row exists.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-k-function-compiled:network-k-function-block-0-batch-0-relax-0\" data-value=\"k\">K value of the band · output · k</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-k-function-compiled:network-k-function-finalize\" data-value=\"cumulative\">pairs closer than the threshold · intermediate · cumulative</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-k-function-compiled:network-k-function-finalize\" data-value=\"networkLength\">total network length · parameter · networkLength</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-k-function-compiled:network-k-function-finalize\" data-value=\"count\">snapped event count · input · count</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-network.k-function.k</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{k}{K(d_k)}=2\\,\\term{cumulative}{P(d_k)}\\,\\term{networkLength}{L}\\,/\\,\\term{count}{n}^{2}\\qquad(n\\ge 2,\\ \\text{else }0)</pre><p class=\"lens-ascii\">K(d_k) = 2 * cumulative * networkLength / (count * count) for count &gt;= 2 snapped events, else 0. cumulative is the number of unordered event pairs whose network distance is strictly below the band threshold d_k = maximumDistance * k / (bandCount - 1) (a prefix sum of the per-band pair histogram); networkLength is the length of every road counted once. The denominator is count squared (the spaghetti GlobalAutoK normalisation), not count * (count - 1). With zero simulations only the observed row exists.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-k-function-compiled:network-k-function-block-0-batch-0-relax-0\" data-value=\"gpu-network.network-k-function-compiled:network-k-function-block-0-batch-0-relax-0\" data-symbol-id=\"k\">K value of the band · output · k</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-k-function-compiled:network-k-function-finalize\" data-value=\"gpu-network.network-k-function-compiled:network-k-function-finalize\" data-symbol-id=\"cumulative\">pairs closer than the threshold · intermediate · cumulative</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-k-function-compiled:network-k-function-finalize\" data-value=\"gpu-network.network-k-function-compiled:network-k-function-finalize\" data-symbol-id=\"networkLength\">total network length · parameter · networkLength</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-network.network-k-function-compiled:network-k-function-finalize\" data-value=\"gpu-network.network-k-function-compiled:network-k-function-finalize\" data-symbol-id=\"count\">snapped event count · input · count</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -69,8 +69,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:17.874Z",
-    "runId": "run-cb4c394f",
+    "date": "2026-12-02T09:39:40.669Z",
+    "runId": "run-f81f8faf",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -78,7 +78,7 @@
     ]
   },
   "state": {
-    "runId": "run-cb4c394f",
+    "runId": "run-f81f8faf",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

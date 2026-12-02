@@ -95,11 +95,12 @@ export function computeHydrologicIndices(
       row + 0.5,
       height
     );
+    // Packed cell sizes are float32, so float64 has room for their product even at extreme scales.
     const catchment = area / Math.sqrt(groundX * groundY);
     result.descentTangent[cell] = tangent;
     result.specificCatchmentArea[cell] = catchment;
     result.wetnessIndex[cell] =
-      catchment <= 0 ? -Infinity : tangent > 0 ? Math.log(catchment / tangent) : Infinity;
+      catchment <= 0 ? -Infinity : tangent > 0 ? Math.log(catchment) - Math.log(tangent) : Infinity;
     result.streamPowerIndex[cell] = catchment * tangent;
   }
   return result;

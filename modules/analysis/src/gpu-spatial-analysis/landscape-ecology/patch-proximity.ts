@@ -63,6 +63,7 @@ export type GPUPatchProximityProps = Omit<
   | 'countBackground'
   | 'backgroundClass'
   | 'contagionWeighting'
+  | 'output'
 > & {
   /** Retains the dense reference outputs, including patch-by-cell distance fields. */
   mode?: 'reference';
@@ -182,9 +183,15 @@ function addPatchProximityReferenceRecipe<Parameters>(
     !rasterCore || Number.isSafeInteger(edgeDepth),
     "edgeDepth must be an integer when coreModel is 'raster-erosion'"
   );
+  const destinations = props.output;
+  validateRequirement(
+    id,
+    !destinations || !('classMetrics' in destinations),
+    'output.classMetrics is unsupported'
+  );
   const output =
-    props.output &&
-    captureConstructionFields(props.output, [
+    destinations &&
+    captureConstructionFields(destinations, [
       'core',
       'distances',
       'metrics',

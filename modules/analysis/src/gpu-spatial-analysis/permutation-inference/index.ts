@@ -42,7 +42,4 @@ export {
 } from './permutation-inference-metadata';
 export type {GPUPermutationInferenceMetadata} from './permutation-inference-metadata';
 export type {GPUPermutationCauseStatus} from './permutation-cause-status';
-export {
-  GLOBAL_PERMUTATION_PAIR_BLOCK_ROWS,
-  MAXIMUM_GLOBAL_PERMUTATION_PAIR_BLOCK_COUNT
-} from './permutation-limits';
+export {GLOBAL_PERMUTATION_PAIR_BLOCK_ROWS} from './permutation-limits';

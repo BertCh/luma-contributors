@@ -805,7 +805,7 @@ export class GPUTerrainFlow implements GPUCommandNodeProducer {
       const fill = createTerrainFlowSpillFillNodes(graph, {
         ...grid,
         id,
-        maxIterations: props.maximumFillIterations ?? 512,
+        maximumIterations: props.maximumFillIterations ?? 512,
         elevation,
         filled,
         settings: props.parameters,
@@ -854,7 +854,7 @@ export class GPUTerrainFlow implements GPUCommandNodeProducer {
       const flats = createTerrainFlowFlatNodes(graph, {
         ...grid,
         id,
-        maxIterations: props.maximumFlatIterations ?? (props.flatContinuation ? 64 : 512),
+        maximumIterations: props.maximumFlatIterations ?? (props.flatContinuation ? 64 : 512),
         continuation: props.flatContinuation,
         elevation,
         surface,
@@ -879,7 +879,7 @@ export class GPUTerrainFlow implements GPUCommandNodeProducer {
       const accumulationProps = {
         ...grid,
         id,
-        maxIterations: props.maximumAccumulationIterations ?? 64,
+        maximumIterations: props.maximumAccumulationIterations ?? 64,
         elevation,
         receivers,
         accumulation,

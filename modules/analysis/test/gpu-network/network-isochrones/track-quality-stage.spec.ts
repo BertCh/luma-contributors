@@ -4,7 +4,11 @@
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
-import {addTrackQualityRecipe} from '../../../src/gpu-network/recipes/track-quality-recipe';
+import {
+  addTrackQualityRecipe,
+  GPU_TRACK_QUALITY_FLAGS
+} from '../../../src/gpu-network/recipes/track-quality-recipe';
+import {GPUTrajectoryTrackRelativeTimes} from '../../../src/gpu-spatial-analysis/trajectory-cleaning/gpu-trajectory-track-relative-times';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {createIsochroneOracleHarness, expectOracleValues} from './isochrones-output-oracle-utils';
 
@@ -59,4 +63,61 @@ it('exposes similarity cap evidence and usable Hausdorff without map matching (S
   expectOracleValues(result['pairStatus'], [2]);
   expectOracleValues(result['hausdorff'], [1]);
   expect(result['frechet']).toEqual([NaN]);
+});
+
+it('gives the same default flags for word times and per-track relative times', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = createIsochroneOracleHarness(device);
+  const trackOffsets = harness.input('uint32', [0, 4, 9]);
+  const positions = harness.input(
+    'float32x2',
+    [500, 1, 2, 3, 0, 1, 502, 3, 4].flatMap(position => [position, 0])
+  );
+  const timestamps = harness.input(
+    'uint32x2',
+    [0xfffffffe, 72, 0xffffffff, 72, 1, 73, 2, 73, 10, 700, 11, 700, 13, 700, 14, 700, 15, 700]
+  );
+  const relative = harness.output('relative', 'float32', positions.length);
+  const thresholds = harness.input('float32', [5, 100]);
+  harness.graph.add(
+    new GPUTrajectoryTrackRelativeTimes({timestamps, trackOffsets, output: relative})
+  );
+
+  for (const [id, times] of [
+    ['word-times', timestamps],
+    ['relative-times', relative]
+  ] as const) {
+    const {outputs} = addTrackQualityRecipe(harness.graph, {
+      id,
+      trajectory: {positions, timestamps: times, trackOffsets},
+      thresholds
+    });
+    for (const [name, source] of Object.entries({
+      flags: outputs.flags,
+      counts: outputs.flaggedCounts
+    })) {
+      const destination = harness.output(`${id}-${name}`, 'uint32', source.length);
+      harness.graph.add(
+        createWGSLKernelNode(harness.graph, {
+          id: `read-${id}-${name}`,
+          operation: 'track-quality-stage-test',
+          invocationCount: source.length,
+          bindings: [
+            {name: 'source', view: source, type: 'u32', access: 'read'},
+            {name: 'destination', view: destination, type: 'u32', access: 'read_write'}
+          ],
+          body: 'destination[destinationOffset + index] = source[sourceOffset + index];'
+        })
+      );
+    }
+  }
+
+  const result = await harness.run();
+  const speed = GPU_TRACK_QUALITY_FLAGS.excessiveSpeed;
+  expect(result['relative']).toEqual([0, 1, 3, 4, 0, 1, 3, 4, 5]);
+  expect(result['word-times-flags']).toEqual([speed, 0, 0, 0, 0, 0, speed, 0, 0]);
+  expect(result['word-times-counts']).toEqual([1, 1]);
+  expect(result['relative-times-flags']).toEqual(result['word-times-flags']);
+  expect(result['relative-times-counts']).toEqual(result['word-times-counts']);
 });

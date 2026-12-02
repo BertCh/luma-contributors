@@ -131,7 +131,7 @@ it('fractional statistics read the cell area from the per-frame georeference (ra
       parameters,
       output: {
         totals: density.totals.view,
-        means: density.means.view,
+        mean: density.means.view,
         coveredArea: density.coveredArea.view,
         validArea: density.validArea.view,
         validity: density.validity.view
@@ -201,12 +201,12 @@ it('fractional statistics read the cell area from the per-frame georeference (ra
       parameters,
       probabilities: input([0.5], 'float32'),
       output: {
-        means: distribution.means.view,
-        populationVariances: distribution.populationVariances.view,
-        sampleVariances: distribution.sampleVariances.view,
+        mean: distribution.means.view,
+        populationVariance: distribution.populationVariances.view,
+        sampleVariance: distribution.sampleVariances.view,
         effectiveSampleSizes: distribution.effectiveSampleSizes.view,
-        weightSums: distribution.weightSums.view,
-        squaredWeightSums: distribution.squaredWeightSums.view,
+        weightSum: distribution.weightSums.view,
+        squaredWeightSum: distribution.squaredWeightSums.view,
         coveredArea: distribution.coveredArea.view,
         validArea: distribution.validArea.view,
         quantiles: distribution.quantiles.view,

@@ -398,7 +398,7 @@ for (const rawFixture of [alpsRuggedness, canyonRuggedness, ridgeRuggedness]) {
           borderMode: 'nodata',
           output: {
             vectorRuggedness: importGraphBuffer(graph, 'output', output, 'float32', count),
-            outputValidity: importGraphBuffer(graph, 'validity', validity, 'uint32', count)
+            validity: importGraphBuffer(graph, 'validity', validity, 'uint32', count)
           }
         })
       );

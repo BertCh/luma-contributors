@@ -243,7 +243,8 @@ async function runMatchedVolumes(options: {capacity: number; transitions: boolea
           count: harness.output('uint32', 1),
           overflow: harness.output('uint32', 1),
           requiredCount: harness.output('uint32', 1),
-          pairOverflow: harness.output('uint32', 1)
+          pairOverflow: harness.output('uint32', 1),
+          candidateOverflow: harness.output('uint32', 1)
         }
       }
     : undefined;

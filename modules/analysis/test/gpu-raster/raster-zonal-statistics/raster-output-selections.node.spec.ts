@@ -29,16 +29,16 @@ it('W3-12 accepts minimal terminal choices and rejects empty nested selections i
     {status: {incomplete: integer}}
   ];
   const zonal: GPURasterZonalStatisticsProps['output'][] = [
-    {cellCounts: integer},
-    {valueCounts: integer},
-    {sums: float},
-    {means: float},
-    {minimums: float},
-    {maximums: float},
-    {weightSums: float},
-    {variances: float},
-    {populationVariances: float},
-    {standardDeviations: float}
+    {cellCount: integer},
+    {validCount: integer},
+    {sum: float},
+    {mean: float},
+    {minimum: float},
+    {maximum: float},
+    {weightSum: float},
+    {sampleVariance: float},
+    {populationVariance: float},
+    {standardDeviation: float}
   ];
   // @ts-expect-error At least one terminal join output is required.
   const emptyJoin: GPURasterJoinOutput = {};
@@ -53,7 +53,7 @@ it('W3-12 accepts minimal terminal choices and rejects empty nested selections i
   // Preserve the pre-existing six-column base contract used by recipe Partial/Required mappings.
   const partialRecipeOverride: GPURasterZonalStatisticsOutput = {};
   // @ts-expect-error The six-column recipe contract does not promise population moments.
-  const unsupportedRecipePopulation: GPURasterZonalStatisticsOutput = {populationVariances: float};
+  const unsupportedRecipePopulation: GPURasterZonalStatisticsOutput = {populationVariance: float};
   void partialRecipeOverride;
   void unsupportedRecipePopulation;
   const grid = {

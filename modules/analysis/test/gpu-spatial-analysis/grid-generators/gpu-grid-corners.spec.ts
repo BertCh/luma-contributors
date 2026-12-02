@@ -15,6 +15,116 @@ import {createGeometryFixture} from '../outline-geometry/geometry-fixture';
 import {generateGridCorners} from './grid-generator-oracle';
 import {requireTestDevice} from '../../utils/require-test-device';
 
+it('GPUGridGenerator keeps representable lattice vertices and centers finite at float32 extremes', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const magnitude = 2 ** 127;
+  for (const [
+    gridType,
+    hexOrientation,
+    columns,
+    rows,
+    minX,
+    minY,
+    width,
+    height,
+    expectedCenters
+  ] of [
+    [
+      'square',
+      undefined,
+      2,
+      1,
+      -magnitude,
+      0,
+      magnitude,
+      1,
+      [-0.5 * magnitude, 0.5, 0.5 * magnitude, 0.5]
+    ],
+    [
+      'triangle',
+      undefined,
+      1,
+      1,
+      magnitude,
+      0,
+      2 ** 105,
+      1,
+      [magnitude + 2 ** 104, 1 / 3, magnitude + 2 ** 105, 2 / 3]
+    ],
+    [
+      'hex',
+      'pointy',
+      3,
+      1,
+      -1.5 * magnitude,
+      0,
+      magnitude,
+      magnitude,
+      [
+        -magnitude,
+        magnitude / Math.sqrt(3),
+        0,
+        magnitude / Math.sqrt(3),
+        magnitude,
+        magnitude / Math.sqrt(3)
+      ]
+    ],
+    [
+      'hex',
+      'flat',
+      1,
+      3,
+      0,
+      -1.5 * magnitude,
+      magnitude,
+      magnitude,
+      [
+        magnitude / Math.sqrt(3),
+        -magnitude,
+        magnitude / Math.sqrt(3),
+        0,
+        magnitude / Math.sqrt(3),
+        magnitude
+      ]
+    ]
+  ] as const) {
+    const count = getGPUGridCellCount(gridType, columns, rows);
+    const fixture = createGeometryFixture(device, {
+      inputs: {},
+      outputs: {
+        positions: {format: 'float32x2', length: count * getGPUGridVerticesPerCell(gridType)},
+        centers: {format: 'float32x2', length: count}
+      },
+      create: ({outputs, parameters}) =>
+        new GPUGridGenerator({
+          gridType,
+          hexOrientation,
+          columns,
+          rows,
+          parameters,
+          output: {positions: outputs['positions'] as never, centers: outputs['centers'] as never}
+        })
+    });
+    try {
+      const result = await fixture.run(
+        getGPUGridGeneratorParameterValues({minX, minY, cellWidth: width, cellHeight: height})
+      );
+      expect(result['positions'].every(Number.isFinite), gridType).toBe(true);
+      for (const [index, expected] of expectedCenters.entries()) {
+        const actual = result['centers'][index];
+        expect(Number.isFinite(actual), gridType).toBe(true);
+        expect(
+          Math.abs(actual - expected) / Math.max(1, Math.abs(expected)),
+          gridType
+        ).toBeLessThan(2 ** -21);
+      }
+    } finally {
+      fixture.destroy();
+    }
+  }
+});
+
 for (const gridType of ['square', 'hex', 'hexFlat'] as const) {
   it(`GPUGridGenerator unique ${gridType} corners match the polygon vertex union across frames`, async () => {
     const device = await getWebGPUTestDevice();

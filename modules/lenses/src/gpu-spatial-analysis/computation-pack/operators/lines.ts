@@ -684,10 +684,10 @@ export const LINES_OPERATORS: SpatialFamilyOperators = {
     descriptor: {scope: 'zonal', scopeSecondary: 'pairwise', reduction: 'sum'},
     variables: {
       'table.keys': 'category',
-      'table.counts': 'count',
-      'table.sumValues': 'measure',
-      'table.means': 'rate',
-      'table.maximums': 'measure',
+      'table.rowCount': 'count',
+      'table.sum': 'measure',
+      'table.mean': 'rate',
+      'table.maximum': 'measure',
       dwellTimes: 'measure',
       visitCounts: 'count'
     },

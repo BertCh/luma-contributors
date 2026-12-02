@@ -99,10 +99,10 @@ export async function run(device: Device): Promise<LensScenarioResult> {
         grid: terrain.grid,
         dem: zonalElevation,
         zones: zonalZones,
-        cellCounts: zoneCellCounts,
-        means: zoneMeans,
-        minimums: zoneMinimums,
-        maximums: zoneMaximums
+        cellCount: zoneCellCounts,
+        mean: zoneMeans,
+        minimum: zoneMinimums,
+        maximum: zoneMaximums
       });
     }
   });

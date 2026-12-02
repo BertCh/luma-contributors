@@ -25,20 +25,24 @@ import {
   GPUConstrainedDelaunayTriangulationOperation,
   type ConstrainedDelaunayTriangulationOperationProps
 } from './gpu-constrained-delaunay-triangulation-operation';
+import {validateConstrainedDelaunayMaximumFlips} from './gpu-constrained-delaunay-triangulation';
 
 export type CPUConstrainedDelaunayTriangulationInput = CPUPolygonTriangulationInput;
-export type CPUConstrainedDelaunayTriangulationOptions = CPUPolygonTriangulationOptions;
+export type CPUConstrainedDelaunayTriangulationOptions = CPUPolygonTriangulationOptions & {
+  /** Maximum Lawson flips per polygon, an integer from 1 to 4,294,967,294. Omit to flip to completion. */
+  maximumFlips?: number;
+};
 export type CPUConstrainedDelaunayTriangulationResult = CPUPolygonTriangulationResult & {
   converged: Uint32Array;
 };
 
 /**
- * Triangulates polygon slices and flips strictly illegal interior edges to completion. The first
+ * Triangulates polygon slices and flips strictly illegal interior edges. The first
  * illegal pair/side in slice order is flipped, as in the GPU kernel; cocircular edges stay put.
+ * When maximumFlips is supplied, a polygon with illegal edges remaining after that many flips
+ * keeps its valid mesh and reports converged=0. Omit the budget to flip to completion.
  *
  * What differs from the GPU contributor:
- * - maximumFlips is ignored: Lawson flipping continues until no strictly illegal convex
- *   quadrilateral remains. Every valid polygon then has converged=1; failed polygons have 0.
  * - The initial triangulation uses budgeted un-hashed Earcut and the selected monotone route,
  *   as documented by computePolygonTriangulationOnCPU. GPU hashing can change the initial slices.
  * - Arbitrary-precision predicates accept all finite float32 exponent spans, without the GPU
@@ -46,11 +50,22 @@ export type CPUConstrainedDelaunayTriangulationResult = CPUPolygonTriangulationR
  * - Inconsistent arrays throw with the argument name. Nonfinite live rings fail; subnormals
  *   retain their exact values. Output slices, padding and allocation limits are retained.
  *
- * @throws Error naming the inconsistent geometry array or indexCapacity.
+ * @throws Error naming the inconsistent geometry array or an invalid option.
  */
 export function computeConstrainedDelaunayTriangulationOnCPU(
   input: CPUConstrainedDelaunayTriangulationInput,
   options: CPUConstrainedDelaunayTriangulationOptions
+): CPUConstrainedDelaunayTriangulationResult {
+  const {maximumFlips} = options;
+  validateConstrainedDelaunayMaximumFlips('constrained-delaunay', maximumFlips);
+  return triangulateConstrainedDelaunayOnCPU(input, options, maximumFlips);
+}
+
+/** Runs after the caller has validated the flip budget. */
+function triangulateConstrainedDelaunayOnCPU(
+  input: CPUConstrainedDelaunayTriangulationInput,
+  options: CPUPolygonTriangulationOptions,
+  maximumFlips: number | undefined
 ): CPUConstrainedDelaunayTriangulationResult {
   const initial = computePolygonTriangulationOnCPU(input, options);
   const result = {...initial, converged: new Uint32Array(initial.valid.length)};
@@ -64,10 +79,11 @@ export function computeConstrainedDelaunayTriangulationOnCPU(
     indices[3 * row + 1],
     indices[3 * row + 2]
   ];
-  for (let polygon = 0; polygon < result.valid.length; polygon++) {
+  polygonLoop: for (let polygon = 0; polygon < result.valid.length; polygon++) {
     if (!result.valid[polygon]) continue;
     const start = triangleOffsets[polygon];
     const end = triangleOffsets[polygon + 1];
+    let flipCount = 0;
     let changed: boolean;
     do {
       changed = false;
@@ -107,8 +123,11 @@ export function computeConstrainedDelaunayTriangulationOnCPU(
                 ) <= 0
               )
                 continue;
+              // The scan after the final flip only checks whether the polygon has converged.
+              if (flipCount === maximumFlips) continue polygonLoop;
               indices.set([firstOpposite, secondOpposite, secondVertex], 3 * firstRow);
               indices.set([secondOpposite, firstOpposite, firstVertex], 3 * secondRow);
+              flipCount++;
               changed = true;
               break;
             }
@@ -126,7 +145,7 @@ export type CPUConstrainedDelaunayTriangulationOperationProps =
   ConstrainedDelaunayTriangulationOperationProps &
     Pick<CPUConstrainedDelaunayTriangulationOptions, 'storage'>;
 
-/** CPU constrained triangulation twin; no GPU work, flip, scratch or exponent-span budgets. */
+/** CPU constrained triangulation twin with an optional per-polygon flip budget. */
 export class CPUConstrainedDelaunayTriangulationOperation extends GPUCPUOperation {
   constructor(props: CPUConstrainedDelaunayTriangulationOperationProps) {
     props = captureConstructionFields(props, [
@@ -168,6 +187,7 @@ export class CPUConstrainedDelaunayTriangulationOperation extends GPUCPUOperatio
     );
     validateCapacity(id, 'polygonCount', props.polygonCount);
     validateCapacity(id, 'indexCapacity', props.indexCapacity);
+    validateConstrainedDelaunayMaximumFlips(id, props.maximumFlips);
     resolveGPUSpatialContext(id, props.spatialContext);
     super({
       id,
@@ -182,14 +202,15 @@ export class CPUConstrainedDelaunayTriangulationOperation extends GPUCPUOperatio
         const polygonOffsets = getCPUOperationUint32Rows(id, inputs, 'polygonOffsets');
         if (polygonOffsets.length !== props.polygonCount + 1)
           throw new Error(`${id} polygonOffsets must hold polygonCount + 1 rows`);
-        const result = computeConstrainedDelaunayTriangulationOnCPU(
+        const result = triangulateConstrainedDelaunayOnCPU(
           {
             positions: getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2'),
             featureOffsets: getCPUOperationUint32Rows(id, inputs, 'featureOffsets'),
             polygonOffsets,
             ringOffsets: getCPUOperationUint32Rows(id, inputs, 'ringOffsets')
           },
-          props
+          props,
+          props.maximumFlips
         );
         return Object.fromEntries(
           Object.entries(operation.outputs).map(([port, output]) => [

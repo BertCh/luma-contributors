@@ -103,6 +103,10 @@ const filesystemListExceptions = new Map<string, string>([
       'release-package',
       'Lists TypeScript sources and inspects a package archive produced by the test.'
     ],
+    [
+      'public-export-inventory',
+      'Lists module TypeScript sources and reads its fixed JSON export pin and package manifest.'
+    ],
     ['root-files-roadmap-handoff', 'Lists TypeScript files and reads a fixed JSON baseline.'],
     ['test-changed-cli', 'Lists generated tier receipts in temporary checkouts.'],
     ['test-selection-rules', 'Walks the checkout to build the inventory used by this guard.'],
@@ -242,6 +246,10 @@ beforeAll(async () => {
     addTreeScanner(prefix, upstreamGuard);
   }
   for (const prefix of ['docs', 'examples', 'website']) addTreeScanner(prefix, publicSurface);
+  // Wholesale re-exports are checked across every package's source tree.
+  for (const prefix of ['modules/analysis/src', 'modules/lenses/src', 'modules/kepler/src']) {
+    addTreeScanner(prefix, `${administration}/public-export-inventory.node.spec.ts`);
+  }
   for (const prefix of ['docs/api', 'docs/lens-records']) {
     addTreeScanner(prefix, `${ontology}/analysis-experience/website-inventory.node.spec.ts`);
   }
@@ -539,7 +547,8 @@ it('keeps the distance-field content edit focused on its importers', () => {
   const path = 'modules/analysis/src/raster-analysis/distance-field/index.ts';
   const result = plan(path, 'focused', false);
   expect(result.tier).toBe('focused');
-  expect(result.node.length).toBeLessThanOrEqual(69);
+  // 72 after the release pass of 2026-12-01 added importers (explorer contour seed, recipe stages).
+  expect(result.node.length).toBeLessThanOrEqual(72);
   expect(result.node).toContain(`${ontology}/catalog-status-source.node.spec.ts`);
   expect(result.headless).toEqual(
     expect.arrayContaining([
@@ -566,7 +575,7 @@ it('keeps the distance-field content edit focused on its importers', () => {
   ];
   expect([...result.node, ...result.headless]).toEqual(expect.arrayContaining(directSpecs));
   expect(result.headless.length).toBeLessThanOrEqual(11);
-  expect(result.typecheckRoots.length).toBeLessThanOrEqual(88);
+  expect(result.typecheckRoots.length).toBeLessThanOrEqual(91);
   expect(result.checks).toEqual([]);
   expect(result.typecheckRoots.some(root => /^(scripts|website)\//.test(root))).toBe(false);
   expect(
@@ -833,7 +842,7 @@ it('bounds the focused structural distance-field edit with unknown old names', (
   const path = 'modules/analysis/src/raster-analysis/distance-field/index.ts';
   const content = plan(path, 'focused', false);
   const structural = plan(path, 'focused');
-  expect(structural.node.length + structural.headless.length).toBeLessThanOrEqual(162);
+  expect(structural.node.length + structural.headless.length).toBeLessThanOrEqual(166);
   expect(structural.typecheckRoots.length).toBeLessThanOrEqual(2 * content.typecheckRoots.length);
 });
 

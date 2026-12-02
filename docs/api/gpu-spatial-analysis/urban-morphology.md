@@ -266,7 +266,9 @@ polygon union for each building's component; only exterior rings contribute to p
 courtyards are excluded. Input shells must be counterclockwise and holes clockwise. This matches the
 bounded `momepy.perimeter_wall(..., buffer=0)` workflow, including isolated footprints. Desired buffer
 or repair operations are explicit upstream geometry preparation. At most 64 buildings are supported
-in this optional branch (1,024 for adjacency alone). `structures.overlays` returns every union's
+in this optional branch (1,024 for adjacency alone). To supply `output.structurePerimeters`,
+include `structures`. Caller-owned destinations must have disjoint logical byte ranges from
+recipe inputs and other destinations. `structures.overlays` returns every union's
 geometry and independent capacity evidence; incomplete unions publish NaN perimeter. Returned
 `components` preserves the canonical smallest building ID.
 

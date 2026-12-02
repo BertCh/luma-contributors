@@ -575,7 +575,7 @@ export type GPURasterFractionalZonalStatisticsProps = {
     /** Extensive totals retain input units; density/intensive integrals have input units times area. */
     totals: GraphDataView<'float32'>;
     /** Coverage-fraction weighted mean in input units, independent of the area model. */
-    means: GraphDataView<'float32'>;
+    mean: GraphDataView<'float32'>;
     /** Covered area in coordinate units squared, ground square meters, or cellAreas units. */
     coveredArea: GraphDataView<'float32'>;
     /** Valid-value area in the same units as coveredArea. */
@@ -607,7 +607,7 @@ export class GPURasterFractionalZonalStatistics implements GPUCommandNodeProduce
       coverage: snapshotFractionalCoverageOutput(captured.coverage),
       output: captureConstructionFields(captured.output, [
         'totals',
-        'means',
+        'mean',
         'coveredArea',
         'validArea',
         'validity'
@@ -632,7 +632,7 @@ export class GPURasterFractionalZonalStatistics implements GPUCommandNodeProduce
         parameters: ['float32'],
         cellAreas: ['float32'],
         'output.totals': ['float32'],
-        'output.means': ['float32'],
+        'output.mean': ['float32'],
         'output.coveredArea': ['float32'],
         'output.validArea': ['float32'],
         'output.validity': ['uint32']
@@ -910,7 +910,7 @@ summary[summaryOffset+index*4u+2u]=select(getNaN(),covered,aligned);summary[summ
           {name: 'coverageComplete', view: coverageComplete, type: 'u32', access: 'read'},
           {name: 'zoneValidity', view: coverage.zoneValidity, type: 'u32', access: 'read'},
           {name: 'totals', view: output.totals, type: 'f32', access: 'read_write'},
-          {name: 'means', view: output.means, type: 'f32', access: 'read_write'},
+          {name: 'means', view: output.mean, type: 'f32', access: 'read_write'},
           {name: 'covered', view: output.coveredArea, type: 'f32', access: 'read_write'},
           {name: 'observed', view: output.validArea, type: 'f32', access: 'read_write'},
           {name: 'validity', view: output.validity, type: 'u32', access: 'read_write'}

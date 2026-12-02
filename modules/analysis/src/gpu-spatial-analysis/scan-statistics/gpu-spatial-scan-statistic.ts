@@ -190,7 +190,7 @@ export type GPUSpatialScanStatisticProps = {
   model?: GPUSpatialScanModel;
   /**
    * Observed case counts per (zone, time bucket), indexed `zone * timeBuckets + bucket`, the
-   * layout of `GPUTemporalReduction` counts. The total must be below 2^32.
+   * layout of `GPUTemporalReduction.validCount`. The total must be below 2^32.
    */
   cases: GraphDataView<'uint32'>;
   /**

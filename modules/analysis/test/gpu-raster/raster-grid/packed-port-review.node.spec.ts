@@ -55,7 +55,7 @@ function createFixture() {
     quantity: 'intensive' as const,
     output: {
       totals: view('float32', 1),
-      means: view('float32', 1),
+      mean: view('float32', 1),
       coveredArea: view('float32', 1),
       validArea: view('float32', 1),
       validity: view('uint32', 1)

@@ -58,10 +58,10 @@ export function validateZonalStatisticsReadWriteDispatches(
       id,
       {pointFeatureRows: row},
       {
-        counts: output.counts,
-        valueCounts: output.valueCounts,
-        minima: output.minima,
-        maxima: output.maxima
+        pointCount: output.pointCount,
+        validCount: output.validCount,
+        minimum: output.minimum,
+        maximum: output.maximum
       }
     );
     if (atomicSums)
@@ -69,8 +69,8 @@ export function validateZonalStatisticsReadWriteDispatches(
         id,
         {pointFeatureRows: row},
         {
-          sums: output.sums,
-          weightSums: output.weightSums
+          sum: output.sum,
+          weightSum: output.weightSum
         }
       );
   }
@@ -83,26 +83,26 @@ export function validateZonalStatisticsReadWriteDispatches(
         id,
         {[name]: chunk},
         {
-          sums: atomicSums && !props.weights ? output.sums : undefined,
-          weightSums: atomicSums && name === 'weights' ? output.weightSums : undefined,
-          minima: name === 'values' ? output.minima : undefined,
-          maxima: name === 'values' ? output.maxima : undefined
+          sum: atomicSums && !props.weights ? output.sum : undefined,
+          weightSum: atomicSums && name === 'weights' ? output.weightSum : undefined,
+          minimum: name === 'values' ? output.minimum : undefined,
+          maximum: name === 'values' ? output.maximum : undefined
         }
       );
-  if (plan.needMeans)
+  if (plan.needMean)
     validateCellReadWriteDispatch(
       id,
       {
-        sums: output.sums,
-        valueCounts: props.weights ? undefined : output.valueCounts,
-        weightSums: props.weights ? output.weightSums : undefined
+        sum: output.sum,
+        validCount: props.weights ? undefined : output.validCount,
+        weightSum: props.weights ? output.weightSum : undefined
       },
-      {means: output.means}
+      {mean: output.mean}
     );
   if (plan.needDensities)
     validateCellReadWriteDispatch(
       id,
-      {counts: output.counts, areas: props.areas ?? output.featureAreas},
+      {pointCount: output.pointCount, areas: props.areas ?? output.featureAreas},
       {
         densities: output.densities
       }
@@ -110,18 +110,18 @@ export function validateZonalStatisticsReadWriteDispatches(
   if (plan.needWeightedDensities)
     validateCellReadWriteDispatch(
       id,
-      {weightSums: output.weightSums, areas: props.areas ?? output.featureAreas},
+      {weightSum: output.weightSum, areas: props.areas ?? output.featureAreas},
       {
         weightedDensities: output.weightedDensities
       }
     );
-  if (plan.needVariances)
+  if (plan.needVariance)
     validateCellReadWriteDispatch(
       id,
-      {valueCounts: output.valueCounts, weightSums: props.weights ? output.weightSums : undefined},
+      {validCount: output.validCount, weightSum: props.weights ? output.weightSum : undefined},
       {
-        variances: output.variances,
-        standardDeviations: output.standardDeviations
+        variance: output.variance,
+        standardDeviation: output.standardDeviation
       }
     );
 }
@@ -163,7 +163,7 @@ export function validateZonalStatisticsBindings<Parameters>(
   validateGraphChunkBindingRanges(graph, id, views);
   const scratch: [string, number][] = [];
   if (
-    plan.needCounts ||
+    plan.needPointCount ||
     plan.needValueStatistics ||
     plan.needGPUAreas ||
     plan.needDensities ||
@@ -185,7 +185,7 @@ export function validateZonalStatisticsBindings<Parameters>(
       scratch.push(['prepare parameter slot', 12]);
     }
   }
-  if (sortedSums || plan.needVariances)
+  if (sortedSums || plan.needVariance)
     scratch.push(
       ['point sort and deviation scratch', pointCount * 4],
       ['segment offsets scratch', (featureCount + 1) * 4]

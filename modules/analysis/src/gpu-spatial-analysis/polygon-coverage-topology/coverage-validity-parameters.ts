@@ -10,7 +10,7 @@ export type GPUCoverageValidityParameters = {
   /**
    * Largest gap, in position units, that counts as an error: Shapely `gap_width`. Two segments of
    * different polygons that run nearly parallel within this distance are reported. `0` disables
-   * gap detection. Must be finite and non-negative.
+   * gap detection. Must be non-negative and encode as a finite float32 value.
    */
   gapWidth: number;
 };
@@ -24,7 +24,7 @@ export type GPUCoverageValidityParameters = {
  *
  * @param parameters Parameters to encode.
  * @param target Optional destination of at least 4 elements. A new array is returned when omitted.
- * @throws If the gap width is not finite, is negative, or `target` is too short.
+ * @throws If the gap width is negative or encodes as a nonfinite float32, or `target` is too short.
  */
 export function getGPUCoverageValidityParameterValues(
   parameters: GPUCoverageValidityParameters,
@@ -36,8 +36,8 @@ export function getGPUCoverageValidityParameterValues(
     );
   }
   const {gapWidth} = parameters;
-  if (!Number.isFinite(gapWidth) || gapWidth < 0) {
-    throw new Error('Coverage validity gapWidth must be finite and non-negative');
+  if (!Number.isFinite(gapWidth) || gapWidth < 0 || !Number.isFinite(Math.fround(gapWidth))) {
+    throw new Error('Coverage validity gapWidth must be non-negative and finite as float32');
   }
   target.set([gapWidth, 0, 0, 0]);
   return target;

@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {Device} from '@luma.gl/core';
 import {validateRasterStorageBindings} from './raster-grid/raster-storage-preflight';
 import {
   type GPUCommandGraph,
   type GPUCommandNode,
   type GPUCommandNodeProducer,
+  type GraphBufferHandle,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {CompiledProjection, ProjectionShader} from '@luma.gl/graph/gpu-project';
@@ -34,6 +36,7 @@ import {
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   GPUParameterBuffer,
+  destroyPendingGPUParameterBuffers,
   validateGPUStorageBindingByteLength,
   validateRequirement,
   getGraphOutputViews as getRasterPreflightOutputViews
@@ -71,10 +74,10 @@ export type GPURasterReprojectionProps = {
    * output.labels for exact native integer nearest sampling.
    */
   method?: 'nearest' | 'bilinear';
-  /** Defaults to propagate. strict is its legacy spelling; renormalize redistributes
-   * the weights of valid interpolation taps.
+  /** Defaults to propagate, which requires every positive-weight interpolation tap to be valid.
+   * Renormalize redistributes the weights of valid interpolation taps.
    */
-  noDataPolicy?: 'strict' | 'propagate' | 'renormalize';
+  noDataPolicy?: 'propagate' | 'renormalize';
   /** Per-frame affines packed by getGPURasterReprojectionParameterValues; shapes stay fixed. */
   parameters?: GraphDataView<'float32'>;
   output: GPURasterReprojectionOutput;
@@ -268,6 +271,13 @@ function snapshotRasterReprojectionProps(inputProps: GPURasterReprojectionProps)
   });
 }
 
+function importRasterParameterBuffer<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  {id, buffer}: GPUParameterBuffer
+): GraphBufferHandle {
+  return graph.importBuffer({id, byteLength: buffer.byteLength, usage: buffer.usage}, buffer);
+}
+
 /**
  * Destination-driven grid alignment/reprojection. Generates destination centers and projects them
  * inside the sampling kernel, without full-destination scratch buffers. It inverts the source affine
@@ -300,15 +310,22 @@ export class GPURasterReprojection implements GPUCommandNodeProducer {
   readonly props: ReturnType<typeof snapshotRasterReprojectionProps>;
   private readonly projectionShader?: ProjectionShader;
   private projectionParameters?: GPUParameterBuffer<'uint32'>;
-  private projectionRegistered = false;
+  private projectionParameterBuffer?: GraphBufferHandle;
+  private projectionParameterView?: GraphDataView<'uint32'>;
+  private readonly registeredPasses = new Set<string>();
+  private readonly transientBuffers = new Map<string, GraphBufferHandle>();
+  private parameterCleanupPending = false;
   private affineParameters?: GPUParameterBuffer<'float32'>;
+  private affineParameterBuffer?: GraphBufferHandle;
+  private affineParameterView?: GraphDataView<'float32'>;
+  /** Device of the parameter allocations, for retrying a failed allocation's cleanup. */
+  private parameterDevice?: Device;
   constructor(inputProps: GPURasterReprojectionProps) {
     const props = snapshotRasterReprojectionProps(inputProps);
     this.id = props.id ?? 'raster-reprojection';
     validateRasterOption(this.id, 'method', props.method ?? 'bilinear', ['nearest', 'bilinear']);
     validateRasterOption(this.id, 'noDataPolicy', props.noDataPolicy ?? 'propagate', [
       'propagate',
-      'strict',
       'renormalize'
     ]);
     this.props = props;
@@ -365,11 +382,24 @@ export class GPURasterReprojection implements GPUCommandNodeProducer {
     );
     getGPURasterReprojectionParameterValues(props);
   }
+  /**
+   * Releases the parameter buffers this contributor owns. If the device refuses to destroy a buffer
+   * left by a failed parameter allocation, that buffer stays pending: call `destroy()` again to
+   * retry (any later parameter-buffer operation on the device also retries it).
+   */
   destroy(): void {
+    this.parameterCleanupPending = true;
     this.projectionParameters?.destroy();
     this.projectionParameters = undefined;
+    this.projectionParameterBuffer = undefined;
+    this.projectionParameterView = undefined;
     this.affineParameters?.destroy();
     this.affineParameters = undefined;
+    this.affineParameterBuffer = undefined;
+    this.affineParameterView = undefined;
+    // A failed allocation never reached this contributor; retry its refused cleanup here.
+    if (this.parameterDevice) destroyPendingGPUParameterBuffers(this.parameterDevice);
+    this.parameterCleanupPending = false;
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
@@ -393,11 +423,16 @@ export class GPURasterReprojection implements GPUCommandNodeProducer {
       }
     );
 
-    // Projection parameters belong to one graph; rebuilding requires a new contributor.
+    // Rebuilding a scheduled reprojection requires a new contributor.
     validateRequirement(
       this.id,
-      !this.projectionRegistered,
+      !this.registeredPasses.has(`${this.id}-sample`),
       'getCommandNodes can run once; construct a new contributor for another graph'
+    );
+    validateRequirement(
+      this.id,
+      !this.parameterCleanupPending,
+      'projection parameter cleanup is pending. Call destroy() before retrying getCommandNodes'
     );
     const {id, props} = this;
     const source = props.sourceGrid,
@@ -436,34 +471,66 @@ export class GPURasterReprojection implements GPUCommandNodeProducer {
       GPU_RASTER_REPROJECTION_PARAMETER_LENGTH * Float32Array.BYTES_PER_ELEMENT,
       'use a device with at least 80 bytes per storage binding'
     );
-    let parameterView: GraphDataView<'uint32'> | undefined;
-    if (shader && projectionValues) {
-      this.projectionParameters = new GPUParameterBuffer(graph.device, {
-        id: `${id}-projection-parameters`,
-        format: 'uint32',
-        length: projectionValues.length,
-        values: projectionValues
-      });
-      parameterView = this.projectionParameters.importToGraph(graph);
-      this.projectionRegistered = true;
-    }
-    const nativeLabels = props.output.labels !== undefined;
-    const labelType: 'u32' | 'i32' = props.input.format === 'uint32' ? 'u32' : 'i32';
-    const band = nativeLabels
-      ? nativeMosaicSamplers.has(this)
-        ? {band: props.input as GPURasterBufferBand, nodes: []}
-        : getRasterLabelBandNodes(graph, id, props.input, source)
-      : getRasterBufferBandNodes(graph, id, props.input, source, true);
-    let affineParameters = props.parameters;
-    if (!affineParameters) {
+    this.parameterDevice = graph.device;
+    // Allocate before importing anything so an affine allocation error leaves the graph untouched.
+    if (!props.parameters) {
       this.affineParameters ??= new GPUParameterBuffer(graph.device, {
         id: `${id}-affine-parameters`,
         format: 'float32',
         length: GPU_RASTER_REPROJECTION_PARAMETER_LENGTH,
         values: getGPURasterReprojectionParameterValues(props)
       });
-      affineParameters = this.affineParameters.importToGraph(graph);
     }
+    if (projectionValues && !this.projectionParameterBuffer) {
+      try {
+        this.projectionParameters = new GPUParameterBuffer(graph.device, {
+          id: `${id}-projection-parameters`,
+          format: 'uint32',
+          length: projectionValues.length,
+          values: projectionValues
+        });
+        this.projectionParameterBuffer = importRasterParameterBuffer(
+          graph,
+          this.projectionParameters
+        );
+      } catch (error) {
+        const stage = this.projectionParameters ? 'import' : 'allocation';
+        try {
+          this.destroy();
+        } catch (cleanupError) {
+          throw new AggregateError(
+            [error, cleanupError],
+            `${id} projection parameter ${stage} and cleanup failed`,
+            {cause: error}
+          );
+        }
+        throw error;
+      }
+    }
+    if (this.projectionParameterBuffer) {
+      this.projectionParameterView ??= graph.createDataView(this.projectionParameterBuffer, {
+        format: 'uint32',
+        length: this.projectionParameters!.length
+      });
+    }
+    const parameterView = this.projectionParameterView;
+    let affineParameters = props.parameters;
+    if (!affineParameters) {
+      const parameterBuffer = this.affineParameters!;
+      this.affineParameterBuffer ??= importRasterParameterBuffer(graph, parameterBuffer);
+      this.affineParameterView ??= graph.createDataView(this.affineParameterBuffer, {
+        format: 'float32',
+        length: parameterBuffer.length
+      });
+      affineParameters = this.affineParameterView;
+    }
+    const nativeLabels = props.output.labels !== undefined;
+    const labelType: 'u32' | 'i32' = props.input.format === 'uint32' ? 'u32' : 'i32';
+    const band = nativeLabels
+      ? nativeMosaicSamplers.has(this)
+        ? {band: props.input as GPURasterBufferBand, nodes: []}
+        : getRasterLabelBandNodes(graph, id, props.input, source, this.transientBuffers)
+      : getRasterBufferBandNodes(graph, id, props.input, source, true, this.transientBuffers);
     const destinationPosition = `let destinationColumn=f32(index%${destination.width}u)${shader ? `+${destination.pixelInterpretation === 'area' ? '0.5' : '0.0'}` : '-readAffine(18u)'};
 let destinationRow=f32(index/${destination.width}u)${shader ? `+${destination.pixelInterpretation === 'area' ? '0.5' : '0.0'}` : '-readAffine(19u)'};
 let destinationPosition=vec2f(readAffine(0u)*destinationColumn+readAffine(1u)*destinationRow+readAffine(4u), readAffine(2u)*destinationColumn+readAffine(3u)*destinationRow+readAffine(5u));`;
@@ -477,9 +544,9 @@ let position=vec2f(relativeX.x+relativeX.y, relativeY.x+relativeY.y);`
     : `let position=projected.position+vec2f(readAffine(11u), readAffine(12u));`
 }`
       : 'let position=destinationPosition;';
-    return [
+    const nodes = [
       ...band.nodes,
-      createWGSLKernelNode(graph, {
+      createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-sample`,
         operation: 'GPURasterReprojection',
         invocationCount: count,
@@ -524,6 +591,10 @@ ${props.method === 'nearest' ? `let sampleColumn=i32(floor(column))+select(0,1,f
 valid=valid&&weightSum>0.0;let result=total/select(1.0,weightSum,weightSum>0.0);valid=valid&&isFiniteValue(result);values[valuesOffset+index]=select(bitcast<f32>(0x7fc00000u | (index & 0u)),result,valid);validity[validityOffset+index]=u32(valid);${nativeLabels ? 'labels[labelsOffset+index]=label;' : ''}`
       })
     ];
+    // graph.add is not transactional: once nodes are returned, a scheduling failure leaves the graph
+    // partially built, so a retry needs a new graph and contributor.
+    this.registeredPasses.add(`${id}-sample`);
+    return nodes;
   }
 }
 

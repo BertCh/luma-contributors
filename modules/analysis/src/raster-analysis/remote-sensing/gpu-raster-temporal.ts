@@ -53,7 +53,8 @@ export type GPURasterTemporalProps<Rows extends RasterScalarView = GraphDataView
   dateAxis?: GPURasterIrregularDateAxis;
   output: {
     values: RasterTimeSeriesView<'float32', Rows>;
-    counts: RasterTimeSeriesView<'uint32', Rows>;
+    /** Accepted observations per cell, or per fitting window for Savitzky–Golay. */
+    validCount: RasterTimeSeriesView<'uint32', Rows>;
     chosenSlice: RasterTimeSeriesView<'uint32', Rows>;
     status: RasterTimeSeriesView<'uint32', Rows>;
   };
@@ -88,7 +89,7 @@ export class GPURasterTemporal<Rows extends RasterScalarView = GraphDataView>
         formats: ['uint32x2']
       },
       'output.values': {required: true, viewType: 'either', formats: ['float32']},
-      'output.counts': {required: true, viewType: 'either', formats: ['uint32']},
+      'output.validCount': {required: true, viewType: 'either', formats: ['uint32']},
       'output.chosenSlice': {required: true, viewType: 'either', formats: ['uint32']},
       'output.status': {required: true, viewType: 'either', formats: ['uint32']}
     });
@@ -148,8 +149,8 @@ export class GPURasterTemporal<Rows extends RasterScalarView = GraphDataView>
         view: props.output.values,
         entriesPerCell: props.operation === 'savitzky-golay' ? props.sliceCount : 1
       },
-      'output.counts': {
-        view: props.output.counts,
+      'output.validCount': {
+        view: props.output.validCount,
         entriesPerCell: props.operation === 'savitzky-golay' ? props.sliceCount : 1
       },
       'output.chosenSlice': {
@@ -196,7 +197,7 @@ export class GPURasterTemporal<Rows extends RasterScalarView = GraphDataView>
         ...(props.mask ? [rasterBinding('mask', props.mask)] : []),
         ...(useDates ? [getGPURasterDateAxisBinding(props.dateAxis!)] : []),
         ...Object.entries(props.output).map(([name, view]) =>
-          rasterBinding(`output${name}`, view, true)
+          rasterBinding(name === 'validCount' ? 'outputcounts' : `output${name}`, view, true)
         )
       ],
       declarations:

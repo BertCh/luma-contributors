@@ -9,10 +9,10 @@ import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {TIME_WORDS_WGSL} from '../../dataframe-analysis/time-window-filter/time-words';
 import {getEffectiveMaximumGapWGSL} from '../trajectory-analysis/trajectory-common';
-import type {GPUTrajectoryKalmanResolvedProps} from './gpu-trajectory-kalman';
+import type {GPUTrajectoryKalmanProps} from './gpu-trajectory-kalman';
 
 /** Filter/smoother time helpers: the `times` binding type, WGSL and the `delta` scaling. @internal */
-export function getKalmanTimeSource(props: GPUTrajectoryKalmanResolvedProps): {
+export function getKalmanTimeSource(props: GPUTrajectoryKalmanProps): {
   bindingType: 'f32' | 'u32';
   source: string;
   deltaExpression: string;
@@ -20,7 +20,7 @@ export function getKalmanTimeSource(props: GPUTrajectoryKalmanResolvedProps): {
   const timeUnitsPerSecond = props.timeUnitsPerSecond ?? 1;
   const deltaExpression =
     timeUnitsPerSecond === 1 ? 'elapsed' : `elapsed / ${getWGSLFloatLiteral(timeUnitsPerSecond)}`;
-  if (props.times.format !== 'uint32x2') {
+  if (props.timestamps.format !== 'uint32x2') {
     return {
       bindingType: 'f32',
       source: `fn isRowTimeFinite(row: u32) -> bool { return finite(times[timesOffset + row]); }
@@ -42,7 +42,7 @@ fn rowElapsed(row: u32, previous: u32) -> f32 { return timeWordsDifferenceToF32(
 export function createFullCovarianceKalmanNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUTrajectoryKalmanResolvedProps,
+  props: GPUTrajectoryKalmanProps,
   metadata: KalmanLocalMetadata<Parameters>
 ): GPUCommandNode<Parameters>[] {
   const {origins} = metadata;
@@ -100,13 +100,13 @@ ${writable ? `fn store${capitalized}(row: u32, value: ${type}) { let base = ${na
       id: `${id}-filter`,
       operation: 'GPUTrajectoryKalman',
       variant: `full-covariance-filter${wordSuffix}`,
-      invocationCount: props.offsets.length - 1,
+      invocationCount: props.trackOffsets.length - 1,
       workgroupSize: 32,
       bindings: [
         {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
         {name: 'origins', view: origins, type: 'f32', access: 'read_write'},
-        {name: 'times', view: props.times, type: time.bindingType, access: 'read'},
-        {name: 'offsets', view: props.offsets, type: 'u32', access: 'read'},
+        {name: 'times', view: props.timestamps, type: time.bindingType, access: 'read'},
+        {name: 'offsets', view: props.trackOffsets, type: 'u32', access: 'read'},
         {name: 'parameters', view: props.parameters, type: 'f32', access: 'read'},
         {name: 'state', view: props.output.filteredState, type: 'f32', access: 'read_write'},
         {
@@ -169,11 +169,11 @@ for (var row = start; row < end; row++) {
         id: `${id}-smooth`,
         operation: 'GPUTrajectoryKalman',
         variant: `full-covariance-smooth${wordSuffix}`,
-        invocationCount: props.offsets.length - 1,
+        invocationCount: props.trackOffsets.length - 1,
         workgroupSize: 32,
         bindings: [
-          {name: 'times', view: props.times, type: time.bindingType, access: 'read'},
-          {name: 'offsets', view: props.offsets, type: 'u32', access: 'read'},
+          {name: 'times', view: props.timestamps, type: time.bindingType, access: 'read'},
+          {name: 'offsets', view: props.trackOffsets, type: 'u32', access: 'read'},
           {name: 'parameters', view: metadata.parameters, type: 'f32', access: 'read_write'},
           {name: 'state', view: props.output.filteredState, type: 'f32', access: 'read'},
           {name: 'covariance', view: props.output.filteredCovariance, type: 'f32', access: 'read'},

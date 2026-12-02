@@ -11,7 +11,10 @@ import {
   GPUParameterBuffer,
   importGraphBuffer
 } from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import {GPUTerrainContours} from '../../../src/gpu-terrain/terrain-analysis/index';
+import {
+  GPUTerrainContours,
+  type GPUTerrainContoursProps
+} from '../../../src/gpu-terrain/terrain-analysis/index';
 import {
   createInputBuffer,
   createOutputBuffer,
@@ -251,7 +254,7 @@ it('publishes into the first word of a long aggregate view and resets it on repl
   }
 });
 
-it('keeps aggregate publication after default and custom draws sharing its buffer', async () => {
+it('rejects aggregate overlap with a selected draw record and accepts a disjoint word', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   for (const drawLayout of [undefined, 'line-list'] as const) {
@@ -266,46 +269,49 @@ it('keeps aggregate publication after default and custom draws sharing its buffe
       const grid = makeGPURasterMetadata({width: 2, height: 2});
       const draw = commands.importToGraph(graph);
       const elevation = view('float32', new Float32Array([0, 1, 0, 1]));
-      const overflow = graph.createDataView(draw.buffer, {
-        format: 'uint32',
-        length: 3,
-        byteOffset: 4
-      });
+      const overflow = (byteOffset: number, length: number) =>
+        graph.createDataView(draw.buffer, {format: 'uint32', length, byteOffset});
       const count = view('uint32', new Uint32Array([99]));
       const level = view('float32', new Float32Array([0.5]));
-      graph.add(
-        new GPUTerrainContours({
-          grid,
-          elevation: {
-            id: 'dem',
-            format: 'float32',
-            storage: {kind: 'buffer', values: elevation.view}
-          },
-          levels: [
-            {
-              level: level.view,
-              vertices: graph.createDataView(view('float32', new Float32Array(4)).view.buffer, {
-                format: 'float32x2',
-                length: 2
-              }),
-              status: {count: count.view},
-              draw,
-              drawLayout
-            }
-          ],
-          output: {status: {overflow}}
-        })
-      );
+      const props = {
+        grid,
+        elevation: {
+          id: 'dem',
+          format: 'float32',
+          storage: {kind: 'buffer', values: elevation.view}
+        },
+        levels: [
+          {
+            level: level.view,
+            vertices: graph.createDataView(view('float32', new Float32Array(4)).view.buffer, {
+              format: 'float32x2',
+              length: 2
+            }),
+            status: {count: count.view},
+            draw,
+            drawCommandIndex: 1,
+            drawLayout
+          }
+        ],
+        output: {status: {overflow: overflow(20, 3)}}
+      } satisfies GPUTerrainContoursProps;
+      expect(() => new GPUTerrainContours(props)).toThrow(/draw.*overflow.*logical byte ranges/);
+
+      // The longer view includes a word in record 1, but only its first word in record 0 is written.
+      graph.add(new GPUTerrainContours({...props, output: {status: {overflow: overflow(4, 4)}}}));
       for (const hasSegment of [true, false]) {
         level.buffer.write(new Float32Array([hasSegment ? 0.5 : 100]));
         await fixture.run();
         expect(await readIntegers(count.buffer)).toEqual([Number(hasSegment)]);
         expect(await readUint32(commands.buffer, 8)).toEqual([
+          77,
+          0,
+          79,
+          0,
           drawLayout && !hasSegment ? 0 : 2,
+          drawLayout ? 1 : Number(hasSegment),
           0,
-          0,
-          0,
-          ...SENTINEL_WORDS
+          0
         ]);
       }
     } finally {

@@ -7,6 +7,7 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {FIND_LINE_WGSL} from '../line-segmentize/line-segmentize-kernels';
 import {GPU_LINE_NO_SOURCE} from '../line-segmentize/line-segmentize-types';
 
@@ -191,13 +192,13 @@ fn writeVertex(slot: u32, p: vec2<f32>) {
     return;
   }
   let continues = isContinuation(index, clip);
+  // This exclusive scan has already counted the line on continuation rows.
+  let lineIndex = lineIndices[lineIndicesOffset + index] - u32(continues);
+  if (lineIndex >= LINE_CAPACITY) { return; }
   var slot = starts[startsOffset + index];
   if (!continues) {
-    let lineIndex = lineIndices[lineIndicesOffset + index];
-    if (lineIndex < LINE_CAPACITY) {
-      outLineOffsets[outLineOffsetsOffset + lineIndex] = min(slot, CAPACITY);
-      ${props.outputSourceLineIndices ? 'outSourceLineIndices[outSourceLineIndicesOffset + lineIndex] = findLine(index);' : ''}
-    }
+    outLineOffsets[outLineOffsetsOffset + lineIndex] = min(slot, CAPACITY);
+    ${props.outputSourceLineIndices ? 'outSourceLineIndices[outSourceLineIndicesOffset + lineIndex] = findLine(index);' : ''}
     writeVertex(slot, getClippedStart(index, clip));
     slot += 1u;
   }
@@ -218,18 +219,14 @@ export function createLineClipPublishNode<Parameters>(
     capacity: number;
     lineCapacity: number;
     starts: GraphDataView<'uint32'>;
-    counts: GraphDataView<'uint32'>;
     lineIndices: GraphDataView<'uint32'>;
-    startFlags: GraphDataView<'uint32'>;
     totals: GraphDataView<'uint32'>;
     overflow: GraphDataView<'uint32'>;
   }
 ): GPUCommandNode<Parameters> {
   const bindings: WGSLKernelBinding[] = [
     {name: 'starts', view: props.starts, type: 'u32', access: 'read'},
-    {name: 'counts', view: props.counts, type: 'u32', access: 'read'},
     {name: 'lineIndices', view: props.lineIndices, type: 'u32', access: 'read'},
-    {name: 'startFlags', view: props.startFlags, type: 'u32', access: 'read'},
     {name: 'totals', view: props.totals, type: 'u32', access: 'read_write'},
     {name: 'overflowOut', view: props.overflow, type: 'u32', access: 'read_write'}
   ];
@@ -240,10 +237,18 @@ export function createLineClipPublishNode<Parameters>(
     variant: 'line-publish',
     bindings,
     invocationCount: 1,
-    body: `let vertexTotal = starts[startsOffset + ${last}u] + counts[countsOffset + ${last}u];
-  let lineTotal = lineIndices[lineIndicesOffset + ${last}u] + startFlags[startFlagsOffset + ${last}u];
+    declarations: getBinarySearchWGSL('lineIndices'),
+    body: `// The final input vertex cannot start a segment, so the exclusive scans end at the totals.
+  let vertexTotal = starts[startsOffset + ${last}u];
+  let lineTotal = lineIndices[lineIndicesOffset + ${last}u];
   let lineClamped = min(lineTotal, ${props.lineCapacity}u);
-  totals[totalsOffset] = min(vertexTotal, ${props.capacity}u);
+  var vertexPrefix = vertexTotal;
+  if (lineClamped < lineTotal) {
+    // The exclusive scan first counts the rejected line one row after its start.
+    let firstRejected = upperBoundLineIndices(0u, ${props.starts.length}u, lineClamped) - 1u;
+    vertexPrefix = starts[startsOffset + firstRejected];
+  }
+  totals[totalsOffset] = min(vertexPrefix, ${props.capacity}u);
   totals[totalsOffset + 1u] = lineClamped;
   totals[totalsOffset + 2u] = vertexTotal;
   totals[totalsOffset + 3u] = lineTotal;

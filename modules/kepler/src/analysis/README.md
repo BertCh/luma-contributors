@@ -197,11 +197,11 @@ not a GeoDa equivalence or a precision guarantee for tightly clustered geographi
 | `status.validCellCount` | Cells passing the final prediction/variance gate |
 | `status.noDataCellCount` | All cells failing that final gate |
 | `status.invalidCount` | Core cells rejected for invalid settings or insufficient distinct neighbors |
-| `status.uncertainCount` | Core cells rejected for an unreliable solve or variance |
+| `status.unresolvedCount` | Core cells rejected for an unreliable solve or variance |
 
 The wrapper writes NaN to both prediction and variance when the final gate fails. Final arithmetic
 overflow can add no-data cells beyond the core categories; do not derive `noDataCellCount` by adding
-`invalidCount` and `uncertainCount`. The contributor does not expose retained-neighbor counts or
+`invalidCount` and `unresolvedCount`. The contributor does not expose retained-neighbor counts or
 per-cell reason codes, so the adapter does not fabricate an IDW-style samples column. Variance is
 model-based prediction uncertainty, not observed error or an automatically calibrated interval.
 

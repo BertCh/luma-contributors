@@ -35,6 +35,7 @@ function makeVector<Format extends 'float32' | 'uint32'>(
 ): GPUVector<Format> {
   return new GPUVector({
     type: 'data',
+    name: 'shadow-attribute',
     format,
     data: [
       new GPUData({

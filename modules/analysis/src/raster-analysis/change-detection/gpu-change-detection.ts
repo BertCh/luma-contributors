@@ -237,8 +237,25 @@ export class GPUChangeDetection<Rows extends RasterTimeSeriesScalarView = GraphD
       'dateAxis',
       'output'
     ]);
+    const dateAxis =
+      captured.dateAxis &&
+      captureConstructionFields(captured.dateAxis, ['acquisitionTimes', 'temporalContext']);
     const props = Object.freeze({
       ...captured,
+      ...(dateAxis && {
+        dateAxis: Object.freeze({
+          ...dateAxis,
+          temporalContext:
+            dateAxis.temporalContext &&
+            captureConstructionFields(dateAxis.temporalContext, [
+              'unit',
+              'epoch',
+              'encoding',
+              'timeZone',
+              'axis'
+            ])
+        })
+      }),
       output: captureConstructionFields(captured.output ?? {}, [
         'difference',
         'logRatio',
@@ -500,7 +517,20 @@ fn isMissingAt(cell: u32, slice: u32, value: f32) -> bool {
         bindings.push(write('percentChangeOut', output.percentChange, 'f32'));
         defaults.push('percentChangeOut[percentChangeOutOffset + index] = quietNan();');
         compute.push(`if (before != 0.0) {
-    percentChangeOut[percentChangeOutOffset + index] = 100.0 * (after - before) / abs(before);
+    // Above 2^100 the subtraction or the product by 100 can overflow. Scale both operands by a
+    // runtime power of two (exact, and not foldable by fast-math reassociation, which Metal applied
+    // to constant scale factors), so the quotient equals the direct expression whenever that one is
+    // finite.
+    let magnitude = max(abs(after), abs(before));
+    if (magnitude >= 0x1p100) {
+      let exponent = frexp(magnitude).exp;
+      let scaledAfter = ldexp(after, -exponent);
+      let scaledBefore = ldexp(before, -exponent);
+      percentChangeOut[percentChangeOutOffset + index] =
+        100.0 * (scaledAfter - scaledBefore) / abs(scaledBefore);
+    } else {
+      percentChangeOut[percentChangeOutOffset + index] = 100.0 * (after - before) / abs(before);
+    }
   }`);
       }
       nodes.push(
@@ -539,7 +569,23 @@ fn isMissingAt(cell: u32, slice: u32, value: f32) -> bool {
       if (output.changeMagnitude) {
         bindings.push(write('magnitudeOut', output.changeMagnitude, 'f32'));
         defaults.push('magnitudeOut[magnitudeOutOffset + cell] = quietNan();');
-        compute.push('magnitudeOut[magnitudeOutOffset + cell] = sqrt(squaredNorm);');
+        compute.push(`// Up to 16 bands. These bounds keep the direct squared norm normal and finite.
+  if (maximumDifference >= 0x1p-63 && maximumDifference <= 0x1p60) {
+    var squaredNorm = 0.0;
+    for (var band = 0u; band < BAND_COUNT; band++) {
+      squaredNorm += differences[band] * differences[band];
+    }
+    magnitudeOut[magnitudeOutOffset + cell] = sqrt(squaredNorm);
+  } else {
+    // Power-of-two scaling also works when the maximum is zero or a subnormal.
+    let scale = select(0x1p-90, 0x1p90, maximumDifference < 1.0);
+    var scaledSquares = 0.0;
+    for (var band = 0u; band < BAND_COUNT; band++) {
+      let scaled = differences[band] * scale;
+      scaledSquares += scaled * scaled;
+    }
+    magnitudeOut[magnitudeOutOffset + cell] = sqrt(scaledSquares) / scale;
+  }`);
       }
       if (output.changeDirection) {
         const isAngle = bandCount === 2;
@@ -574,7 +620,7 @@ fn isMissingAt(cell: u32, slice: u32, value: f32) -> bool {
     return;
   }
   var differences: array<f32, ${bandCount}>;
-  var squaredNorm = 0.0;
+  ${output.changeMagnitude ? 'var maximumDifference = 0.0;' : ''}
   var code = 0u;
   for (var band = 0u; band < BAND_COUNT; band++) {
     let before = slices[slicesOffset + ${sliceIndex('u32(beforeSlice)', 'band')}];
@@ -584,7 +630,7 @@ fn isMissingAt(cell: u32, slice: u32, value: f32) -> bool {
     }
     let difference = after - before;
     differences[band] = difference;
-    squaredNorm += difference * difference;
+    ${output.changeMagnitude ? 'maximumDifference = max(maximumDifference, abs(difference));' : ''}
     if (difference > 0.0) {
       code |= 1u << band;
     } else if (difference < 0.0) {
@@ -628,7 +674,22 @@ fn isMissingAt(cell: u32, slice: u32, value: f32) -> bool {
           variant: 't-test',
           bindings,
           invocationCount: cellCount,
-          declarations: `${declarations}\n${STUDENT_T_WGSL}`,
+          declarations: `${declarations}
+${STUDENT_T_WGSL}
+const MINIMUM_UNSCALED_WELCH_SPREAD: f32 = 0x1p-53;
+const MAXIMUM_UNSCALED_WELCH_SPREAD: f32 = 0x1p55;
+fn needsWelchScaledSubtraction(value: f32, origin: f32) -> bool {
+  return max(abs(value), abs(origin)) > 0x1p126 && (value < 0.0) != (origin < 0.0);
+}
+fn scaleWelchDifference(value: f32, origin: f32, power: i32) -> f32 {
+  if (power == 0i) {
+    return value - origin;
+  }
+  if (power < 0i && needsWelchScaledSubtraction(value, origin)) {
+    return ldexp(value, power) - ldexp(origin, power);
+  }
+  return ldexp(value - origin, power);
+}`,
           body: `let cell = index;
   ${defaults.join('\n  ')}
   ${maskGuard}
@@ -644,27 +705,58 @@ fn isMissingAt(cell: u32, slice: u32, value: f32) -> bool {
   var origin2 = 0.0;
   var sum1 = 0.0;
   var sum2 = 0.0;
+  var maximumDifference = 0.0;
   for (var slice = 0u; slice < SLICE_COUNT; slice++) {
     let value = slices[slicesOffset + ${sliceIndex('slice')}];
     if (isMissingAt(cell, slice, value)) {
       continue;
     }
-    if (slice < split) {
+    let firstGroup = slice < split;
+    if (firstGroup) {
       if (count1 == 0u) {
         origin1 = value;
       }
       count1++;
-      sum1 += value - origin1;
     } else {
       if (count2 == 0u) {
         origin2 = value;
       }
       count2++;
-      sum2 += value - origin2;
+    }
+    let origin = select(origin2, origin1, firstGroup);
+    if (needsWelchScaledSubtraction(value, origin)) {
+      // Opposite signs: the larger magnitude bounds the difference within a factor of two.
+      maximumDifference = max(maximumDifference, max(abs(value), abs(origin)));
+      continue;
+    }
+    let difference = value - origin;
+    maximumDifference = max(maximumDifference, abs(difference));
+    if (maximumDifference <= MAXIMUM_UNSCALED_WELCH_SPREAD) {
+      if (firstGroup) { sum1 += difference; } else { sum2 += difference; }
     }
   }
   if (count1 < 2u || count2 < 2u) {
     return;
+  }
+  // The largest centered offset bounds the largest residual within a factor of two.
+  // Keep its square in range through the sums and both count divisions (up to 256 slices).
+  var differencePower = 0i;
+  if (maximumDifference > MAXIMUM_UNSCALED_WELCH_SPREAD ||
+      (maximumDifference > 0.0 && maximumDifference < MINIMUM_UNSCALED_WELCH_SPREAD)) {
+    differencePower = min(-frexp(maximumDifference).exp, 126i);
+    sum1 = 0.0;
+    sum2 = 0.0;
+    for (var slice = 0u; slice < SLICE_COUNT; slice++) {
+      let value = slices[slicesOffset + ${sliceIndex('slice')}];
+      if (isMissingAt(cell, slice, value)) {
+        continue;
+      }
+      if (slice < split) {
+        sum1 += scaleWelchDifference(value, origin1, differencePower);
+      } else {
+        sum2 += scaleWelchDifference(value, origin2, differencePower);
+      }
+    }
   }
   // Center before accumulating: constant groups have exactly zero residuals even
   // when division by their non-power-of-two sample counts is rounded by the GPU.
@@ -678,22 +770,37 @@ fn isMissingAt(cell: u32, slice: u32, value: f32) -> bool {
       continue;
     }
     if (slice < split) {
-      let residual = (value - origin1) - mean1;
+      let residual = scaleWelchDifference(value, origin1, differencePower) - mean1;
       squares1 += residual * residual;
     } else {
-      let residual = (value - origin2) - mean2;
+      let residual = scaleWelchDifference(value, origin2, differencePower) - mean2;
       squares2 += residual * residual;
     }
   }
   let errorSquared1 = squares1 / f32(count1 - 1u) / f32(count1);
   let errorSquared2 = squares2 / f32(count2 - 1u) / f32(count2);
-  let errorSquared = errorSquared1 + errorSquared2;
-  let denominator = errorSquared1 * errorSquared1 / f32(count1 - 1u)
-    + errorSquared2 * errorSquared2 / f32(count2 - 1u);
-  if (!(errorSquared > 0.0 && denominator > 0.0)) {
+  let maximumError = max(errorSquared1, errorSquared2);
+  if (!(maximumError > 0.0) || isMissingSample(maximumError)) {
     return;
   }
-  let t = ((origin2 - origin1) + (mean2 - mean1)) / sqrt(errorSquared);
+  var firstContribution = errorSquared1;
+  var secondContribution = errorSquared2;
+  var standardError = 0.0;
+  // Up to 256 slices. Outside these bounds the fourth powers or their divided terms
+  // can leave the normal float32 range. Their common scale cancels from the ratio.
+  if (maximumError < 0x1p-59 || maximumError > 0x1p62) {
+    let scale = select(0x1p-64, 0x1p64, maximumError < 1.0);
+    let scaledMaximum = maximumError * scale;
+    firstContribution = (errorSquared1 * scale) / scaledMaximum;
+    secondContribution = (errorSquared2 * scale) / scaledMaximum;
+    standardError = sqrt(maximumError) * sqrt(firstContribution + secondContribution);
+  } else {
+    standardError = sqrt(errorSquared1 + errorSquared2);
+  }
+  let errorSquared = firstContribution + secondContribution;
+  let denominator = firstContribution * firstContribution / f32(count1 - 1u)
+    + secondContribution * secondContribution / f32(count2 - 1u);
+  let t = (scaleWelchDifference(origin2, origin1, differencePower) + (mean2 - mean1)) / standardError;
   let degreesOfFreedom = errorSquared * errorSquared / denominator;
   let pValue = studentTTwoSidedP(t, degreesOfFreedom);
   ${compute.join('\n  ')}`

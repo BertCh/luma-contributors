@@ -85,6 +85,7 @@ function fixture(device: Device) {
   const vector = <Format extends 'float32x3' | 'uint32'>(format: Format) =>
     new GPUVector({
       type: 'data',
+      name: 'point-label-attribute',
       format,
       ownsData: true,
       data: source.chunks.map(

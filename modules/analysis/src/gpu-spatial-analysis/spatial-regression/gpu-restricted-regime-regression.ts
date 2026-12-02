@@ -170,6 +170,7 @@ export class GPURestrictedRegimeRegression implements GPUCommandNodeProducer {
       output: {...props.output, robust: props.output.robust ? {...props.output.robust} : undefined},
       robust: props.robust ? {...props.robust} : undefined
     };
+    this.id = this.props.id ?? 'restricted-regime-regression';
     if (this.props.robust?.type === 'hac') {
       // Capture accessor values before validation; every later check and binding uses this copy.
       const {offsets, neighbors, weights, distances, spatialContext, information, status} =
@@ -185,13 +186,12 @@ export class GPURestrictedRegimeRegression implements GPUCommandNodeProducer {
             distances,
             spatialContext,
             information: snapshotRestrictedRegimeKernelInformation(information),
-            status: status && snapshotRestrictedRegimeKernelStatus(status)
+            status: status && snapshotRestrictedRegimeKernelStatus(this.id, status)
           }
         }
       };
     }
     props = this.props;
-    this.id = props.id ?? 'restricted-regime-regression';
     validateCapacity(this.id, 'predictorCount', props.predictorCount, 1, 7);
     validateCapacity(this.id, 'regimeCount', props.regimeCount, 2, 8);
     validateCapacity(

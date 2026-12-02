@@ -61,7 +61,7 @@ export default defineOperationRun<Inputs, Outputs>({
     );
     const isInteger = values.values === 0;
     const format = isInteger ? 'uint32' : 'float32';
-    const cellMajor = (isInteger ? cube.counts : cube.means) as RunBuffer;
+    const cellMajor = (isInteger ? cube.validCount : cube.mean) as RunBuffer;
     const periodMajor = builder.allocate('period-major', format, cellCount * FLASH_HOURS);
     const roundTrip = builder.allocate('round-trip', format, cellCount * FLASH_HOURS);
     builder.graph.add(

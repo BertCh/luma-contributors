@@ -62,3 +62,74 @@ for (const scene of ['ordinary', 'negative', 'boundary', 'failed', 'zero'] as co
     expectRegressionRowsClose(outputs[0]['impacts'], outputs[1]['impacts'], 3e-6);
   });
 }
+
+it.each([
+  {
+    name: 'zero dependence with a large coefficient',
+    beta: 2 ** 126,
+    rho: 0,
+    norm: 1,
+    maximumPower: 4,
+    expected: [2 ** 126, 0, 2 ** 126]
+  },
+  {
+    name: 'only the published total overflows',
+    beta: 1.5 * 2 ** 127,
+    rho: 0.5,
+    norm: 1,
+    maximumPower: 4,
+    expected: [1.0625 * 1.5 * 2 ** 127, 0.875 * 1.5 * 2 ** 127, Infinity]
+  },
+  {
+    name: 'tiny dependence on a directed ring',
+    beta: 1,
+    rho: 2 ** -26,
+    norm: 1,
+    maximumPower: 4,
+    expected: [1, 2 ** -26, 1]
+  },
+  {
+    name: 'cancellation on a one-power directed ring',
+    beta: 1,
+    rho: Math.fround(2e-7),
+    norm: 1,
+    maximumPower: 1,
+    expected: [1, Math.fround(2e-7), Math.fround(1 + Math.fround(2e-7))]
+  },
+  {
+    name: 'underflow in the leading product on a one-power directed ring',
+    beta: 2 ** 100,
+    rho: 2 ** -100,
+    norm: 2 ** -60,
+    maximumPower: 1,
+    expected: [2 ** 100, 2 ** -60, 2 ** 100]
+  }
+])('impacts operations agree for $name', async ({beta, rho, norm, maximumPower, expected}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const Operation of [GPUSpatialLagImpactsOperation, CPUSpatialLagImpactsOperation]) {
+    const output = await runOperationGraph(device, {
+      inputs: {
+        coefficients: {format: 'float32', values: Float32Array.of(beta, rho)},
+        traces: {format: 'float32', values: Float32Array.of(0, 0, 0, 4)},
+        sums: {format: 'float32', values: Float32Array.of(4, 4, 4, 4)},
+        norm: {format: 'float32', values: Float32Array.of(norm)}
+      },
+      operations: [
+        new Operation({
+          coefficientStride: 1,
+          firstPredictorIndex: 0,
+          rhoIndex: 1,
+          predictorCount: 1,
+          rowCount: 4,
+          maximumPower,
+          coefficients: 'coefficients',
+          traces: {powerTraces: 'traces', powerSums: 'sums', infinityNorm: 'norm'},
+          output: {impacts: 'impacts'}
+        })
+      ],
+      outputs: ['impacts']
+    });
+    expectRegressionRowsClose(output['impacts'], expected, 0);
+  }
+});

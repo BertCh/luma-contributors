@@ -954,7 +954,7 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     summary: 'Datum grid shifts and inscribed circle buffers around points.',
     inputs: ['points', 'parameters'],
     outputs: ['points', 'polygons'],
-    coordinateModels: ['ellipsoidal', 'planar'],
+    coordinateModels: ['ellipsoidal', 'planar', 'spherical'],
     outputBound: 'source-sized',
     operators: ['GPUDatumGridTransform', 'GPUPointBuffer']
   }

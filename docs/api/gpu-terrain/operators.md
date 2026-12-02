@@ -135,20 +135,26 @@ graph.add(
 parameters.write(getGPUTerrainDerivativesParameterValues({azimuthDegrees: 315}, grid));
 ```
 
-`GPUTerrainDerivatives` requires at least one of `slope`, `aspect`, `hillshade`, `outputValidity`
+`GPUTerrainDerivatives` requires at least one of `slope`, `aspect`, `hillshade`, `validity`
 or `hillshadeTexture` in `output`. Request any combination of these ports.
 
 `GPUTerrainContours` takes a required `grid` (its former optional `metadata`), which also sets
 `pixelInterpretation` for the vertex offset, and reports the aggregate flag in
-`output.status.overflow`. Each level keeps its own `vertices`, `status` (`count`, optional `requiredCount` and `overflow`) and
-optional `draw` members.
+`output.status.overflow`. Each level keeps its own `vertices`, `status` (`count`, optional
+`requiredCount` and `overflow`) and optional `draw` members. Live output byte ranges must be
+disjoint from each other and from the elevation, validity and GPU threshold inputs. For example,
+a level's count and another level's threshold can occupy disjoint slices of the same allocation.
+The aggregate overflow and per-level overflow use separate buffers because the aggregation
+dispatch binds them together. Construction captures the grid, level settings and bindings. The
+contents of the bound elevation and level views can change between submissions.
 
 Each contour level's optional `draw` record is rewritten on every encoding from the
 capacity-clamped GPU segment count. `drawLayout: 'instanced'` (default) writes
 `[verticesPerInstance, segments, 0, 0]` for renderers that read segment endpoints from storage
-(`verticesPerInstance` defaults to 2; use 4 or 6 for quad-per-segment lines). `drawLayout:
+(`verticesPerInstance` defaults to 2 and accepts integers from 1 through `0xffffffff`). `drawLayout:
 'line-list'` writes `[2 * segments, 1, 0, 0]` for one non-instanced `line-list` draw over the
-`vertices` column used as a vertex buffer.
+`vertices` column used as a vertex buffer. The first word of `output.status.overflow` may use the
+same allocation as an indirect draw buffer if it is outside every 16-byte record selected by a level.
 
 The three sight-line contributors accept `cellSizeMode?: GPURasterCellSizeMode`:
 `'uniform'` (default) means grid world units are ground meters on a projected planar grid;
@@ -675,6 +681,10 @@ anti-fingerprinting noise:
 2. A component that is neither the largest nor bigger than 25 % of the valid pixels is shifted by
    −`step`·k when at least 80 % of its border seams agree on a jump of `step`·k ± `tolerance`.
 
+Each compiled graph owns the CSR offsets, neighbors, labels and convergence scratch.
+Every submission rebuilds connectivity and initializes component state from the current input.
+Destroy the compiled graph to release its scratch. The contributor's `destroy()` is a no-op.
+
 Run it on full-resolution decoded heights, before any filtering. Nodata is never filled or
 repaired. It can shift a real enclosed butte whose walls happen to measure 216–296 m, so enable it
 only when the source is known to be noisy.
@@ -708,13 +718,13 @@ graph.add(
     grid,
     encoding: 'terrarium',
     input: {texture},
-    output: {values, outputValidity: validity}
+    output: {values, validity}
   })
 );
 const repair = new GPUTerrainSpikeRepair({
   grid,
   elevation: makeGPURasterBand(values, grid, {id: 'dem', validity}),
-  output: {values: repaired, outputValidity: repairedValidity, statistics}
+  output: {values: repaired, validity: repairedValidity, statistics}
 });
 let compiled: Awaited<ReturnType<typeof graph.compileAsync>> | undefined;
 let encoder: ReturnType<Device['createCommandEncoder']> | undefined;
@@ -726,16 +736,12 @@ try {
   const commandBuffer = encoder.finish();
   encoder = undefined;
   device.submit(commandBuffer);
-  await repairedBuffer.readAsync(); // Wait for this submitted repair before releasing its owner.
+  await repairedBuffer.readAsync(); // Wait for the submitted repair before disposing of the graph.
 } finally {
   try {
     encoder?.destroy();
   } finally {
-    try {
-      compiled?.destroy();
-    } finally {
-      repair.destroy();
-    }
+    compiled?.destroy();
   }
 }
 ```
@@ -1111,7 +1117,7 @@ plane and exact on a quadratic surface up to the border; `'clamp'` repeats the e
 reports curvature on a plane (gradient 0.2 on 10 m cells: profile curvature −0.0197 1/m in the
 border column with Zevenbergen–Thorne); `'nodata'` invalidates windows that leave the raster.
 `'florinsky'` is a third-order (cubic) 5×5 fit, not a quadratic one. Outputs go into
-`output` (`curvatures`, `ringCurvature`, and the per-pixel `outputValidity`). `zFactor`,
+`output` (`curvatures`, `ringCurvature`, and the per-pixel `validity`). `zFactor`,
 `flatGradient` and `ringGains` are per-frame settings; the ring radii are compile time.
 
 ```ts
@@ -1132,14 +1138,14 @@ declare const profile: GraphDataView<'float32'>;
 declare const planCurvature: GraphDataView<'float32'>;
 declare const mean: GraphDataView<'float32'>;
 declare const ringCurvature: GraphDataView<'float32'>;
-declare const outputValidity: GraphDataView<'uint32'>;
+declare const validity: GraphDataView<'uint32'>;
 
 graph.add(
   new GPUTerrainCurvature({
     grid,
     elevation,
     parameters: parameters.importToGraph(graph),
-    output: {curvatures: {profile, plan: planCurvature, mean}, ringCurvature, outputValidity},
+    output: {curvatures: {profile, plan: planCurvature, mean}, ringCurvature, validity},
     ringRadii: [2, 8]
   })
 );
@@ -1190,7 +1196,7 @@ NE, N, NW, W, SW, S, SE, E) and `ternary` its rotation- and mirror-invariant min
 classes). Comparisons use cross-multiplied heights and step counts instead of `atan`, so integer
 DEMs with exact ties classify identically to the float64 oracle. Cells within `skipRadius + 1` of
 the border are invalid, as in GRASS. A line of sight with no valid sample after the skip gives
-digit 0 (flat) in every mode, where GRASS `anglev2` gives +1 from its initial ±90° angles. Outputs `forms`, `ternary`, `pattern` and `outputValidity` go
+digit 0 (flat) in every mode, where GRASS `anglev2` gives +1 from its initial ±90° angles. Outputs `forms`, `ternary`, `pattern` and `validity` go
 into `output`. The flatness threshold, `flatDistance` and `zFactor` are per-frame settings
 (`getGPUGeomorphonsParameterValues(settings, grid)` takes the cell size and latitude band from the
 grid); `searchRadius` and `skipRadius` size the line-of-sight loops and are compile time. North
@@ -1237,7 +1243,7 @@ Parameter-buffer settings packed by `getGPUGeomorphonsParameterValues`:
 and roughness on 3×3 windows, including both edge modes: `'nodata'` (default) and `'extrapolate'`
 (gdaldem `-compute_edges`, with GDAL's linear edge extrapolation and centre substitution for nodata
 neighbours). It needs no parameters buffer; its outputs (`topographicPositionIndex`,
-`terrainRuggednessIndex`, `roughness`, `outputValidity`) go into `output`.
+`terrainRuggednessIndex`, `roughness`, `validity`) go into `output`.
 `GPUTerrainVectorRuggedness` is Sappington et al.'s (2007) vector ruggedness measure,
 `1 − |Σn| / N` over Horn unit normals in a `(2·radius + 1)²` window. The window radius is a
 per-frame setting: `maximumRadius` (compile time, default 1) sizes `requiredHalo`, bounds the loops
@@ -1318,7 +1324,7 @@ scale and Horn slope. `'global'` standardization (default) uses the grid mean an
 standard deviation of each scale (two-pass `GPUReduction`); `'local'` uses DEV. Thresholds
 (`standardThreshold`, default 1; `slopeThresholdDegrees`, default 5) are per-frame settings, and
 `getGPUTerrainWeissLandformsParameterValues(settings, grid)` takes the cell size for the slope from
-the grid. Both contributors write into `output` (`outputValidity` is the per-pixel mask); the scales
+the grid. Both contributors write into `output` (`output.validity` is the per-pixel mask); the scales
 are compile time.
 
 Weiss exposes `localRadius = max(1, smallScale.radius, largeScale.radius)` for the local terms.
@@ -1411,7 +1417,7 @@ style and sun value is a per-frame parameters write; none of them recompile the 
 takes the raster `grid` (its width and height size the kernels; the cell size and the latitude band
 of the packers come from it), packed `parameters`, and a caller-owned `output` bag. Outputs are
 float32 rasters, each with an optional `r32float` or `rgba32float` storage texture (channel 0);
-validity outputs are named `outputValidity`.
+the validity destination is `output.validity`.
 
 - `GPUTerrainHorizon` marches `directionCount` (4 to 64) azimuth sectors per pixel, one node per
   sector, over a baked step schedule (`maximumRadius` pixels, optional geometric `stepGrowth`) with
@@ -1497,7 +1503,7 @@ validity outputs are named `outputValidity`.
 - `GPUTerrainCastShadow` casts one sun's shadow with no horizon map: an exact sweep along the
   per-frame sun azimuth gives the horizon in that direction, then the same solar-disk penumbra as
   `GPUSolarShadowMask`; it writes `output.sunVisibility`, `output.horizonAngle`, and
-  `output.outputValidity`. The CPU packer `getGPUTerrainCastShadowParameterValues(settings, grid)`
+  `output.validity`. The CPU packer `getGPUTerrainCastShadowParameterValues(settings, grid)`
   computes the line geometry, so moving the sun never recompiles. The packer also stores the sun's
   ground direction and takes no row direction or cell size mode: the contributor mirrors the line
   for its `rowDirection: 'north'` and, on anisotropic cells, turns the direction into a pixel slope
@@ -1528,11 +1534,13 @@ validity outputs are named `outputValidity`.
   measured on the same terrain already contains the receiver's own slope. Terrain-reflected
   radiation is not modelled. `getGPUSolarIrradianceSunTable` samples
   `getSolarPosition` over a day or a date range (Meinel clear-sky DNI with Kasten–Young air mass by
-  default). `samplesPerNode` splits long tables across dispatches.
+  default). The last row covers any remaining positive interval, including a partial step.
+  `samplesPerNode` splits long tables across dispatches while preserving the float32 sums in
+  table order. Each submission starts both sums from zero.
 - `GPUReliefShading` computes a hillshade from up to 8 lights with fixed weights or the USGS
   multidirectional oblique weighting (`lights: 'mdow'`, per-pixel `sin^2(aspect - azimuth)` as in
   GDAL `-multidirectional`). It writes `output.hillshade`, and blends a Swiss/Imhof relief
-  (`output.relief` luminance and packed RGBA8 `output.color`, plus `output.outputValidity`) from the hillshade, an optional sky-view factor, an optional texture shade, an
+  (`output.relief` luminance and packed RGBA8 `output.color`, plus `output.validity`) from the hillshade, an optional sky-view factor, an optional texture shade, an
   elevation tint ramp of up to 8 stops, and a warm-lit/cool-shaded aspect tint. Imhof options:
   `lightWeighting: 'imhof-swing'` swings each light toward the
   slope's side by up to `imhofSwingDegrees` (default 65), an optional `curvature` raster adds
@@ -1542,7 +1550,7 @@ validity outputs are named `outputValidity`.
 - `GPUTextureShading` approximates Leland Brown's texture shading (fractional Laplacian
   `|f|^alpha`) with a cascade of separable Gaussian levels (`sigma_k = baseSigma * 2^k`) summed as
   weighted band differences. Nodata uses normalized convolution. `detail` (alpha), the band
-  weights, and gain are per frame; it writes `output.textureShade` and `output.outputValidity`.
+  weights, and gain are per frame; it writes `output.textureShade` and `output.validity`.
   `hasNodata: false` (default `true`) promises an all-valid
   elevation and blurs one channel instead of value plus validity, which is exact and about halves
   the blur cost. `downsampleLevels` (default `true`) computes levels with incremental sigma of at
@@ -1753,9 +1761,11 @@ graph.add(
 
 The builder returns `values`, `counts` and `formats`: `counts.sampleCount` is the active row count,
 `counts.sampleCapacity` the allocated complete-row count, and `formats.sunTable` is `'float32'`.
-Each row has four scalar elements. A supplied builder target may have partial trailing-row
-padding; upload only `values.subarray(0, counts.sampleCapacity * 4)`, leaving that padding out of
-the imported view. The per-frame active count must be a nonnegative integer
+Each row has four scalar elements. The builder measures steps and the final partial row relative
+to the start, so sub-millisecond durations are independent of the Unix timestamp's precision.
+Every row duration must remain finite and positive when packed as float32 hours. A supplied builder target
+may have partial trailing-row padding. Upload only `values.subarray(0, counts.sampleCapacity * 4)`
+to omit that padding from the imported view. The per-frame active count must be a nonnegative integer
 exactly representable in float32, no larger than the capacity. The total index limit is
 `MAXIMUM_GPU_SOLAR_IRRADIANCE_SAMPLE_COUNT = 1073741824` (`2^30`) rows at scalar binding offset
 zero. For nonempty tables the final scalar lane `offset + 4 * count - 1` must be at most
@@ -1939,7 +1949,17 @@ Parameter-buffer settings packed by `getGPUTerrainCastShadowParameterValues`:
 
 #### `GPUSolarIrradiance`
 
-Sums sun hours and direct insolation over a day of sun positions from a horizon map.
+Sums sun hours and insolation over a day or date range from a horizon map. Construction captures
+the grid, table capacity, chunk size, and selected input and output views. Update the input buffers
+to change sun rows or parameters between submissions.
+
+`estimatedCommandNodeCount` counts one shared accumulation node per chunk when hours or
+insolation are requested, one validity node when requested, and one copy per requested texture.
+Construction rejects counts above 32,768. A validity-only request uses one node.
+
+`output.sunHoursTexture` and `output.insolationTexture` each select one mip level and array layer.
+When both are supplied, their destination subresources must be distinct. To write two layers of
+one texture, use two views of the same graph texture handle.
 
 ::lens{scenario=gpu-terrain.solar-irradiance rung=result caption="Direct insolation on the sloped surface over 5 August 2021; north slopes and ridge shade receive least."}
 
@@ -2125,7 +2145,10 @@ handling and Python's half-even rounding.
   cell) over an annulus of baked shifts. Distances are in pixels, as in RVT.
 - `GPUReliefBlend` (VAT): up to five float32 layers, bottom to top, each stretched
   `clamp((x - min)/(max - min))`, optionally inverted, and blended (normal, multiply, screen, overlay,
-  soft light, luminosity) with an opacity. Presets `GPU_RELIEF_BLEND_VAT_ARCHAEOLOGICAL` (hillshade;
+  soft light, luminosity) with an opacity. The packer requires finite bounds that are strictly
+  increasing after float32 rounding. It reports the zero-based layer index for invalid bounds and
+  leaves the target unchanged. When the float32 span would overflow, the stretch scales both
+  differences by the same factor. Presets `GPU_RELIEF_BLEND_VAT_ARCHAEOLOGICAL` (hillshade;
   slope 0-50° inverted, luminosity 50 %; positive openness 68-93°, overlay 50 %; SVF 0.7-1, multiply
   25 %) and `GPU_RELIEF_BLEND_VAT_FLAT`. Feed it from `GPUReliefShading`, `GPUTerrainDerivatives` and
   `GPUTerrainHorizon`. Percent-clip stretches need a histogram, so pass min and max (for example from
@@ -2134,7 +2157,7 @@ handling and Python's half-even rounding.
 At 1024²: SLRM r=20 takes 3.3 ms, MSRM at radius 100 takes 5.4 ms, local dominance with the RVT
 defaults (264 taps) takes 84.5 ms, and a four-layer VAT blend takes 1.2 ms. All style values are
 per-frame `parameters`. Each contributor takes `grid` instead of `width` and `height` and writes into
-`output` (`relief`, `dominance`, `blend`, `color`, and `outputValidity`); the blend `layers` stay an
+`output` (`relief`, `dominance`, `blend`, `color`, and `validity`); the blend `layers` stay an
 input. The blend layer limit is `GPU_RELIEF_BLEND_MAXIMUM_LAYER_COUNT` and the local dominance
 offset limit `GPU_LOCAL_DOMINANCE_MAXIMUM_SHIFT_COUNT`.
 
@@ -2580,6 +2603,11 @@ convergence) and `output.status.iterationCount`, and the iteration caps are `max
 
   `output.descentTangent` is `tan β`, the tangent of the steepest D8 descent (rise over run,
   dimensionless), clamped to the per-frame `minimumSlope` (default 0.001).
+  The contour width `b` is the geometric mean of the cell axis lengths, computed with scaling when
+  their product leaves the float32 range. Wetness uses `ln(a) - ln(tan β)` when only the final
+  quotient risks overflow or underflow. If forming `a = A / b` itself risks either, wetness uses
+  `ln(A) - ln(b) - ln(tan β)`, so it can stay finite even when the specific catchment area
+  exceeds the float32 range. Ordinary inputs use the direct quotients.
 
 HAND and watersheds resolve D8 paths by GPU pointer jumping, which needs about log₂(path length)
 gated rounds. Stream order is Strahler by levels on the Euler tour of the stream forest: one

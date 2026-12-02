@@ -58,6 +58,18 @@ export type MountedLadderLens = {
 
 let lensCount = 0;
 
+/** Decodes the bind action from a delegated click target. */
+export function getBindAction(
+  mark: Pick<Element, 'getAttribute'>
+): Extract<LensAction, {type: 'bind'}> | undefined {
+  const axis = mark.getAttribute('data-axis') ?? 'entity';
+  const value = mark.getAttribute('data-value') ?? mark.getAttribute('data-key') ?? '';
+  const binding = axis === 'node' || axis === 'buffer' ? value : Number.parseInt(value, 10);
+  if (typeof binding === 'string' || Number.isFinite(binding))
+    return {type: 'bind', axis, value: binding};
+  return undefined;
+}
+
 /** Mounts the pure controller with delegated DOM events, history and a polite live region. */
 export function mountLadderLens(
   element: HTMLElement,
@@ -206,6 +218,11 @@ export function mountLadderLens(
     const mark = actionTarget(event);
     if (!mark || mark.closest('[aria-disabled="true"]')) return;
     const action = mark.getAttribute('data-action');
+    if (action === 'bind') {
+      const binding = getBindAction(mark);
+      if (binding) dispatch(binding);
+      return;
+    }
     const axis = mark.getAttribute('data-axis') ?? 'entity';
     const value = mark.getAttribute('data-value') ?? mark.getAttribute('data-key') ?? '';
     switch (action) {
@@ -222,12 +239,6 @@ export function mountLadderLens(
           label: mark.getAttribute('aria-label') ?? undefined
         });
         break;
-      case 'bind': {
-        const binding = axis === 'node' || axis === 'buffer' ? value : Number.parseInt(value, 10);
-        if (typeof binding === 'string' || Number.isFinite(binding))
-          dispatch({type: 'bind', axis, value: binding});
-        break;
-      }
       case 'free':
         dispatch({type: 'free', axis});
         break;

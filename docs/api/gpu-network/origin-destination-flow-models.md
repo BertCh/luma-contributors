@@ -61,13 +61,16 @@ of Guo and Zhu (IEEE TVCG 2014); this contributor does not reproduce their estim
 
 1. The neighbourhood of zone `i` is every zone within the smallest distance `h_i` at which the
    `locationWeights` of the zones within `h_i` (zone `i` included) sum to at least
-   `neighborhoodSize`. Ties at `h_i` are included.
+   `neighborhoodSize`. Ties at `h_i` are included. When float32 rounding could change whether
+   the sum reaches the threshold, the comparison uses the exact sum of the encoded finite weights.
 2. A neighbour `k` has the Gaussian weight `exp(-d_ik^2 / (2 sigma_i^2))` with
    `sigma_i = bandwidthRatio * h_i`; `K_ii = 1`. The kernel evaluates `exp(-(d_ik / sigma_i)^2 / 2)`
    and gives a zone at distance 0 weight one before any division, so a bandwidth too small for
    float32 keeps each zone's own flow instead of producing NaN.
 3. `S_ij = sum_a sum_b K_ia K_jb M_ab / (sum_a K_ia * sum_b K_jb)`. Pairs without a flow count as
-   zero.
+   zero. Each pass scales the running sum by a power of two only when a same-sign weighted addition
+   would overflow, returns to unscaled accumulation once cancellation brings the sum back in range,
+   and restores the scale after division, so a representable mean does not overflow its numerator.
 
 This is a normalised kernel mean, so it does not conserve the total flow. Each row of weights is
 divided by its own sum; the columns are not. A zone that is a neighbour of many zones spreads its flows
@@ -79,7 +82,8 @@ Rescale the output when totals must match the input.
 The neighbourhood size, the kernel and the bandwidth ratio are this library's own choices; the paper
 was not available to check them and no packaged implementation exists. The tests use a binary64
 reference written from the three points above, the three-zone case worked by hand, and closed-form
-limits (a zero-size neighbourhood returns the input; a very wide kernel returns the mean). Flow
+limits (a zero-size neighbourhood returns the input for distinct centroids, and a very wide
+kernel returns the mean). Coincident zones have distance zero and receive equal kernel weight. Flow
 selection, which removes duplicate smoothed flows, is not provided.
 
 | Prop | Meaning |
@@ -91,9 +95,12 @@ selection, which removes duplicate smoothed flows, is not provided.
 | `output.radii` | Optional neighbourhood radius of each zone |
 
 Pair imports with no producer use `{count, completeness: 'known-complete'}` only when those rows
-are known complete. Producer status needs final `overflow` and available
+are known complete. The standalone `count` view can contain additional rows, and only its first
+word is read. Every named producer status view must contain exactly one uint32 row. Producer
+status needs final `overflow` and available
 `pairOverflow`/`candidateOverflow`; absent candidate evidence means unknown completeness unless
-`status.completeness: 'no-candidate-loss'` explicitly guarantees it. Do not mark a bounded producer
+`status.completeness: 'no-candidate-loss'` explicitly guarantees it. When supplied,
+`flows.status.complete` must also be nonzero to certify smoothing. Do not mark a bounded producer
 as a known-complete import to bypass its loss flags.
 
 Optional `output.status.complete` certifies the supplied pair population. With that port requested,
@@ -116,7 +123,7 @@ Parameter-buffer settings packed by `getGPUKernelFlowSmoothingParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `neighborhoodSize` | `number` | Weighted size `p` of a zone's neighbourhood, in the unit of `locationWeights`: the nearest zones are taken until their weights sum to at least `p`. A value of 0 or less keeps only the zone itself (and zones at distance 0), which reproduces the input. |
+| `neighborhoodSize` | `number` | Weighted size `p` of a zone's neighbourhood, in the unit of `locationWeights`: the nearest zones are taken until their weights sum to at least `p`. A value of 0 or less reproduces the input for distinct centroids. Coincident zones receive equal kernel weight under the tie rule. |
 | `bandwidthRatio` (optional) | `number` | Gaussian standard deviation as a fraction of the neighbourhood radius: `sigma = ratio * radius`. Defaults to 0.5. |
 
 {/* /parameters */}

@@ -94,6 +94,9 @@ it('GPUZoneEvents validates props and declares nodes inside the storage binding 
   ).toThrow(/eventTimes/);
   expect(() => new GPUZoneEvents({...props, trackEventCapacity: 0})).toThrow(/trackEventCapacity/);
   expect(() => new GPUZoneEvents({...props, candidateCapacity: 0})).toThrow(/candidateCapacity/);
+  const gapStorage = view('float32', 1);
+  const maximumGap = graph.createDataView(gapStorage.buffer, {format: 'float32', length: 0});
+  expect(() => new GPUZoneEvents({...props, maximumGap})).toThrow(/maximumGap.*at least one row/);
   // Words time mode builds too.
   const words = new GPUZoneEvents({
     ...props,
@@ -101,6 +104,39 @@ it('GPUZoneEvents validates props and declares nodes inside the storage binding 
     tracks: {...props.tracks, timestamps: view('uint32x2', 8)}
   });
   expect(words.getCommandNodes(graph).length).toBeGreaterThan(20);
+});
+
+it.each([
+  false,
+  true
+])('GPUZoneEvents requires a leaf for each edge with spatialSort=%s', spatialSort => {
+  const graph = createGraph();
+  const props = {
+    tracks: {
+      kind: 'trajectories' as const,
+      positions: createTransientView(graph, 'track-positions', 'float32x2', 2),
+      timestamps: createTransientView(graph, 'timestamps', 'float32', 2),
+      trackOffsets: createTransientView(graph, 'track-offsets', 'uint32', 2)
+    },
+    zones: {
+      kind: 'polygons' as const,
+      positions: createTransientView(graph, 'zone-positions', 'float32x2', 4),
+      featureOffsets: createTransientView(graph, 'feature-offsets', 'uint32', 2),
+      polygonOffsets: createTransientView(graph, 'polygon-offsets', 'uint32', 2),
+      ringOffsets: createTransientView(graph, 'ring-offsets', 'uint32', 2)
+    },
+    candidateCapacity: 16,
+    trackEventCapacity: 4,
+    spatialSort,
+    output: {events: createCompactOutput(graph, 4)}
+  };
+  expect(() => new GPUZoneEvents({...props, leafCapacity: 1})).toThrow(
+    /leafCapacity.*edgeCount.*4/
+  );
+  expect(() => new GPUZoneEvents({...props, leafCapacity: 5})).toThrow(
+    /leafCapacity.*power of two/
+  );
+  expect(new GPUZoneEvents({...props, leafCapacity: 4}).leafCapacity).toBe(4);
 });
 
 it('GPUTrajectoryEncounters validates props and declares nodes', () => {

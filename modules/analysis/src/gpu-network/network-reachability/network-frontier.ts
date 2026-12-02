@@ -29,7 +29,7 @@ import {validateMaximumCount} from '../../analysis-core/kernels/gpu-contributor-
  * A phase is a contiguous run of rounds with its own control region (`truncated`, `limit`, two
  * parameter words, and `roundCounts`), its own dispatch slots, and a stamp base. Phases may share one
  * {@link FrontierState}: a later phase continues the stamps above the earlier phase's maximum
- * (`stampBase + maxRounds`), and re-initializes only its own control words and dispatch slots.
+ * (`stampBase + maximumIterations`), and re-initializes only its own control words and dispatch slots.
  *
  * The round index never reaches WGSL text (library rule 12). Each dispatch slot is a 256-byte
  * window `[x, y, z, round]` (the indirect arguments of round `round` and the round index itself,
@@ -83,7 +83,7 @@ export type FrontierState = {
 /** One run of rounds inside a {@link FrontierState}. @internal */
 export type FrontierPhase = {
   /** Number of round nodes the phase unrolls. */
-  maxRounds: number;
+  maximumIterations: number;
   /** Largest stamp already used by earlier phases of this state, 0 for the first phase. */
   stampBase: number;
   /** Word offset of this phase's control region inside `FrontierState.control`. */
@@ -144,7 +144,7 @@ export function createFrontierState<Parameters>(
 
 /** Largest stamp a phase can write; the next phase on the same state uses it as `stampBase`. */
 export function getFrontierPhaseMaximumStamp(phase: FrontierPhase): number {
-  return phase.stampBase + phase.maxRounds + 1;
+  return phase.stampBase + phase.maximumIterations + 1;
 }
 
 /** Byte offset of the dispatch slot of `round` inside its parity's dispatch buffer. @internal */
@@ -255,7 +255,7 @@ export function getFrontierResetSource(
   phase: FrontierPhase,
   expressions: {limit: string; parameter0?: string; parameter1?: string}
 ): string {
-  const {controlWordCount, dispatchSlotCount} = getFrontierPhaseLayout(phase.maxRounds);
+  const {controlWordCount, dispatchSlotCount} = getFrontierPhaseLayout(phase.maximumIterations);
   return `if (index < ${controlWordCount}u) {
     var controlValue = 0u;
     if (index == ${FRONTIER_CONTROL_LIMIT}u) { controlValue = ${expressions.limit}; }
@@ -281,7 +281,7 @@ export function getFrontierResetSource(
 
 /** Minimum invocation count of a kernel using {@link getFrontierResetSource}. @internal */
 export function getFrontierResetInvocationCount(phase: FrontierPhase): number {
-  const {controlWordCount, dispatchSlotCount} = getFrontierPhaseLayout(phase.maxRounds);
+  const {controlWordCount, dispatchSlotCount} = getFrontierPhaseLayout(phase.maximumIterations);
   return Math.max(controlWordCount, dispatchSlotCount * FRONTIER_SLOT_WRITTEN_WORDS);
 }
 
@@ -296,7 +296,7 @@ export function getFrontierFinalizeSource(phase: FrontierPhase): string {
   const base = `controlOffset + ${phase.controlWordOffset}u`;
   return `let frontierLimit = control[${base} + ${FRONTIER_CONTROL_LIMIT}u];
   var frontierRoundCount = 0u;
-  for (var roundIndex = 0u; roundIndex < ${phase.maxRounds}u; roundIndex++) {
+  for (var roundIndex = 0u; roundIndex < ${phase.maximumIterations}u; roundIndex++) {
     if (roundIndex >= frontierLimit || control[${base} + ${FRONTIER_PHASE_HEADER_WORDS}u + roundIndex] == 0u) {
       break;
     }
@@ -320,7 +320,7 @@ export type FrontierRoundProps = {
   variant?: string;
   state: FrontierState;
   phase: FrontierPhase;
-  /** Round index inside the phase, `0 <= round < phase.maxRounds`. */
+  /** Round index inside the phase, `0 <= round < phase.maximumIterations`. */
   round: number;
   /**
    * Phase-specific bindings placed before the frontier bindings. At most 4, since a kernel has 8

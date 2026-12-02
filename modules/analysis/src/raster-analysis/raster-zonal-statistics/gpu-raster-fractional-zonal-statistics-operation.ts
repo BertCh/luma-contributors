@@ -27,7 +27,7 @@ export type RasterFractionalZonalStatisticsOperationProps = Pick<
     zoneValidity: string;
     status: {count: string; requiredCount: string; overflow: string; candidateOverflow?: string};
   };
-  output: {totals: string; means: string; coveredArea: string; validArea: string; validity: string};
+  output: {totals: string; mean: string; coveredArea: string; validArea: string; validity: string};
 };
 
 /** Buffer operation form. */
@@ -53,7 +53,7 @@ export class GPURasterFractionalZonalStatisticsOperation extends GPUContributorO
       },
       outputs: {
         totals: {value: props.output.totals, format: 'float32', length: props.zoneCount},
-        means: {value: props.output.means, format: 'float32', length: props.zoneCount},
+        mean: {value: props.output.mean, format: 'float32', length: props.zoneCount},
         coveredArea: {value: props.output.coveredArea, format: 'float32', length: props.zoneCount},
         validArea: {value: props.output.validArea, format: 'float32', length: props.zoneCount},
         validity: {value: props.output.validity, format: 'uint32', length: props.zoneCount}
@@ -83,7 +83,7 @@ export class GPURasterFractionalZonalStatisticsOperation extends GPUContributorO
           },
           output: {
             totals: getView<'float32'>('totals'),
-            means: getView<'float32'>('means'),
+            mean: getView<'float32'>('mean'),
             coveredArea: getView<'float32'>('coveredArea'),
             validArea: getView<'float32'>('validArea'),
             validity: getView<'uint32'>('validity')

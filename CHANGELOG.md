@@ -62,8 +62,11 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
 - Fixed computation records that dropped workloads without an operation name. They now retain
   nonzero numeric fields and any supplied variant. A command count alone leaves the invocation
   bound unknown.
-- Fixed `getPointCloudAttributeComponents`, which returned 1 for a JavaScript caller passing
-  `vertex-list<float32x3>`. It now returns 3.
+- Point-cloud attribute component counts are now derived from the vertex format internally, so
+  `vertex-list<float32x3>` gives 3 (it gave 1 for a JavaScript caller). No public API remains:
+  `getPointCloudAttributeComponents` is no longer exported from `/pointcloud-analysis` (see the
+  release quality pass below). Callers that need a format's component count use
+  `getGPUVectorFormatInfo(format).components` from `@luma.gl/graph/gpu-data`.
 - Kepler's GPU vector picking now honors deck.gl's disabled indices. IDs at or above `0xffffff`
   produce no hit, including `0x1000000`, which previously wrapped to row zero's RGB.
 - `yarn check-upstream-first` now checks named imports of luma.gl declarations tagged `@internal`
@@ -178,6 +181,294 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   GitHub Pages.
 - Documentation moved from `docs/api-reference/experimental` to `docs/api`. Release notes from the
   luma.gl era are in git history (`dev-docs/archive/luma-era-release-notes.md` at `d9d56f0f`).
+
+### Release quality pass (2026-12-01)
+
+A review of the whole analysis library before the alpha, its fixes, and the lead decisions D1 to D11
+(recorded in [findings](dev-docs/findings.md#decisions)). No compatibility aliases were added: every
+old name below is removed, and every in-repo caller (kepler, lenses, examples, website) was migrated.
+Serialized scenario IDs, lens capture names and catalog IDs are unchanged unless stated.
+
+#### Breaking: renames
+
+- **Iteration names (D6).** Decoded status `iterationLimit` → `iterationLimitReached` (datum-grid
+  transform, point process, max-p regions, offset-curve components, standardized index,
+  restricted-regime labels, change-of-support label). K-means embedding status
+  `executedIterations` → `iterationCount`. Analysis-owned `maxIterations` and `maxRounds` names
+  become `maximumIterations`; luma.gl props and WGSL names keep their upstream spelling, and
+  `maximumSteps` stays where a step is different work (path length, dequeue steps).
+- **Validity names (D7).** Nested `output.outputValidity` → `output.validity` on 20 terrain and raster
+  contributors (geomorphons, simple local relief, multi-scale relief, local dominance, relief blend,
+  terrain derivatives, curvature, raster sampling and others). Flat `outputValidity` stays only on flat
+  signatures (spectral indices, the band-math adapter). `GPUScalarScaleProps.validity` →
+  `GPUScalarScaleProps.mask`; `output.validity` is unchanged.
+- **Statistic names (D8).** Statistic reduction outputs use singular names per row and counts named
+  by population (`cellCount`, `validCount`, `rowCount`, `pointCount`, `count`). Other per-row count
+  columns (`classCounts`, `vertexCounts`, `pairCounts`) and packed bundles
+  (`GPUColumnProfileOutput.counts`, `GPUGlobalSpatialStatisticsOutput.counts`) keep their names.
+
+  | Family | Old → new |
+  | --- | --- |
+  | Raster cell statistics, raster temporal | `counts` → `validCount` |
+  | Raster zonal | `cellCounts`, `valueCounts` → `cellCount`, `validCount`; `sums`, `means`, `minimums`, `maximums`, `weightSums` → singular; `variances` → `sampleVariance`; `populationVariances` → `populationVariance`; `standardDeviations` → `standardDeviation` |
+  | Fractional zonal distribution / statistics | `means`, `populationVariances`, `sampleVariances`, `weightSums`, `squaredWeightSums` → singular |
+  | Point zonal | `counts` → `pointCount`; `valueCounts` → `validCount`; `sums`, `weightSums`, `means`, `minima`, `maxima`, `variances`, `standardDeviations` → singular |
+  | `GPUCellTable`, cell pyramid | `counts` → `rowCount`; `sums` → `fixedPointSum`; `sumValues` → `sum`; `minimums`, `maximums` → singular |
+  | Group statistics column | `counts` → `validCount`; `sums` → `fixedPointSum`; `sumValues` → `sum`; `means`, `minimums`, `maximums`, `variances`, `standardDeviations`, `medians`, `uniqueCounts` → singular; output `counts` → `rowCount` |
+  | Temporal reduction, value cube, stop-value cube | `counts` → `validCount`; other plural reductions → singular |
+  | `GPUHealpixCellAggregationOutput` | `counts`, `sums`, `minimums`, `maximums` → `rowCount`, `sum`, `minimum`, `maximum` |
+  | Drive-time catchment `bands`; fleet dwell zone tables | `counts`, `sumValues`, `means`, `maximums` → `rowCount`, `sum`, `mean`, `maximum` |
+- **Raster affine is authoritative (D9).** `GPUIsolinesSettings.extent`, `GPUIsobandsSettings.extent`
+  (and the rings parameters) are removed. Isolines, isobands, rings, the CPU and GPU isoline
+  operations and network isochrones place samples from the frame `grid.affine` passed to
+  `getGPUIsolinesParameterValues` / `getGPUIsobandsParameterValues` (area versus point pixels,
+  rotation and reflection). `GPU_ISOLINES_PARAMETER_LENGTH` and `GPU_ISOBANDS_PARAMETER_LENGTH` grew.
+  Stop reversing rows before these calls. Isobands accept a singular affine only with
+  `geometry: false`. `GPULineIntegralConvolution` settings `outputPlacement` is removed: the output
+  grid affine places the output, and `getGPULineIntegralConvolutionParameterValues(settings, grid)`
+  writes 16 words.
+- `GPURedcapSingleLinkage`, its `Props`, `Output` and `Settings` types,
+  `getGPURedcapSingleLinkageParameterValues` and the three `GPU_REDCAP_SINGLE_LINKAGE_*` constants →
+  `GPUConstrainedSingleLinkageRegions…`, `getGPUConstrainedSingleLinkageRegionsParameterValues` and
+  `GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_*`. The catalog ID `redcap-single-linkage` is kept.
+- `GPUKrigingOutput.status.uncertainCount` → `status.unresolvedCount`, also on the
+  interpolation-diagnostics recipe `kriging` stage.
+- Buffer selection operation input `inputs.distance` → `inputs.radius`.
+  `computeBufferSelectionOnCPU` returns the exported `CPUBufferSelectionResult` (`distances` is
+  `Float32Array`, the other fields `Uint32Array`); polygons are no longer part of `input.features`.
+- `GPUTrajectoryKalman` and `GPUTrajectoryRestriction` (GPU, CPU and operation forms): `times` →
+  `timestamps`, `offsets` → `trackOffsets`.
+- `GPUAnalysisParameterComparison` `{whenParameter, equals}` → `{parameter, equals}`. Kepler workflow
+  templates that use `whenParameter` are rejected.
+- Raster `noDataPolicy: 'strict'` → `'propagate'` (reprojection, tile reprojection, focal pairs, rank
+  filter, cell-statistics packers); `'strict'` throws naming the accepted values.
+- Panel-error reader options gain a required `effects` (`'unit' | 'time' | 'twoWay'`) and optional
+  `periodCount`; result `absorbedEntityCount` → `absorbedEffectCount`, and the result reports
+  `effects`. The parameter count is `absorbedEffectCount + predictorCount + 1`.
+- Rectangle clip `output.polygonFeatures.count` / `.requiredCount` →
+  `output.polygonFeatures.status.count` / `.status.requiredCount`.
+- `GPUEmpiricalBayesRates`, `GPUMultivariateLocalGeary`, `GPUEmergingHotSpots`: `output.count` →
+  `output.includedCount`. Catalog status kind `'includedCount'` is new.
+- Period comparison recipe `scratch.mask` → `output.comparison.mask`.
+- `decodeGPUTrackSimilarityStatus` → `decodeGPUTrackSimilarityPairStatus`.
+- Segregation decomposition provenance is `{source: 'generated', generator: 'philox', seed}` or
+  `{source: 'supplied', swaps}`.
+- `GPUPointBuffer.coordinateModels` is `['planar', 'spherical']`. 31 recipes drop
+  `GPUSpatialJoinPrepared` from `recipeStages`; `addRasterZonalDistributionRecipe` lists
+  `[GPUGroupStatistics]`.
+- Lenses: `LadderCoordinator.pick(...)` returns `SelectionClause | undefined` (`undefined` when writer
+  arbitration rejects the pick); `CoordinatorAction['kind']` gains `'resolution'`.
+
+#### Breaking: removed public exports
+
+Explicit export lists replace `export *` of implementation files in `/analysis-core` and every area
+barrel (D5); barrels still re-export subdirectory `index` barrels. A pinned inventory
+(`public-export-inventory.json`, 6,276 names) now fails on any unreviewed change. These 42 names left
+the published entries; none has a replacement export:
+
+- `/analysis-core`: `GPU_FITTING_GRADIENT_TILE_ROWS`, `GPU_FITTING_MINIBATCH_ORDER_SORT_NODE_ALLOWANCE`,
+  `GRAPH_CHUNK_PARAMETER_SLOT_WORD_COUNT`, `getWGSLFloatLiteral`, `isRecordingWGSLKernelNodes` (use
+  `recordWGSLKernelNodes` / `getWGSLKernelNodeRecord`).
+- `/catalog` and `/gpu-spatial-analysis`: `GPU_ANALYSIS_HANDLE_OPERATORS`,
+  `GPU_ANALYSIS_OPERATOR_EMPTY_KIND_EXCEPTIONS`, `GPUAnalysisOperatorEmptyKindException`,
+  `GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS` (use `GPU_ANALYSIS_OPERATOR_KIND_RECORDS`),
+  `GPU_ANALYSIS_SAMPLING_SEED`, `normalizeAnalysisLongitude`.
+- `/gpu-spatial-analysis`: `GPU_CELL_FLOW_TOPOLOGY_MAXIMUM_PAIRS_PER_PASS`,
+  `validatePolygonTriangulationScratch`, `GPU_POLYGON_TRIANGULATION_MONOTONE_BYTES_PER_VERTEX`,
+  `validatePolygonTriangulationMonotoneCapacity` (use
+  `getGPUPolygonTriangulationMonotoneMaximumVertexCount`), `getLogGammaOfHalfInteger`,
+  `GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_GOLDEN_SECTION_DELTA`,
+  `GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_MINIMUM_VARIANCE`, `getSpatialLogDeterminantWGSL`,
+  `getSpatialMultiplierTotalWGSL`, `getSpatialMultiplierTraceWGSL`,
+  `GPU_GTWR_INDEXED_COMMAND_NODE_ALLOWANCE`, `getGPUSpatialWeightsChunkDispatches`,
+  `wrapGPUSpatialWeightsChunkBody`, `GPUSpatialWeightsChunkDispatch` (use
+  `getGPUSpatialWeightsChunks`), `GPU_NEIGHBOR_SEARCH_BVH_OCCUPANCY_THRESHOLD`.
+- `/computation-record`: `getGPUElementType`. `/gpu-network`: `getGPUEdgeBundlingFixedPointExponent`
+  (read the contributor's resolved `fixedPointExponent`).
+- `/gpu-terrain`: `TERRAIN_COREGISTRATION_COVARIANCE_TILE_SIZE`, `TERRAIN_TILED_MAXIMUM_INDEX_WORD_COUNT`.
+- `/raster-analysis`: `getGPURasterDateAxisBinding`, `getGPURasterDateAxisDeclarations`,
+  `resolveGPURasterIrregularDateAxis`, `validateGPURasterDateAxisGraph`,
+  `RASTER_EMBEDDING_TRAINING_TILE_SIZE`.
+- `/pointcloud-analysis`: `readPointCloudAttribute`, `writePointCloudAttribute`,
+  `flattenPointCloudAttribute`, `getPointCloudAttributeComponents` (use luma.gl
+  `getGPUVectorFormatInfo(format).components`), `GPU_POINT_CLOUD_NORMAL_SCALE_INDEX_NODE_ALLOWANCE`,
+  `GPU_POINT_CLOUD_MAXIMUM_BRUTE_FORCE_WORK` (it said 2^32; the enforced limit is 2^27),
+  `validatePointCloudGridParameters`.
+
+Also removed: `GPU_GROUP_CONVEX_HULL_GROUP_OVERFLOW` and `GPU_GROUP_CONVEX_HULL_TOTAL_OVERFLOW` (read
+`status.groupOverflow` / `status.vertexOverflow`), `GPU_COMPOSITE_SCORE_POWER_ITERATIONS`,
+`MAXIMUM_GLOBAL_PERMUTATION_PAIR_BLOCK_COUNT` (use
+`GPU_GLOBAL_PERMUTATION_TEST_MAXIMUM_PAIR_BLOCK_COUNT`), the type `CPUTrajectoryRestrictionGraphInput`
+(use `CPUTrajectoryRestrictionInput`), and the public `layout` of `GPUCellAggregation` and
+`GPUCellRollup` (family and resolution remain on `props`). New export:
+`GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT`.
+
+#### Breaking: changed defaults
+
+- Space-time hot spots on an event lattice with no declared analysis mask default
+  `occupiedCellsOnly` to `true`, as Esri's create-cube does (D1). Pass `false` to keep never-occupied
+  cells; caller-defined locations and an explicit study-area mask keep their domain.
+- `addTrackQualityRecipe` and the Kepler curated track-quality analysis default `speedOutlierMode` to
+  `'point-centred'` (D2); `'step'` stays available, and an unknown mode throws.
+- `GPUCellGeometry` H3 with an omitted `maximumVertexCount` stores 10 vertex pairs per cell (was 6).
+  An explicit 6 still clips and reports the stored count.
+- CPU spatial lag ML on a rejected stationarity candidate clears the coefficient table and fit
+  summary (NaN except the row count), keeps defined diagnostics, and reports status 3 with
+  `converged = 0`, as the GPU does (D3).
+- Construction snapshots replace live caller references: `GPUPointBuffer.props` (and
+  `props.spatialContext`), `GPUSpatialLag`, spherical convex contains and intersection,
+  `GPUCubeLayoutTranspose`, `GPUVariableStandardization` and `GPUWideNumericScan` props are frozen
+  at construction. GPU views stay borrowed; change radius through the `parameters` view.
+- Computation records copy only the five declared adapter fields (`backend`, `variant`, `vendor`,
+  `architecture`, `description`) and read identity fields once. Plain-input run IDs are unchanged.
+- `GPUTerrainSpikeRepair` scratch is graph-owned; `destroy()` is kept and does nothing.
+
+#### Breaking: new construction rejections
+
+- **Writable status fields that are never written.** A destination is a luma.gl `Buffer`, a graph data
+  or vector view, or a view-shaped object over GPU storage. A contributor rejects a destination on a
+  status or output field it does not write, whether the field is own, inherited or non-enumerable, with
+  a message naming the field path and the supported fields. Anything else on a status object (labels,
+  plain objects, numbers, `ArrayBuffer` attachments, unsupported getters) is metadata and is never
+  read. A field added while the record is captured is rejected only if it is a destination. This
+  covers K-shortest paths, network analytics components, centrality continuation,
+  kernel flow smoothing, map-matched edge volumes, network cost weights, terrain contours, spike
+  repair, relief blend, tiled flow, `GPUGroupStatistics` (at every level, so pre-D8 names such as
+  `sumValues` fail), key lookup, global spatial statistics, HEALPix aggregation, pycnophylactic
+  interpolation, random points on line, Sinkhorn, line segmentize, smooth and great-circle arcs,
+  empirical Bayes rates, rectangle clip, clock and closest-approach encounters, recursions, minimum
+  clearance (only `candidateOverflow`), raster zonal statistics (`complete`), drive-time catchments,
+  fleet dwell, drive-time snapping and isochrone statuses (`complete`), `GPUSpatialMarkov`,
+  `GPUTransitionMatrix` (so the `GPURankMarkov` transition stage rejects `iterationLimitReached`),
+  `GPURankMarkov` and `GPUTransitionDiagnostics` (`complete`, direct and named forms), period
+  comparison status, space-time hot spots (`complete`), autocorrelation weights (no
+  `iterationLimitReached`, `unresolvedCount` or `converged`) and analytic local statistics (only
+  `invalidCount`, `overflow`, `candidateOverflow`). Restricted-regime regression accepts a fixed list
+  of kernel-weight status keys; nonzero `inputIncomplete` marks the kernel invalid. `GPUTransitionMatrix`
+  enables its diagnostics only when a supported diagnostic output is supplied.
+- **Retired D8 names.** HEALPix aggregation (`counts`, `sums`, `minimums`, `maximums`), drive-time
+  `bands` (`counts`, `sumValues`, `means`) and fleet dwell `table` (`counts`, `sumValues`, `means`,
+  `maximums`) reject the retired names as own or inherited properties, including `undefined` values and
+  getters; the message names the replacement. Period comparison scratch tables reject `counts`, `sums`,
+  `fixedPointSums`, `sumValues`, `minimums` and `maximums` the same way.
+- **Writable views that alias read-only inputs.** Construction rejects an output that shares a
+  physical buffer range with an input read later in the same graph: terrain contours (draw record and
+  count), grid generator masks, clock encounter bucket times, facility scenario and network catchment
+  outputs against the matrix axis maps, period comparison scratch and outputs, fuzzy contiguity, and
+  `GPUSpatialMarkov` outputs against any weights view (including status), closest-approach pair status
+  writers against the outer `candidateOverflow` it reads in the same dispatch, fleet dwell writable
+  destinations against each other and against caller inputs (by the bytes each strided row touches;
+  adjacent words and interleaved strides are legal), and overlapping writable outputs in coverage simplification, great-circle arcs, line segmentize, vertex
+  snap, clock encounters, the allocation adapter and building adjacency. Two luma.gl wrappers around one
+  native `GPUBuffer` are not detected.
+- **Scalar status shapes.** Compact output status scalars, HEALPix status, cell-table comparison
+  status, `GPUGroupStatistics` table status, named network status views, line geometry status and
+  outer chunked weights status must be exactly one `uint32` row. `GPUGroupStatistics` and HEALPix
+  aggregation require `output.status.count` and `overflow`; cell-table comparison also requires
+  `candidateOverflow`. Fleet dwell table columns must match the zone capacity. Closest approach requires
+  `output.pairs.status` (`count`, `overflow`) and `output.status` (`entryOverflow`, `hitOverflow`), and
+  every supplied closest-approach status scalar, recursion `candidateOverflow` and minimum-clearance
+  `candidateOverflow` must be one `uint32` row.
+- **Rectangle clip outputs.** Both modes require `output.status.count` and `output.status.overflow`;
+  polygon feature publication requires `sourceRows`, `status` and `status.count`. Output
+  `lineOffsets` and polygon input `featureOffsets` and `polygonOffsets` need a terminal row (zero lines
+  with one terminal row stay valid; `ringOffsets` needs at least two rows).
+- **Line integral convolution.** `grid.affine` whose packed float32 normalized determinant
+  `|ae - bd| / (|ae| + |bd|)` is below `GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT`
+  (2^-12) is rejected by the constructor and the packer. Such affines were accepted and computed
+  wrongly on Metal.
+- **Raster capture geometry.** `shape` must be two non-negative safe integers, `origin` two finite
+  numbers, `cellSize` finite and positive, `rowDirection` `north` or `south`, `coordinateModel`
+  `geographic`, `projected` or `unknown`, and `unit` a string; checked at capture, save, load and
+  placement. `GPUDatumGridTransform` grid `origin` and `spacing` need exactly two components.
+- **Numeric packers.** Values that encode to float32 zero or infinity are rejected before writing:
+  relief bounds, FTLE `integrationTime`, walking-cost GRASS coefficients, coverage validity, vertex
+  snap tolerance, weights algebra `selfWeight`, solar sun-table steps. Sparse arrays are rejected in
+  ICP `initialTransform`, forest-score and coregionalization packers. Vecchia `maximumEvaluations` is
+  an integer from 1 (default 200).
+- **Other limits.** Network cost weights accept at most 16,777,214 weights rows; terrain solar
+  irradiance rejects outputs sharing a texture mip or layer and more than 32,768 command nodes;
+  raster zonal statistics reject completeness publication above 32,768 commands;
+  `GPUZoneEvents.leafCapacity` must cover the edge count; `GPUMinimumClearance` requires
+  `output.status.candidateOverflow` below full capacity; `GPUMapMatchedEdgeVolumes` requires
+  `output.transitions.status.candidateOverflow` and rejects a `complete` certificate on its traversal
+  input; `GPUSpatialMarkov` and `GPUSpatialLag` reject `requiredCount` without overflow evidence and
+  status views from another graph; rollups reject `family: 's2'`.
+- Network centrality continuation construction that fails and then fails to clean up throws an
+  `AggregateError` carrying `retryCleanup()`.
+
+#### Behaviour changes on ordinary inputs
+
+Everything else changed only at extreme magnitudes; ordinary result words were compared old against
+new and are identical. Several extreme-magnitude redesigns (the GWR nonstationarity finish arithmetic, kriging support
+centroids, the fractional zonal mean, the symlog colour path, closest approach, recursion and
+rectangle clip crossings) were reverted to the previous arithmetic before release; their cases are
+roadmap rows under "Post-alpha extreme-magnitude numerics".
+
+- Geographic `GPUPointBuffer` rings above 10 km follow the spherical destination: at most 2.3 m error
+  to 5,000 km, where vertices fell up to 22 km short at 1,500 km. Rings up to 10 km are bit-identical.
+- Stream network reach lengths are summed as a tree, so their last bits change.
+- Solar irradiance results that span several chunks change in their last bits (chunk identity fix).
+- Raster zonal geographic sample variance (the pair path) changes in badly conditioned zones only.
+- Trajectory split counts only whole retained segments (capacities `(2, 6)` and `(3, 3)` on three
+  two-row segments give offsets `[0,2,4]` and `[0,2]`, `requiredCount` 3, `overflow` 1).
+- Polygons whose Earcut search failed only because a float32 diagonal midpoint rounded now triangulate
+  in the first pass; a batch neighbour may take a different valid route.
+- `every-row-has-a-neighbor` returns `unknown` for a point profile with `vertexCount` and no
+  `weights`; neighbour requirements use the selected weights and retained rows.
+- The facility scenario recipe accepts a structured `matrix` (`GPUNetworkCostMatrix`,
+  `'target-to-start'`) and reports `complete` and `unknownDemand`; `uncoveredDemand` now counts
+  confirmed uncovered demand only.
+- `GPUKeyLookup` consumes `rightTable.status.complete`; an incomplete certificate yields `complete = 0`.
+- CPU constrained Delaunay enforces `maximumFlips` per polygon; omitted runs to completion.
+- Local RBF and kriging publish status 1 for a malformed CSR row instead of predicting from padding.
+- Foreign-realm (iframe, `vm`) and null-prototype props and status objects are accepted where plain
+  objects are.
+- Website `snapshot-runs.mjs` and `verify-runs.mjs` fail a run with pending work at the 400-frame
+  deadline (LUM-34); Kepler `GPUKeplerTableInspector.readRows` admits reads against the readback
+  budget before any transfer.
+
+#### Fixed
+
+About 400 findings were fixed; these are the ones a caller is most likely to have met.
+
+- **Core and records:** raster captures that moved on save and load (prototype `origin` getters),
+  records hashing a different field set from the one stored, capture serializers dropping prototype
+  `values`, stateful regular expressions in pipeline keys, pipeline keys formed before luma.gl
+  defaults, `GPUParameterBuffer` leaking its buffer when upload and cleanup both failed.
+- **Regression:** MGWR variance at the float32 overflow midpoint published as `FLT_MAX` with status 0
+  (now `Infinity`, status 2); MGWR `output.fitted` read after construction; panel-error rank
+  certificate and parameter count; GTWR and MGTWR at extreme coordinates; lag impacts overflow and
+  small-rho cancellation; GWR nonstationarity failed-refit count.
+- **Joins, weights, interpolation:** DE-9IM degeneracy at extreme edge lengths; normalized lag at
+  2^±80; nearest-feature weights overflow; local RBF and kriging reading CSR padding; kriging exact
+  hits under a known mean; Vecchia budget and conditioning distances; IDW,
+  focal and modified Shepard scaling; space-time hot spot status.
+- **Network:** capacitated p-median capacity checked exactly; saturated CSR prefixes; matched
+  transitions losing traversal loss; smoothing and tiled flow dropping `complete`; closeness and
+  smoothing overflow; centrality destructor leak; facility recipe reporting unknown demand as
+  uncovered.
+- **Terrain and raster:** contour overflow overwriting the draw record; CPU breach output; solar
+  outputs on one texel; vertical-shift median, wetness, stream power and relief at extremes; remap
+  translation; zonal statistics with two positive weights; reprojection import leak and retry; Welch
+  units; geometric median final step; FTLE stretch; fractional zonal variance at extreme magnitudes.
+- **Dataframe, point cloud, splat:** wide numeric scan lifecycle; classification fixes (the symlog
+  colour path is unchanged); column-profile standard deviation underflow; group statistics validating one read and
+  capturing another; ICP candidate selection and distance ties; M3C2 variance overflow and negative
+  zero; point-cloud height and ground finiteness; splat statistics over retained eligible rows (D4);
+  splat cross-section cancellation.
+- **Spatial:** 2SFCA and 3SFCA dropping overflowing ratios; random points on line dropping tiny lines;
+  spherical convex validation of doubled traversals; hex grid infinite centres; Rose statistics on
+  Metal; minimum clearance; LOF and neighbourhood summary sums; rectangle clip line emission past
+  capacity; cross-correlation
+  depending on the series offset; AOA tiny predictors; failed NNDM designs now write zero radii.
+- **Kepler and lenses:** General G negative-value diagnostic (`general-g-negative-values`); zonal
+  distribution overlap reported as `summary.overlapRule = 'lowest-row'`; inspector readback budget,
+  histogram validation and queued statistics requests; selection resolution changes emit an event;
+  formula-card chips link the writer of the shown value; the kepler-compute group-statistics adapter
+  reads the D8 ports.
+- **Examples and website:** the showcase habitat-connectivity scene (copy of a storage-only transient);
+  track-quality and hot-spot run readouts; text runs that settled before their font atlas loaded.
 
 ### Breaking changes before the alpha (maintainer decisions 2026-12-01)
 

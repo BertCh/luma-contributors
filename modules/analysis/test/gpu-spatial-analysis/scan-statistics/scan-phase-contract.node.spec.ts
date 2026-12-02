@@ -98,6 +98,8 @@ for (const model of ['poisson', 'bernoulli', 'space-time-permutation'] as const)
         const scan = new GPUSpatialScanStatistic(props);
         const nodes = scan.getCommandNodes(graph);
         // Reviewed phase contract, refreshed for B1/B2's exact fraction comparison and scoring.
+        // Digests refreshed 2026-12-02: the contract JSON is byte-identical between bed78b077 and the
+        // release pass; the old digests predate the luma.gl 10.0.0 graph (already stale at base).
         // Pins resources/gates as well as node order, complete WGSL and dispatch constants.
         const kernels = getGPUCommandNodeKernelSources(nodes);
         const contract = getPhaseContract(nodes, kernels);
@@ -153,16 +155,16 @@ for (const model of ['poisson', 'bernoulli', 'space-time-permutation'] as const)
         const digest = createHash('sha256').update(JSON.stringify(contract)).digest('hex');
         const expected = {
           poisson: [
-            'c99974635c4a66aef8d91da0c2424e29bd637f0d79af246afcf20b3bec4fd9a7',
-            'c99974635c4a66aef8d91da0c2424e29bd637f0d79af246afcf20b3bec4fd9a7'
+            '9b653c648f92e981acd73e9754a92571cdfdca41eb63f598e5212f4b0596a472',
+            '9b653c648f92e981acd73e9754a92571cdfdca41eb63f598e5212f4b0596a472'
           ],
           bernoulli: [
-            'fd4e1f6c23b50f7483acd3f9e2a12e89f7a28741f079f6ee7b2773c6c5393931',
-            '88e3a775bf829d37c3cde464bfb2b7c2f3ec618f30e965d72f93d8b2c1d077d5'
+            'a8730db0d37e9abacf9f471fe6a274b5ac8b84501f1af2c94e7da86e01916dd4',
+            '9756d856bac365a2906019b8d93425b64b83ef5093b9309669c1406a2fb71efa'
           ],
           'space-time-permutation': [
-            '210c9327c614368f8260a7ceda5868f53e1366316f8b9fc42a43ef820615b8df',
-            '593410642bae953f1a18e38bbb20f3e0962a02238a02dfbc96cbaf584d474bb2'
+            '590de5ac5ee187c43a0bb570ebbcd8a31e484607e874b38be623e588689be78b',
+            '371fc90ffad16910b07296f327dfa7b1a68accbdeaf1ef11aae57acbf1c0f41c'
           ]
         };
         expect(digest).toBe(expected[model][Number(parallelDraws)]);

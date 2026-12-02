@@ -15,8 +15,7 @@ function readRepositoryFile(path: string): string {
 const ROADMAP_SECTIONS: Record<string, string> = {
   'LR-02': 'Spatiotemporal and platform',
   'LR-17': 'Contributor contracts and GPU-scale designs',
-  'LR-19': 'Release, repository and gates',
-  'LR-26': 'Contributor contracts and GPU-scale designs'
+  'LR-19': 'Release, repository and gates'
 };
 
 function readRoadmapRow(
@@ -91,15 +90,13 @@ it('X9 records remaining root files and the hierarchical tile limit separately',
   for (const family of remainingFamilies) expect(rootFiles).toContain(`\`${family}\``);
   expect(rootFiles).toContain('root-file');
   expect(rootFiles).not.toMatch(/point-cloud|pointcloud-analysis|geospatial|norm-merge|uncapped/i);
-  const tileCeiling = readRoadmapRow('LR-26');
+  // LR-26 was closed in the 2026-12-01 release pass: the two-level merge is the documented limit.
+  expect(readRepositoryFile('dev-docs/roadmap.md')).not.toMatch(/^\| LR-26 \|/m);
+  const tileCeiling = readRepositoryFile('docs/api/gpu-spatial-analysis/operators-regression.md');
   for (const phrase of [
-    'Error GM',
-    '2SLS',
-    'weights traces',
-    'through 4096 tiles',
-    'up to 4096² tiles',
-    'tileRowCount',
-    'chunks'
+    'REGRESSION_TILE_MAXIMUM_TILE_COUNT = 4096^2 = 2^24',
+    '16,777,216 (`4096^2`) tiles',
+    '32,768-command budget'
   ]) {
     expect(tileCeiling).toContain(phrase);
   }

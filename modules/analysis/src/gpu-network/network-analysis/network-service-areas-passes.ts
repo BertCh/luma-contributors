@@ -36,7 +36,7 @@ export function createServiceAreasLabelInitializeNode<Parameters>(
   props: {
     id: string;
     nodeCount: number;
-    maxIterations: number;
+    maximumIterations: number;
     state: FrontierState;
     phase: FrontierPhase;
     labels: GraphDataView<'uint32'>;
@@ -62,8 +62,8 @@ export function createServiceAreasLabelInitializeNode<Parameters>(
     });
   }
   const limit = props.activeIterations
-    ? `min(activeIterations[activeIterationsOffset], ${props.maxIterations}u)`
-    : `${props.maxIterations}u`;
+    ? `min(activeIterations[activeIterationsOffset], ${props.maximumIterations}u)`
+    : `${props.maximumIterations}u`;
   return createWGSLKernelNode<Parameters>(graph, {
     id: props.id,
     operation: OPERATION,

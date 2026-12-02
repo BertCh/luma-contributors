@@ -52,8 +52,9 @@ later does not retarget the captured views or logical graph names.
 
 The input band, fractions, IDs, probabilities, counts, validity and overflow words are read again on
 every encoding. There is no prepared cache to invalidate. Sizes, calibration and the grid affine
-are construction-time settings, except the cell area when `parameters` is supplied (see above):
-pass it whenever the coverage georeference is rewritten between encodings.
+are captured at construction. The grid snapshot includes a copy of the affine tuple. Supply
+`parameters` when the coverage georeference is rewritten between encodings so the cell area follows
+the updated packet.
 Prepared coverage may also supply `status.candidateOverflow`; both operation forms preserve this
 optional input and suppress dependent results when it is nonzero. `requiredCount` must equal
 `count`, which must fit the tuple capacity. Coverage status inputs (`count`, `requiredCount`,
@@ -69,11 +70,11 @@ For valid cells of one zone, let `w` be coverage fraction times observation weig
 
 | Output | Shape | Meaning |
 | --- | --- | --- |
-| `means` | `zoneCount` float32 | Coverage-weighted mean. |
-| `populationVariances` | `zoneCount` float32 | `M2/W`; zero for singleton or constant observed values. |
-| `sampleVariances` | `zoneCount` float32 | Reliability-weighted correction `M2/(W-W2/W)`. NaN with fewer than two observed source cells or a nonpositive denominator. Fractions are not frequency counts. |
+| `mean` | `zoneCount` float32 | Coverage-weighted mean. |
+| `populationVariance` | `zoneCount` float32 | `M2/W`; zero for singleton or constant observed values. |
+| `sampleVariance` | `zoneCount` float32 | Reliability-weighted correction `M2/(W-W2/W)`. NaN with fewer than two observed source cells or a nonpositive denominator. Fractions are not frequency counts. |
 | `effectiveSampleSizes` | `zoneCount` float32 | Kish effective support `W*W/W2`; zero without observations. This measures weight concentration, not independent spatial information or inferential degrees of freedom. |
-| `weightSums`, `squaredWeightSums` | `zoneCount` float32 each | `W` and `W2`, computed from individual source cells before equal values are grouped. |
+| `weightSum`, `squaredWeightSum` | `zoneCount` float32 each | `W` and `W2`, computed from individual source cells before equal values are grouped. |
 | `coveredArea`, `validArea` | `zoneCount` float32 each | Sum of fraction times the corresponding cell area, over all accepted cells or only finite unmasked values. Zero observation weight does not remove valid area. Nodata remains visible as missing support. |
 | `quantiles` | `zoneCount * probabilities.length` float32 | Zone-major quantiles: `zone * probabilities.length + probabilityIndex`. |
 | `quantileValidity` | Same shape, uint32 | One for a valid finite quantile, otherwise zero. |
@@ -83,6 +84,13 @@ For valid cells of one zone, let `w` be coverage fraction times observation weig
 A complete empty/all-nodata zone has zero support and area sums as appropriate, NaN distribution
 statistics and zero validity. Incomplete or malformed coverage yields NaN numeric outputs and zero
 validity, so a truncated set of tuples cannot appear to be a complete distribution.
+
+If weighted squared deviations risk float32 underflow, the GPU reduces them under a shared
+power-of-two exponent and divides the reduced moment once per estimator (population and sample),
+not per term. This preserves a variance that is representable even when the unscaled second
+moment rounds to zero. The mean uses ordinary float32 arithmetic, `anchor + sum(w*(x-anchor))/W`:
+when weighted centred terms underflow it can lose a small mean or its sign (see the roadmap row
+FRACTIONAL-MEAN-ANCHOR); exactly balanced zones keep a mean of exactly zero.
 
 ### Quantile convention
 
@@ -98,7 +106,12 @@ quantiles to replicated cells. Grouping equal values affects quantiles, but does
 source cells when calculating `W2`, sample variance or effective support. The reference generator
 calls the external library directly rather than reimplementing its quantile algorithm.
 
-`quantileMethod: 'inverse-cdf'` selects the first distinct value whose cumulative positive weight is at least `q*W`; `q=0` selects the minimum. This matches NumPy 2.2.6 `quantile(method='inverted_cdf', weights=...)`. Zero-weight observations are absent from either distribution. Direct exactextract `weighted_mean` / `weighted_variance`, NumPy weighted quantiles and `cov(aweights=...)` are executed by `raster-round-two.py`.
+`quantileMethod: 'inverse-cdf'` selects the first distinct value whose cumulative positive weight
+reaches `q*W` for interior probabilities. The endpoints select the minimum at `q=0` and the maximum
+at `q=1` among positive-weight observations, even when their weights are too small to change the
+rounded cumulative total. Direct exactextract `weighted_mean` and `weighted_variance`, NumPy 2.2.6
+`quantile(method='inverted_cdf', weights=...)`, and `cov(aweights=...)` are executed by
+`raster-round-two.py`.
 
 ### Status bits
 
@@ -130,12 +143,12 @@ declare const observationBand: GPURasterBand;
 declare const zoneCount: number;
 declare const coverage: GPURasterFractionalZonalDistributionProps['coverage'];
 declare const probabilities: GraphDataView<'float32'>;
-declare const means: GraphDataView<'float32'>;
-declare const populationVariances: GraphDataView<'float32'>;
-declare const sampleVariances: GraphDataView<'float32'>;
+declare const mean: GraphDataView<'float32'>;
+declare const populationVariance: GraphDataView<'float32'>;
+declare const sampleVariance: GraphDataView<'float32'>;
 declare const effectiveSampleSizes: GraphDataView<'float32'>;
-declare const weightSums: GraphDataView<'float32'>;
-declare const squaredWeightSums: GraphDataView<'float32'>;
+declare const weightSum: GraphDataView<'float32'>;
+declare const squaredWeightSum: GraphDataView<'float32'>;
 declare const coveredArea: GraphDataView<'float32'>;
 declare const validArea: GraphDataView<'float32'>;
 declare const quantiles: GraphDataView<'float32'>;
@@ -151,12 +164,12 @@ graph.add(new GPURasterFractionalZonalDistribution({
   coverage,
   probabilities,
   output: {
-    means,
-    populationVariances,
-    sampleVariances,
+    mean,
+    populationVariance,
+    sampleVariance,
     effectiveSampleSizes,
-    weightSums,
-    squaredWeightSums,
+    weightSum,
+    squaredWeightSum,
     coveredArea,
     validArea,
     quantiles,
@@ -177,9 +190,13 @@ Repeated source cells are rejected to protect support and area accounting.
 GPU radix sorting produces deterministic `(zone,value,cell)` order; moments use a centered,
 two-pass calculation to avoid subtracting two large raw second moments. A separate GPU pass
 materializes centered observations before reduction, preventing backend arithmetic reassociation
-from restoring a large baseline inside the residual calculation. Reductions are float32,
-so extreme dynamic ranges can lose small contributions. A nonpositive rounded sample denominator
-is reported as insufficient support, and non-finite moment results set bit 16.
+from restoring a large baseline inside the residual calculation. The sample variance uses a scaled
+sum of distinct weight products, `2 * sum(i<j, w[i]*w[j]) / W`, when the ordinary subtraction risks
+cancellation or squared weights exceed the normal arithmetic range. The published `W` and `W2`
+still come from the individual weights. When the squared total overflows or the sum of squares is
+too small for normal float32 arithmetic, Kish support is computed from weights divided by `W`.
+Float32 reductions can still lose small contributions. A nonpositive sample denominator reports
+insufficient support, and non-finite published moments or weight sums set bit 16.
 
 The tuple/zone/probability bounds are implementation limits, not a measured throughput promise.
 Per-zone moment scans stripe sums across 256 local partials and reduce a fixed tree to limit float32 accumulation drift; the scan itself is serial. Each quantile scans its zone's exact distinct-value histogram. A large skewed

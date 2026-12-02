@@ -40,12 +40,12 @@ it.each([
               'float32'
             ),
             statistics: ['sum', 'mean', 'variance'],
-            output: {means, sumValues, variances}
+            output: {mean: means, sum: sumValues, variance: variances}
           }
         ],
         output: {
           keys: rig.output('uint32', 3),
-          counts: rig.output('uint32', 3),
+          rowCount: rig.output('uint32', 3),
           status: {count: rig.output('uint32', 1), overflow: rig.output('uint32', 1)}
         }
       })
@@ -88,10 +88,10 @@ it('DPC-109 injected group totals retain count 16777217 and empty means', async 
       typeof getColumnReductionNodes
     >[1]['structure'],
     valueChunks: [],
-    needs: {sums: true, minimum: false, maximum: false, moments: false, zScore: false},
+    needs: {sum: true, minimum: false, maximum: false, moments: false, zScore: false},
     variance: 'population',
     sumScale: 65536,
-    output: {means, sumValues}
+    output: {mean: means, sum: sumValues}
   });
   // Replace only the clear and accumulation inputs; exercise the actual group publication node.
   const finish = reduction.nodes.find(node => node.id.endsWith('-finish-sums'))!;

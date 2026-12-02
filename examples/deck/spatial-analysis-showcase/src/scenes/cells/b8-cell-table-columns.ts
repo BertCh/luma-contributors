@@ -20,18 +20,18 @@ import {addKernelPass} from '../../engine/mode-kernels';
 export function addCellTableColumnsNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  table: Pick<GPUCellTable, 'counts' | 'sumValues'>,
+  table: Pick<GPUCellTable, 'rowCount' | 'sum'>,
   output: {values: GraphDataView<'float32'>; mask: GraphDataView<'uint32'>},
   rowCount?: GraphDataView<'uint32'>
 ): void {
-  const rows = table.counts.length;
+  const rows = table.rowCount.length;
   addKernelPass(graph, {
     id: `${id}-cell-table-columns`,
     invocationCount: rows,
     bindings: [
-      {name: 'counts', view: table.counts, type: 'u32', access: 'read'},
-      ...(table.sumValues
-        ? [{name: 'sumValues', view: table.sumValues, type: 'f32', access: 'read'} as const]
+      {name: 'counts', view: table.rowCount, type: 'u32', access: 'read'},
+      ...(table.sum
+        ? [{name: 'sumValues', view: table.sum, type: 'f32', access: 'read'} as const]
         : []),
       ...(rowCount
         ? [{name: 'rowCount', view: rowCount, type: 'u32', access: 'read'} as const]
@@ -42,7 +42,7 @@ export function addCellTableColumnsNode<Parameters>(
     body: `let occupied = counts[countsOffset + index];
   let inRange = ${rowCount ? 'index < rowCount[rowCountOffset]' : 'true'};
   columnValues[columnValuesOffset + index] = ${
-    table.sumValues ? 'sumValues[sumValuesOffset + index]' : 'f32(occupied)'
+    table.sum ? 'sumValues[sumValuesOffset + index]' : 'f32(occupied)'
   };
   columnMask[columnMaskOffset + index] = select(0u, 1u, inRange && occupied > 0u);`
   });

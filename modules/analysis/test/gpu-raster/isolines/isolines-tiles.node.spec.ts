@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPU_ISOLINES_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isolines-parameters';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
 import {
@@ -122,7 +123,12 @@ it('schedules domain edge publication after local stitching and checks scratch l
       values: createTransientView(graph, 'values', 'float32', scene.values.length),
       mask: createTransientView(graph, 'mask', 'uint32', scene.mask.length),
       levels: createTransientView(graph, 'levels', 'float32', scene.levels.length),
-      parameters: createTransientView(graph, 'parameters', 'float32', 8),
+      parameters: createTransientView(
+        graph,
+        'parameters',
+        'float32',
+        GPU_ISOLINES_PARAMETER_LENGTH
+      ),
       output: {
         segments: createTransientView(graph, 'segments', 'float32x4', 32),
         segmentLevels: createTransientView(graph, 'segmentLevels', 'uint32', 32),
@@ -220,7 +226,12 @@ for (const axis of ['column', 'row'] as const) {
           values,
           mask: createTransientView(graph, 'mask', 'uint32', 4),
           levels: createTransientView(graph, 'levels', 'float32', 1),
-          parameters: createTransientView(graph, 'parameters', 'float32', 8),
+          parameters: createTransientView(
+            graph,
+            'parameters',
+            'float32',
+            GPU_ISOLINES_PARAMETER_LENGTH
+          ),
           output: {
             segments: createTransientView(graph, 'segments', 'float32x4', 1),
             segmentLevels: createTransientView(graph, 'segmentLevels', 'uint32', 1),

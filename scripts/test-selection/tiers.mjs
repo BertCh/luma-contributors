@@ -3,9 +3,11 @@
 
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {listTestFiles, readNodeDurations} from '../verification-policy.mjs';
 
 export const TEST_TIERS_FILE = 'test/test-tiers.json';
 const PROJECTS = ['node', 'headless'];
+const SPEC_FILE = /^modules\/.+\.spec\.(?:ts|js)$/;
 
 /** Validate the slow-tier manifest shape; the guard spec checks file existence and membership. */
 export function validateTestTiers(manifest) {
@@ -26,7 +28,7 @@ export function validateTestTiers(manifest) {
       problems.push(`${label} must be an object`);
       return;
     }
-    if (typeof entry.file !== 'string' || !/^modules\/.+\.spec\.(?:ts|js)$/.test(entry.file))
+    if (typeof entry.file !== 'string' || !SPEC_FILE.test(entry.file))
       problems.push(`${label}.file must be a modules/**/*.spec.ts path`);
     if (!PROJECTS.includes(entry.project))
       problems.push(`${label}.project must be one of ${PROJECTS.join(', ')}`);
@@ -35,6 +37,7 @@ export function validateTestTiers(manifest) {
     // Two-run removal rule: a retained entry measured at or below leaveThresholdSeconds records
     // belowLeaveRuns: 1; a second consecutive such run means the entry must be removed.
     // "Below" means at or under leaveThresholdSeconds (exactly 5 s counts as below).
+    // A missing Node measurement breaks the streak without changing the last measured seconds.
     if (entry.belowLeaveRuns !== undefined && ![0, 1].includes(entry.belowLeaveRuns))
       problems.push(
         `${label}.belowLeaveRuns must be 0 or 1; after two consecutive runs at or below leaveThresholdSeconds, remove the entry`
@@ -43,7 +46,8 @@ export function validateTestTiers(manifest) {
       Number.isFinite(entry.seconds) &&
       Number.isFinite(manifest.leaveThresholdSeconds) &&
       entry.seconds <= manifest.leaveThresholdSeconds &&
-      entry.belowLeaveRuns !== 1
+      entry.belowLeaveRuns !== 1 &&
+      !(entry.project === 'node' && entry.belowLeaveRuns === 0)
     )
       problems.push(
         `${label} measured ${entry.seconds} s (at or below leaveThresholdSeconds): record belowLeaveRuns: 1 for the first such run, or remove the entry after the second`
@@ -85,4 +89,63 @@ export function getSlowFiles(root, project) {
       .slow.filter(entry => entry.project === project)
       .map(entry => entry.file)
   );
+}
+
+/**
+ * Suggest Node slow-tier changes using receipts in chronological order after the
+ * manifest's measurements. Count each full run once. A full run without a positive
+ * measurement breaks the file's leave streak. Suggestions are advisory and never write the manifest.
+ */
+export function suggestNodeSlowSpecs(root, receipts, manifest = readTestTiers(root)) {
+  const initiallySlow = new Map(manifest.slow.map(entry => [entry.file, entry]));
+  const classifications = new Map(
+    manifest.slow
+      .filter(entry => entry.project === 'node')
+      .map(({file, belowLeaveRuns = 0, seconds}) => [
+        file,
+        {slow: true, belowLeaveRuns, seconds, updated: false}
+      ])
+  );
+  const seenRuns = new Set();
+  for (const receipt of receipts) {
+    if (receipt?.qualification !== 'full' || !receipt.id || seenRuns.has(receipt.id)) continue;
+    seenRuns.add(receipt.id);
+    const durations = readNodeDurations(root, receipt);
+    for (const [file, classification] of classifications) {
+      if (classification.belowLeaveRuns === 1 && (durations[file] ?? 0) === 0) {
+        classification.belowLeaveRuns = 0;
+        classification.updated = true;
+      }
+    }
+    for (const [file, seconds] of Object.entries(durations)) {
+      if (seconds <= 0 || !SPEC_FILE.test(file) || initiallySlow.get(file)?.project === 'headless')
+        continue;
+      const previous = classifications.get(file);
+      const belowLeaveThreshold = seconds <= manifest.leaveThresholdSeconds;
+      const slow = previous?.slow
+        ? !belowLeaveThreshold || previous.belowLeaveRuns === 0
+        : seconds > manifest.slowThresholdSeconds;
+      if (slow || previous?.slow)
+        classifications.set(file, {
+          slow,
+          seconds,
+          belowLeaveRuns: slow && belowLeaveThreshold ? 1 : 0,
+          updated: true
+        });
+    }
+  }
+  const ordinaryNodeFiles = new Set(listTestFiles(root, 'node', {}));
+  return [...classifications]
+    .filter(
+      ([file, classification]) =>
+        classification.updated &&
+        (classification.slow ? ordinaryNodeFiles.has(file) : initiallySlow.has(file))
+    )
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([file, {slow, seconds, belowLeaveRuns}]) => ({
+      file,
+      seconds,
+      belowLeaveRuns,
+      action: slow ? (initiallySlow.has(file) ? 'retain' : 'enter') : 'leave'
+    }));
 }

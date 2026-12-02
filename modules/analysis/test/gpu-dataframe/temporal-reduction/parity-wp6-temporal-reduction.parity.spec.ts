@@ -94,9 +94,9 @@ for (const scene of [...fixture.cases, ...round8]) {
           bucketCount: scene.bucketCount,
           sorted,
           output: {
-            counts: harness.output('counts', length, 'uint32'),
-            minimums: harness.output('minimums', length, 'float32'),
-            maximums: harness.output('maximums', length, 'float32'),
+            validCount: harness.output('counts', length, 'uint32'),
+            minimum: harness.output('minimums', length, 'float32'),
+            maximum: harness.output('maximums', length, 'float32'),
             first: harness.output('first', length, 'float32'),
             last: harness.output('last', length, 'float32'),
             occupiedSlots: {

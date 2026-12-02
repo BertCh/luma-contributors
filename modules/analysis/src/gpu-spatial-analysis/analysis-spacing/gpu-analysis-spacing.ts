@@ -25,6 +25,7 @@ import {
   validateViewLength
 } from '../../analysis-core/index';
 import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPU_NEIGHBOR_SEARCH_GREAT_CIRCLE_SUPPORT} from '../neighbor-search/index';
 import type {GPUAnalysisSpacingStatistics} from '../ontology/analysis-experience/analysis-experience-types';
 import {
@@ -105,7 +106,21 @@ export class GPUAnalysisSpacing implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount = 8192;
 
   constructor(props: GPUAnalysisSpacingProps) {
-    this.id = props.id ?? 'analysis-spacing';
+    const captured = captureConstructionFields(props, [
+      'id',
+      'positions',
+      'mask',
+      'identities',
+      'spatialContext',
+      'neighborRank',
+      'neighborCapacity',
+      'gridSize',
+      'output'
+    ]);
+    const {summary} = captureConstructionFields(captured.output, ['summary']);
+    const gridSize: [number, number] = captured.gridSize ? [...captured.gridSize] : [128, 128];
+    props = {...captured, gridSize: Object.freeze(gridSize), output: Object.freeze({summary})};
+    this.id = captured.id ?? 'analysis-spacing';
     const {id} = this;
     this.spatialContext = resolveGPUSpatialContext(
       id,
@@ -134,7 +149,7 @@ export class GPUAnalysisSpacing implements GPUCommandNodeProducer {
     validateCapacity(id, 'neighborRank', this.neighborRank, 1, GPU_ANALYSIS_MAXIMUM_NEIGHBOR_RANK);
     this.neighborCapacity = props.neighborCapacity ?? props.positions.length * this.neighborRank;
     validateCapacity(id, 'neighborCapacity', this.neighborCapacity, 1, MAXIMUM_NEIGHBOR_CAPACITY);
-    this.gridSize = props.gridSize ? [...props.gridSize] : [128, 128];
+    this.gridSize = gridSize;
     validateViewLength(id, 'gridSize', this.gridSize, 2);
     for (const [axis, size] of this.gridSize.entries())
       validateCapacity(id, `gridSize[${axis}]`, size, 1, MAXIMUM_GRID_CELL_COUNT);
@@ -151,31 +166,26 @@ export class GPUAnalysisSpacing implements GPUCommandNodeProducer {
         validateViewLength(id, name, view, props.positions.length);
       }
     }
-    validateSinglePackedView(props.output.summary, ['uint32'], `${id} output.summary`);
-    validateViewLength(
-      id,
-      'output.summary',
-      props.output.summary,
-      GPU_ANALYSIS_SPACING_SUMMARY_LENGTH
-    );
+    validateSinglePackedView(summary, ['uint32'], `${id} output.summary`);
+    validateViewLength(id, 'output.summary', summary, GPU_ANALYSIS_SPACING_SUMMARY_LENGTH);
     validateGraphOutputsDisjointFromInputs(
       id,
-      [props.output.summary],
+      [summary],
       [props.positions, props.mask, props.identities]
     );
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
-    this.props = {...props, gridSize: [...this.gridSize] as [number, number]};
+    this.props = Object.freeze({...props, spatialContext: this.spatialContext});
     // Handles expose only the owner's identity in their type; these packed views belong to
     // the command graph that creates/imports them. Use its public view factory for aliases.
-    const summaryGraph = props.output.summary.buffer.graph as GPUCommandGraph;
+    const summaryGraph = summary.buffer.graph as GPUCommandGraph;
     const scalar = (word: number) =>
-      summaryGraph.createDataView(props.output.summary.buffer, {
+      summaryGraph.createDataView(summary.buffer, {
         format: 'uint32',
         length: 1,
-        byteOffset: props.output.summary.byteOffset + word * 4
+        byteOffset: summary.byteOffset + word * 4
       });
     this.output = {
-      ...props.output,
+      summary,
       status: {
         candidateOverflow: scalar(27),
         overflow: scalar(2),

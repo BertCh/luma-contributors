@@ -105,7 +105,7 @@ async function runBlend(
       output: {
         blend: importGraphBuffer(graph, 'blend', blendBuffer, 'float32', PIXEL_COUNT),
         color: importGraphBuffer(graph, 'color', colorBuffer, 'uint32', PIXEL_COUNT),
-        outputValidity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
+        validity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
       }
     })
   );

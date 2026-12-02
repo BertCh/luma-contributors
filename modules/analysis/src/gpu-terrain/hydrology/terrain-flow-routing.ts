@@ -259,7 +259,7 @@ fn getFlowFraction(cell: u32, direction: u32) -> f32 {
 
 /**
  * Returns D-infinity (Tarboton 1997) or multiple-flow-direction (Freeman 1991; Quinn et al. 1991)
- * accumulation nodes: sentinel fill, loop reset, and `maxIterations` gated rounds.
+ * accumulation nodes: sentinel fill, loop reset, and `maximumIterations` gated rounds.
  *
  * It is a deterministic pull like the D8 accumulation. The accumulation word holds a float32 bit
  * pattern or the sentinel `0xffffffff` (not yet final). A cell finalizes only when every donor
@@ -283,7 +283,7 @@ export function createTerrainFlowRoutingAccumulationNodes<Parameters>(
   props: TerrainFlowGrid & {
     id: string;
     routing: TerrainFlowMultipleRouting;
-    maxIterations: number;
+    maximumIterations: number;
     /** Canonical elevation, NaN for invalid cells. */
     elevation: GraphDataView<'float32'>;
     /** Routing surface (filled elevation or `elevation`), NaN for invalid cells. */
@@ -423,7 +423,7 @@ fn tryFinalize(cell: u32) -> bool {
       gateId: `${props.id}-accumulate-gate`,
       operation: OPERATION,
       state,
-      maxIterations: props.maxIterations,
+      maximumIterations: props.maximumIterations,
       createRound: ({nodeId, slotBinding, markChangedWGSL, condition, extraResources}) =>
         createWGSLKernelNode<Parameters>(graph, {
           id: nodeId,

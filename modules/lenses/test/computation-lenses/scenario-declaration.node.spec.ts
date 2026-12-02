@@ -14,20 +14,6 @@ import {
 } from './scenario-declaration.test-utils';
 import '../../src/computation-lenses/scenarios/index';
 
-vi.mock(import('@luma-contributors/analysis/testing'), async importOriginal => {
-  const testing = await importOriginal();
-  return {
-    ...testing,
-    createNullWebGPUDevice() {
-      const device = testing.createNullWebGPUDevice();
-      // The null device reports no alignment. Use the WebGPU core alignment used by the captures
-      // so declaration allocates the same aligned scratch views as the captured GPU graph.
-      Object.defineProperty(device.limits, 'minStorageBufferOffsetAlignment', {value: 256});
-      return device;
-    }
-  };
-});
-
 const scenarios = listLensScenarios();
 
 test('PTS-138: the assembled Ripley receipt records its capped Hanisch search', async () => {

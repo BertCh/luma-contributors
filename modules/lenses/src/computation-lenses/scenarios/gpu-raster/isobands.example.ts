@@ -16,7 +16,7 @@ import {
 export type IsobandsExampleInput = {
   graph: GPUCommandGraph;
   grid: GPURasterMetadata;
-  /** Elevation with row 0 at the southern edge, as GPUIsobands expects. */
+  /** Elevation in native grid row order. */
   dem: GraphDataView<'float32'>;
   breaks: GraphDataView<'float32'>;
   triangles: GraphDataView<'float32x2'>;
@@ -29,22 +29,21 @@ export type IsobandsExampleInput = {
 export async function runExample(device: Device, input: IsobandsExampleInput) {
   const {graph, grid, dem, breaks, triangles, triangleBands, count, overflow} = input;
   // #region example
-  const [west, north, cell] = [grid.affine[2], grid.affine[5], grid.affine[0]];
-  const south = north - grid.height * cell;
-  const extent = [west, south, west + grid.width * cell, north] as const; // UTM 10N metres
+  const west = grid.affine[2];
+  const south = grid.affine[5] + grid.height * grid.affine[4]; // UTM 10N metres
   const parameters = new GPUParameterBuffer(device, {
     id: 'isobands-parameters',
     format: 'float32',
     length: GPU_ISOBANDS_PARAMETER_LENGTH,
     values: getGPUIsobandsParameterValues(
-      {breakCount: 7, firstBand: 3, lastBand: 5, extent, localOrigin: [west, south]},
+      {breakCount: 7, firstBand: 3, lastBand: 5, localOrigin: [west, south]},
       grid
     )
   });
   graph.add(
     new GPUIsobands({
       grid,
-      values: dem, // elevation in metres, row 0 at the southern edge
+      values: dem, // elevation in metres
       breaks, // 1100, 1200, ... 1700 m: eight bands, three of them emitted
       parameters: parameters.importToGraph(graph),
       output: {triangles, triangleBands, status: {count, overflow}} // vertices relative to the corner

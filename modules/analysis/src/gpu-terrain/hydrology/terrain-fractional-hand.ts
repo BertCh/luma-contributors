@@ -240,7 +240,7 @@ next[nextBase + 2u] = drainage;`
         id: `${id}-average-gate-${round}`,
         operation: OPERATION,
         state: iteration,
-        maxIterations: maximumIterations
+        maximumIterations: maximumIterations
       })
     );
   }

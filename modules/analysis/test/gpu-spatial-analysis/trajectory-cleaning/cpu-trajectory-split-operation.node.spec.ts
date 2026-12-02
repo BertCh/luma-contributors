@@ -114,17 +114,17 @@ it.each([
   }
 });
 
-it('preserves the independent row/segment overflow layout, even its nonmonotonic terminal offset', () => {
+it('publishes an empty prefix when the first segment exceeds row capacity', () => {
   const result = computeTrajectorySplitOnCPU(INPUT, {
     mode: 'gap',
     segmentCapacity: 2,
     rowCapacity: 3
   });
-  // GPU writes start 5 for the second segment even though only three rows fit, then terminal 3.
-  expect(Array.from(result.segmentOffsets)).toEqual([0, 5, 3]);
-  expect(Array.from(result.segmentTracks)).toEqual([0, 1]);
-  expect(Array.from(result.rowIds)).toEqual([0, 1, 2]);
-  expect(Array.from(result.count)).toEqual([2]);
+  // The first segment needs five rows, so shorter segments on the next track are also discarded.
+  expect(Array.from(result.segmentOffsets)).toEqual([0, 0xffffffff, 0xffffffff]);
+  expect(Array.from(result.segmentTracks)).toEqual([0xffffffff, 0xffffffff]);
+  expect(Array.from(result.rowIds)).toEqual([0, 0, 0]);
+  expect(Array.from(result.count)).toEqual([0]);
   expect(Array.from(result.requiredCount)).toEqual([3]);
   expect(Array.from(result.overflow)).toEqual([1]);
 });

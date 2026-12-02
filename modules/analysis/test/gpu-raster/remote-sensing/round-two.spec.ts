@@ -492,7 +492,7 @@ for (const operation of ['mean', 'minimum', 'maximum', 'median'] as const) {
         values: harness.input(source.values.map(value => value ?? NaN)),
         output: {
           values: harness.output('values', 'float32', source.cellCount),
-          counts: harness.output('counts', 'uint32', source.cellCount),
+          validCount: harness.output('counts', 'uint32', source.cellCount),
           chosenSlice: harness.output('chosenSlice', 'uint32', source.cellCount),
           status: harness.output('status', 'uint32', source.cellCount)
         }

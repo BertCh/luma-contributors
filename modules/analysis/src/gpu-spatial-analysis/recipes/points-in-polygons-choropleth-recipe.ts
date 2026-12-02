@@ -502,10 +502,10 @@ function declarePointsInPolygonsChoroplethRecipe<Parameters>(
       groupOverflow = getOrCreateView(graph, `${id}-group-overflow`, 'uint32', 1);
       groupRequiredCount = getOrCreateView(graph, `${id}-group-required-count`, 'uint32', 1);
       const columnOutput = {
-        sum: {sumValues: featureValues},
-        mean: {means: featureValues},
-        minimum: {minimums: featureValues},
-        maximum: {maximums: featureValues}
+        sum: {sum: featureValues},
+        mean: {mean: featureValues},
+        minimum: {minimum: featureValues},
+        maximum: {maximum: featureValues}
       } as const;
       builder.add(
         new GPUGroupStatistics({
@@ -521,7 +521,7 @@ function declarePointsInPolygonsChoroplethRecipe<Parameters>(
           ],
           output: {
             keys: tableKeys,
-            counts: tableCounts,
+            rowCount: tableCounts,
             status: {count: groupCount, overflow: groupOverflow, requiredCount: groupRequiredCount}
           }
         })
@@ -529,10 +529,10 @@ function declarePointsInPolygonsChoroplethRecipe<Parameters>(
     }
   } else if (backend === 'zonal') {
     const statisticOutput = {
-      sum: 'sums',
-      mean: 'means',
-      minimum: 'minima',
-      maximum: 'maxima'
+      sum: 'sum',
+      mean: 'mean',
+      minimum: 'minimum',
+      maximum: 'maximum'
     } as const;
     builder.add(
       new GPUZonalStatistics({
@@ -542,7 +542,7 @@ function declarePointsInPolygonsChoroplethRecipe<Parameters>(
         positions: points.positions,
         values: statistic === 'count' ? undefined : props.values,
         output: {
-          counts,
+          pointCount: counts,
           status: {overflow, uncertainCount},
           ...(statistic === 'count' ? {} : {[statisticOutput[statistic]]: featureValues})
         }
@@ -568,10 +568,10 @@ function declarePointsInPolygonsChoroplethRecipe<Parameters>(
     groupOverflow = getOrCreateView(graph, `${id}-group-overflow`, 'uint32', 1);
     groupRequiredCount = getOrCreateView(graph, `${id}-group-required-count`, 'uint32', 1);
     const columnOutput = {
-      sum: {sumValues: featureValues},
-      mean: {means: featureValues},
-      minimum: {minimums: featureValues},
-      maximum: {maximums: featureValues}
+      sum: {sum: featureValues},
+      mean: {mean: featureValues},
+      minimum: {minimum: featureValues},
+      maximum: {maximum: featureValues}
     } as const;
     builder.add(
       new GPUGroupStatistics({
@@ -590,7 +590,7 @@ function declarePointsInPolygonsChoroplethRecipe<Parameters>(
               ],
         output: {
           keys: groupKeys,
-          counts,
+          rowCount: counts,
           status: {count: groupCount, overflow: groupOverflow, requiredCount: groupRequiredCount}
         }
       })

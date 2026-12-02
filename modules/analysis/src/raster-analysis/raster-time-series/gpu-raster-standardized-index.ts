@@ -83,14 +83,14 @@ export function decodeGPURasterStandardizedIndexStatus(input: GPUPackedReadbackV
   complete: boolean;
   invalidInput: boolean;
   calibrationUnavailable: boolean;
-  iterationLimit: boolean;
+  iterationLimitReached: boolean;
 } {
   const code = getRasterStreamStatusWord('decodeGPURasterStandardizedIndexStatus', input, 3);
   return {
     complete: code === 0,
     invalidInput: code === 1,
     calibrationUnavailable: code === 2,
-    iterationLimit: code === 3
+    iterationLimitReached: code === 3
   };
 }
 

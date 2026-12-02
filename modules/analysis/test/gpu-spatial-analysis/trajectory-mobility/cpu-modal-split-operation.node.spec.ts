@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
   computeModalSplitOnCPU,
   CPUModalSplitOperation
 } from '../../../src/gpu-spatial-analysis/trajectory-mobility/cpu-modal-split-operation';
 import {GPUModalSplitOperation} from '../../../src/gpu-spatial-analysis/trajectory-mobility/gpu-modal-split-operation';
+import {GPUModalSplit} from '../../../src/gpu-spatial-analysis/trajectory-mobility/gpu-modal-split';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {getModalFixture, getModalProps} from './modal-split-operation-fixture';
 import {computeTrajectorySegmentsOnCPU} from '../../../src/gpu-spatial-analysis/trajectory-staypoints/cpu-trajectory-segments-operation';
 import {getSegmentsFixture} from '../trajectory-staypoints/trajectory-segments-operation-fixture';
@@ -175,4 +178,60 @@ it('checks malformed arrays and both operation constructors', () => {
       })
   ).toThrow(/^modal-test modeSpeed/);
   expect(() => new CPUModalSplitOperation({...props, trackCount: 0})).not.toThrow();
+});
+
+it('validates the timestamp encoding in the direct and both operation forms', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = getModalProps('duration', false);
+    const temporalContext = {
+      encoding: 'int64-words',
+      epoch: 'unix',
+      unit: 'second',
+      axis: {kind: 'irregular'}
+    } as const;
+    const floatContext = {...temporalContext, encoding: 'float32-relative', epoch: 0n} as const;
+    const direct = {
+      id: props.id,
+      metric: props.metric,
+      modeCount: props.modeCount,
+      positions: createTransientView(graph, 'positions', 'float32x2', props.rowCount),
+      trackOffsets: createTransientView(graph, 'tracks', 'uint32', props.trackCount + 1),
+      triplegs: {
+        tracks: createTransientView(graph, 'tripleg-tracks', 'uint32', props.triplegCapacity),
+        startRows: createTransientView(graph, 'starts', 'uint32', props.triplegCapacity),
+        endRows: createTransientView(graph, 'ends', 'uint32', props.triplegCapacity),
+        status: {count: createTransientView(graph, 'count', 'uint32', 1)}
+      },
+      modes: createTransientView(graph, 'modes', 'uint32', props.triplegCapacity),
+      output: {
+        modalSplit: createTransientView(
+          graph,
+          'modal',
+          'float32',
+          props.trackCount * props.modeCount
+        )
+      }
+    };
+    const floats = createTransientView(graph, 'floats', 'float32', props.rowCount);
+    const words = createTransientView(graph, 'words', 'uint32x2', props.rowCount);
+    const mismatch = /^modal-test does not support int64-words times; it reads float32-relative/;
+    for (const Operation of [CPUModalSplitOperation, GPUModalSplitOperation]) {
+      expect.soft(() => new Operation({...props, temporalContext})).toThrow(mismatch);
+      expect(() => new Operation({...props, temporalContext: floatContext})).not.toThrow();
+      expect(
+        () => new Operation({...props, temporalContext, timestampFormat: 'uint32x2'})
+      ).not.toThrow();
+    }
+    expect
+      .soft(() => new GPUModalSplit({...direct, timestamps: floats, temporalContext}))
+      .toThrow(mismatch);
+    expect(
+      () => new GPUModalSplit({...direct, timestamps: floats, temporalContext: floatContext})
+    ).not.toThrow();
+    expect(() => new GPUModalSplit({...direct, timestamps: words, temporalContext})).not.toThrow();
+  } finally {
+    device.destroy();
+  }
 });

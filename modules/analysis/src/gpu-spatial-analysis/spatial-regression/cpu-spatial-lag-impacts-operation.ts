@@ -60,8 +60,9 @@ function validateOptions(id: string, options: CPUSpatialLagImpactsOptions): void
 }
 
 /**
- * Evaluates the documented truncated impacts with the public getSpatialLagImpactsFromTraces
- * helper, in float64, and writes [direct, indirect, total] per predictor in float32.
+ * Evaluates the documented truncated impacts in float64 and writes [direct, indirect, total]
+ * per predictor in float32 using getSpatialLagImpactsFromTraces, which recovers small
+ * indirect effects from the per-power differences when the full impacts nearly cancel.
  *
  * What differs from the GPU contributor:
  * - Float64 intermediate arithmetic, rounded once at output; compare with relative tolerance 3e-6.
@@ -92,9 +93,10 @@ export function computeSpatialLagImpactsOnCPU(
   if (input.status && input.status.length < 1) throw new Error(`${id} status must hold one value`);
   const impacts = new Float32Array(options.predictorCount * 3).fill(NaN);
   const rho = input.coefficients[options.rhoIndex * options.coefficientStride];
+  const infinityNorm = input.infinityNorm[0];
   if (
     !Number.isFinite(rho) ||
-    !(Math.abs(rho) * input.infinityNorm[0] < Math.fround(options.rhoBound ?? 1)) ||
+    !(Math.abs(rho) * infinityNorm < Math.fround(options.rhoBound ?? 1)) ||
     (input.status && input.status[0] !== 0)
   ) {
     return {impacts};
@@ -109,7 +111,7 @@ export function computeSpatialLagImpactsOnCPU(
       powerTraces,
       powerSums,
       options.rowCount,
-      input.infinityNorm[0]
+      infinityNorm
     );
     impacts.set([result.direct, result.indirect, result.total], predictor * 3);
   }

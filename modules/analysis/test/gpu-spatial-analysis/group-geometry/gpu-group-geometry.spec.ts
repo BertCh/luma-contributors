@@ -241,6 +241,25 @@ for (const [seed, groupCount, noiseLabel, weighted] of [
   });
 }
 
+it('GPUGroupGeometry finds the unique medoids at opposite float32 extremes', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const large = 2 ** 127;
+  const tiny = 2 ** -80;
+  const result = await run(
+    device,
+    {
+      positions: Float32Array.of(-large, 0, 0, 0, large, 0, large, 0, large, tiny, large, 2 * tiny),
+      labels: Uint32Array.of(0, 0, 0, 1, 1, 1),
+      weights: new Float32Array(6),
+      groupCount: 2
+    },
+    {weighted: false}
+  );
+  expect(result.medoids).toEqual([1, 4]);
+  expect(result.overflow).toEqual([0]);
+});
+
 it('GPUGroupGeometry medoid breaks exact ties with the lowest row index and flags oversize groups', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

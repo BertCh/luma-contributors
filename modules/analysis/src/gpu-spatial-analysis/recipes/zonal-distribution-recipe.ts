@@ -201,15 +201,15 @@ function declareZonalDistributionRecipe<Parameters>(
             ...(props.probabilities ? ['percentiles' as const] : [])
           ],
           output: {
-            counts: outputs.validCounts,
-            medians: outputs.medians,
+            validCount: outputs.validCounts,
+            median: outputs.medians,
             modes: outputs.modes,
-            uniqueCounts: outputs.uniqueCounts,
+            uniqueCount: outputs.uniqueCounts,
             quantiles: outputs.quantiles
           }
         }
       ],
-      output: {keys: outputs.zoneIds, counts: outputs.rowCounts, status}
+      output: {keys: outputs.zoneIds, rowCount: outputs.rowCounts, status}
     })
   );
   stages.push({stage: 'zone-distributions', status});

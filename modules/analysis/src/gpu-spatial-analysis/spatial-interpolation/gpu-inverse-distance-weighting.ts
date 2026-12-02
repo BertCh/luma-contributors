@@ -635,14 +635,61 @@ ${GPU_GRID_COORDINATE_WGSL}`;
 
 /**
  * Log-space weighted mean: weights are `exp2(logWeight - maximumLogWeight)`, rescaled whenever a
- * larger weight arrives, so every stored weight is in `(0, 1]`.
+ * larger weight arrives, so every stored weight is in `[0, 1]`. An overflowing finite numerator
+ * uses power-of-two units until it fits in float32 again.
  */
 const WEIGHT_ACCUMULATOR_WGSL = /* wgsl */ `
+const IDW_VALUE_UNITS: f32 = ${getWGSLFloatLiteral(2 ** 34)};
+const IDW_VALUE_SCALE: f32 = 1.0 / IDW_VALUE_UNITS;
+const IDW_SCALED_MAXIMUM: f32 = ${getWGSLFloatLiteral(MAXIMUM_SHADER_FLOAT)} * IDW_VALUE_SCALE;
+
 struct WeightAccumulator {
   maximumLogWeight: f32,
   weightSum: f32,
   weightedSum: f32,
+  valueScale: f32,
   isEmpty: bool,
+}
+
+fn scaleIDWValue(value: f32) -> f32 {
+  let bits = bitcast<u32>(value);
+  let exponent = (bits >> 23u) & 255u;
+  // A bitwise exponent change keeps fast math from moving the scale after an overflowing sum.
+  if (exponent > 34u && exponent < 255u) { return bitcast<f32>(bits - (34u << 23u)); }
+  return value * IDW_VALUE_SCALE;
+}
+
+fn restoreIDWValue(value: f32) -> f32 {
+  let bits = bitcast<u32>(value);
+  if ((bits & 0x7f800000u) != 0u) { return bitcast<f32>(bits + (34u << 23u)); }
+  return value * IDW_VALUE_UNITS;
+}
+
+fn updateWeightedSum(accumulator: ptr<function, WeightAccumulator>, previousWeight: f32, weight: f32, value: f32) {
+  var previousSum = (*accumulator).weightedSum;
+  var previousFactor = previousWeight;
+  if ((*accumulator).valueScale != 1.0) {
+    let reweighted = previousSum * previousWeight;
+    // Recover unscaled units before adding the sample if the old contribution fits again.
+    // A zero weight must discard a finite previous sum even if restoring it would overflow.
+    if (abs(reweighted) <= IDW_SCALED_MAXIMUM) {
+      previousSum = restoreIDWValue(reweighted);
+      previousFactor = 1.0;
+      (*accumulator).valueScale = 1.0;
+    }
+  }
+  var scaledValue = value;
+  if ((*accumulator).valueScale != 1.0) {
+    scaledValue = scaleIDWValue(value);
+  }
+  var sum = previousSum * previousFactor + weight * scaledValue;
+  if ((*accumulator).valueScale == 1.0 && !isFiniteValue(sum) &&
+      isFiniteValue(previousSum) && isFiniteValue(value) && isFiniteValue(previousFactor) && isFiniteValue(weight)) {
+    // Each relative weight is at most one and the grid index has fewer than 2^32 rows.
+    sum = scaleIDWValue(previousSum) * previousFactor + weight * scaleIDWValue(value);
+    (*accumulator).valueScale = IDW_VALUE_SCALE;
+  }
+  (*accumulator).weightedSum = sum;
 }
 
 fn addWeightedSample(accumulator: ptr<function, WeightAccumulator>, power: f32, radius: f32, useTaper: bool, distanceSquared: f32, value: f32) {
@@ -656,7 +703,14 @@ fn addWeightedSample(accumulator: ptr<function, WeightAccumulator>, power: f32, 
     if (!(distance < radius)) {
       return;
     }
-    logWeight = power * (log2(radius - distance) - log2(radius * distance));
+    // Leave a factor of two of headroom for rounding in the overflow guard.
+    var logDenominator: f32;
+    if (distance > 1.0 && radius > ${getWGSLFloatLiteral(2 ** 127)} / distance) {
+      logDenominator = log2(radius) + log2(distance);
+    } else {
+      logDenominator = log2(radius * distance);
+    }
+    logWeight = power * (log2(radius - distance) - logDenominator);
   }
   if ((*accumulator).isEmpty) {
     (*accumulator).maximumLogWeight = logWeight;
@@ -666,12 +720,12 @@ fn addWeightedSample(accumulator: ptr<function, WeightAccumulator>, power: f32, 
   } else if (logWeight > (*accumulator).maximumLogWeight) {
     let scale = exp2((*accumulator).maximumLogWeight - logWeight);
     (*accumulator).weightSum = (*accumulator).weightSum * scale + 1.0;
-    (*accumulator).weightedSum = (*accumulator).weightedSum * scale + value;
+    updateWeightedSum(accumulator, scale, 1.0, value);
     (*accumulator).maximumLogWeight = logWeight;
   } else {
     let weight = exp2(logWeight - (*accumulator).maximumLogWeight);
     (*accumulator).weightSum += weight;
-    (*accumulator).weightedSum += weight * value;
+    updateWeightedSum(accumulator, 1.0, weight, value);
   }
 }`;
 
@@ -784,7 +838,7 @@ function getGatherBody(
   let valid = isFiniteValue(center.x) && isFiniteValue(center.y) && radius >= 0.0 &&
     isFiniteValue(power) && power >= 0.0 && (!useTaper || isFiniteValue(radius)) &&
     all(queryMax >= DOMAIN_MIN) && all(queryMin <= DOMAIN_MAX);
-  var accumulator = WeightAccumulator(0.0, 0.0, 0.0, true);
+  var accumulator = WeightAccumulator(0.0, 0.0, 0.0, 1.0, true);
   var count = 0u;
   var exactRow = 0xffffffffu;
   var exactValue = 0.0;
@@ -821,6 +875,10 @@ function getGatherBody(
     result = exactValue;
   } else if (count >= minimumNeighbors && !accumulator.isEmpty) {
     result = accumulator.weightedSum / accumulator.weightSum;
+    if (accumulator.valueScale != 1.0 && isFiniteValue(result)) {
+      // A weighted mean of finite values cannot exceed the finite input range.
+      result = restoreIDWValue(clamp(result, -IDW_SCALED_MAXIMUM, IDW_SCALED_MAXIMUM));
+    }
   }
   ${
     useScratch

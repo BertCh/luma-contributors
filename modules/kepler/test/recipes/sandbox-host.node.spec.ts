@@ -19,6 +19,7 @@ import {
   saveSandbox
 } from '../../../../examples/deck/kepler-compute/src/sandbox-state';
 import {createSandboxSample} from '../../../../examples/deck/kepler-compute/src/sandbox-samples';
+import type {RestoredSandboxBundle} from '../../../../examples/deck/kepler-compute/src/sandbox-bundle';
 import type {ComputeRuntime} from '../../../../examples/deck/kepler-compute/src/compute-runtime';
 import type {PublishedSourceRuntime} from '../../../../examples/deck/kepler-compute/src/source-publication';
 import type {ResidentGroupByProvenance} from '../../../../examples/deck/kepler-compute/src/resident-group-by-plan';
@@ -329,12 +330,11 @@ test('completed Group By bundle preserves historical lineage without a live pare
     const descriptor = bundle.state.sources[1];
     expect(readPublishedSandboxSource(descriptor)).toEqual({label: groupBy.resultLabel, groupBy});
     expect(readPublishedSandboxSource(descriptor).groupBy).not.toBe(groupBy);
-    expect(bundle.state.sources.some(source => source.dataset.datasetId === 'removed-parent')).toBe(
-      false
-    );
+    const sources: RestoredSandboxBundle['state']['sources'] = bundle.state.sources;
+    expect(sources.some(source => source.dataset.datasetId === 'removed-parent')).toBe(false);
     expect([...bundle.sources[1].table.getChild('category')!]).toEqual(['b', null, 'a']);
     validateSandboxBundle(bundle, context.runtime);
-    const restoreBundle = vi.fn(async restored => {
+    const restoreBundle = vi.fn(async (restored: RestoredSandboxBundle) => {
       expect(readPublishedSandboxSource(restored.state.sources[1]).groupBy?.source).toEqual({
         datasetId: 'removed-parent',
         revision: 17
@@ -1080,7 +1080,7 @@ test('optional point altitude survives portable source descriptors and replay wh
       altitude: 'amount'
     });
     expect(() => validateSandboxBundle(bundle, context.runtime)).not.toThrow();
-    const restoreBundle = vi.fn(async restored => {
+    const restoreBundle = vi.fn(async (restored: RestoredSandboxBundle) => {
       expect(readPublishedSandboxSource(restored.state.sources[1]).coordinates?.altitude).toBe(
         'amount'
       );

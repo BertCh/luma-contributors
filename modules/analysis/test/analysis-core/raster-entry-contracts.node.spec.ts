@@ -71,7 +71,6 @@ it('FLT-10 exposes origin-aware parameter settings while retaining legacy settin
   const common = {fieldPlacement: placement, localOrigin: [100, 220] as const};
   const convolution: GPULineIntegralConvolutionParameterSettings = {
     ...common,
-    outputPlacement: {origin: [110, 210], cellSize: [5, -5]},
     stepLength: 0.25,
     minimumSpeed: 0.5,
     phase: 0.75,
@@ -101,8 +100,15 @@ it('FLT-10 exposes origin-aware parameter settings while retaining legacy settin
   };
   // Subtract [100,220] in binary64: field [0,0], output [10,-10], grid [0,-20],
   // spawn [1,-18,18,-1]. Grid reciprocal cells 1/8,1/4 are exactly representable.
-  const convolutionPacket = getGPULineIntegralConvolutionParameterValues(convolution);
-  expect([...convolutionPacket]).toEqual([0, 0, 10, -10, 10, -10, 5, -5, 0.25, 0.5, 0.75, 2]);
+  const convolutionPacket = getGPULineIntegralConvolutionParameterValues(convolution, {
+    width: 2,
+    height: 2,
+    affine: [5, 0, 110, 0, -5, 210],
+    pixelInterpretation: 'area'
+  });
+  expect([...convolutionPacket]).toEqual([
+    0, 0, 10, -10, 10, -10, 5, -5, 0.25, 0.5, 0.75, 2, 0, 0, -25, 0
+  ]);
   expect([...getGPUStreamlinesParameterValues(streamlines)]).toEqual([
     0, 0, 10, -10, 0, -20, 8, 4, 0.125, 0.25, 1, 0.5
   ]);

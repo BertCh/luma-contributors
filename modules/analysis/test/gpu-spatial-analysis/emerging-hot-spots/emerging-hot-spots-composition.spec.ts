@@ -85,7 +85,7 @@ it('CMP-12 maps events to a fixed dictionary in weights order before making the 
       cells: rows,
       periods: rig.input(Uint32Array.of(0, 1, 1), 'uint32'),
       values: rig.input(Float32Array.of(1, 1, 1), 'float32'),
-      output: {counts}
+      output: {validCount: counts}
     });
     const output = createCompositionOutputs(rig);
     rig.run(

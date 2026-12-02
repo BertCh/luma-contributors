@@ -10,7 +10,7 @@ import {
   GPU_MINIMUM_SPANNING_TREE_STATUS_LAYOUT
 } from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-spatial-weights-minimum-spanning-tree';
 import {GPUSkaterRegions} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-skater-regions';
-import {GPURedcapSingleLinkage} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+import {GPUConstrainedSingleLinkageRegions} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {
   GPUSkaterRegionsOperation,
   type SkaterRegionsOperationProps
@@ -108,7 +108,7 @@ it('R3 REDCAP retains the validated loss view and both output maps after caller 
       componentIterations: 3,
       output: {labels: output.labels, regionCount: output.regionCount}
     };
-    const contributor = new GPURedcapSingleLinkage(props);
+    const contributor = new GPUConstrainedSingleLinkageRegions(props);
     props.weights.status = {} as typeof weights.status;
     props.output = {labels: view('uint32', 3), regionCount: view('uint32', 1)};
     const nodes = contributor.getCommandNodes(graph);
@@ -145,7 +145,7 @@ it('X4 REDCAP suppression preserves every scalar tail during loss and recovery',
   try {
     const converged = view('uint32', 3);
     const iterationLimitReached = view('uint32', 3);
-    const nodes = new GPURedcapSingleLinkage({
+    const nodes = new GPUConstrainedSingleLinkageRegions({
       weights,
       values: view('float32', 3),
       parameters: view('uint32', 1),
@@ -193,7 +193,7 @@ for (const destination of ['empty-offset', 'float32'] as const)
           : view('float32', 1);
       expect(
         () =>
-          new GPURedcapSingleLinkage({
+          new GPUConstrainedSingleLinkageRegions({
             weights,
             values: view('float32', 3),
             parameters: view('uint32', 1),
@@ -218,7 +218,7 @@ it('X5 REDCAP publishes invalidCount into an offset scalar without changing adja
       byteOffset: 4
     });
     const values = view('float32', 3);
-    const nodes = new GPURedcapSingleLinkage({
+    const nodes = new GPUConstrainedSingleLinkageRegions({
       weights,
       values,
       parameters: view('uint32', 1),

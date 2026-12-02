@@ -60,7 +60,8 @@ function distanceToInteger(value: number): number {
 
 /**
  * Brute-force double precision reference for `GPUColorScale`, written from the documented
- * semantics: linear scans only, no binary search.
+ * semantics: linear scans only, no binary search. It deliberately does not mirror the shader's
+ * float32 rounding, so known float32 symlog collapse on tiny domains stays visible.
  */
 export function computeColorScaleOnCPU(input: ColorScaleOracleInput): ColorScaleOracleResult {
   const rows = input.values.length;
@@ -132,14 +133,16 @@ export function computeColorScaleOnCPU(input: ColorScaleOracleInput): ColorScale
           position = paletteCount - 1;
         } else {
           let segment = 0;
+          const descending = last < first;
           for (let stop = 1; stop < domainCount - 1; stop++) {
-            if (stops[stop] <= transformed) {
+            if (descending ? stops[stop] >= transformed : stops[stop] <= transformed) {
               segment = stop;
             }
           }
+          // Descending domains have negative widths; the fraction is still start-relative.
           const width = stops[segment + 1] - stops[segment];
           const fraction =
-            width > 0 ? Math.min(Math.max((transformed - stops[segment]) / width, 0), 1) : 0;
+            width !== 0 ? Math.min(Math.max((transformed - stops[segment]) / width, 0), 1) : 0;
           position = segment + fraction;
         }
         rawClass = position;

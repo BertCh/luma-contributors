@@ -46,7 +46,10 @@ import {getKnownGPUSpatialFrameUnit} from '../../analysis-core/contracts/spatial
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {createSortedSegmentOffsetsNode} from '../../analysis-core/kernels/sorted-segment-offsets';
 import {COOPERATIVE_RING_ROWS} from './feature-measures-cooperative';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  isRootObjectPrototype
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createFeatureMeasuresNode,
   createGroupReduceNode,
@@ -78,7 +81,7 @@ function validateMeasureOutputKeys(id: string, name: string, output: object | un
   ]);
   for (
     let descriptor = output;
-    descriptor && descriptor !== Object.prototype;
+    descriptor && !isRootObjectPrototype(descriptor);
     descriptor = Object.getPrototypeOf(descriptor)
   ) {
     for (const key of Object.getOwnPropertyNames(descriptor)) {

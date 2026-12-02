@@ -191,8 +191,8 @@ it('polygon holes produce separated open/closed intervals, compact provenance, a
     const result = await harness.run(
       new GPUTrajectoryRestriction({
         positions: harness.input('float32x2', Float32Array.of(-1, 2, 5, 2)),
-        times: harness.input('float32', Float32Array.of(0, 6)),
-        offsets: harness.input('uint32', Uint32Array.of(0, 2)),
+        timestamps: harness.input('float32', Float32Array.of(0, 6)),
+        trackOffsets: harness.input('uint32', Uint32Array.of(0, 2)),
         parameters: harness.input(
           'float32',
           Float32Array.of(0, 6, 0, 0, 4, 4, 10, 0, 0, 4, 0, 4, 4, 0, 4, 1, 1, 3, 1, 3, 3, 1, 3)
@@ -240,8 +240,8 @@ it('full correlated Kalman covariance and RTS match independent NumPy matrix sol
     new GPUTrajectoryKalman({
       covarianceMode: 'full',
       positions: harness.input('float32x2', Float32Array.from(fixture.positions.flat())),
-      times: harness.input('float32', Float32Array.from(fixture.times)),
-      offsets: harness.input('uint32', Uint32Array.of(0, 4)),
+      timestamps: harness.input('float32', Float32Array.from(fixture.times)),
+      trackOffsets: harness.input('uint32', Uint32Array.of(0, 4)),
       parameters: harness.input('float32', Float32Array.from(fixture.parameters)),
       output
     })
@@ -279,8 +279,8 @@ it('Kalman smoothing matches direct MovingPandas 0.22.4 with its zero velocity p
   const result = await harness.run(
     new GPUTrajectoryKalman({
       positions: harness.input('float32x2', Float32Array.from(fixture.positions.flat())),
-      times: harness.input('float32', Float32Array.from(fixture.times)),
-      offsets: harness.input('uint32', Uint32Array.of(0, 4)),
+      timestamps: harness.input('float32', Float32Array.from(fixture.times)),
+      trackOffsets: harness.input('uint32', Uint32Array.of(0, 4)),
       parameters: harness.input('float32', Float32Array.from(fixture.parameters)),
       output
     })
@@ -388,8 +388,8 @@ it('pairwise temporal distance returns analytic crossing intervals and unknown z
   const result = await harness.run(
     new GPUTrajectoryRestriction({
       positions: harness.input('float32x2', Float32Array.of(-2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0)),
-      times: harness.input('float32', Float32Array.of(0, 4, 0, 4, 10, 11)),
-      offsets: harness.input('uint32', Uint32Array.of(0, 2, 4, 6)),
+      timestamps: harness.input('float32', Float32Array.of(0, 4, 0, 4, 10, 11)),
+      trackOffsets: harness.input('uint32', Uint32Array.of(0, 2, 4, 6)),
       parameters: harness.input('float32', Float32Array.of(0, 20, 1, 0, 0, 0, 5)),
       pairwiseTracks: [
         [0, 1],
@@ -481,8 +481,8 @@ it('temporal interval union merges across segments, preserves track boundaries, 
   const result = await harness.run(
     new GPUTrajectoryRestriction({
       positions: harness.input('float32x2', Float32Array.of(0, 0, 1, 0, 2, 0, 0, 0, 1, 0, 2, 0)),
-      times: harness.input('float32', Float32Array.of(0, 1, 2, 0, 1, 2)),
-      offsets: harness.input('uint32', Uint32Array.of(0, 3, 6)),
+      timestamps: harness.input('float32', Float32Array.of(0, 1, 2, 0, 1, 2)),
+      trackOffsets: harness.input('uint32', Uint32Array.of(0, 3, 6)),
       parameters: harness.input('float32', Float32Array.of(0, 2, -1, -1, 3, 1, 5)),
       mergeIntervals: true,
       output
@@ -631,8 +631,8 @@ it('full covariance scales the innovation inverse instead of silently accepting 
       new GPUTrajectoryKalman({
         covarianceMode,
         positions: harness.input('float32x2', Float32Array.of(0, 0, 2, 0)),
-        times: harness.input('float32', Float32Array.of(0, 1)),
-        offsets: harness.input('uint32', Uint32Array.of(0, 2)),
+        timestamps: harness.input('float32', Float32Array.of(0, 1)),
+        trackOffsets: harness.input('uint32', Uint32Array.of(0, 2)),
         parameters: harness.input(
           'float32',
           covarianceMode === 'full'
@@ -665,8 +665,8 @@ it('pairwise intervals preserve narrow encounters on long map-scale segments', a
   const result = await harness.run(
     new GPUTrajectoryRestriction({
       positions: harness.input('float32x2', Float32Array.of(100000, 0, -100000, 0, 0, 0, 0, 0)),
-      times: harness.input('float32', Float32Array.of(0, 200000, 0, 200000)),
-      offsets: harness.input('uint32', Uint32Array.of(0, 2, 4)),
+      timestamps: harness.input('float32', Float32Array.of(0, 200000, 0, 200000)),
+      trackOffsets: harness.input('uint32', Uint32Array.of(0, 2, 4)),
       parameters: harness.input('float32', Float32Array.of(0, 200000, 1, 0, 0, 0, 300000)),
       pairwiseTracks: [[0, 1]],
       intervalsPerPair: 8,
@@ -730,8 +730,8 @@ it('polygon holes and all four time endpoint policies match direct MobilityDB 1.
     const result = await harness.run(
       new GPUTrajectoryRestriction({
         positions: harness.input('float32x2', Float32Array.of(-1, 2, 5, 2)),
-        times: harness.input('float32', Float32Array.of(0, 6)),
-        offsets: harness.input('uint32', Uint32Array.of(0, 2)),
+        timestamps: harness.input('float32', Float32Array.of(0, 6)),
+        trackOffsets: harness.input('uint32', Uint32Array.of(0, 2)),
         parameters: harness.input(
           'float32',
           polygon
@@ -773,8 +773,8 @@ it('continuous encounter intervals and three-valued support match direct Mobilit
   const result = await harness.run(
     new GPUTrajectoryRestriction({
       positions: harness.input('float32x2', Float32Array.of(-2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0)),
-      times: harness.input('float32', Float32Array.of(0, 4, 0, 4, 10, 11)),
-      offsets: harness.input('uint32', Uint32Array.of(0, 2, 4, 6)),
+      timestamps: harness.input('float32', Float32Array.of(0, 4, 0, 4, 10, 11)),
+      trackOffsets: harness.input('uint32', Uint32Array.of(0, 2, 4, 6)),
       parameters: harness.input('float32', Float32Array.of(0, 20, 1, 0, 0, 0, 5)),
       pairwiseTracks: [
         [0, 1],

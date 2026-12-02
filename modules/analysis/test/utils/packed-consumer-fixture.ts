@@ -34,13 +34,13 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
       constructor(props) {this.props = props; this.sumOrder = 'atomic';}
       getCommandNodes(graph) {
         if (${mode === 'reverse-zonal' ? "moduleFormat === 'import'" : 'false'}) throw new Error('broken upstream aggregation');
-        validateGraphViewsBelongToGraph('zonal', graph, [this.props.values, this.props.features.pointFeatureRows, this.props.output.sums]);
+        validateGraphViewsBelongToGraph('zonal', graph, [this.props.values, this.props.features.pointFeatureRows, this.props.output.sum]);
         const preparation = {id: 'fixture-zonal-prepare', type: 'compute', resources: [
-          {buffer: this.props.output.sums, usage: 'storage-write'}]};
+          {buffer: this.props.output.sum, usage: 'storage-write'}]};
         const accumulation = getGraphViewChunks(this.props.values).map((chunk, index) => ({
           id: 'fixture-zonal-accumulate-' + index, type: 'compute', resources: [
             {buffer: chunk, usage: 'storage-read'},
-            {buffer: this.props.output.sums, usage: 'storage-read-write'}]
+            {buffer: this.props.output.sum, usage: 'storage-read-write'}]
         }));
         if (${mode === 'reverse-zonal-preparation-only' ? "moduleFormat === 'import'" : 'false'}) return [preparation];
         if (${mode === 'reverse-zonal-missing-second-chunk' ? "moduleFormat === 'import'" : 'false'}) return [preparation, accumulation[0]];

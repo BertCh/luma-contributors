@@ -14,7 +14,13 @@ import {
   type GPUSpatialWeights
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import type {CatalogOperationBinding, CatalogRunOutput} from './catalog-binding-types';
-import {appendCatalogRow, getFeatureIdentity, makeCatalogTable} from './catalog-geojson';
+import {
+  addCatalogDiagnostic,
+  appendCatalogRow,
+  getFeatureIdentity,
+  makeCatalogTable,
+  type CatalogDiagnostic
+} from './catalog-geojson';
 import {
   CatalogGpuUnsupportedError,
   withCatalogGpuSession,
@@ -96,6 +102,7 @@ async function runGlobalJoinCounts(
         GPU_GLOBAL_SPATIAL_STATISTICS_LAYOUT.length
       );
       const joinCounts = session.output('join-counts', 'uint32', 3);
+      const invalidCount = session.output('invalid-count', 'uint32', 1);
       session.graph.add(
         new GPUGlobalSpatialStatistics({
           id: 'catalog-join-counts',
@@ -103,13 +110,18 @@ async function runGlobalJoinCounts(
           values: session.input('values', Float32Array.from(set.values), 'float32'),
           statistics: ['getisOrdG', 'joinCount'],
           islands: 'keep',
-          output: {summary: output.view, joinCounts: joinCounts.view}
+          output: {
+            summary: output.view,
+            joinCounts: joinCounts.view,
+            status: {invalidCount: invalidCount.view}
+          }
         })
       );
       session.run();
       return {
         summary: await session.readFloat32(output),
-        joinCounts: await session.readUint32(joinCounts)
+        joinCounts: await session.readUint32(joinCounts),
+        invalidCount: await session.readScalar(invalidCount)
       };
     }
   );
@@ -152,9 +164,21 @@ async function runGlobalJoinCounts(
     z_score: null,
     p_value: null
   });
+  const diagnostics: CatalogDiagnostic[] = [];
+  const {invalidCount} = summary;
+  if (invalidCount > 0) {
+    const rows = invalidCount === 1 ? 'row has a negative value' : 'rows have negative values';
+    addCatalogDiagnostic(
+      diagnostics,
+      'general-g-negative-values',
+      'warning',
+      `Getis-Ord General G requires nonnegative values. ${invalidCount} ${rows}.`,
+      invalidCount
+    );
+  }
   return {
     tables: [table],
-    diagnostics: [],
+    diagnostics,
     summary: {featureCount: set.values.length},
     dispatchedContributors: ['GPUGlobalSpatialStatistics']
   };
@@ -332,7 +356,8 @@ const GLOBAL_JOIN_COUNTS_BINDING: CatalogOperationBinding = {
   declaredBehavior: [
     'Weights are binary (the neighbor rule decides the joins); the neighbor lists come from the CPU neighbor builder (exact ties, polygon contiguity).',
     'Join counts treat non-zero values as black and report undirected joins (ordered-pair counts halved); knn weights are asymmetric, so prefer queen, rook or distance-band for join counts.',
-    'General G reports the normality variance, z-score and normal p-value; islands stay in n.'
+    'General G reports the normality variance, z-score and normal p-value; islands stay in n.',
+    'General G requires nonnegative values. Negative values leave its statistics null and raise a warning; join counts still use all analyzed values.'
   ],
   limitation:
     'GPU only (no CPU engine; the specs check the join counts against an independent CPU count). Float32 statistics; the white-white join count has no analytic inference; at most 3,000 features.',

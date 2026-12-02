@@ -40,9 +40,11 @@ compares exact rational distances between adjacent binary32 values. Underflow, o
 and odd counts near the uint32 limit are asserted as literal bit patterns. The Node interpreter
 cannot faithfully execute the large-integer vector/struct path; the headless test covers it directly.
 
-Population count resolution preserves the supplied graph view: `includedCount` is the preferred
-spelling and `count` is its existing compatibility alias. Supplying both is ambiguous and refused,
-even if they refer to the same view. Omitting both requests no population-count output.
+Population count resolution preserves the supplied graph view. `output.includedCount` is the
+only population-count destination: a one-row uint32 view holding the exact number of included
+rows or bins. There is no `count` alias. Omitting `includedCount` requests no population-count
+output. Contributors with a float32 summary view, such as `GPUEmpiricalBayesRates`, also write
+`n` into the summary's `count` slot; that slot is a float32 value and is exact only up to 2^24.
 
 Row dispatch adds the dispatch's global row base exactly once. `WEIGHTS_ROW_START` identifies
 the first CSR row of the bound chunk; `CAPACITY` is the logical neighbor length after subtracting

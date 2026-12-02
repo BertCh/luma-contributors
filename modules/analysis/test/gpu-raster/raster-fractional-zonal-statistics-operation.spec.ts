@@ -237,7 +237,8 @@ it('compares scalar ground-area and explicit-area operation outputs including in
       });
     const cpu = await run(new CPURasterFractionalZonalStatisticsOperation(props));
     const gpu = await run(new GPURasterFractionalZonalStatisticsOperation(props));
-    for (const port of Object.keys(props.output)) {
+    // Results are keyed by graph resource name, not by output field name.
+    for (const port of Object.values(props.output) as string[]) {
       for (let zone = 0; zone < props.zoneCount; zone++) {
         const expected = cpu[port][zone];
         if (Number.isNaN(expected)) expect(gpu[port][zone]).toBeNaN();

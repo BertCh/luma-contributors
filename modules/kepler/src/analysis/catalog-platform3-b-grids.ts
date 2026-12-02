@@ -681,7 +681,7 @@ export async function computeKrigingFieldGpu(
   sample: Sample,
   grid: GridSpec,
   settings: KrigingSettings
-): Promise<GridField & {singularCount: number; invalidCount: number}> {
+): Promise<GridField & {unresolvedCount: number; invalidCount: number}> {
   // GPUKriging holds at most 16 neighbors per cell.
   if (settings.neighborCount > 16)
     throw new CatalogGpuUnsupportedError('GPU kriging keeps at most 16 neighbors');
@@ -694,7 +694,7 @@ export async function computeKrigingFieldGpu(
     sample.value.forEach((value, index) => (sampleValues[index] = value / valueScale));
     const values = session.output('values', 'float32', cells);
     const variances = session.output('variances', 'float32', cells);
-    const uncertain = session.output('uncertain', 'uint32', 1);
+    const unresolved = session.output('uncertain', 'uint32', 1);
     const invalid = session.output('invalid', 'uint32', 1);
     session.graph.add(
       new GPUKriging({
@@ -726,7 +726,7 @@ export async function computeKrigingFieldGpu(
         output: {
           values: values.view,
           variance: variances.view,
-          status: {uncertainCount: uncertain.view, invalidCount: invalid.view}
+          status: {unresolvedCount: unresolved.view, invalidCount: invalid.view}
         }
       })
     );
@@ -737,8 +737,8 @@ export async function computeKrigingFieldGpu(
         await session.readFloat32(variances),
         value => value * varianceScale
       ),
-      // GPUKriging uncertainCount: ill-conditioned systems or materially negative variance.
-      singularCount: await session.readScalar(uncertain),
+      // GPUKriging unresolvedCount: ill-conditioned systems or materially negative variance.
+      unresolvedCount: await session.readScalar(unresolved),
       // GPUKriging invalidCount: cells without data (no sample in range) or with invalid settings.
       invalidCount: await session.readScalar(invalid)
     };
@@ -748,15 +748,15 @@ export async function computeKrigingFieldGpu(
 /** Reports the two GPUKriging nodata causes separately, each under its published meaning. */
 export function addGpuKrigingStatusDiagnostics(
   diagnostics: CatalogDiagnostic[],
-  counts: {uncertainCount: number; invalidCount: number}
+  counts: {unresolvedCount: number; invalidCount: number}
 ): void {
-  if (counts.uncertainCount)
+  if (counts.unresolvedCount)
     addCatalogDiagnostic(
       diagnostics,
       'singular-kriging-system',
       'warning',
       'Cells whose kriging system is singular or ill-conditioned, or whose variance came out materially negative, are nodata.',
-      counts.uncertainCount
+      counts.unresolvedCount
     );
   if (counts.invalidCount)
     addCatalogDiagnostic(

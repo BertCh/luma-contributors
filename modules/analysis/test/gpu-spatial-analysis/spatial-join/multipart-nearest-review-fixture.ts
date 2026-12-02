@@ -7,7 +7,8 @@ import {GPUNearestFeatureJoin} from '../../../src/gpu-spatial-analysis/spatial-j
 import type {CPUSpatialJoinGeometry} from '../../../src/gpu-spatial-analysis/spatial-join/cpu-feature-join';
 import type {
   GPUMultipartGeometryPort,
-  GPUPackedGeometryPort
+  GPUPackedGeometryPort,
+  GPUPolygonGeometryPort
 } from '../../../src/analysis-core/contracts/index';
 
 type Format = 'uint32' | 'float32' | 'float32x2';
@@ -166,6 +167,34 @@ NEAREST_REVIEW_CASES.push({
   expectedDistances: [-1]
 });
 
+const SQUARE: CPUSpatialJoinGeometry = {
+  kind: 'polygons',
+  positions: Float32Array.of(-1, -1, 1, -1, 1, 1, -1, 1, -1, -1),
+  featureOffsets: Uint32Array.of(0, 1),
+  polygonOffsets: Uint32Array.of(0, 1),
+  ringOffsets: Uint32Array.of(0, 5)
+};
+const LINE_WITH_ISOLATED_VERTEX: CPUSpatialJoinGeometry = {
+  kind: 'lines',
+  positions: Float32Array.of(0, 0, NaN, 0, 3, 0, 4, 0),
+  featureOffsets: Uint32Array.of(0, 1),
+  lineOffsets: Uint32Array.of(0, 4)
+};
+for (const [queries, features] of [
+  [SQUARE, LINE_WITH_ISOLATED_VERTEX],
+  [LINE_WITH_ISOLATED_VERTEX, SQUARE]
+]) {
+  NEAREST_REVIEW_CASES.push({
+    name: `R04 F2 ${queries.kind} against ${features.kind} ignore an isolated vertex in containment`,
+    queries,
+    features,
+    nearest: true,
+    radius: 3,
+    expectedRows: [0],
+    expectedDistances: [2]
+  });
+}
+
 export function createReviewNearestFixture(
   graph: GPUCommandGraph,
   allocate: <ValueFormat extends Format>(
@@ -179,7 +208,7 @@ export function createReviewNearestFixture(
   const geometry = (
     side: string,
     packed: CPUSpatialJoinGeometry
-  ): GPUPackedGeometryPort<GPUMultipartGeometryPort> => {
+  ): GPUPackedGeometryPort<GPUMultipartGeometryPort | GPUPolygonGeometryPort> => {
     const positions = allocate(
       `${side}-positions`,
       'float32x2',
@@ -192,6 +221,25 @@ export function createReviewNearestFixture(
       packed.featureOffsets!.length,
       packed.featureOffsets!
     );
+    if (packed.kind === 'polygons') {
+      return {
+        kind: 'polygons',
+        positions,
+        featureOffsets,
+        polygonOffsets: allocate(
+          `${side}-polygons`,
+          'uint32',
+          packed.polygonOffsets!.length,
+          packed.polygonOffsets!
+        ),
+        ringOffsets: allocate(
+          `${side}-rings`,
+          'uint32',
+          packed.ringOffsets!.length,
+          packed.ringOffsets!
+        )
+      };
+    }
     return packed.kind === 'points'
       ? {kind: 'points', positions, featureOffsets}
       : {
@@ -250,7 +298,10 @@ export function createReviewNearestFixture(
             neighborFootPoints: output('featurePoints', 'float32x2', queryCount * capacity),
             neighborQueryPoints: output('queryPoints', 'float32x2', queryCount * capacity)
           }),
-      status: {overflow: output('overflow', 'uint32', 1)}
+      status: {
+        overflow: output('overflow', 'uint32', 1),
+        candidateOverflow: output('candidateOverflow', 'uint32', 1)
+      }
     }
   });
   return {join, results, radius, capacity, definition};
@@ -316,4 +367,5 @@ export async function assertReviewNearestFixture(
     ).toBeLessThanOrEqual(1e-6);
   }
   expect(await read(results['overflow'])).toEqual([0]);
+  expect(await read(results['candidateOverflow'])).toEqual([0]);
 }

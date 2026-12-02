@@ -45,8 +45,8 @@ it('contours a slice Gaussian and aggregates its density in a five-cell zone', a
       rotations: [1, 0, 0, 0],
       opacities: [opacity]
     });
-    // GPUIsolines requires rows increasing north. Centre samples are half a cell
-    // inside the outer extent of this horizontal slice on z = 0.
+    // GPUIsolines places samples through the grid affine, so any row direction works.
+    // This slice uses north-increasing rows; area samples sit half a cell inside the extent.
     const camera = getSplatSliceCamera({
       origin: [west, south, 0],
       columnDirection: [1, 0, 0],
@@ -98,8 +98,7 @@ it('contours a slice Gaussian and aggregates its density in a five-cell zone', a
           'float32',
           getGPUIsolinesParameterValues(
             {
-              levelCount: 1,
-              extent: [west, south, west + width * cellSize, south + height * cellSize]
+              levelCount: 1
             },
             grid
           )
@@ -127,8 +126,8 @@ it('contours a slice Gaussian and aggregates its density in a five-cell zone', a
         zoneCapacity: 1,
         producerOverflow: candidateOverflow.view,
         output: {
-          means: means.view,
-          valueCounts: valueCounts.view,
+          mean: means.view,
+          validCount: valueCounts.view,
           status: {incomplete: incomplete.view}
         }
       })
@@ -255,8 +254,8 @@ it('suppresses incomplete zonal means after a slice walk loses a candidate, then
         zones: fixture.view('uint32', Uint32Array.of(0)).view,
         producerOverflow: candidateOverflow.view,
         output: {
-          means: means.view,
-          valueCounts: valueCounts.view,
+          mean: means.view,
+          validCount: valueCounts.view,
           status: {incomplete: incomplete.view}
         }
       })

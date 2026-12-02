@@ -20,8 +20,7 @@ const SHOWN_POLYLINES = 32;
 const UNIT = 'm (relative to localOrigin)';
 
 /**
- * Records GPUIsolines on the Dixie Fire window. The DEM file runs north to south, while the
- * contributor places row 0 at the southern edge, so rows are flipped before upload.
+ * Records GPUIsolines on the Dixie Fire window in native north-first DEM row order.
  */
 export async function run(device: Device): Promise<LensScenarioResult> {
   const [
@@ -38,11 +37,6 @@ export async function run(device: Device): Promise<LensScenarioResult> {
   const terrain = await loadDixieDem();
   const entry = getRasterOperatorEntries()['GPUIsolines'];
   const {grid} = terrain;
-  const southUp = new Float32Array(terrain.elevation.length);
-  for (let row = 0; row < grid.height; row++) {
-    const source = (grid.height - 1 - row) * grid.width;
-    southUp.set(terrain.elevation.subarray(source, source + grid.width), row * grid.width);
-  }
   const cellSize = grid.affine[0];
   return runRasterLens({
     device,
@@ -157,7 +151,7 @@ export async function run(device: Device): Promise<LensScenarioResult> {
         format: 'float32x2',
         length: VERTEX_CAPACITY
       });
-      const dem = session.input('isolinesElevation', 'float32', southUp, {
+      const dem = session.input('isolinesElevation', 'float32', terrain.elevation, {
         role: 'input',
         keySpace: 'cells',
         geometry: {
@@ -166,10 +160,10 @@ export async function run(device: Device): Promise<LensScenarioResult> {
           coordinateModel: terrain.coordinateModel,
           cellSize,
           unit: UNIT,
-          origin: [0, 0],
-          rowDirection: 'north'
+          origin: [0, -grid.height * grid.affine[4]],
+          rowDirection: 'south'
         },
-        meaning: 'elevation (m), rows counted from the southern edge'
+        meaning: 'elevation (m), rows counted from the northern edge'
       });
       const levels = session.input('isolinesLevels', 'float32', LEVELS, false);
       const {parameters} = await runExample(device, {

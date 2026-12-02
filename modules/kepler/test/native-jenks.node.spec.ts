@@ -5,7 +5,9 @@
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 import {scaleThreshold} from 'd3-scale';
-import {afterAll, expect, test, vi} from 'vitest';
+import {afterAll, afterEach, expect, test, vi} from 'vitest';
+import {NullDevice} from '@luma.gl/core/test-utils';
+import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {
   createNativeStylePlan,
   type NativeStyleLayer,
@@ -32,8 +34,13 @@ const require = createRequire(import.meta.url);
 const {default: nativeJenks} = require(
   join(dirname(require.resolve('@kepler.gl/utils')), 'jenks.js')
 ) as {
-  default(values: number[], classCount: number): number[];
+  default(values: number[] | Float32Array, classCount: number): number[];
 };
+function runNativeJenks(values: ArrayLike<number>, classCount: number): number[] {
+  if (Array.isArray(values) || values instanceof Float32Array)
+    return nativeJenks(values, classCount);
+  throw new Error('Expected a number array or Float32Array for native Jenks');
+}
 const source = {datasetId: 'jenks', revision: 4};
 const palette = ['#ff0000', '#00ff00', '#0000ff'];
 const layer: NativeStyleLayer = {
@@ -208,23 +215,39 @@ test('editing derived Jenks breaks as native custom breaks yields a new matching
   expect(channel.plan.palette).toHaveLength(derived.kind === 'color' ? derived.palette.length : 0);
 });
 
-function makeVector<T extends 'float32' | 'uint32'>(
-  chunks: ArrayLike<number>[],
-  Constructor: Float32ArrayConstructor | Uint32ArrayConstructor
-) {
-  return {
-    length: chunks.reduce((total, chunk) => total + chunk.length, 0),
-    data: chunks.map(chunk => {
-      const array = Constructor.from(chunk as ArrayLike<number>);
-      return {
-        byteOffset: 0,
-        byteStride: 4,
-        length: array.length,
-        buffer: {readAsync: async () => new Uint8Array(array.buffer.slice(0))}
-      };
-    })
-  } as unknown as NativeJenksReadProps['values'] & {__format?: T};
+const device = new NullDevice({});
+const vectors: Array<{destroy(): void}> = [];
+afterEach(() => {
+  for (const vector of vectors.splice(0)) vector.destroy();
+});
+afterAll(() => device.destroy());
+
+function makeVector<Format extends 'float32' | 'uint32'>(
+  name: string,
+  format: Format,
+  chunks: readonly number[][]
+): GPUVector<Format> {
+  const data = chunks.map(chunk => {
+    const values = format === 'float32' ? Float32Array.from(chunk) : Uint32Array.from(chunk);
+    return new GPUData<Format>({
+      format,
+      length: values.length,
+      buffer: device.createBuffer({data: values}),
+      ownsBuffer: true
+    });
+  });
+  const vector = new GPUVector({type: 'data', name, format, data, ownsData: true});
+  vectors.push(vector);
+  return vector;
 }
+
+function makeReservation(
+  byteLength: number,
+  release: () => void = () => {}
+): ReturnType<NativeJenksReadProps['reserveMemory']> {
+  return {byteLength, memoryKind: 'cpu', isActive: true, resize() {}, release};
+}
+
 function readProps(
   chunks: number[][],
   overrides: Partial<NativeJenksReadProps> = {}
@@ -233,10 +256,13 @@ function readProps(
     source,
     column: 'value',
     classCount: 3,
-    values: makeVector(chunks, Float32Array),
-    reserveMemory: () => ({release() {}}) as never,
-    computeBreaks: async (values, classCount) =>
-      computeNativeJenksBreaks({values, classCount}, nativeJenks).breaks as number[],
+    values: makeVector('values', 'float32', chunks),
+    reserveMemory: byteLength => makeReservation(byteLength),
+    computeBreaks: async (values, classCount) => {
+      const response = computeNativeJenksBreaks({values, classCount}, runNativeJenks);
+      if ('error' in response) throw new Error(response.error);
+      return response.breaks;
+    },
     ...overrides
   };
 }
@@ -251,8 +277,8 @@ test('Jenks respects validity and mask and equals native across chunks', async (
   );
   const result = await readNativeJenksThresholds(
     readProps([values.slice(0, 400), values.slice(400)], {
-      validity: makeVector([validity.slice(0, 400), validity.slice(400)], Uint32Array),
-      mask: makeVector([mask.slice(0, 400), mask.slice(400)], Uint32Array)
+      validity: makeVector('validity', 'uint32', [validity.slice(0, 400), validity.slice(400)]),
+      mask: makeVector('mask', 'uint32', [mask.slice(0, 400), mask.slice(400)])
     })
   );
   expect(result.values).toEqual(expected);
@@ -274,10 +300,10 @@ test('Jenks has no row cap and equals native above 262,144 rows, masked and with
   for (const masked of [false, true]) {
     const result = await readNativeJenksThresholds(
       readProps(chunks, {
-        ...(masked ? {mask: makeVector(maskChunks, Uint32Array)} : {}),
+        ...(masked ? {mask: makeVector('mask', 'uint32', maskChunks)} : {}),
         reserveMemory: byteLength => {
           reserved.push(byteLength);
-          return {release() {}} as never;
+          return makeReservation(byteLength);
         }
       })
     );
@@ -296,7 +322,7 @@ test('Jenks releases its reservation and propagates a registry refusal or worker
   await expect(
     readNativeJenksThresholds(
       readProps([[1, 2, 3]], {
-        reserveMemory: () => ({release}) as never,
+        reserveMemory: byteLength => makeReservation(byteLength, release),
         computeBreaks: async () => {
           throw new Error('worker failed');
         }
@@ -319,7 +345,7 @@ test('pure Jenks core wraps native results and errors for the worker', () => {
   expect(
     computeNativeJenksBreaks(
       {values: new Float32Array([0, 1, 2, 3, 10, 11, 12, 13]), classCount: 3},
-      nativeJenks
+      runNativeJenks
     )
   ).toEqual({breaks: nativeJenks([0, 1, 2, 3, 10, 11, 12, 13], 3)});
   expect(

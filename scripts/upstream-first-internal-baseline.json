@@ -189,7 +189,6 @@
       "modules/analysis/src/gpu-spatial-analysis/multiple-testing/gpu-multiple-testing-adjustment.ts",
       "modules/analysis/src/gpu-spatial-analysis/multiple-testing/gpu-raster-false-discovery-rate-mask.ts",
       "modules/analysis/src/gpu-spatial-analysis/neighbor-search/neighbor-search-nodes.ts",
-      "modules/analysis/src/gpu-spatial-analysis/recipes/fleet-dwell-recipe.ts",
       "modules/analysis/src/gpu-spatial-analysis/space-time-hawkes/gpu-space-time-hawkes.ts",
       "modules/analysis/src/gpu-spatial-analysis/spatial-autocorrelation/gpu-multivariate-local-geary-permutation-test.ts",
       "modules/analysis/src/gpu-spatial-analysis/spatial-autocorrelation/spatial-autocorrelation-status.ts",

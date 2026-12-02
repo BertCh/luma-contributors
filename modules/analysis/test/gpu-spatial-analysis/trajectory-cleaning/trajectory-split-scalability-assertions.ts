@@ -30,7 +30,7 @@ export function expectSaturatedTrajectorySplitReadback(
 ): void {
   expect(output.written).toEqual(segmentOverflow ? [99, 99] : [0, 1, 99, 99]);
   expect(output.prefixes).toEqual([0, 0xffffffff]);
-  expect(output.count).toEqual([2]);
+  expect(output.count).toEqual(segmentOverflow ? [0] : [1]);
   expect(output.required).toEqual([0xffffffff]);
   expect(output.overflow).toEqual([1]);
 }

@@ -77,12 +77,34 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
     BOUNDS_FILTER_CHUNK_WORKGROUP_SIZE,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
+  const shaderBindings = Object.freeze([
+    ...views.map((_, index) =>
+      Object.freeze({
+        name: names[index],
+        type: index < 2 ? ('read-only-storage' as const) : ('storage' as const),
+        group: 0,
+        location: index
+      })
+    ),
+    Object.freeze({
+      name: 'boundsSettings',
+      type: 'uniform' as const,
+      group: 0,
+      location: views.length
+    })
+  ]);
   return createGPUComputeCommandNode<Parameters>({
     id: props.id,
     resources: views.map((view, index) => ({
       buffer: view,
       usage: index < 2 ? 'storage-read' : 'storage-read-write'
     })),
+    kernel: Object.freeze({
+      entryPoint: 'main',
+      workgroupSize: Object.freeze([BOUNDS_FILTER_CHUNK_WORKGROUP_SIZE, 1, 1] as const),
+      bindings: shaderBindings,
+      source
+    }),
     workload: {
       operation: 'GPUBoundsFilter',
       maximumInvocationCount: Math.ceil(props.bounds.length / BOUNDS_FILTER_ROWS_PER_WORD)
@@ -93,21 +115,21 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
         data: values,
         usage: Buffer.UNIFORM | Buffer.COPY_DST
       });
-      const kernel = new Kernel(device, {
-        id: props.id,
-        source,
-        shaderLayout: {
-          bindings: [
-            ...views.map((_, index) => ({
-              name: names[index],
-              type: index < 2 ? ('read-only-storage' as const) : ('storage' as const),
-              group: 0,
-              location: index
-            })),
-            {name: 'boundsSettings', type: 'uniform', group: 0, location: views.length}
-          ]
+      let kernel: Kernel;
+      try {
+        kernel = new Kernel(device, {
+          id: props.id,
+          source,
+          shaderLayout: {bindings: [...shaderBindings]}
+        });
+      } catch (error) {
+        try {
+          configuration.destroy();
+        } catch {
+          // Preserve the kernel construction error if cleanup also fails.
         }
-      });
+        throw error;
+      }
       return {
         encode: ({computePass, getBuffer}) => {
           const bindings: Record<string, Binding> = {boundsSettings: configuration};
@@ -116,8 +138,11 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
           kernel.dispatch(computePass, {bindings, x: layout.x, y: layout.y, z: layout.z});
         },
         destroy: () => {
-          kernel.destroy();
-          configuration.destroy();
+          try {
+            kernel.destroy();
+          } finally {
+            configuration.destroy();
+          }
         }
       };
     }

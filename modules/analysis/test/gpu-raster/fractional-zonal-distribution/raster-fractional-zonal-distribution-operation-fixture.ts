@@ -30,12 +30,12 @@ export const DISTRIBUTION_PROPS: RasterFractionalZonalDistributionOperationProps
   },
   probabilities: 'probabilities',
   output: {
-    means: 'means',
-    populationVariances: 'populationVariances',
-    sampleVariances: 'sampleVariances',
+    mean: 'means',
+    populationVariance: 'populationVariances',
+    sampleVariance: 'sampleVariances',
     effectiveSampleSizes: 'effectiveSampleSizes',
-    weightSums: 'weightSums',
-    squaredWeightSums: 'squaredWeightSums',
+    weightSum: 'weightSums',
+    squaredWeightSum: 'squaredWeightSums',
     coveredArea: 'coveredArea',
     validArea: 'validArea',
     quantiles: 'quantiles',
@@ -44,6 +44,33 @@ export const DISTRIBUTION_PROPS: RasterFractionalZonalDistributionOperationProps
     status: 'status'
   }
 };
+
+export const FRACTIONAL_MOMENT_RANGE_CASES = [
+  {
+    name: 'preserves normal sample variance with one dominant weight',
+    values: [0, 2 ** -18],
+    weights: [1, 2 ** -120],
+    mean: 2 ** -138,
+    populationVariance: 0,
+    sampleVariance: 2 ** -37
+  },
+  {
+    name: 'reduces subnormal variance contributions before division',
+    values: [-(2 ** -74), -(2 ** -74), 2 ** -74, 2 ** -74],
+    weights: [1, 1, 1, 1],
+    mean: 0,
+    populationVariance: 2 * 2 ** -149,
+    sampleVariance: 3 * 2 ** -149
+  },
+  {
+    name: 'rounds a halfway subnormal variance to even',
+    values: [0, 0, 0, 3 * 2 ** -74],
+    weights: [1, 1, 1, 1],
+    mean: 3 * 2 ** -76,
+    populationVariance: 3 * 2 ** -149,
+    sampleVariance: 4 * 2 ** -149
+  }
+];
 
 export function createDistributionInput(empty = false): CPURasterFractionalZonalDistributionInput {
   return {

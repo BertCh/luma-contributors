@@ -458,19 +458,19 @@ it('decodes all standardized-index codes and rejects absent or unknown codes', (
     complete: true,
     invalidInput: false,
     calibrationUnavailable: false,
-    iterationLimit: false
+    iterationLimitReached: false
   });
   expect(decodeGPURasterStandardizedIndexStatus([1])).toEqual({
     complete: false,
     invalidInput: true,
     calibrationUnavailable: false,
-    iterationLimit: false
+    iterationLimitReached: false
   });
   expect(decodeGPURasterStandardizedIndexStatus([2])).toEqual({
     complete: false,
     invalidInput: false,
     calibrationUnavailable: true,
-    iterationLimit: false
+    iterationLimitReached: false
   });
   expect(() => decodeGPURasterStandardizedIndexStatus([])).toThrow();
   expect(() => decodeGPURasterStandardizedIndexStatus([4])).toThrow();

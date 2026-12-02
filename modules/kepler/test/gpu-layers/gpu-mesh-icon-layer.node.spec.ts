@@ -28,6 +28,7 @@ test('mesh icons retain chunk picking provenance and borrow mesh storage', () =>
   const iconGeometry = chunk('float32x3', 6);
   const positions = new GPUVector({
     type: 'data',
+    name: 'icon-positions',
     format: 'float32x2',
     data: [chunk('float32x2', 2), chunk('float32x2', 3)],
     ownsData: false
@@ -43,6 +44,7 @@ test('mesh icons retain chunk picking provenance and borrow mesh storage', () =>
 test('mesh icons reject incomplete triangles and source masks with incompatible chunks before allocation', () => {
   const positions = new GPUVector({
     type: 'data',
+    name: 'icon-positions',
     format: 'float32x3',
     data: [chunk('float32x3', 2)],
     ownsData: false
@@ -54,6 +56,7 @@ test('mesh icons reject incomplete triangles and source masks with incompatible 
   expect(() => invalidMesh.initializeState({device: {type: 'webgpu'}} as LayerContext)).toThrow();
   const selectionMask = new GPUVector({
     type: 'data',
+    name: 'icon-selection',
     format: 'uint32',
     data: [chunk('uint32', 1)],
     ownsData: false

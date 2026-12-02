@@ -15,6 +15,7 @@ import {
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {getPointCloudKernelNodes} from './pointcloud-kernel-nodes';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   GPU_POINT_CLOUD_MAXIMUM_GRID_AXIS_CELLS,
   GPU_POINT_CLOUD_MAXIMUM_GRID_CELLS
@@ -41,9 +42,19 @@ export type PointCloudGrid = {
  * @internal
  */
 export function validatePointCloudSearchGrid(id: string, name: string, grid: PointCloudGrid): void {
+  for (const field of ['origin', 'dimensions'] as const) {
+    const tuple = grid[field];
+    validateRequirement(
+      id,
+      Array.isArray(tuple) &&
+        tuple.length === 3 &&
+        [0, 1, 2].every(index => Object.hasOwn(tuple, index)),
+      `${name}.${field} must hold exactly three populated entries`
+    );
+  }
   validateRequirement(
     id,
-    grid.origin.every(value => Number.isFinite(Math.fround(value))),
+    grid.origin.every(value => Number.isFinite(value) && Number.isFinite(Math.fround(value))),
     `${name}.origin coordinates must remain finite when converted to float32`
   );
   for (const [axis, dimension] of grid.dimensions.entries()) {
@@ -171,12 +182,17 @@ export function createPointCloudGridIndex<Parameters>(
   const cell = south
     ? `vec3u(u32(floor(coordinate.x)),${grid.dimensions[1] - 1}u-u32(floor(coordinate.y)),u32(floor(coordinate.z)))`
     : 'vec3u(floor(coordinate))';
+  // Raster Z is elevation. Preserve the existing coordinate cutoff in 3-D searches.
+  const finitePosition = raster
+    ? 'isFiniteValue(position.x)&&isFiniteValue(position.y)&&isFiniteValue(position.z)'
+    : 'all(abs(position)<=vec3f(3.402823e38))';
   const nodes = getPointCloudKernelNodes(graph, {
     id: `${id}-keys`,
     length: positions.length,
     inputs: {positions, ...(gridParameters ? {gridParameters} : {})},
     outputs: {keys, values},
-    body: `let position=readPositions(index);let coordinate=${coordinate};writeValues(index,index);writeKeys(index,0xffffffffu);if(all(abs(position)<=vec3f(3.402823e38))&&${inside}){let cell=${cell};writeKeys(index,(cell.z*${grid.dimensions[1]}u+cell.y)*${grid.dimensions[0]}u+cell.x);}`
+    ...(raster ? {declarations: IS_FINITE_VALUE_WGSL} : {}),
+    body: `let position=readPositions(index);let coordinate=${coordinate};writeValues(index,index);writeKeys(index,0xffffffffu);if(${finitePosition}&&${inside}){let cell=${cell};writeKeys(index,(cell.z*${grid.dimensions[1]}u+cell.y)*${grid.dimensions[0]}u+cell.x);}`
   });
   nodes.push(
     ...new GPUSort({

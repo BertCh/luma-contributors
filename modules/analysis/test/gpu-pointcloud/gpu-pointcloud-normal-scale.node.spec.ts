@@ -84,6 +84,88 @@ it('validates scale, capacity, support, view and coordinate limits at constructi
   expect(() => new GPUPointCloudNormalScale(large.props)).toThrow(/pass grid/);
 });
 
+it('rejects non-array and nonnumeric radii before adding resources to the graph', () => {
+  const {graph, props} = makeDeclaration();
+  try {
+    const addWithRadii = (radii: unknown) =>
+      graph.add(
+        new GPUPointCloudNormalScale({
+          ...props,
+          radii: radii as GPUPointCloudNormalScaleProps['radii']
+        })
+      );
+    expect(() => addWithRadii('12')).toThrow(/^gpu-pointcloud-normal-scale radii must be an array/);
+    expect(() => addWithRadii([1, '2'])).toThrow(
+      /^gpu-pointcloud-normal-scale radii\[1\] must be a finite number/
+    );
+    expect(() => addWithRadii(new Array(2))).toThrow(
+      /^gpu-pointcloud-normal-scale radii\[0\] must be a finite number/
+    );
+    expect(() => addWithRadii([1, 2])).not.toThrow();
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('checks the radii count before reading entries and snapshots each valid entry once', () => {
+  const {graph, props} = makeDeclaration();
+  try {
+    let reads = 0;
+    const radii = Array.from({length: 33}, (_, index) => index + 1);
+    Object.defineProperty(radii, 0, {get: () => (++reads === 1 ? 1 : NaN)});
+    expect(() => new GPUPointCloudNormalScale({...props, radii})).toThrow(
+      /^gpu-pointcloud-normal-scale radii.length/
+    );
+    expect(reads).toBe(0);
+
+    radii.length = 2;
+    const contributor = new GPUPointCloudNormalScale({...props, radii});
+    expect(contributor.props.radii).toEqual([1, 2]);
+    expect(() => graph.add(contributor)).not.toThrow();
+    expect(reads).toBe(1);
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('passes captured grid tuple values to the child without invoking a caller iterator', () => {
+  const {graph, props} = makeDeclaration();
+  try {
+    class GridTuple extends Array<number> {
+      override [Symbol.iterator](): ArrayIterator<number> {
+        throw new Error('grid tuple iterator called');
+      }
+    }
+    const dimensions = new GridTuple(1, 1, 1) as unknown as readonly [number, number, number];
+    const grid = {origin: [0, 0, 0] as const, cellSize: 1, dimensions};
+    const contributor = new GPUPointCloudNormalScale({...props, grid});
+    expect(contributor.props.grid?.dimensions).toEqual([1, 1, 1]);
+    expect(() => graph.add(contributor)).not.toThrow();
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('checks the widest dispatch before allocating scratch, including for identity queries', () => {
+  for (const useQueryRows of [false, true]) {
+    const {graph, props} = makeDeclaration(4, 4);
+    try {
+      const contributor = new GPUPointCloudNormalScale({
+        ...props,
+        queryRows: useQueryRows ? props.queryRows : undefined
+      });
+      graph.device.limits.maxStorageBuffersPerShaderStage = 7;
+      expect(() => graph.add(contributor)).toThrow(
+        /^gpu-pointcloud-normal-scale storage binding count must be at most 7/
+      );
+      graph.device.limits.maxStorageBuffersPerShaderStage = 8;
+      expect(() => graph.add(contributor)).not.toThrow();
+    } finally {
+      graph.device.destroy();
+    }
+  }
+});
+
 it('audits shaders and bounds command counts at 32 scales, with and without an index', () => {
   for (const indexed of [false, true]) {
     const {graph, props} = makeDeclaration();

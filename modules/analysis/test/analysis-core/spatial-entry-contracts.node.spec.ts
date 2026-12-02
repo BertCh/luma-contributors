@@ -665,7 +665,10 @@ it('SSR-114 publishes selected permutation rules, actual counts, seed and pair-b
   expect(local.alternative).toBe('greater');
   expect(local.stoppingRule).toEqual({method: 'besag-clifford', stopAfterExceedances: 2});
   expect(spatial.GLOBAL_PERMUTATION_PAIR_BLOCK_ROWS).toBe(2048);
-  expect(spatial.MAXIMUM_GLOBAL_PERMUTATION_PAIR_BLOCK_COUNT).toBe(16777215);
+  expect([
+    spatial.GPU_GLOBAL_PERMUTATION_TEST_MAXIMUM_PAIR_BLOCK_COUNT,
+    'MAXIMUM_GLOBAL_PERMUTATION_PAIR_BLOCK_COUNT' in spatial
+  ]).toEqual([16777215, false]);
   expect(() =>
     spatial.decodeGPUGlobalPermutationTestInferenceMetadata(metadata, new Float32Array(3))
   ).toThrow();

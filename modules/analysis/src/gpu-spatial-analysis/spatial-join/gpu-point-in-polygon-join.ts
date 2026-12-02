@@ -1126,7 +1126,7 @@ export class GPUPointInPolygonJoin<
       ? createTransientView(graph, `${id}-part-truncated`, 'uint32', pointCount)
       : output.candidateTruncated;
     const candidateTruncated = isGraphVectorView(callerTruncation)
-      ? createTransientView(graph, `${id}-candidate-truncated`, 'uint32', pointCount)
+      ? createTransientView(graph, `${id}-internal-candidate-truncated`, 'uint32', pointCount)
       : callerTruncation;
     const pageCounts = createTransientView(graph, `${id}-page-counts`, 'uint32', pointCount);
     const pageOffsets = createTransientView(

@@ -117,6 +117,9 @@ export function addOperatorsLinesExample0(graph: GPUCommandGraph, inputs: {
   write this layout reject a view for it) is set to 1 when an edge or arc needed more than `maximumPieceCount`
   (`maximumSegmentCount`) pieces for the requested maximum length, so some output segments are longer than
   requested; otherwise 0, rewritten on every encoding.
+- `GPULineSegmentize` and `GPUGreatCircleArcs` require disjoint logical output ranges. Status
+  words written in separate passes, such as `approximation` and `overflow`, may use adjacent
+  words in one buffer. Outputs bound together must have disjoint aligned storage binding ranges.
 - `GPUGreatCircleArcs` (turf `greatCircle`): one line of `segments + 1` vertices per
   origin/destination pair, `segments = clamp(max(ceil(distance / maximumSegmentLength),
   minimumSegments), 1, maximumSegmentCount)`. Endpoints are exact; longitudes are unwrapped from the
@@ -134,6 +137,8 @@ export function addOperatorsLinesExample0(graph: GPUCommandGraph, inputs: {
   `closed: true` a repeated closing vertex is ignored and each ring repeats its first vertex.
   Output sizes depend only on the layout, so every level's offsets come from two scans in closed
   form and each level is one kernel; levels ping-pong through two capacity-sized transients.
+  Construction captures the topology and the input, output, and status views. The contents of
+  those views can still change between encodes.
 - `GPULineChunk`: `'chunk'` splits each line into pieces of `chunkLength` (turf `lineChunk`), the
   last piece ending at the line end; consecutive pieces share their boundary point. The piece
   count is data dependent: the line capacity is `output.lineOffsets.length - 1`, and
@@ -1210,7 +1215,10 @@ Other props are `parameters` (packed with `getGPULineSimplificationParameterValu
 tolerance changes per frame without recompiling), `maximumIterations`, and `output` with
 `positions` (the kept vertices, capacity), `ringOffsets` (`ringCount + 1`), optional `outputMask` (per input
 vertex), and `status: {overflow, requiredCount?, converged?, uncertainCount?}`. Feature and polygon offsets are
-unchanged.
+unchanged. Writable output views must have disjoint logical byte ranges. The bindings for output
+`ringOffsets`, `status.overflow`, and `status.requiredCount` must also have disjoint aligned byte
+ranges because one dispatch writes them together. The position and offset passes read `outputMask`,
+so its backing buffer must be separate from those four destinations.
 
 Maximum: `positions` has at most `getGPUSegmentIntersectionMaximumVertexCount(device)` (4194304 on a default device: the 32-byte segment-table row per vertex must fit one storage binding) rows.
 
@@ -1573,8 +1581,8 @@ views in `output`. The playhead packer takes a `GPUTrajectoryPlayheadSettings` a
 `getGPUTrajectoryClockWordParameterValues`; `GPU_TRAJECTORY_CLOCK_PARAMETER_LENGTH` words). Column `k` is the
 same instant for every track and the sample is NaN outside a track's own time span, which is the layout
 `GPUTrajectoryEncounters` expects. With `spacing: 'clock'` or `'time'`, a sample is NaN too when it lies
-strictly inside a bracketing interval longer than the optional per-frame `maximumGap` view (one `float32`
-row, the timestamps' unit); see the gap rule below. Omitted or 0 means no limit, the previous behaviour.
+strictly inside a bracketing interval longer than the optional per-frame `maximumGap`. The limit is
+read from the first row of a nonempty `float32` view in the timestamps' unit. Omitted or 0 means no limit.
 
 - Sample `k` targets `total * k / (sampleCount - 1)`; the last sample is the last row exactly. It
   uses the playhead's search and duplicate rule. Single-row tracks repeat that row; empty tracks
@@ -1619,7 +1627,7 @@ limit: its samples are spaced along the path, and a straight line across a gap i
 #### Trajectory port and sort check
 
 These contributors share the `GPUTrajectoryGeometryPort` layout, including Kalman and restriction,
-which also keep their `times` and `offsets` names. The optional `temporalContext` must match the rows:
+which use `timestamps` and `trackOffsets` in their direct and operation forms. The optional `temporalContext` must match the rows:
 `float32` is `float32-relative` (`double-single` with `timestampsLow`), `uint32x2` is `int64-words`,
 and the axis is `{kind: 'irregular'}`; a mismatch throws at construction.
 
@@ -1683,8 +1691,8 @@ impose much lower limits.
 
 ::lens{scenario=gpu-spatial-analysis.fleet-dwell-zone-events-recipe rung=result caption="Right: 13 harbour zones coloured by total vessel dwell in seconds · grey: tracks"}
 
-With the optional per-frame `maximumGap` view (one `float32` row, the timestamps' unit), a segment
-longer than the limit is a data gap. Crossings on it are reported at the first fix after the gap
+The optional per-frame `maximumGap` is read from the first row of a nonempty `float32` view in the
+timestamps' unit. A segment longer than the limit is a data gap. Crossings are reported at the first fix after the gap
 (its time, position and row) and the gap adds no dwell, even when the track is inside the zone on
 both sides of it. Omitted or 0 keeps the previous straight-line behaviour.
 
@@ -1704,6 +1712,9 @@ with `createGPULocalFrame`.
   first ring of a polygon is its shell. Rings close implicitly, a repeated closing vertex is tolerated, and
   rings with fewer than three vertices or non-finite vertices are ignored. A first kernel derives one edge per
   zone vertex from the layout. Plus `candidateCapacity` and `trackEventCapacity` (events kept per track).
+  Optional `leafCapacity` must be a power of two and at least the edge count
+  (`zones.positions.length`), regardless of `spatialSort`. It defaults to the smallest power of two
+  that can hold all edges.
 - Outputs, all in `output`: `events` (a `GPUCompactOutput` extended with the columns: `ids` is the track index),
   optional `eventZones`, `eventTypes` (`GPU_ZONE_EVENT_TYPE.enter` 0, `.exit` 1), `eventTimes` (relative to
   the track's first timestamp, f32) and `eventRows` (the segment end row); optional dense
@@ -1921,11 +1932,13 @@ feeds `GPUTrajectoryEncounters`, so tracks need not cover the same window. It ta
 `output.bucketTimes` and `output.samples` expose the clock and the resampled tracks
 (`AddClockEncountersProps`, `ClockEncounters`). The optional per-frame `maximumGap` view is forwarded
 to the clock resample, so a bucket inside an over-long track interval reads that track as absent and
-produces no encounter.
+produces no encounter. Caller-provided destinations must have logical byte ranges disjoint
+from the recipe inputs and each other. The recipe checks deterministic device limits before
+declaring stages on the caller's graph.
 
 Clock mode compares positions only at the shared bucket instants, so two tracks that pass each other
-between buckets are missed. Treat it as a fast preview and use `GPUTrajectoryClosestApproach` for the
-exact answer.
+between buckets are missed. Treat it as a fast preview and use `GPUTrajectoryClosestApproach`, which tests the continuous
+segments in float32, for the in-between answer.
 
 #### How it computes
 
@@ -1948,7 +1961,7 @@ Finds pairs of tracks within a distance of each other at the same instant, with 
 
 ::lens{scenario=gpu-spatial-analysis.trajectory-closest-approach rung=result caption="GPU pair table: 10 track pairs passing within 200 m, closest approach and time inside"}
 
-Exact encounters between trajectories on their raw samples, the MobilityDB `tdwithin` and
+Encounters between trajectories on their raw samples, the MobilityDB `tdwithin` and
 `nearestApproachDistance` question: tracks move linearly between samples, and two tracks are an encounter
 while their positions at the same instant are at most `distance` apart. Each sample row becomes a segment to
 the next sample of its track with a space-time box (`x` and `y` padded by half the distance), boxes are
@@ -1956,8 +1969,13 @@ binned into a hashed grid of `cellSize` by `cellSize` by `timeCellSize` cells an
 segments of different tracks that shares a cell is tested once (in the cell holding the minimum corner of
 the two boxes' intersection). The test solves the closest point of approach over the common time interval:
 the separation is `D + V tau`, its minimum is at `tau = -(D . V) / |V|^2`, and the time within the distance
-lies between the roots of `|D + V tau|^2 = distance^2`. With the optional per-frame `maximumGap` view
-(one `float32` row, the timestamps' unit) a segment longer than the limit is not motion: it adds no hits
+lies between the roots of `|D + V tau|^2 = distance^2`. Times are measured from a segment's own
+start row; the pair test and the published times use float32 arithmetic. Large coordinate or time
+spans can lose short overlaps or small separations, and rounding the published entry and exit times
+can erase a short duration (a one-tick encounter late in a long track can report duration zero).
+A tangent contact has zero duration. See the roadmap for the known extreme-magnitude cases.
+With the optional per-frame `maximumGap` view (at least one
+`float32` row, the timestamps' unit) a segment longer than the limit is skipped. It adds no hits
 and no cell entries, so a long gap can no longer raise `entryOverflow`.
 
 - Inputs: the trajectory layout (`positions`, `timestamps` as `float32` values or `uint32x2` Int64 words in the declared timestamp unit,
@@ -1969,9 +1987,15 @@ and no cell entries, so a long gap can no longer raise `entryOverflow`.
   order with optional `partners`, `minimumDistances`, `closestTimes`, `firstTimes` and `durations`, all
   times in the declared timestamp unit relative to the first sample of the lower track, with durations in that same unit; and `status.entryOverflow` and
   `status.hitOverflow` for the two scratch capacities (a segment covering more than 4096 cells also sets
-  `entryOverflow`).
-- Word timestamps stay exact: times are measured from a segment's own start row before the f32
-  conversion. Verified against `test/oracles/trajectory-closest-approach.py`, a float64 brute force over
+  `entryOverflow`). `output.pairs.status` with `count` and `overflow`, and `output.status` with both
+  `entryOverflow` and `hitOverflow`, are required; omitting any of them is rejected at construction.
+  Every supplied status scalar on either status object (including the optional
+  `pairs.status.candidateOverflow`, `pairs.status.requiredCount` and `status.candidateOverflow`)
+  must be exactly one uint32 row, and pair status destinations must not overlap the outer
+  `status.candidateOverflow` word when the publish pass reads it.
+- Word timestamps: time differences are taken from a segment's own start row before the f32
+  conversion, so a large absolute epoch does not by itself lose precision; the differences and the
+  published times are float32. Verified against `test/oracles/trajectory-closest-approach.py`, a float64 brute force over
   every segment pair, self-checked by dense sampling and against shapely path distances.
 
 ```ts
@@ -2110,6 +2134,8 @@ and DTW, possible-match upper bounds for LCSS, and planar box bounds for Hausdor
 Geographic Hausdorff and SSPD use a zero lower bound; geographic EDR uses `abs(n - m)`, the
 absolute vertex-count difference. ERP uses the difference of gap-distance sums in both contexts.
 For separated geographic singleton tracks, EDR's lower bound is 0 even when its edit distance is 1.
+Read the search contributor's `output.status` codes directly. Use
+`decodeGPUTrackSimilarityPairStatus` for the base contributor's `output.pairStatus`.
 See [the search bounds and stored-coordinate membership contract](./track-similarity-measures.md#definitions).
 Planar membership is inclusive on stored coordinates; a rounded displayed Fréchet distance of 1
 can coexist with `frechetWithin=0` at epsilon 1, including `(-2^-25,0) → (1,0)`.

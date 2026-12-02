@@ -326,7 +326,7 @@ export function createRasterTimeSeriesChunkCase(
           ...(smoothing ? {dateAxis: harness.dates()} : {}),
           output: {
             values: field('temporal', 'float32', entries),
-            counts: field('counts', 'uint32', entries),
+            validCount: field('counts', 'uint32', entries),
             chosenSlice: field('chosenSlice', 'uint32', entries),
             status: field('status', 'uint32', entries)
           }

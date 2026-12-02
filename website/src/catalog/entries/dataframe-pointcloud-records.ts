@@ -358,9 +358,10 @@ scale.write(getGPUColorScaleParameterValues({scale: 'threshold', domainCount: 8,
         description: 'Scalar float32 values, or uint32 category codes for point scales.'
       },
       {
-        name: 'validity',
+        name: 'mask',
         type: "GraphDataView<'uint32'>",
-        description: 'Source validity; display filtering is separate.'
+        description:
+          'Optional per-row mask shaped like values; zero writes nullValue with validity 0.'
       },
       {
         name: 'domain',
@@ -757,11 +758,11 @@ parameters.write(getGPUInequalityParameterValues({epsilon: 1}));`,
         type: "GraphDataView<'float32'>",
         description: 'Per-frame quantile fractions in [0, 1].'
       },
-      {name: 'sumScale', type: 'number', description: 'Fixed-point scale of sums and means.'}
+      {name: 'sumScale', type: 'number', description: 'Scale of the fixedPointSum words.'}
     ],
     outputs: [
       {name: 'keys', type: "GraphDataView<'uint32'>", description: 'Distinct group keys.'},
-      {name: 'counts', type: "GraphDataView<'uint32'>", description: 'Rows per group.'},
+      {name: 'rowCount', type: "GraphDataView<'uint32'>", description: 'Rows per group.'},
       {
         name: 'status',
         type: 'GPUCompactOutput status',
@@ -771,16 +772,16 @@ parameters.write(getGPUInequalityParameterValues({epsilon: 1}));`,
     example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis';
 
-// keys, fare, groupKeys, groupCounts, counts, means, medians, status: views on graph
+// keys, fare, groupKeys, groupCounts, validCount, mean, median, status: views on graph
 graph.add(new GPUGroupStatistics({
   keys,
   columns: [{
     values: fare,
     statistics: ['count', 'mean', 'median'],
-    output: {counts, means, medians}
+    output: {validCount, mean, median}
   }],
   variance: 'sample',
-  output: {keys: groupKeys, counts: groupCounts, status}
+  output: {keys: groupKeys, rowCount: groupCounts, status}
 }));`,
     preview: {kind: 'histogram', seed: 9110, caption: 'Mean and spread per group.'},
     related: ['column-profile', 'key-join', 'temporal-reduction'],
@@ -1086,14 +1087,18 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       {name: 'sorted', type: 'boolean', default: 'false', description: 'Rows are sorted by time.'}
     ],
     outputs: [
-      {name: 'counts', type: "GraphDataView<'uint32'>", description: 'Rows per cell and bucket.'},
       {
-        name: 'minimums',
+        name: 'validCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Accepted rows per cell and bucket, excluding NaN values.'
+      },
+      {
+        name: 'minimum',
         type: "GraphDataView<'float32'>",
         description: 'Minimum value per cell and bucket.'
       },
       {
-        name: 'maximums',
+        name: 'maximum',
         type: "GraphDataView<'float32'>",
         description: 'Maximum value per cell and bucket.'
       },
@@ -1116,13 +1121,13 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {GPUTemporalReduction, getGPUTemporalReductionParameterValues, GPU_TEMPORAL_REDUCTION_PARAMETER_LENGTH} from '@luma-contributors/analysis/dataframe-analysis';
 
-// cellIds, timestamps, values, counts, minimums, maximums, first, last, occupiedSlots: views on graph
+// cellIds, timestamps, values, validCount, minimum, maximum, first, last, occupiedSlots: views on graph
 const buckets = new GPUParameterBuffer(device, {id: 'buckets', format: 'float32',
   length: GPU_TEMPORAL_REDUCTION_PARAMETER_LENGTH});
 graph.add(new GPUTemporalReduction({
   cellIds, timestamps, values, cellCount: 500, bucketCount: 24,
   parameters: buckets.importToGraph(graph),
-  output: {counts, minimums, maximums, first, last, occupiedSlots}
+  output: {validCount, minimum, maximum, first, last, occupiedSlots}
 }));
 buckets.write(getGPUTemporalReductionParameterValues(originTime, 3600));`,
     preview: {kind: 'time-series', seed: 9114, caption: 'Hourly min and max per cell.'},
@@ -3097,7 +3102,7 @@ const record = createGPUComputationRecord({
       {
         name: 'implementationRevision',
         type: 'string',
-        default: "'analysis-2026-11-18-review-1'",
+        default: "'analysis-2026-12-01-release-1'",
         description: 'Comparison revision; advance it after implementation correctness fixes.'
       },
       {

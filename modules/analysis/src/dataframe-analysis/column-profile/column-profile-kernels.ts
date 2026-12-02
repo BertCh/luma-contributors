@@ -35,8 +35,8 @@ export const COLUMN_PROFILE_ROWS_PER_INVOCATION = 8;
 /** Rows reduced by one workgroup tile. */
 export const COLUMN_PROFILE_TILE_SIZE =
   COLUMN_PROFILE_WORKGROUP_SIZE * COLUMN_PROFILE_ROWS_PER_INVOCATION;
-/** Words per moment record (three uint32 counts followed by four float32 bit patterns): `[count, nullCount, finiteCount, mean, m2, sum, origin]`. */
-const RECORD_STRIDE = 7;
+/** Words per moment record: `[count, nullCount, finiteCount, mean, m2, sum, origin, scaleExponent]`. */
+const RECORD_STRIDE = 8;
 /** Keys per column: `[minimumKey, maximumKey, finiteMinimumKey, finiteMaximumKey]`. */
 const KEY_STRIDE = 4;
 /**
@@ -84,7 +84,8 @@ export type ColumnProfileNodeProps = {
  * `(finiteCount, mean, m2)` follow the Chan, Golub and LeVeque pairwise
  * update with the mean stored relative to the first finite value (`origin`). Keeping the
  * origin separate avoids rounding small mean updates at the scale of an offset such as an
- * epoch timestamp. Only the public mean adds the origin back; M2 never does.
+ * epoch timestamp. Only the public mean adds the origin back; M2 never does. Extreme values
+ * use power-of-two units for the origin and centered moments, aligned before each merge.
  * `sum` is a plain fixed-order sum. Category columns carry their overflow count in
  * `finiteCount` with `mean = m2 = sum = 0`.
  */
@@ -97,10 +98,59 @@ struct Moments {
   m2: f32,
   sum: f32,
   origin: f32,
+  scaleExponent: i32,
 }
 
 fn emptyMoments() -> Moments {
-  return Moments(0u, 0u, 0u, 0.0, 0.0, 0.0, 0.0);
+  return Moments(0u, 0u, 0u, 0.0, 0.0, 0.0, 0.0, 0);
+}
+
+fn getMomentScaleExponent(value: f32) -> i32 {
+  // Keep scaled values below 2^45. This leaves room for differencing centered means,
+  // squaring the difference, and accumulating up to 2^32 - 1 rows.
+  // Raise tiny values to the 2^-16 binade to keep even adjacent normal inputs'
+  // squared differences in range through division by the finite row count.
+  // Zero and subnormals use the smallest normal exponent, so a zero never
+  // selects coarser units than a tiny nonzero observation.
+  let biasedExponent = (bitcast<u32>(value) >> 23u) & 0xffu;
+  let exponent = i32(max(biasedExponent, 1u)) - 127;
+  return exponent - clamp(exponent, -16, 44);
+}
+
+fn alignMoments(record: Moments, scaleExponent: i32) -> Moments {
+  var scaled = record;
+  if (scaleExponent != record.scaleExponent) {
+    let shift = record.scaleExponent - scaleExponent;
+    scaled.origin = ldexp(record.origin, shift);
+    scaled.mean = ldexp(record.mean, shift);
+    scaled.m2 = ldexp(ldexp(record.m2, shift), shift);
+    scaled.scaleExponent = scaleExponent;
+  }
+  return scaled;
+}
+
+fn appendFiniteMoment(record: Moments, value: f32) -> Moments {
+  let valueExponent = getMomentScaleExponent(value);
+  let scaleExponent = select(max(record.scaleExponent, valueExponent), valueExponent, record.finiteCount == 0u);
+  var scaledValue = value;
+  if (scaleExponent != 0) {
+    scaledValue = ldexp(value, -scaleExponent);
+  }
+  var accumulated = record;
+  if (record.finiteCount == 0u) {
+    accumulated.origin = scaledValue;
+    accumulated.scaleExponent = scaleExponent;
+  } else {
+    accumulated = alignMoments(record, scaleExponent);
+  }
+  let shiftedValue = scaledValue - accumulated.origin;
+  let count = accumulated.finiteCount + 1u;
+  let delta = shiftedValue - accumulated.mean;
+  accumulated.finiteCount = count;
+  accumulated.mean = accumulated.mean + delta / f32(count);
+  accumulated.m2 = accumulated.m2 + delta * (shiftedValue - accumulated.mean);
+  accumulated.sum = accumulated.sum + value;
+  return accumulated;
 }
 
 fn mergeMoments(left: Moments, right: Moments) -> Moments {
@@ -113,18 +163,24 @@ fn mergeMoments(left: Moments, right: Moments) -> Moments {
     result.origin = left.origin;
     result.mean = left.mean;
     result.m2 = left.m2;
+    result.scaleExponent = left.scaleExponent;
   } else if (left.finiteCount == 0u) {
     result.finiteCount = right.finiteCount;
     result.origin = right.origin;
     result.mean = right.mean;
     result.m2 = right.m2;
+    result.scaleExponent = right.scaleExponent;
   } else {
     let count = left.finiteCount + right.finiteCount;
-    let delta = (right.origin - left.origin) + (right.mean - left.mean);
-    result.origin = left.origin;
+    let scaleExponent = max(left.scaleExponent, right.scaleExponent);
+    let alignedLeft = alignMoments(left, scaleExponent);
+    let alignedRight = alignMoments(right, scaleExponent);
+    let delta = (alignedRight.origin - alignedLeft.origin) + (alignedRight.mean - alignedLeft.mean);
+    result.origin = alignedLeft.origin;
     result.finiteCount = count;
-    result.mean = left.mean + delta * (f32(right.finiteCount) / f32(count));
-    result.m2 = left.m2 + right.m2 + delta * delta * (f32(left.finiteCount) * f32(right.finiteCount) / f32(count));
+    result.mean = alignedLeft.mean + delta * (f32(right.finiteCount) / f32(count));
+    result.m2 = alignedLeft.m2 + alignedRight.m2 + delta * delta * (f32(left.finiteCount) * f32(right.finiteCount) / f32(count));
+    result.scaleExponent = scaleExponent;
   }
   return result;
 }
@@ -507,7 +563,7 @@ ${MOMENTS_WGSL}`,
       let base = partialsOffset + (column * TILE_COUNT + tile) * ${RECORD_STRIDE}u;
       accumulated = mergeMoments(
         accumulated,
-        Moments(partials[base], partials[base + 1u], partials[base + 2u], bitcast<f32>(partials[base + 3u]), bitcast<f32>(partials[base + 4u]), bitcast<f32>(partials[base + 5u]), bitcast<f32>(partials[base + 6u]))
+        Moments(partials[base], partials[base + 1u], partials[base + 2u], bitcast<f32>(partials[base + 3u]), bitcast<f32>(partials[base + 4u]), bitcast<f32>(partials[base + 5u]), bitcast<f32>(partials[base + 6u]), bitcast<i32>(partials[base + 7u]))
       );
     }
   }
@@ -523,6 +579,7 @@ ${MOMENTS_WGSL}`,
     records[base + 4u] = bitcast<u32>(record.m2);
     records[base + 5u] = bitcast<u32>(record.sum);
     records[base + 6u] = bitcast<u32>(record.origin);
+    records[base + 7u] = bitcast<u32>(record.scaleExponent);
   }`
     })
   );
@@ -772,16 +829,7 @@ function getMomentTileNode<Parameters>(
         if ((bits & 0x7fffffffu) != 0x7f800000u) {
           finiteMinimumKey = min(finiteMinimumKey, key);
           finiteMaximumKey = max(finiteMaximumKey, key);
-          if (accumulated.finiteCount == 0u) {
-            accumulated.origin = value;
-          }
-          let shiftedValue = value - accumulated.origin;
-          let count = accumulated.finiteCount + 1u;
-          let delta = shiftedValue - accumulated.mean;
-          accumulated.finiteCount = count;
-          accumulated.mean = accumulated.mean + delta / f32(count);
-          accumulated.m2 = accumulated.m2 + delta * (shiftedValue - accumulated.mean);
-          accumulated.sum = accumulated.sum + value;
+          accumulated = appendFiniteMoment(accumulated, value);
         }
       }`
     : `if (value == ${GPU_COLUMN_PROFILE_NULL_CATEGORY}u) {
@@ -854,6 +902,7 @@ var<workgroup> sharedKeys: array<atomic<u32>, ${KEY_STRIDE}>;`,
     partials[base + 4u] = bitcast<u32>(record.m2);
     partials[base + 5u] = bitcast<u32>(record.sum);
     partials[base + 6u] = bitcast<u32>(record.origin);
+    partials[base + 7u] = bitcast<u32>(record.scaleExponent);
     let keyBase = keysOffset + column * ${KEY_STRIDE}u;
     atomicMin(&keys[keyBase], atomicLoad(&sharedKeys[0]));
     atomicMax(&keys[keyBase + 1u], atomicLoad(&sharedKeys[1]));
@@ -988,14 +1037,25 @@ function getFinishNode<Parameters>(
   const statisticsBody = isNumeric
     ? `let hasValues = count > 0.0;
     let hasFinite = finiteCount > 0.0;
-    let variance = select(nan, m2 / finiteCount, hasFinite);
+    var variance = select(nan, m2 / finiteCount, hasFinite);
+    var sampleVariance = select(nan, m2 / f32(exactFiniteCount - min(exactFiniteCount, 1u)), exactFiniteCount >= 2u);
+    var standardDeviation = select(nan, sqrt(variance), hasFinite);
+    if (scaleExponent != 0) {
+      mean = ldexp(mean, scaleExponent);
+      standardDeviation = ldexp(standardDeviation, scaleExponent);
+      // Each ldexp uses an exponent within the WGSL f32 limit.
+      variance = ldexp(ldexp(variance, scaleExponent), scaleExponent);
+      if (exactFiniteCount >= 2u) {
+        sampleVariance = ldexp(ldexp(sampleVariance, scaleExponent), scaleExponent);
+      }
+    }
     statistics[statisticsBase + ${stat.minimum}u] = select(nan, decodeOrderedKey(minimumKey), hasValues);
     statistics[statisticsBase + ${stat.maximum}u] = select(nan, decodeOrderedKey(maximumKey), hasValues);
     statistics[statisticsBase + ${stat.sum}u] = select(nan, sum, hasFinite);
     statistics[statisticsBase + ${stat.mean}u] = select(nan, mean, hasFinite);
     statistics[statisticsBase + ${stat.variance}u] = variance;
-    statistics[statisticsBase + ${stat.sampleVariance}u] = select(nan, m2 / f32(exactFiniteCount - min(exactFiniteCount, 1u)), exactFiniteCount >= 2u);
-    statistics[statisticsBase + ${stat.standardDeviation}u] = select(nan, sqrt(variance), hasFinite);
+    statistics[statisticsBase + ${stat.sampleVariance}u] = sampleVariance;
+    statistics[statisticsBase + ${stat.standardDeviation}u] = standardDeviation;
     statistics[statisticsBase + ${stat.overflowCount}u] = 0.0;`
     : `let hasValues = count > 0.0;
     statistics[statisticsBase + ${stat.minimum}u] = select(nan, f32(minimumKey), hasValues);
@@ -1065,7 +1125,8 @@ var<workgroup> sharedZeroCounts: array<u32, ${COLUMN_PROFILE_WORKGROUP_SIZE}>;`,
     let nullCount = f32(exactNullCount);
     let exactFiniteCount = records[recordBase + 2u];
     let finiteCount = f32(exactFiniteCount);
-    let mean = bitcast<f32>(records[recordBase + 6u]) + bitcast<f32>(records[recordBase + 3u]);
+    var mean = bitcast<f32>(records[recordBase + 6u]) + bitcast<f32>(records[recordBase + 3u]);
+    let scaleExponent = bitcast<i32>(records[recordBase + 7u]);
     let m2 = bitcast<f32>(records[recordBase + 4u]);
     let sum = bitcast<f32>(records[recordBase + 5u]);
     let keyBase = keysOffset + column * ${KEY_STRIDE}u;

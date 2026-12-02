@@ -84,7 +84,7 @@ for (const operation of [
             quantity: 'intensive',
             output: {
               totals: floats(1),
-              means: floats(1),
+              mean: floats(1),
               coveredArea: floats(1),
               validArea: floats(1),
               validity: integers(1)
@@ -98,12 +98,12 @@ for (const operation of [
               zoneCount: 1,
               probabilities: floats(1),
               output: {
-                means: floats(1),
-                populationVariances: floats(1),
-                sampleVariances: floats(1),
+                mean: floats(1),
+                populationVariance: floats(1),
+                sampleVariance: floats(1),
                 effectiveSampleSizes: floats(1),
-                weightSums: floats(1),
-                squaredWeightSums: floats(1),
+                weightSum: floats(1),
+                squaredWeightSum: floats(1),
                 coveredArea: floats(1),
                 validArea: floats(1),
                 quantiles: floats(1),

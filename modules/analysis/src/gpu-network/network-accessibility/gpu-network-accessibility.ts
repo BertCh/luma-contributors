@@ -14,6 +14,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
+  validateFiniteNumber,
   validateGraphOutputsDisjointFromInputs,
   validateRequirement,
   validateCapacity,
@@ -148,6 +149,9 @@ export function addNetworkCatchmentAdapter<Parameters>(
       matrix.converged,
       matrix.sourceComplete,
       matrix.costLimit,
+      matrix.startNodes,
+      matrix.startRows,
+      matrix.targetNodes,
       props.supply,
       props.demand,
       props.parameters
@@ -260,7 +264,7 @@ export type GPUNetworkAccessibilitySettings = {
    * keeps every reached entry. Must not exceed the `costLimit` the matrix was built with.
    */
   threshold: number;
-  /** Power-decay floor so zero costs stay finite. Must be positive and finite. Defaults to 1. */
+  /** Floor of the `'power'` decay. Must encode as a positive finite float32. Defaults to 1. */
   minimumCost?: number;
 } & (
   | {decay?: 'none'; beta?: number}
@@ -304,8 +308,8 @@ const DECAY_CODES: Record<GPUNetworkAccessibilityDecay, number> = {
  * Packs per-frame scoring settings into the four `float32` words read by
  * {@link GPUNetworkAccessibility}: threshold, decay code, beta, minimum cost.
  *
- * @throws If `threshold` is NaN, a rate-dependent decay omits `beta`, `beta` is negative or not finite, or `minimumCost` is not a
- * positive finite number (`max(0, minimumCost) ^ -beta` would be infinite).
+ * @throws If `threshold` is NaN, the decay is unknown, a rate-dependent decay omits `beta`,
+ * `beta` is negative or not finite, or `minimumCost` fails to encode as a positive finite float32.
  */
 export function getGPUNetworkAccessibilityParameterValues(
   settings: GPUNetworkAccessibilitySettings
@@ -330,11 +334,7 @@ export function getGPUNetworkAccessibilityParameterValues(
     beta !== undefined && Number.isFinite(beta) && Number.isFinite(Math.fround(beta)) && beta >= 0,
     `beta must be a non-negative finite number after float32 conversion for decay '${decay}'; received ${String(suppliedBeta)}; write beta: 0 for constant weights`
   );
-  validateRequirement(
-    OPERATION,
-    Number.isFinite(minimumCost) && minimumCost > 0,
-    `minimumCost must be a positive finite number; received ${minimumCost}`
-  );
+  validateFiniteNumber(OPERATION, 'minimumCost', minimumCost, 2 ** -149);
   return Float32Array.from([threshold, DECAY_CODES[decay], beta!, minimumCost]);
 }
 

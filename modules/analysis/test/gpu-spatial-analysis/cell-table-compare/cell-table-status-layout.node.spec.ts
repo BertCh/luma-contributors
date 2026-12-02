@@ -8,7 +8,10 @@ import {
   GPUCellPyramid,
   GPUCellRollup
 } from '../../../src/gpu-spatial-analysis/cell-aggregation/index';
-import {GPUCellTableCompare} from '../../../src/gpu-spatial-analysis/cell-table-compare/index';
+import {
+  GPUCellTableCompare,
+  type GPUCellTableCompareProps
+} from '../../../src/gpu-spatial-analysis/cell-table-compare/index';
 import {createCellAggregation} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-aggregation';
 import {createCellRollup} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-rollup';
 import {
@@ -51,8 +54,8 @@ it.each([
 function createTable(graph: GPUCommandGraph, name: string, capacity = 1) {
   return {
     cells: createTransientView(graph, `${name}-cells`, 'uint32x2', capacity),
-    counts: createTransientView(graph, `${name}-counts`, 'uint32', capacity),
-    sums: createTransientView(graph, `${name}-sums`, 'uint32x2', capacity),
+    rowCount: createTransientView(graph, `${name}-counts`, 'uint32', capacity),
+    fixedPointSum: createTransientView(graph, `${name}-sums`, 'uint32x2', capacity),
     status: {
       count: createTransientView(graph, `${name}-count`, 'uint32', 1),
       overflow: createTransientView(graph, `${name}-overflow`, 'uint32', 1),
@@ -105,17 +108,21 @@ it('refuses overlapping aligned count/sum bindings for rollup and coarse pyramid
   const graph = new GPUCommandGraph(device);
   const packed = createTransientView(graph, 'packed-count-sum', 'uint32', 4);
   const output = createTable(graph, 'output');
-  output.counts = graph.createDataView(packed.buffer, {format: 'uint32', length: 1});
-  output.sums = graph.createDataView(packed.buffer, {format: 'uint32x2', length: 1, byteOffset: 8});
+  output.rowCount = graph.createDataView(packed.buffer, {format: 'uint32', length: 1});
+  output.fixedPointSum = graph.createDataView(packed.buffer, {
+    format: 'uint32x2',
+    length: 1,
+    byteOffset: 8
+  });
   try {
     expect(() =>
       createContributor('aggregation', graph, output).getCommandNodes(graph)
     ).not.toThrow();
     expect(() => createContributor('rollup', graph, output)).toThrow(
-      /counts.*sums.*aligned binding.*must not overlap/
+      /rowCount.*fixedPointSum.*aligned binding.*must not overlap/
     );
     expect(() => createContributor('pyramid', graph, output)).toThrow(
-      /counts.*sums.*aligned binding.*must not overlap/
+      /rowCount.*fixedPointSum.*aligned binding.*must not overlap/
     );
   } finally {
     device.destroy();
@@ -134,6 +141,63 @@ it.each([
     const output = {...createTable(graph, 'metadata'), label: 'trial table'};
     Object.assign(output.status, {label: 'trial status'});
     expect(() => createContributor(kind, graph, output).getCommandNodes(graph)).not.toThrow();
+  } finally {
+    device.destroy();
+  }
+});
+
+it('comparison rejects an unwritten view-valued complete destination, own or inherited', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const complete = createTransientView(graph, 'complete', 'uint32', 1);
+    const own = createTable(graph, 'own-complete');
+    Object.assign(own.status, {complete});
+    expect(() => createContributor('comparison', graph, own)).toThrow(
+      /^cell-table-compare output\.status\.complete has no writer/
+    );
+    const inherited = createTable(graph, 'inherited-complete');
+    inherited.status = Object.assign(Object.create({complete}), inherited.status);
+    expect(() => createContributor('comparison', graph, inherited)).toThrow(
+      /^cell-table-compare output\.status\.complete has no writer/
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('comparison requires count, overflow, and candidateOverflow and exactly one row per scalar', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const source = createTable(graph, 'source');
+    const output = createTable(graph, 'output');
+    const status = {
+      ...output.status,
+      requiredCount: createTransientView(graph, 'required-count', 'uint32', 1),
+      sumOverflow: createTransientView(graph, 'sum-overflow', 'uint32', 1)
+    };
+    function construct(status: unknown) {
+      return new GPUCellTableCompare({
+        id: 'compare-scalars',
+        before: source,
+        after: source,
+        output: {...output, status: status as GPUCellTableCompareProps['output']['status']}
+      });
+    }
+    expect(() => construct(undefined)).toThrow('compare-scalars output.status.count is required');
+    for (const name of ['count', 'overflow', 'candidateOverflow'] as const) {
+      const missing = {...status};
+      Reflect.deleteProperty(missing, name);
+      expect(() => construct(missing)).toThrow(`compare-scalars output.status.${name} is required`);
+    }
+    const oversized = createTransientView(graph, 'oversized', 'uint32', 2);
+    for (const name of Object.keys(status)) {
+      expect(() => construct({...status, [name]: oversized})).toThrow(
+        `compare-scalars output.status.${name} must hold exactly one row`
+      );
+    }
+    expect(() => construct(status).getCommandNodes(graph)).not.toThrow();
   } finally {
     device.destroy();
   }
@@ -209,7 +273,7 @@ it.each([
     const flags = createTransientView(graph, `${name}-flags`, 'uint32', 3);
     return {
       cells: createTransientView(graph, `${name}-cells`, 'uint32x2', 4),
-      counts: createTransientView(graph, `${name}-counts`, 'uint32', 4),
+      rowCount: createTransientView(graph, `${name}-counts`, 'uint32', 4),
       status: {
         count: createTransientView(graph, `${name}-count`, 'uint32', 1),
         overflow: graph.createDataView(flags.buffer, {format: 'uint32', length: 1}),

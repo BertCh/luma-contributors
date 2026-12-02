@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {AmbientLight, DirectionalLight, Deck, MapView, type Layer} from '@deck.gl/core';
+import {
+  AmbientLight,
+  DirectionalLight,
+  Deck,
+  MapView,
+  type Layer,
+  type MapViewState
+} from '@deck.gl/core';
 import {WGSLShadowLightingEffect} from '../../../../examples/deck/kepler-compute/gpu-layers/index';
 import {Buffer, Texture, type Device} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
@@ -45,6 +52,7 @@ export function makeShadowVector<Format extends 'float32x2' | 'float32' | 'unorm
   const perRow = format === 'float32x2' ? 2 : format === 'unorm8x4' ? 4 : 1;
   return new GPUVector({
     type: 'data',
+    name: 'shadow-attribute',
     format,
     ownsData: false,
     data: [
@@ -81,7 +89,7 @@ export async function compareShadowFrames(
   device: Device,
   makeLayers: () => Layer[],
   options: {
-    viewState?: Record<string, unknown>;
+    viewState?: MapViewState;
     lightDirection?: [number, number, number];
   } = {}
 ): Promise<ShadowComparison> {

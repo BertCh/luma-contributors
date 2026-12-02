@@ -69,14 +69,14 @@ it('aligns a north-growing slice and voxel layer with raster column and row indi
     rowDirection: [0, 1, 0],
     pixelSize: cellSize
   });
-  const parameters = getGPUIsolinesParameterValues({levelCount: 1, extent: [2, 3, 4, 4.5]}, grid);
+  const parameters = getGPUIsolinesParameterValues({levelCount: 1}, grid);
   for (const [column, row] of [
     [0, 0],
     [1, 2]
   ]) {
     const rasterPosition = [
-      parameters[1] + (column + 0.5) * parameters[3],
-      parameters[2] + (row + 0.5) * parameters[4],
+      parameters[1] + (column + parameters[9]) * parameters[3],
+      parameters[2] + (row + parameters[9]) * parameters[6],
       5.25
     ];
     expect(getGPUSplatCrossSectionPosition(camera, column, row)).toEqual(rasterPosition);

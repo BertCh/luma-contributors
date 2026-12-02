@@ -679,9 +679,7 @@ describe('GEOMETRY_B_OPERATION_DESCRIPTORS', () => {
         for (const parameter of descriptor.parameters) {
           if (parameter.activeWhen)
             for (const comparison of getGPUAnalysisParameterComparisons(parameter.activeWhen))
-              expect(names).toContain(
-                'parameter' in comparison ? comparison.parameter : comparison.whenParameter
-              );
+              expect(names).toContain(comparison.parameter);
         }
       }
     });

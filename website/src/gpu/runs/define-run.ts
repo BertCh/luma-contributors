@@ -14,7 +14,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
-import type {GpuScene, GpuSceneInstance, GpuSceneParameter} from '../types';
+import type {GpuScene, GpuSceneContext, GpuSceneInstance, GpuSceneParameter} from '../types';
 import {readParameterValues} from '../demos/parameters';
 import {
   assertWebGPU,
@@ -438,17 +438,53 @@ export type RunScene = GpuScene & {
   caption?: string;
 };
 
+export type RunStartupStage =
+  | 'build'
+  | 'afterRun'
+  | 'peek readback'
+  | 'font atlas'
+  | 'range readback';
+
+/** The harness can name startup work before the scene's debug handle is available. */
+export type RunSceneContext = GpuSceneContext & {
+  reportStartupStage?(stage: RunStartupStage): void;
+};
+
+type RunPendingWork = RunStartupStage | 'rebuild' | 'run' | 'pointer settlement';
+
+export type RunSettlement =
+  | {status: 'settled'}
+  | {status: 'pending'; pendingWork: RunPendingWork[]}
+  | {status: 'destroyed'};
+
+export const RUN_SETTLEMENT_FRAME_LIMIT = 400;
+
+export function nextAnimationFrame(): Promise<void> {
+  return new Promise(resolve => requestAnimationFrame(() => resolve()));
+}
+
+/** Check again after the last frame so work completed on the deadline counts as settled. */
+export async function waitForRunSettlement(
+  getPendingWork: () => RunPendingWork[],
+  advanceFrame = nextAnimationFrame
+): Promise<RunSettlement> {
+  let pendingWork = getPendingWork();
+  for (let frame = 0; frame < RUN_SETTLEMENT_FRAME_LIMIT && pendingWork.length; frame++) {
+    await advanceFrame();
+    pendingWork = getPendingWork();
+  }
+  return pendingWork.length ? {status: 'pending', pendingWork} : {status: 'settled'};
+}
+
 /** Debug handle on the scene instance, used by the verification harness. */
 export type RunDebug = {
   /** Draws only the `context` layers (the inputs) when true. */
   setInputsOnly(isInputsOnly: boolean): void;
   /**
-   * Waits up to 400 animation frames for runs, rebuilds, `afterRun`, peeks and pointer settlement.
-   * If work remains, warns and uses the latest committed state, which may omit pending results.
-   * Then waits for its value-range read (including any follow-up), draws and resolves. The range
-   * read has no frame bound. Stops without further drawing if the run is destroyed.
+   * Draws the latest committed state while waiting up to 400 animation frames for pending work,
+   * including range readbacks. Reports any work still pending at the deadline.
    */
-  settle(): Promise<void>;
+  settle(): Promise<RunSettlement>;
   getRunCount(): number;
   getRebuildCount(): number;
   getLayerKinds(): string[];
@@ -518,7 +554,7 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
 ): RunScene {
   const parameters = spec.parameters ?? [];
 
-  const scene: GpuScene = async context => {
+  const scene: GpuScene = async (context: RunSceneContext) => {
     const {device} = context;
     assertWebGPU(device);
     const theme = getDemoTheme(context.theme);
@@ -576,6 +612,7 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
         .map(parameter => values[parameter.id])
         .join(',');
 
+    context.reportStartupStage?.('build');
     let current = await createBuilt();
     let currentKey = getBuildKey();
     const builtCache = new Map<string, Built>();
@@ -1571,6 +1608,7 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
     // First run, so the first frame already shows the operation's output.
     runOperation();
     needsRun = false;
+    context.reportStartupStage?.('afterRun');
     await refreshExtra();
     if (interaction) {
       // The picture starts at the gesture's rest position: the poster.
@@ -1590,16 +1628,22 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
         runOperation();
         await refreshExtra();
       }
+      context.reportStartupStage?.('peek readback');
       await refreshPeeks();
       if (needsRun) {
         needsRun = false;
         runOperation();
+        context.reportStartupStage?.('afterRun');
         await refreshExtra();
       }
     }
     // A picture with text waits for the font atlas (a lazy chunk) so its first frame, and the
     // poster, already show the labels. Runs without text never load it.
-    if (getLayerList().some(layer => layer.layer === 'text')) await loadFontPixels();
+    if (getLayerList().some(layer => layer.layer === 'text')) {
+      context.reportStartupStage?.('font atlas');
+      await loadFontPixels();
+    }
+    context.reportStartupStage?.('range readback');
     render();
     await refreshRanges();
 
@@ -1697,37 +1741,47 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
           scheduler.request();
         },
         async settle() {
-          if (isDestroyed) return;
+          if (isDestroyed) return {status: 'destroyed'};
           scheduler.cancel();
-          const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
           finishPointer(true);
-          const hasPendingWork = () =>
-            Boolean(
-              rebuildPromise ||
-                needsRebuild ||
-                needsRun ||
-                pendingAfter ||
-                pendingPeek ||
-                pendingSettle
-            );
-          for (let attempt = 0; attempt < 400 && hasPendingWork(); attempt++) {
+          const drawSettlingFrame = () => {
             // A readback can arm the settle debounce again: apply it rather than wait it out.
             if (pendingSettle && !rebuildPromise) applySettle();
             draw();
-            await nextFrame();
-            if (isDestroyed) return;
-          }
-          if (hasPendingWork()) {
-            // biome-ignore lint/suspicious/noConsole: make captures of unfinished work visible
-            console.warn(
-              'Operation run did not settle within 400 animation frames; drawing the latest committed state.'
-            );
-          }
-          render();
-          await refreshRanges();
-          if (isDestroyed) return;
-          render();
-          await nextFrame();
+          };
+          drawSettlingFrame();
+          let needsFinalRangeRefresh = true;
+          const settlement = await waitForRunSettlement(
+            () => {
+              if (isDestroyed) return [];
+              const pendingWork: RunPendingWork[] = [];
+              if (rebuildPromise || needsRebuild) pendingWork.push('rebuild');
+              if (needsRun) pendingWork.push('run');
+              if (pendingAfter) pendingWork.push('afterRun');
+              if (pendingPeek) pendingWork.push('peek readback');
+              if (pendingSettle) pendingWork.push('pointer settlement');
+              if (
+                drawLayersList.some(
+                  ({layer}) => layer instanceof TextLayer && layer.pendingFontLoad
+                )
+              ) {
+                pendingWork.push('font atlas');
+              }
+              if (pendingWork.length === 0 && needsFinalRangeRefresh) {
+                needsFinalRangeRefresh = false;
+                if (wantedRanges.size > 0 && !pendingRanges) void refreshRanges();
+              }
+              // An empty range refresh creates a promise without issuing a readback.
+              if (pendingRanges && wantedRanges.size > 0) pendingWork.push('range readback');
+              return pendingWork;
+            },
+            async () => {
+              await nextAnimationFrame();
+              if (!isDestroyed) drawSettlingFrame();
+            }
+          );
+          if (!isDestroyed && settlement.status === 'settled') await nextAnimationFrame();
+          return isDestroyed ? {status: 'destroyed'} : settlement;
         },
         getRunCount: () => runCount,
         getRebuildCount: () => rebuildCount,

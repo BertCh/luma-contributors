@@ -418,10 +418,10 @@ describe('AX workflow analysis template envelope', () => {
     const template = makeTemplate('count-by-area');
     const slot = template.slots[0];
     const field = slot.fields[0];
-    const replaceCondition = (whenParameter: string, equals: readonly string[]) => ({
+    const replaceCondition = (parameter: string, equals: readonly string[]) => ({
       ...template,
       slots: [
-        {...slot, fields: [{...field, required: {whenParameter, equals}}]},
+        {...slot, fields: [{...field, required: {parameter, equals}}]},
         ...template.slots.slice(1)
       ]
     });
@@ -445,7 +445,7 @@ describe('AX workflow analysis template envelope', () => {
       {
         anyOf: [
           {parameter: 'statistic', equals: ['sum']},
-          {anyOf: [{whenParameter: 'statistic', equals: ['mean']}]}
+          {anyOf: [{parameter: 'statistic', equals: ['mean']}]}
         ]
       }
     ]) {
@@ -461,7 +461,7 @@ describe('AX workflow analysis template envelope', () => {
           {parameter: 'statistic', equals: ['sum']},
           {
             anyOf: [
-              {whenParameter: 'missing', equals: ['count']},
+              {parameter: 'missing', equals: ['count']},
               {parameter: 'statistic', equals: ['invalid-statistic', false, 3]}
             ]
           }
@@ -477,11 +477,12 @@ describe('AX workflow analysis template envelope', () => {
     {accepts: ['unknown']},
     {accepts: []},
     {measurement: ['unknown']},
-    {required: {whenParameter: 'statistic', equals: []}},
     {required: {parameter: 'statistic', equals: []}},
     {required: {anyOf: []}},
     {required: {anyOf: [{parameter: 'statistic', equals: ['sum']}, {anyOf: []}]}},
     {required: {anyOf: [{parameter: 'statistic', equals: [null]}]}},
+    // The removed pre-alpha spelling is rejected, not read as an alias.
+    {required: {whenParameter: 'statistic', equals: ['sum']}},
     {required: {parameter: 'statistic', whenParameter: 'statistic', equals: ['sum']}},
     {required: {anyOf: [{parameter: 'statistic', equals: ['sum']}], equals: ['sum']}},
     {multiple: {minimum: 3, maximum: 2}},
@@ -755,7 +756,7 @@ describe('AX workflow analysis template envelope', () => {
     ]);
     const fields = template.slots.find(slot => slot.name === 'source-points')!.fields;
     expect(fields).toHaveLength(2);
-    expect(fields[0].required).toMatchObject({whenParameter: 'statistic'});
+    expect(fields[0].required).toMatchObject({parameter: 'statistic'});
     expect(fields[1].required).toBe(false);
     expect(fields[0].role).not.toBe(fields[1].role);
     expect(fields.map(field => field.sources)).toEqual([

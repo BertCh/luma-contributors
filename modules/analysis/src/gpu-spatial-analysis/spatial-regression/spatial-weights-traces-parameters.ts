@@ -215,10 +215,13 @@ export function getSpatialMultiplierTruncationBound(
 /** Average impacts of one predictor of a spatial lag model. */
 export type SpatialLagImpacts = {direct: number; indirect: number; total: number};
 
+/** @internal Relative tolerance for the indirect impact. */
+export const SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE = 3e-6;
+
 /**
  * Float64 mirror of `GPUSpatialLagImpacts` for one coefficient: `direct = beta tr((I - rho W)^-1) / n`,
  * `total = beta 1'(I - rho W)^-1 1 / n`, `indirect = total - direct`, with the series truncated at
- * `powerTraces.length` terms.
+ * the supplied power terms. Near cancellation, evaluates the indirect series of per-power differences.
  */
 export function getSpatialLagImpactsFromTraces(
   rho: number,
@@ -234,7 +237,41 @@ export function getSpatialLagImpactsFromTraces(
   const total =
     (beta * getSpatialMultiplierTotalFromPowerSums(rho, powerSums, rowCount, infinityNorm)) /
     rowCount;
-  return {direct, indirect: total - direct, total};
+  let indirect = total - direct;
+  const scaledRho = rho * infinityNorm;
+  if (
+    scaledRho !== 0 &&
+    beta !== 0 &&
+    Number.isFinite(indirect) &&
+    Math.abs(indirect) * SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE <=
+      2 * Number.EPSILON * Math.max(Math.abs(total), Math.abs(direct))
+  ) {
+    let accumulator = 0;
+    let magnitude = 0;
+    let roundingMagnitude = 0;
+    const ratio = Math.abs(scaledRho);
+    // Each input contributes its own truncation length, as in the direct and total series.
+    for (let power = Math.max(powerTraces.length, powerSums.length) - 1; power >= 0; power--) {
+      const trace = power < powerTraces.length ? powerTraces[power] : 0;
+      const sum = power < powerSums.length ? powerSums[power] : 0;
+      const difference = sum - trace;
+      accumulator = accumulator * scaledRho + difference;
+      magnitude = magnitude * ratio + Math.abs(difference);
+      roundingMagnitude = roundingMagnitude * ratio + magnitude;
+    }
+    // Match the shader's weighted Horner bound at float64 precision.
+    const errorBound = Number.EPSILON * (2 * roundingMagnitude + 4 * magnitude);
+    const recovered = (beta * (scaledRho * accumulator)) / rowCount;
+    if (
+      Number.isFinite(recovered) &&
+      accumulator !== 0 &&
+      errorBound <= (SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE / 2) * Math.abs(accumulator) &&
+      Math.abs(indirect - recovered) > SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE * Math.abs(recovered)
+    ) {
+      indirect = recovered;
+    }
+  }
+  return {direct, indirect, total};
 }
 
 function getSeriesWGSL(

@@ -42,9 +42,9 @@ type Outputs = {
   heatmap: RunBuffer;
   slice: RunBuffer;
   centers: RunBuffer;
-  counts: RunBuffer;
-  sums: RunBuffer;
-  means: RunBuffer;
+  validCount: RunBuffer;
+  sum: RunBuffer;
+  mean: RunBuffer;
   invalidCount: RunBuffer;
 };
 
@@ -79,9 +79,9 @@ export default defineOperationRun<Inputs, Outputs>({
     const frame = getCubeFrame(cellCount, FLASH_HOURS);
     const {events} = inputs;
     const cube = addEventCube(builder, events, inputs.summaries[values.gridSize].cells, cellCount);
-    const {counts, sums, means, invalidCount} = cube;
+    const {validCount, sum, mean, invalidCount} = cube;
     const selection = addCubeSelection(builder);
-    const cubeViews = {frame, counts, sums, means, selection};
+    const cubeViews = {frame, validCount, sum, mean, selection};
     return {
       outputs: {
         heatmap: addCubeHeatmap(builder, cubeViews),
@@ -91,9 +91,9 @@ export default defineOperationRun<Inputs, Outputs>({
           'float32x2',
           createMapCenters(frame, inputs.world, columns, rows)
         ),
-        counts,
-        sums,
-        means,
+        validCount,
+        sum,
+        mean,
         invalidCount
       },
       update: current => {
@@ -150,9 +150,9 @@ export default defineOperationRun<Inputs, Outputs>({
       const bounds = getHeatmapBounds(frame, world);
       const box = getBinBox(frame, world, cell, period);
       const index = cell * FLASH_HOURS + period;
-      const count = peek(outputs.counts)?.[index];
-      const sum = peek(outputs.sums)?.[index];
-      const mean = peek(outputs.means)?.[index];
+      const count = peek(outputs.validCount)?.[index];
+      const sum = peek(outputs.sum)?.[index];
+      const mean = peek(outputs.mean)?.[index];
       const invalid = peek(outputs.invalidCount)?.[0];
       const statistic = CUBE_STATISTICS[values.statistic];
       return {

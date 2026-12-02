@@ -39,15 +39,15 @@ const MAXIMUM_SCALED_VALUE_EXPONENT = 30;
 
 /** Output views of one column that the reductions in this file write. @internal */
 export type GroupColumnReductionOutput = {
-  counts?: GraphDataView<'uint32'>;
-  sums?: GraphDataView<'uint32x2'>;
+  validCount?: GraphDataView<'uint32'>;
+  fixedPointSum?: GraphDataView<'uint32x2'>;
   status?: {sumOverflow?: GraphDataView<'uint32'>};
-  sumValues?: GraphDataView<'float32'>;
-  means?: GraphDataView<'float32'>;
-  minimums?: GraphDataView<'float32'>;
-  maximums?: GraphDataView<'float32'>;
-  variances?: GraphDataView<'float32'>;
-  standardDeviations?: GraphDataView<'float32'>;
+  sum?: GraphDataView<'float32'>;
+  mean?: GraphDataView<'float32'>;
+  minimum?: GraphDataView<'float32'>;
+  maximum?: GraphDataView<'float32'>;
+  variance?: GraphDataView<'float32'>;
+  standardDeviation?: GraphDataView<'float32'>;
   skewness?: GraphDataView<'float32'>;
   kurtosis?: GraphDataView<'float32'>;
   zScores?: GraphDataView<'float32'>;
@@ -108,7 +108,7 @@ fn getMomentKurtosis(count: u32, sums: vec4f, m2: f32) -> f32 {
 
 /** Which reductions of one column to schedule. @internal */
 export type GroupColumnReductionNeeds = {
-  sums: boolean;
+  sum: boolean;
   minimum: boolean;
   maximum: boolean;
   moments: boolean;
@@ -126,7 +126,7 @@ const ACCUMULATE_WORKGROUP_SIZE = 256;
 /**
  * Per-column reductions over the sorted group layout: finite counts, exact fixed-point sums and
  * means (a 96-bit accumulator with a data-derived unit for the float outputs, and the 64-bit
- * `1 / sumScale` words for `output.sums`), ordered-key extremes (integer atomics, order
+ * `1 / sumScale` words for `output.fixedPointSum`), ordered-key extremes (integer atomics, order
  * independent), fixed-order moment sums (a row-parallel binary tree with logarithmic depth, so bitwise
  * reproducible), derived moments, and per-row z-scores.
  *
@@ -165,21 +165,21 @@ export function getColumnReductionNodes<Parameters>(
     createTransientView(graph, `${id}-${name}`, 'float32', length);
 
   const finiteCounts = u32('finite-counts', capacity);
-  const needsSums = needs.sums || needs.moments || needs.zScore;
+  const needsSum = needs.sum || needs.moments || needs.zScore;
   // Float sums and means come from the shared 96-bit fixed-point accumulator, whose unit follows
   // the largest finite value of the column that lies in a kept group. Three words per group, then
   // one word that holds the largest biased exponent (the scale of the unit).
   const needsFloatSums =
-    Boolean(output.sumValues) || Boolean(output.means) || needs.moments || needs.zScore;
+    Boolean(output.sum) || Boolean(output.mean) || needs.moments || needs.zScore;
   const sumWords =
-    needsSums && needsFloatSums
+    needsSum && needsFloatSums
       ? u32(
           'sum-words',
           FIXED_POINT_WORD_COUNT * capacity + (props.scaleMode === 'per-group' ? capacity : 1)
         )
       : undefined;
-  // The 64-bit words in units of `1 / sumScale` are accumulated only for `output.sums`, in place.
-  const sums = output.sums;
+  // The 64-bit words in units of `1 / sumScale` are accumulated only for `output.fixedPointSum`, in place.
+  const sums = output.fixedPointSum;
   const fixedPointDeclarations = /* wgsl */ `
 const SUM_SCALE_INDEX: u32 = ${FIXED_POINT_WORD_COUNT * capacity}u;
 const FIXED_POINT_HEADROOM_BITS: u32 = ${getFixedPointHeadroomBits(rowCount)}u;
@@ -188,7 +188,7 @@ ${FIXED_POINT_WGSL}`;
   // Moments also use the extremes to select a separate power-of-two scale for each group.
   const minimumKeys = needs.minimum || needsMoments ? u32('minimum-keys', capacity) : undefined;
   const maximumKeys = needs.maximum || needsMoments ? u32('maximum-keys', capacity) : undefined;
-  const needsMeans = Boolean(output.means) || needsMoments;
+  const needsMean = Boolean(output.mean) || needsMoments;
   // Interleaved [mean, scaleExponent]; one binding keeps the terms kernel within eight bindings.
   const meanScratch = needsMoments ? f32('means', 2 * capacity) : undefined;
 
@@ -463,7 +463,7 @@ ${sumWordsDeclarations}`,
   }
 
   // 4. Counts, sums and means per group. Groups past the count have no finite values.
-  if (output.counts || sumWords) {
+  if (output.validCount || sumWords) {
     nodes.push(
       createGroupStatisticsKernelNode<Parameters>(graph, {
         id: `${id}-finish-sums`,
@@ -472,9 +472,9 @@ ${sumWordsDeclarations}`,
         bindings: [
           readBinding('finiteCounts', finiteCounts),
           ...(sumWords ? [readBinding('sumWords', sumWords)] : []),
-          ...(output.counts ? [writeBinding('countsOut', output.counts)] : []),
-          ...(output.sumValues ? [writeBinding('sumValuesOut', output.sumValues, 'f32')] : []),
-          ...(output.means ? [writeBinding('meansOut', output.means, 'f32')] : []),
+          ...(output.validCount ? [writeBinding('countsOut', output.validCount)] : []),
+          ...(output.sum ? [writeBinding('sumValuesOut', output.sum, 'f32')] : []),
+          ...(output.mean ? [writeBinding('meansOut', output.mean, 'f32')] : []),
           ...(meanScratch && minimumKeys && maximumKeys
             ? [
                 writeBinding('meanScratch', meanScratch, 'f32'),
@@ -487,7 +487,7 @@ ${sumWordsDeclarations}`,
         declarations: `${ORDERED_KEY_WGSL}
 ${sumWords ? `${fixedPointDeclarations}\n${FINITE_MEAN_WGSL}` : ''}`,
         body: `let count = finiteCounts[finiteCountsOffset + index];
-  ${output.counts ? 'countsOut[countsOutOffset + index] = count;' : ''}
+  ${output.validCount ? 'countsOut[countsOutOffset + index] = count;' : ''}
   ${
     sumWords
       ? `let base = sumWordsOffset + ${FIXED_POINT_WORD_COUNT}u * index;
@@ -495,14 +495,14 @@ ${sumWords ? `${fixedPointDeclarations}\n${FINITE_MEAN_WGSL}` : ''}`,
   let words = vec3<u32>(sumWords[base], sumWords[base + 1u], sumWords[base + 2u]);
   let unitExponent = getFixedPointUnitExponent(sumWords[sumWordsOffset + SUM_SCALE_INDEX${props.scaleMode === 'per-group' ? ' + index' : ''}], ${props.scaleMode === 'per-group' ? 'firstLeadingBit(max(count, 1u)) + 1u' : 'FIXED_POINT_HEADROOM_BITS'});
   let total = getFixedPointFloat(words, unitExponent);
-  ${output.sumValues ? 'sumValuesOut[sumValuesOutOffset + index] = total;' : ''}
+  ${output.sum ? 'sumValuesOut[sumValuesOutOffset + index] = total;' : ''}
   ${
-    needsMeans
+    needsMean
       ? `// Divide the exact integer total by the exact count before rounding to float32.
   let mean = getFiniteFixedPointMean(words, unitExponent, count);`
       : ''
   }
-  ${output.means ? 'meansOut[meansOutOffset + index] = mean;' : ''}
+  ${output.mean ? 'meansOut[meansOutOffset + index] = mean;' : ''}
   ${
     meanScratch
       ? `meanScratch[meanScratchOffset + 2u * index] = mean;
@@ -521,7 +521,7 @@ ${sumWords ? `${fixedPointDeclarations}\n${FINITE_MEAN_WGSL}` : ''}`,
   }
 
   // 5. Extremes (NaN for groups without finite values).
-  if (output.minimums || output.maximums) {
+  if (output.minimum || output.maximum) {
     nodes.push(
       createGroupStatisticsKernelNode<Parameters>(graph, {
         id: `${id}-finish-extremes`,
@@ -531,14 +531,14 @@ ${sumWords ? `${fixedPointDeclarations}\n${FINITE_MEAN_WGSL}` : ''}`,
           readBinding('finiteCounts', finiteCounts),
           ...(minimumKeys ? [readBinding('minimumKeys', minimumKeys)] : []),
           ...(maximumKeys ? [readBinding('maximumKeys', maximumKeys)] : []),
-          ...(output.minimums ? [writeBinding('minimumsOut', output.minimums, 'f32')] : []),
-          ...(output.maximums ? [writeBinding('maximumsOut', output.maximums, 'f32')] : [])
+          ...(output.minimum ? [writeBinding('minimumsOut', output.minimum, 'f32')] : []),
+          ...(output.maximum ? [writeBinding('maximumsOut', output.maximum, 'f32')] : [])
         ],
         invocationCount: capacity,
         declarations: ORDERED_KEY_WGSL,
         body: `let isEmpty = finiteCounts[finiteCountsOffset + index] == 0u;
-  ${minimumKeys && output.minimums ? 'minimumsOut[minimumsOutOffset + index] = select(decodeOrderedKey(minimumKeys[minimumKeysOffset + index]), getNaN(), isEmpty);' : ''}
-  ${maximumKeys && output.maximums ? 'maximumsOut[maximumsOutOffset + index] = select(decodeOrderedKey(maximumKeys[maximumKeysOffset + index]), getNaN(), isEmpty);' : ''}`
+  ${minimumKeys && output.minimum ? 'minimumsOut[minimumsOutOffset + index] = select(decodeOrderedKey(minimumKeys[minimumKeysOffset + index]), getNaN(), isEmpty);' : ''}
+  ${maximumKeys && output.maximum ? 'maximumsOut[maximumsOutOffset + index] = select(decodeOrderedKey(maximumKeys[maximumKeysOffset + index]), getNaN(), isEmpty);' : ''}`
       })
     );
   }
@@ -564,7 +564,7 @@ ${sumWords ? `${fixedPointDeclarations}\n${FINITE_MEAN_WGSL}` : ''}`,
   );
 
   // 7. Variance, standard deviation, skewness and kurtosis.
-  if (output.variances || output.standardDeviations || output.skewness || output.kurtosis) {
+  if (output.variance || output.standardDeviation || output.skewness || output.kurtosis) {
     nodes.push(
       createGroupStatisticsKernelNode<Parameters>(graph, {
         id: `${id}-finish-moments`,
@@ -573,9 +573,9 @@ ${sumWords ? `${fixedPointDeclarations}\n${FINITE_MEAN_WGSL}` : ''}`,
         bindings: [
           readBinding('finiteCounts', finiteCounts),
           readBinding('momentSums', momentSums, 'f32'),
-          ...(output.variances ? [writeBinding('variancesOut', output.variances, 'f32')] : []),
-          ...(output.standardDeviations
-            ? [writeBinding('deviationsOut', output.standardDeviations, 'f32')]
+          ...(output.variance ? [writeBinding('variancesOut', output.variance, 'f32')] : []),
+          ...(output.standardDeviation
+            ? [writeBinding('deviationsOut', output.standardDeviation, 'f32')]
             : []),
           ...(output.skewness ? [writeBinding('skewnessOut', output.skewness, 'f32')] : []),
           ...(output.kurtosis ? [writeBinding('kurtosisOut', output.kurtosis, 'f32')] : [])
@@ -600,8 +600,8 @@ ${getMomentWGSL(props.variance)}`,
     skewness = getMomentSkewness(count, sums, m2);
     kurtosis = getMomentKurtosis(count, sums, m2);
   }
-  ${output.variances ? 'variancesOut[variancesOutOffset + index] = variance;' : ''}
-  ${output.standardDeviations ? 'deviationsOut[deviationsOutOffset + index] = select(nan, sqrt(variance), count > 0u && (!SAMPLE_VARIANCE || count >= 2u));' : ''}
+  ${output.variance ? 'variancesOut[variancesOutOffset + index] = variance;' : ''}
+  ${output.standardDeviation ? 'deviationsOut[deviationsOutOffset + index] = select(nan, sqrt(variance), count > 0u && (!SAMPLE_VARIANCE || count >= 2u));' : ''}
   ${output.skewness ? 'skewnessOut[skewnessOutOffset + index] = skewness;' : ''}
   ${output.kurtosis ? 'kurtosisOut[kurtosisOutOffset + index] = kurtosis;' : ''}`
       })

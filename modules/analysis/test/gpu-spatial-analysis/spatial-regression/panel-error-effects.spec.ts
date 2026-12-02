@@ -10,6 +10,7 @@ import {
   GPUSpatialPanelErrorMaximumLikelihoodOperation,
   type SpatialPanelErrorMaximumLikelihoodOperationProps
 } from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-panel-error-maximum-likelihood-operation';
+import {getGPUSpatialPanelErrorMaximumLikelihoodModelResult} from '../../../src/gpu-spatial-analysis/spatial-regression/spatial-panel-error-maximum-likelihood-model-result';
 import {
   panelErrorFixture,
   getPanelErrorInput,
@@ -223,8 +224,9 @@ for (const effects of ['unit', 'time', 'twoWay'] as const) {
       const device = await getWebGPUTestDevice();
       requireTestDevice(device);
       const input = getPanelErrorInput();
+      const props = getProps(effects);
       const actual = await runOperationGraph(device, {
-        operations: [new Operation(getProps(effects))],
+        operations: [new Operation(props)],
         outputs: outputNames,
         inputs: {
           predictors: {format: 'float32', values: input.predictors},
@@ -244,6 +246,16 @@ for (const effects of ['unit', 'time', 'twoWay'] as const) {
       expect(Array.from(actual['code'])).toEqual([0]);
       expect(Array.from(actual['converged'])).toEqual([1]);
       expect(Array.from(actual['diagnosticStatus'])).toEqual([0]);
+      const model = getGPUSpatialPanelErrorMaximumLikelihoodModelResult(
+        {
+          table: Float32Array.from(actual['table']),
+          summary: Float32Array.from(actual['summary']),
+          status: Uint32Array.from(actual['code'])
+        },
+        {entityCount: props.entityCount, predictorCount: props.predictorCount, effects}
+      );
+      const parameterCount = {unit: 15, time: 9, twoWay: 20}[effects];
+      expect(model).toMatchObject({effects, parameterCount, degreesOfFreedom: 72 - parameterCount});
     });
 
     for (const failure of [

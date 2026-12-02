@@ -75,18 +75,22 @@ it('FLT-07 translated streamlines retain quarter-metre steps in their published 
   expectCoordinateStreamline(result.positions);
 });
 
-it('FLT-10 LIC differences the two grid origins before narrowing, retaining its twelve-word layout', async () => {
+it('FLT-10 LIC differences the two grid origins before narrowing, for a north-up output grid', async () => {
   const {getGPULineIntegralConvolutionParameterValues} = await import(
     '../../../src/raster-analysis/flow-texture/line-integral-convolution-parameters'
   );
   for (const origin of [0, 10_000_000]) {
-    const values = getGPULineIntegralConvolutionParameterValues({
-      fieldPlacement: {origin: [origin + 0.25, origin - 0.5], cellSize: [1, -1]},
-      outputPlacement: {origin: [origin, origin], cellSize: [1, -1]},
-      localOrigin: [origin, origin],
-      stepLength: 0.25
-    });
-    expect(Array.from(values)).toEqual([0.25, -0.5, 1, -1, 0, 0, 1, -1, 0.25, 0, 0, 0]);
+    const values = getGPULineIntegralConvolutionParameterValues(
+      {
+        fieldPlacement: {origin: [origin + 0.25, origin - 0.5], cellSize: [1, -1]},
+        localOrigin: [origin, origin],
+        stepLength: 0.25
+      },
+      {width: 2, height: 2, affine: [1, 0, origin, 0, -1, origin], pixelInterpretation: 'area'}
+    );
+    expect(Array.from(values)).toEqual([
+      0.25, -0.5, 1, -1, 0, 0, 1, -1, 0.25, 0, 0, 0, 0, 0, -1, 0
+    ]);
   }
 });
 

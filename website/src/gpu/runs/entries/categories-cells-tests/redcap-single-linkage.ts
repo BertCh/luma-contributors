@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// GPURedcapSingleLinkage: regionalization of Chicago tracts by REDCAP single linkage. It builds a
+// GPUConstrainedSingleLinkageRegions groups Chicago tracts by cutting edges of a
 // minimum spanning forest over rook contiguity weighted by the distance between attribute rows
 // (poverty, unemployment and 65+ shares), then cuts the longest edges until `regionCount` contiguous
 // regions remain. Sweeping the pointer right cuts more edges. Bars: the tract count of each region.
 
 import {
-  getGPURedcapSingleLinkageParameterValues,
-  GPURedcapSingleLinkage,
-  GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH
+  getGPUConstrainedSingleLinkageRegionsParameterValues,
+  GPUConstrainedSingleLinkageRegions,
+  GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
 import {uploadSpatialWeights} from '../../inputs';
@@ -45,13 +45,13 @@ export default defineOperationRun({
     const parameterBuffer = builder.allocate(
       'parameters',
       'uint32',
-      GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH
+      GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH
     );
     const labels = builder.allocate('labels', 'uint32', tracts.count);
     const regionCount = builder.allocate('region-count', 'uint32', 1);
     const converged = builder.allocate('converged', 'uint32', 1);
     builder.graph.add(
-      new GPURedcapSingleLinkage({
+      new GPUConstrainedSingleLinkageRegions({
         weights: uploadSpatialWeights(builder, tracts.contiguity),
         values: builder.upload('attributes', 'float32', tracts.table).view,
         columnCount: COLUMN_COUNT,
@@ -68,7 +68,7 @@ export default defineOperationRun({
       outputs: {labels, regionCount, map: uploadTractMap(builder, tracts)},
       update: current =>
         parameterBuffer.write(
-          getGPURedcapSingleLinkageParameterValues({regionCount: current.regionCount})
+          getGPUConstrainedSingleLinkageRegionsParameterValues({regionCount: current.regionCount})
         )
     };
   },

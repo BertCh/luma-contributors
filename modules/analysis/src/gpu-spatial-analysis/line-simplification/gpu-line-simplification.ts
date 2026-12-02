@@ -593,7 +593,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
           id: `${roundId}-gate`,
           operation: OPERATION,
           state,
-          maxIterations: maximumIterations
+          maximumIterations: maximumIterations
         })
       );
     }
@@ -667,7 +667,7 @@ export class GPULineSimplification implements GPUCommandNodeProducer {
           id: `${roundId}-gate`,
           operation: OPERATION,
           state,
-          maxIterations: maximumIterations
+          maximumIterations: maximumIterations
         })
       );
     }

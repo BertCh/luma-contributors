@@ -251,7 +251,7 @@ export async function buildRemoteSensingScenario(
           },
           length
         ),
-        counts: session.output(
+        validCount: session.output(
           'supportCount',
           'uint32',
           {

@@ -316,7 +316,7 @@ it('fractional coverage preserves polygon area and intensive/extensive quantity 
       quantity: 'extensive',
       output: {
         totals: totals.view,
-        means: means.view,
+        mean: means.view,
         coveredArea: coveredArea.view,
         validArea: validArea.view,
         validity: validity.view

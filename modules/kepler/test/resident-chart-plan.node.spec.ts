@@ -145,14 +145,17 @@ test('native title/palette changes retain the execution key while population and
 });
 
 test('resident tooltip charts cannot enter the native CPU chart consumer, including mismatched source IDs', () => {
-  const layerChart = {
+  const layerChart: NativeChartConfiguration = {
     id: 'tooltip',
     type: 'layerChart',
     layerId: 'points',
     dataId: 'resident',
-    chartType: 'BREAKDOWN_BY_CATEGORY',
-    title: 'Tooltip'
-  } as NativeChartConfiguration;
+    layerChartType: 'BREAKDOWN_BY_CATEGORY',
+    title: 'Tooltip',
+    applyFilters: false,
+    display: {},
+    chartDisplay: {}
+  };
   const hostChart = {...layerChart, id: 'host', dataId: 'host'};
   const otherLayer = {...layerChart, id: 'other', layerId: 'other-points'};
   const isResident = (datasetId: string) => datasetId === 'resident';

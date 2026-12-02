@@ -88,7 +88,13 @@ Without `mask` the graph is unchanged. Pass a residency arena `liveMask`, or
 columns.
 
 `getGPUPointDensityHexagonGridSize` sizes a hexagon lattice that covers given bounds, and
-`GPU_POINT_DENSITY_HEXAGON_WGSL` lets render shaders place hexagon bins.
+`GPU_POINT_DENSITY_HEXAGON_WGSL` lets render shaders place hexagon bins. The default cube
+assignment uses column zero if rounding picks a negative column for a point at or to the right
+of the lattice origin.
+
+`createGPUPointDensityGaussianKernel` and `createGPUPointDensityGaussianKernel1D` return
+normalized smoothing weights. If the Gaussian denominator `2 * sigma * sigma` underflows to zero,
+the center weight is one and all other weights are zero.
 
 #### How it computes
 
@@ -492,7 +498,8 @@ idwParameters.write(
   (`affine[4] < 0`) and `minY` when rows advance north.
 - Samples with `d^2 <= radius^2` contribute. With `neighborCount = k > 0` the `k` nearest are kept
   by `(d^2, row)`, so equal distances keep the smallest row. `idw.getParameterValues(settings, grid)` rejects `neighborCount` above the instance's
-  `maximumNeighborCount` (at most 64) and grid dimensions differing from construction.
+  `maximumNeighborCount` and grid dimensions differing from construction. The construction ceiling
+  is `2^24` neighbors, subject to device limits. Capacities above 64 use storage-backed scratch.
   `maximumNeighborCount: 0` compiles radius-only gathering and accepts only `neighborCount: 0`.
   The free `getGPUInverseDistanceWeightingParameterValues(settings, grid)` cannot check instance
   capacity; direct raw GPU words retain their clamp to the compiled capacity.
@@ -528,8 +535,12 @@ idwParameters.write(
   cross-validation to compare models on the same samples.
 - Determinism: the grid index's in-cell order depends on atomics, so the contributor re-sorts IDs inside
   each index cell every encoding; sums then run in a fixed order (index row, column, ascending
-  row; or `(d^2, row)` with `k`). Weights are accumulated in log space against a running maximum,
-  so tiny distances with large powers do not overflow f32.
+  row; or `(d^2, row)` with `k`). Weights are accumulated in log space against a running maximum.
+  When the modified Shepard denominator `R * d` risks overflow, its logarithm is computed as
+  `log2(R) + log2(d)`. The weighted numerator uses scaled units only when a finite update
+  would overflow. Accumulation returns to the input units when reweighting or cancellation brings
+  the numerator back into range. Finite samples whose relative weight rounds to zero keep their place
+  in the neighbor count and have no effect on the prediction.
 - The index is rebuilt every encoding, so positions and values may change per frame. Keep a few
   samples per index cell: the in-cell sort is quadratic in cell population.
 - `output.values` is a row-major float32 raster that `GPUTerrainContours` accepts directly as
@@ -593,7 +604,7 @@ import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 declare const inputs: ConstructorParameters<typeof GPUKriging>[0];
 const {positions, values, grid, indexGridSize, indexBounds} = inputs;
 const {values: surface, variance, crossValidationPrediction, crossValidationVariance} = inputs.output;
-const {invalidCount, uncertainCount} = inputs.output.status ?? {};
+const {invalidCount, unresolvedCount} = inputs.output.status ?? {};
 const krigingParameters = new GPUParameterBuffer(device, {
   id: 'kriging', format: 'float32', length: 12,
   values: getGPUKrigingParameterValues({searchRadius: 250, neighborCount: 16, minimumNeighborCount: 3,
@@ -608,7 +619,7 @@ graph.add(
     output: {
       values: surface, variance, // float32 rasters
       crossValidationPrediction, crossValidationVariance, // optional float32 per SAMPLE row
-      status: {invalidCount, uncertainCount} // optional uint32 scalars
+      status: {invalidCount, unresolvedCount} // optional uint32 scalars
     }
   })
 );
@@ -647,8 +658,8 @@ graph.add(
   Other longitude/latitude metrics throw. It measures distance, so `local-lambert-equal-area` frames throw.
 - Status: `invalidCount` counts cells that are NaN for lack of data or invalid settings (fewer than
   `minimumNeighborCount` distinct positions, no sample in the radius, outside the index domain).
-  `uncertainCount` counts cells rejected by the numerical checks below. Both are computed over the
-  raster of the last encoding, so a nonzero `uncertainCount` means the surface has holes that are
+  `unresolvedCount` counts cells rejected by the numerical checks below. Both are computed over the
+  raster of the last encoding, so a nonzero `unresolvedCount` means the surface has holes that are
   not "no data" but "do not trust the solve here".
 - Singularity is a relative test, not an absolute one: a pivot at or below
   `KRIGING_RELATIVE_PIVOT_TOLERANCE` (1e-6) of the system scale is zero, and a system whose smallest
@@ -661,7 +672,7 @@ graph.add(
 - Variance is `mu + sum(w * gamma)` in units of the total sill and is never negative for a valid
   model. A negative value above `-KRIGING_NEGATIVE_VARIANCE_TOLERANCE` (1e-4) is f32 rounding and is
   clamped to zero; a larger negative variance makes the cell NaN (value and variance) and counts it in
-  `uncertainCount`. It is never silently clamped.
+  `unresolvedCount`. It is never silently clamped.
 - Duplicate sample positions inside a neighborhood are coalesced into one kriging point whose value is
   the mean of their values (summed in `(d^2, row)` order, so the result is deterministic), instead of
   making the system singular. Duplicates still occupy neighbor slots, so a neighborhood of `k` rows can
@@ -920,6 +931,13 @@ as counts grow. Outputs are a bounded `positions` buffer and a compact `points` 
 `status` with `count`, `overflow`, optional `candidateOverflow`, `requiredCount`), plus optional `fractions`. Parameters reuse
 `getGPUDotDensityParameterValues` (`seed`). Points matched `LineString.interpolate` at the pinned Philox
 fractions to 2e-5 relative. Not provided: `cluster_poisson` sampling.
+
+The length and sampling passes use the same segment norm. When directly squaring a segment's
+components could underflow or overflow, the norm uses exponent scaling. For subnormal segment
+lengths, the running arc lengths and sampling target retain separate exponents. This lets several
+subnormal segments contribute to a normal-length line. Lines whose total length exceeds the
+finite float32 range draw no points. Input and output bindings, including the compact point status views,
+are captured at construction. The per-frame contents of input views remain live.
 
 #### How it computes
 

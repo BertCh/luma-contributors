@@ -68,8 +68,8 @@ it('GPUTrajectoryKalman matches an independent NumPy 2.2.6 irregular-time forwar
   const result = await harness.run(
     new GPUTrajectoryKalman({
       positions: harness.input('float32x2', Float32Array.from(reference.positions.flat())),
-      times: harness.input('float32', Float32Array.from(reference.times)),
-      offsets: harness.input('uint32', new Uint32Array([0, count])),
+      timestamps: harness.input('float32', Float32Array.from(reference.times)),
+      trackOffsets: harness.input('uint32', new Uint32Array([0, count])),
       parameters: harness.input('float32', Float32Array.from(reference.parameters)),
       output
     })
@@ -99,8 +99,8 @@ it('GPUTrajectoryKalman matches an independent two-observation Gaussian calculat
   const result = await harness.run(
     new GPUTrajectoryKalman({
       positions: harness.input('float32x2', new Float32Array([0, 0, 2, 0])),
-      times: harness.input('float32', new Float32Array([0, 1])),
-      offsets: harness.input('uint32', new Uint32Array([0, 2])),
+      timestamps: harness.input('float32', new Float32Array([0, 1])),
+      trackOffsets: harness.input('uint32', new Uint32Array([0, 2])),
       parameters: harness.input('float32', new Float32Array([0, 1, 1, 10])),
       output
     })
@@ -133,8 +133,8 @@ it('GPUTrajectoryKalman predicts missing measurements and resets after gaps', as
   const result = await harness.run(
     new GPUTrajectoryKalman({
       positions: harness.input('float32x2', new Float32Array([0, 0, NaN, NaN, 20, 0, 30, 0])),
-      times: harness.input('float32', new Float32Array([0, 1, 20, 19])),
-      offsets: harness.input('uint32', new Uint32Array([0, 4])),
+      timestamps: harness.input('float32', new Float32Array([0, 1, 20, 19])),
+      trackOffsets: harness.input('uint32', new Uint32Array([0, 4])),
       parameters: harness.input('float32', new Float32Array([1, 1, 1, 5])),
       output
     })
@@ -157,8 +157,8 @@ it('GPUTrajectoryRestriction clips a crossing segment and returns unknown for ze
   const result = await harness.run(
     new GPUTrajectoryRestriction({
       positions: harness.input('float32x2', new Float32Array([-2, 0, 2, 0, 0, 0])),
-      times: harness.input('float32', new Float32Array([0, 4, 20])),
-      offsets: harness.input('uint32', new Uint32Array([0, 2, 3])),
+      timestamps: harness.input('float32', new Float32Array([0, 4, 20])),
+      trackOffsets: harness.input('uint32', new Uint32Array([0, 2, 3])),
       parameters: harness.input('float32', new Float32Array([0, 4, -1, -1, 1, 1, 5])),
       output
     })
@@ -182,8 +182,8 @@ it('GPUTrajectoryRestriction does not interpolate through unsupported gaps', asy
   const result = await harness.run(
     new GPUTrajectoryRestriction({
       positions: harness.input('float32x2', new Float32Array([-2, 0, 2, 0])),
-      times: harness.input('float32', new Float32Array([0, 10])),
-      offsets: harness.input('uint32', new Uint32Array([0, 2])),
+      timestamps: harness.input('float32', new Float32Array([0, 10])),
+      trackOffsets: harness.input('uint32', new Uint32Array([0, 2])),
       parameters: harness.input('float32', new Float32Array([2, 8, -1, -1, 1, 1, 5])),
       output
     })
@@ -205,8 +205,8 @@ it('GPUTrajectoryRestriction retains a closed measured endpoint beside an unsupp
   const result = await harness.run(
     new GPUTrajectoryRestriction({
       positions: harness.input('float32x2', Float32Array.of(0, 0, 2, 0)),
-      times: harness.input('float32', Float32Array.of(0, 10)),
-      offsets: harness.input('uint32', Uint32Array.of(0, 2)),
+      timestamps: harness.input('float32', Float32Array.of(0, 10)),
+      trackOffsets: harness.input('uint32', Uint32Array.of(0, 2)),
       parameters: harness.input('float32', Float32Array.of(0, 0, -1, -1, 1, 1, 5)),
       output
     })
@@ -297,11 +297,11 @@ it('GPUTrajectoryKalman keeps 10 Hz steps with word timestamps more than a year 
     const result = await harness.run(
       new GPUTrajectoryKalman({
         positions: harness.input('float32x2', positions),
-        times: wordMode
+        timestamps: wordMode
           ? harness.input('uint32x2', times as Uint32Array)
           : harness.input('float32', times as Float32Array),
         timeUnitsPerSecond: wordMode ? 1000 : undefined,
-        offsets: harness.input('uint32', new Uint32Array([0, count])),
+        trackOffsets: harness.input('uint32', new Uint32Array([0, count])),
         parameters: harness.input('float32', new Float32Array([0.01, 0.01, 1, maximumGap])),
         output
       })
@@ -387,7 +387,7 @@ it('GPUTrajectoryRestriction word timestamps match near-origin f32 results for e
         new GPUTrajectoryRestriction({
           ...scenario.extra,
           positions: harness.input('float32x2', positions),
-          times: wordMode
+          timestamps: wordMode
             ? harness.input('uint32x2', words)
             : harness.input(
                 'float32',
@@ -396,7 +396,7 @@ it('GPUTrajectoryRestriction word timestamps match near-origin f32 results for e
           timeOrigin: wordMode
             ? harness.input('uint32', Uint32Array.of(origin.low, origin.high))
             : undefined,
-          offsets: harness.input('uint32', Uint32Array.from(offsets)),
+          trackOffsets: harness.input('uint32', Uint32Array.from(offsets)),
           parameters: harness.input('float32', Float32Array.from(scenario.parameters)),
           output
         })
@@ -448,9 +448,9 @@ it('GPUTrajectoryKalman reads the trajectory port and takes its unit from the te
     );
     return {state: result(output.filteredState), status: result(output.status)};
   };
-  const legacy = await run(harness => ({
-    times: harness.input('uint32x2', words),
-    offsets: harness.input('uint32', new Uint32Array([0, count])),
+  const explicitUnits = await run(harness => ({
+    timestamps: harness.input('uint32x2', words),
+    trackOffsets: harness.input('uint32', new Uint32Array([0, count])),
     timeUnitsPerSecond: 1000
   }));
   const port = await run(harness => ({
@@ -463,7 +463,7 @@ it('GPUTrajectoryKalman reads the trajectory port and takes its unit from the te
       axis: {kind: 'irregular'}
     }
   }));
-  expect(port).toEqual(legacy);
+  expect(port).toEqual(explicitUnits);
   expect(port.status.every(flags => (flags & 4) === 0)).toBe(true);
 });
 
@@ -474,36 +474,28 @@ it('GPUTrajectoryRestriction reads the trajectory port shape', async () => {
   const positions = Float32Array.from({length: rows * 2}, (_, index) =>
     index % 2 ? 0 : index * 0.25
   );
-  const run = async (port: boolean) => {
-    const harness = createOptimizationHarness(device);
-    const output = {
-      intervals: harness.output('float32x2', rows),
-      positions: harness.output('float32x4', rows),
-      status: harness.output('uint32', rows),
-      relationships: harness.output('uint32x4', 1)
-    };
-    const times = harness.input(
-      'float32',
-      Float32Array.from({length: rows}, (_, row) => row * 10)
-    );
-    const offsets = harness.input('uint32', Uint32Array.of(0, rows));
-    const result = await harness.run(
-      new GPUTrajectoryRestriction({
-        positions: harness.input('float32x2', positions),
-        ...(port ? {timestamps: times, trackOffsets: offsets} : {times, offsets}),
-        parameters: harness.input('float32', Float32Array.of(0, 50, 0.3, -1, 1.2, 1, 20)),
-        output
-      } as ConstructorParameters<typeof GPUTrajectoryRestriction>[0])
-    );
-    return {
-      intervals: result(output.intervals),
-      status: result(output.status),
-      relationships: result(output.relationships)
-    };
+  const harness = createOptimizationHarness(device);
+  const output = {
+    intervals: harness.output('float32x2', rows),
+    positions: harness.output('float32x4', rows),
+    status: harness.output('uint32', rows),
+    relationships: harness.output('uint32x4', 1)
   };
-  const legacy = await run(false);
-  expect(legacy.relationships[0]).toBe(1);
-  expect(await run(true)).toEqual(legacy);
+  const times = harness.input(
+    'float32',
+    Float32Array.from({length: rows}, (_, row) => row * 10)
+  );
+  const offsets = harness.input('uint32', Uint32Array.of(0, rows));
+  const result = await harness.run(
+    new GPUTrajectoryRestriction({
+      positions: harness.input('float32x2', positions),
+      timestamps: times,
+      trackOffsets: offsets,
+      parameters: harness.input('float32', Float32Array.of(0, 50, 0.3, -1, 1.2, 1, 20)),
+      output
+    })
+  );
+  expect(result(output.relationships)[0]).toBe(1);
 });
 
 it('GPUTrajectoryKalman maximumGap 0 means no limit in both covariance modes', async () => {
@@ -529,8 +521,8 @@ it('GPUTrajectoryKalman maximumGap 0 means no limit in both covariance modes', a
         new GPUTrajectoryKalman({
           covarianceMode,
           positions: harness.input('float32x2', Float32Array.of(0, 0, 1, 0, 2, 0)),
-          times: harness.input('float32', Float32Array.of(0, 1, 1000)),
-          offsets: harness.input('uint32', Uint32Array.of(0, count)),
+          timestamps: harness.input('float32', Float32Array.of(0, 1, 1000)),
+          trackOffsets: harness.input('uint32', Uint32Array.of(0, count)),
           parameters: harness.input('float32', Float32Array.from(parameters)),
           output
         })
@@ -586,8 +578,11 @@ it('GPUTrajectoryRestriction maximumGap 0 means no limit in every variant', asyn
             'float32x2',
             pairwise ? Float32Array.of(0, 0, 1, 0, 2, 0, 3, 0, 0, 1, 1, 1, 2, 1, 3, 1) : positions
           ),
-          times: harness.input('float32', pairwise ? Float32Array.of(...times, ...times) : times),
-          offsets: harness.input(
+          timestamps: harness.input(
+            'float32',
+            pairwise ? Float32Array.of(...times, ...times) : times
+          ),
+          trackOffsets: harness.input(
             'uint32',
             pairwise ? Uint32Array.of(0, rowCount, 2 * rowCount) : Uint32Array.of(0, rowCount)
           ),

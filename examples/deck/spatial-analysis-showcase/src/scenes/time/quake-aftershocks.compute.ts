@@ -359,9 +359,9 @@ export async function createQuakeAftershocks(
         cellCount: MAXIMUM_CELLS,
         bucketCount: MONTH_COUNT,
         output: {
-          counts: countsView,
-          minimums: m('month-min', monthMin, 'float32', slotCount),
-          maximums: m('month-max', monthMax, 'float32', slotCount),
+          validCount: countsView,
+          minimum: m('month-min', monthMin, 'float32', slotCount),
+          maximum: m('month-max', monthMax, 'float32', slotCount),
           first: m('month-first', monthFirst, 'float32', slotCount),
           last: m('month-last', monthLast, 'float32', slotCount),
           occupiedSlots: {

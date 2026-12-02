@@ -84,6 +84,7 @@ for (const description of SANDBOX_SAMPLES) {
       expect(() => preparePublishedGeometry(restored, sample.geometryColumn!)).not.toThrow();
     if (sample.coordinates) {
       for (const name of Object.values(sample.coordinates)) {
+        if (typeof name !== 'string') throw new Error('Expected a sample coordinate column name');
         expect(prepared.table.getChild(name)?.type.toString()).toBe('Float32');
         expect(prepared.table.getChild(name)?.nullCount).toBe(0);
       }
@@ -101,7 +102,9 @@ test('time samples retain exact UTC ticks and monotone four-coordinate trip path
   expect(points.getChild('reading')!.nullCount).toBeGreaterThan(0);
   const trips = createSandboxSample('trips').table;
   for (let row = 0; row < trips.numRows; row++) {
-    const coordinates = JSON.parse(trips.getChild('geometry')!.get(row)).coordinates;
+    const {coordinates}: {coordinates: number[][]} = JSON.parse(
+      trips.getChild('geometry')!.get(row)
+    );
     expect(coordinates).toHaveLength(6);
     expect(coordinates.every(position => position.length === 4)).toBe(true);
     expect(coordinates.map(position => position[3])).toEqual(

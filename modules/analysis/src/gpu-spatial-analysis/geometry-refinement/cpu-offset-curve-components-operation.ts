@@ -40,7 +40,7 @@ export type CPUOffsetCurveComponentsResult = {
   positions: Float32Array;
   components: Uint32Array;
   sourceEdges: Uint32Array;
-  /** [writtenComponents,writtenVertices,requiredComponents,requiredVertices,overflow,incompleteNoding,iterationLimit,0]. */
+  /** [writtenComponents,writtenVertices,requiredComponents,requiredVertices,overflow,incompleteNoding,iterationLimitReached,0]. */
   status: Uint32Array;
 };
 
@@ -381,7 +381,7 @@ export function computeOffsetCurveComponentsOnCPU(
     vertexCount++;
   };
   let consumed = 0;
-  let iterationLimit = 0;
+  let iterationLimitReached = 0;
   for (
     let componentRound = 0;
     componentRound < fragments.length && consumed < fragments.length;
@@ -418,7 +418,7 @@ export function computeOffsetCurveComponentsOnCPU(
       );
     }
     if (fragment) {
-      iterationLimit = 1;
+      iterationLimitReached = 1;
       break;
     }
     if (componentCount < options.componentCapacity && vertexCount <= options.vertexCapacity) {
@@ -431,15 +431,15 @@ export function computeOffsetCurveComponentsOnCPU(
     }
     componentCount++;
   }
-  if (fragments.some(fragment => fragment.state === 1)) iterationLimit = 1;
+  if (fragments.some(fragment => fragment.state === 1)) iterationLimitReached = 1;
   result.status.set([
-    iterationLimit ? 0 : writtenComponents,
-    iterationLimit ? 0 : writtenVertices,
+    iterationLimitReached ? 0 : writtenComponents,
+    iterationLimitReached ? 0 : writtenVertices,
     componentCount,
     vertexCount,
     Number(componentCount > options.componentCapacity || vertexCount > options.vertexCapacity),
     incompleteNoding,
-    iterationLimit,
+    iterationLimitReached,
     0
   ]);
   return result;

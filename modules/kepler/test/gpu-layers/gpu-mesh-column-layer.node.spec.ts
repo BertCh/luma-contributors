@@ -23,6 +23,7 @@ function fixture() {
   const vertices = chunk('float32x2', 6);
   const positions = new GPUVector({
     type: 'data',
+    name: 'column-positions',
     format: 'float32x2',
     data: [chunk('float32x2', 1), chunk('float32x2', 2)],
     ownsData: false
@@ -95,6 +96,7 @@ test('custom columns reject invalid footprint metadata and mask chunk layouts be
   expect(() => invalid.initializeState({device: {type: 'webgpu'}} as LayerContext)).toThrow();
   const selectionMask = new GPUVector({
     type: 'data',
+    name: 'column-selection',
     format: 'uint32',
     data: [chunk('uint32', 3)],
     ownsData: false

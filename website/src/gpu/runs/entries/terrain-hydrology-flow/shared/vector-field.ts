@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// A NOAA GFS wind field near Hurricane Helene for the flow-texture runs. Cells are laid out
-// like a raster (row 0 first), field coordinates equal the drawing world, row 0 has the smallest y.
+// A NOAA GFS wind field near Hurricane Helene for the flow-texture runs. Velocities use the
+// drawing world's axes; callers choose the row order of the velocity buffer.
 
 import {sampleHeleneWind} from '../../../../data/wind';
 import type {RunInputContext} from '../../../define-run';
@@ -34,7 +34,7 @@ export function getFieldCellIndex(field: VectorFieldInputs, x: number, y: number
 
 export function createWindField(
   context: RunInputContext,
-  coordinates: 'world' | 'raster' = 'world'
+  rowOrder: 'south-first' | 'north-first' = 'south-first'
 ): VectorFieldInputs {
   const rows = 40;
   const {world} = context;
@@ -44,16 +44,15 @@ export function createWindField(
   const velocities = new Float32Array(columns * rows * 2);
   const speeds = new Float32Array(columns * rows);
   const operationSpeeds = new Float32Array(columns * rows);
-  // Advection uses y increasing north, while the raster layer draws row zero at the top.
   // Scale the winds into interactive world units, correcting longitude spacing at 28N.
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {
       const source = row * columns + column;
-      const destination = coordinates === 'raster' ? source : (rows - row - 1) * columns + column;
+      const destination = rowOrder === 'north-first' ? source : (rows - row - 1) * columns + column;
       const u = east[source] / (100 * Math.cos((28 * Math.PI) / 180));
       const v = north[source] / 100;
       velocities[2 * destination] = u;
-      velocities[2 * destination + 1] = coordinates === 'raster' ? -v : v;
+      velocities[2 * destination + 1] = v;
       speeds[source] = Math.hypot(east[source], north[source]);
       operationSpeeds[source] = Math.hypot(u, v);
     }

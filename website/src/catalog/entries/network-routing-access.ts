@@ -1167,10 +1167,16 @@ graph.add(new GPUNetworkFacilityOptimization({
     domains: ['urban', 'demographics'],
     params: [
       {
+        name: 'matrix',
+        type: 'GPUNetworkCostMatrixResult',
+        description:
+          'Exactly one of matrix or costs: facility-row cost matrix with its certificate.'
+      },
+      {
         name: 'costs',
         type: 'GraphDataView<"float32">',
-        required: true,
-        description: 'Demand x facility cost matrix, reused across scenarios.'
+        description:
+          'Caller-certified complete costs, facility-major: facility * demandCount + demand'
       },
       {
         name: 'demand',
@@ -1182,7 +1188,7 @@ graph.add(new GPUNetworkFacilityOptimization({
         name: 'supply',
         type: 'GraphDataView<"float32">',
         required: true,
-        description: 'Capacity per facility.'
+        description: 'Opportunity weight per facility.'
       },
       {
         name: 'facilityMask',
@@ -1207,7 +1213,7 @@ graph.add(new GPUNetworkFacilityOptimization({
         name: 'outputs',
         type: 'GPUFacilityScenarioOutput',
         description:
-          'accessibility, nearestCosts, nearestFacilities, coveredDemand, uncoveredDemand.'
+          'Access, nearest cost and facility, coverage; complete certifies matrix results.'
       },
       {
         name: 'contributors',
@@ -1228,7 +1234,7 @@ graph.add(new GPUNetworkFacilityOptimization({
     example: `import {addFacilityScenarioRecipe} from '@luma-contributors/analysis/gpu-network';
 
 const recipe = addFacilityScenarioRecipe(graph, {
-  costs: matrix.costs,
+  matrix: matrix.result,
   demand: demand.importToGraph(graph),
   supply: supply.importToGraph(graph),
   facilityMask: openMask.importToGraph(graph),
@@ -1437,7 +1443,7 @@ const recipe = addNetworkDisruptionRecipe(graph, {
       {
         name: 'assignments, nodeCosts, demandTimes, demandBands, bands',
         type: 'mixed views',
-        description: 'Further result fields; see the reference.'
+        description: 'bands: keys, rowCount, status, and optional sum and mean of demand values.'
       }
     ],
     example: `import {addDriveTimeCatchmentRecipe} from '@luma-contributors/analysis/gpu-network';
@@ -1450,7 +1456,7 @@ const recipe = addDriveTimeCatchmentRecipe(graph, {
   costBreaks: breaks.importToGraph(graph),   // 5, 10, 15 minutes
   bandCapacity: 8,
   maximumIterations: 64,
-  output: {demandBands, bands: {keys, counts, sumValues}}
+  output: {demandBands, bands: {keys, rowCount, sum}}
 });`,
     preview: {
       kind: 'isochrones',

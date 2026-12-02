@@ -155,7 +155,7 @@ it('exposes omitted optional props and nested fields with their original packed 
       operation: 'mean',
       output: {
         values: floats(1),
-        counts: integers(1),
+        validCount: integers(1),
         chosenSlice: integers(1),
         status: integers(1)
       }

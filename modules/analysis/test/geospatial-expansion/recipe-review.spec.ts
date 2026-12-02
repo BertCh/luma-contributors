@@ -124,48 +124,67 @@ it('invalid regional change cutoff is unknown rather than zero changed area', as
   }
 });
 
-it('track quality point-centred speed test flags the outlier fix and not the fix after it', async () => {
-  const run = async (positions: number[], speedOutlierMode?: 'step' | 'point-centred') => {
+it('defaults to point-centred speed flags and retains explicit step auditing', async () => {
+  const speed = GPU_TRACK_QUALITY_FLAGS.excessiveSpeed;
+  const tracks = [
+    {
+      positions: [0, 1, 502, 3, 4],
+      pointCentred: [0, 0, speed, 0, 0],
+      step: [0, 0, speed, speed, 0]
+    },
+    // A displaced endpoint, followed by a track with an outlier next to its first fix.
+    {positions: [500, 1, 2, 3], pointCentred: [speed, 0, 0, 0], step: [0, speed, 0, 0]},
+    {positions: [0, 500, 2, 3], pointCentred: [0, speed, 0, 0], step: [0, speed, speed, 0]},
+    {positions: [0, 1, 2, 900], pointCentred: [0, 0, 0, speed], step: [0, 0, 0, speed]},
+    {positions: [0, 1, 900, 3], pointCentred: [0, 0, speed, 0], step: [0, 0, speed, speed]},
+    // One fast step cannot distinguish the endpoints of a two-fix track.
+    {positions: [0, 500], pointCentred: [speed, speed], step: [0, speed]},
+    {positions: [1234], pointCentred: [0], step: [0]},
+    // The two displaced interior fixes have a slow step between them.
+    {
+      positions: [0, 1, 502, 503, 4, 5],
+      pointCentred: [0, 0, 0, 0, 0, 0],
+      step: [0, 0, speed, 0, speed, 0]
+    }
+  ];
+  const positions = tracks.flatMap(track => track.positions.flatMap(position => [position, 0]));
+  const timestamps = tracks.flatMap(track => track.positions.map((_, row) => row));
+  const offsets = [0];
+  for (const track of tracks) offsets.push(offsets.at(-1)! + track.positions.length);
+  const run = async (speedOutlierMode?: 'step' | 'point-centred') => {
     const setup = await fixture('review-point-centred');
     try {
-      const count = positions.length / 2;
+      const count = timestamps.length;
       const result = addTrackQualityRecipe(setup.graph, {
-        speedOutlierMode,
+        ...(speedOutlierMode ? {speedOutlierMode} : {}),
         trajectory: {
           positions: setup.input('positions', Float32Array.from(positions), 'float32x2', count),
-          timestamps: setup.input(
-            'times',
-            Float32Array.from({length: count}, (_, row) => row),
-            'float32',
-            count
-          ),
-          trackOffsets: setup.input('offsets', new Uint32Array([0, count]), 'uint32', 2)
+          timestamps: setup.input('times', Float32Array.from(timestamps), 'float32', count),
+          trackOffsets: setup.input('offsets', Uint32Array.from(offsets), 'uint32', offsets.length)
         },
         thresholds: setup.input('thresholds', new Float32Array([5, 100]), 'float32', 2)
       });
       const flags = publish(setup, 'flags-out', result.outputs.flags);
+      const counts = publish(setup, 'counts-out', result.outputs.flaggedCounts);
       setup.run();
-      return await setup.readUint32(flags, count);
+      return {
+        flags: await setup.readUint32(flags, count),
+        counts: await setup.readUint32(counts, tracks.length)
+      };
     } finally {
       setup.destroy();
     }
   };
-  const speed = GPU_TRACK_QUALITY_FLAGS.excessiveSpeed;
-  const interiorOutlier = [0, 0, 1, 0, 502, 0, 3, 0, 4, 0];
-  // The documented default stays step-based: the row after the outlier is flagged too.
-  expect(await run(interiorOutlier)).toEqual([0, 0, speed, speed, 0]);
-  expect(await run(interiorOutlier, 'step')).toEqual([0, 0, speed, speed, 0]);
-  // Point-centred: only the row whose both adjacent steps are excessive.
-  expect(await run(interiorOutlier, 'point-centred')).toEqual([0, 0, speed, 0, 0]);
-  // An outlier first row is visible without blaming the fix after it.
-  expect(await run([500, 0, 1, 0, 2, 0, 3, 0], 'point-centred')).toEqual([speed, 0, 0, 0]);
-  // The track-start fix is not flagged for the outlier next to it.
-  expect(await run([0, 0, 500, 0, 2, 0, 3, 0], 'point-centred')).toEqual([0, speed, 0, 0]);
-  // An outlier last row, and a valid last fix after an interior outlier.
-  expect(await run([0, 0, 1, 0, 2, 0, 900, 0], 'point-centred')).toEqual([0, 0, 0, speed]);
-  expect(await run([0, 0, 1, 0, 900, 0, 3, 0], 'point-centred')).toEqual([0, 0, speed, 0]);
-  // A single fast step cannot say which end is wrong: both ends are flagged.
-  expect(await run([0, 0, 500, 0], 'point-centred')).toEqual([speed, speed]);
+  const pointCentred = {
+    flags: tracks.flatMap(track => track.pointCentred),
+    counts: [1, 1, 1, 1, 1, 2, 0, 0]
+  };
+  expect(await run()).toEqual(pointCentred);
+  expect(await run('point-centred')).toEqual(pointCentred);
+  expect(await run('step')).toEqual({
+    flags: tracks.flatMap(track => track.step),
+    counts: [2, 1, 2, 1, 2, 1, 0, 2]
+  });
 });
 
 it('track quality reports invalid initial timestamps and invalid thresholds', async () => {

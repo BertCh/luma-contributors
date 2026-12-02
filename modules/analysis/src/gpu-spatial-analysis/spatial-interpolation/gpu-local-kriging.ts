@@ -49,6 +49,7 @@ import {getPackedPredictionAccessors} from '../../analysis-core/kernels/gpu-pred
 import {
   planGraphChunkGroups,
   createGraphChunkGroupKernelNode,
+  GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET,
   validateGraphChunkGroupKernelSupport,
   sliceGraphChunkGroupView
 } from '../../analysis-core/kernels/graph-chunk-groups';
@@ -124,6 +125,26 @@ const LOCAL_KRIGING_INDEX_TIE_TOLERANCE = 1e-6;
 const LOCAL_KRIGING_SHARED_COMMAND_NODE_ALLOWANCE = 2048;
 /** Local dense systems retain the packed route's 32-thread workgroup size. */
 const LOCAL_KRIGING_QUERY_WORKGROUP_SIZE = 32;
+
+/** Candidate row marker requesting an exhaustive solve when the grid is unusable. */
+const LOCAL_KRIGING_GRID_RESCAN_WGSL = 'const GRID_RESCAN: u32 = 0xfffffffeu;';
+
+/** Check spans before readLattice subtracts the endpoints in grid preparation and walking. */
+const LOCAL_KRIGING_GRID_LATTICE_WGSL = /* wgsl */ `
+fn isGridSpanRepresentable(minimum: f32, maximum: f32) -> bool {
+  if (minimum >= 0.0 || maximum <= 0.0) { return true; }
+  let largerMagnitude = max(-minimum, maximum);
+  let smallerMagnitude = min(-minimum, maximum);
+  return smallerMagnitude <= 3.4028234663852886e38 - largerMagnitude;
+}
+fn readKrigingGridLattice() -> Lattice {
+  if (!isGridSpanRepresentable(readParameter(0u), readParameter(2u)) ||
+      !isGridSpanRepresentable(readParameter(1u), readParameter(3u))) {
+    var invalid: Lattice;
+    return invalid;
+  }
+  return readLattice();
+}`;
 
 /** Candidates per query that the grid index lists. */
 function getSampleIndexCandidateCount(neighborCount: number): number {
@@ -235,7 +256,7 @@ export type GPULocalKrigingProps<
   neighborhoodWeights?: InterpolationNeighborhoodWeights;
   /** Producer loss for legacy fixed-width or CSR candidate ports. */
   neighborhoodStatus?: InterpolationNeighborhoodWeights['status'];
-  /** Optional CSR offsets (query count + 1) replacing fixed candidate row widths. */
+  /** Optional CSR offsets (query count + 1). Decreasing or out-of-view offsets are invalid (status 1). */
   neighborhoodOffsets?: GraphDataView<'uint32'>;
   /** Fixed candidate slots per query. Each row must contain distinct sample indices. */
   neighborhoodCapacity?: number;
@@ -298,7 +319,8 @@ type PackedLocalKrigingProps = Omit<GPULocalKrigingProps, 'supports' | 'queryDri
  * {@link GPU_LOCAL_KRIGING_MAXIMUM_BRUTE_FORCE_WORK} sample-query tests (the cap an explicit
  * `'brute-force'` has) and uses the grid beyond either. Both paths keep the same neighbors: the
  * grid kernel ranks its candidates like the scan and rescans the samples for a query whose
- * candidate list ends inside a distance tie. No readback or CPU solve occurs.
+ * candidate list ends inside a distance tie or whose grid extent cannot be represented as float32.
+ * No readback or CPU solve occurs.
  *
  * Compile-time: row counts, `neighborCount`, `supportCount`, `mode`, `driftCount`,
  * `variableCount`, `sampleIndex`, `spatialContext`, `searchRadius`, `means`, and which optional
@@ -1103,6 +1125,34 @@ for (var variable = 0u; variable < DRIFT_COUNT; variable++) {
     }
   }
 }`;
+    // Exact-hit recovery uses the original support positions after neighbor selection and solving.
+    const exactPredictionSupport = `var exactPredictionRow = retained;
+var positiveCount = 0u;
+var allPositiveCoincide = true;
+var supportPosition = vec2<f32>(0.0);
+for (var support = 0u; support < SUPPORT_COUNT; support++) {
+  let supportValue = read_supports(index * SUPPORT_COUNT + support);
+  let weight = ${props.supports.format === 'float32x4' ? 'supportValue.z' : '1.0'};
+  if ((bitcast<u32>(weight) & 0x7fffffffu) != 0u) {
+    if (positiveCount == 0u) { supportPosition = supportValue.xy; }
+    allPositiveCoincide = allPositiveCoincide &&
+      supportValue.x == supportPosition.x && supportValue.y == supportPosition.y;
+    positiveCount++;
+  }
+}`;
+    const meanCenteredPrediction = `prediction += solution[row] * (observation.x - MEANS[${props.mode === 'co-kriging' ? 'u32(observation.z)' : '0u'}]);`;
+    const accumulatePrediction =
+      driftCount > 0
+        ? 'prediction += solution[row] * observation.x;'
+        : `// Keep ordinary centering when the observed value and mean are of comparable magnitude.
+  // A mean 2^16 times larger leaves at most eight significant float32 bits in the observation.
+  let largeMean = abs(observation.x) < abs(MEANS[TARGET_VARIABLE]) * 0.0000152587890625;
+  if (allPositiveCoincide && positiveCount > 0u && observation.y == 0.0${props.mode === 'co-kriging' ? ' && u32(observation.z) == TARGET_VARIABLE' : ''} &&
+      (largeMean || (positiveCount == 1u && retained == 1u && solution[row] == 1.0))) {
+    let position = read_positions(neighbors[row]);
+    if (position.x == supportPosition.x && position.y == supportPosition.y) { exactPredictionRow = row; }
+  }
+  ${meanCenteredPrediction}`;
     // Grid candidates are the CANDIDATE_COUNT nearest usable samples by the index's float32
     // `dx^2 + dy^2`; retention resolves distance() ties explicitly by original row. A sampleIndex outside a full candidate list has an index d^2 at
     // least that of the farthest candidate, so its distance() is at least the farthest candidate's
@@ -1113,19 +1163,23 @@ for (var variable = 0u; variable < DRIFT_COUNT; variable++) {
     const selection = grid
       ? `var farthestCandidate = -1.0;
 var listed = 0u;
-for (var candidate = 0u; candidate < CANDIDATE_COUNT; candidate++) {
-  let sampleIndex = neighborhoods[neighborhoodsOffset + candidateQuery * CANDIDATE_COUNT + candidate];
-  if (sampleIndex < SAMPLE_COUNT) { listed++; }
-  ${retainSample}
+let candidateBase = neighborhoodsOffset + index * CANDIDATE_COUNT;
+let uncertified = neighborhoods[candidateBase] == GRID_RESCAN;
+if (!uncertified) {
+  for (var candidate = 0u; candidate < CANDIDATE_COUNT; candidate++) {
+    let sampleIndex = neighborhoods[candidateBase + candidate];
+    if (sampleIndex < SAMPLE_COUNT) { listed++; }
+    ${retainSample}
+  }
 }
 let boundary = select(SEARCH_RADIUS, distances[NEIGHBOR_COUNT - 1u], retained == NEIGHBOR_COUNT);
-if (listed == CANDIDATE_COUNT && farthestCandidate <= boundary * ${getWGSLFloatLiteral(1 + LOCAL_KRIGING_INDEX_TIE_TOLERANCE)}) {
+if (uncertified || (listed == CANDIDATE_COUNT && farthestCandidate <= boundary * ${getWGSLFloatLiteral(1 + LOCAL_KRIGING_INDEX_TIE_TOLERANCE)})) {
   retained = 0u;
   for (var sampleIndex = 0u; sampleIndex < SAMPLE_COUNT; sampleIndex++) {
     ${retainSample}
   }
 }`
-      : `${candidateOffsets ? `let candidateBegin = neighborhoodOffsets[neighborhoodOffsetsOffset + queryIndex];\nlet candidateEnd = neighborhoodOffsets[neighborhoodOffsetsOffset + queryIndex + 1u];\nif (candidateBegin > candidateEnd || candidateEnd > arrayLength(&neighborhoods) - neighborhoodsOffset) { return; }` : ''}
+      : `${candidateOffsets ? `let candidateBegin = neighborhoodOffsets[neighborhoodOffsetsOffset + queryIndex];\nlet candidateEnd = neighborhoodOffsets[neighborhoodOffsetsOffset + queryIndex + 1u];\nif (candidateBegin > candidateEnd || candidateEnd > getChunkParameter(${GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET}u)) { return; }` : ''}
 for (var candidate = ${candidateOffsets ? 'candidateBegin' : '0u'}; candidate < ${candidateOffsets ? 'candidateEnd' : candidateNeighbors ? `${candidateCapacity}u` : 'SAMPLE_COUNT'}; candidate++) {
   let sampleIndex = ${candidateNeighbors ? `neighborhoods[neighborhoodsOffset + ${candidateOffsets ? '' : `queryIndex * ${candidateCapacity}u + `}candidate]` : 'candidate'};
   ${retainSample}
@@ -1140,6 +1194,7 @@ for (var candidate = ${candidateOffsets ? 'candidateBegin' : '0u'}; candidate < 
     );
     const gridDeclarations = grid
       ? `const CANDIDATE_COUNT: u32 = ${grid.candidateCapacity}u;
+${LOCAL_KRIGING_GRID_RESCAN_WGSL}
 fn read_positions(row: u32) -> vec2<f32> { return vec2<f32>(bitcast<f32>(neighborhoods[arrayLength(&neighborhoods) - SAMPLE_COUNT * 2u + row * 2u]), bitcast<f32>(neighborhoods[arrayLength(&neighborhoods) - SAMPLE_COUNT * 2u + row * 2u + 1u])); }`
       : '';
     return createGraphChunkGroupKernelNode(graph, {
@@ -1147,6 +1202,7 @@ fn read_positions(row: u32) -> vec2<f32> { return vec2<f32>(bitcast<f32>(neighbo
       pipelineId: id,
       rowBase,
       totalLength: this.queryCount,
+      parameterValues: candidateOffsets ? [candidateNeighbors!.length] : undefined,
       operation: 'GPULocalKriging',
       variant: props.mode,
       bindings,
@@ -1162,7 +1218,6 @@ const TARGET_VARIABLE: u32 = ${targetVariable}u;
 const MEANS: array<f32, ${means.length}> = array<f32, ${means.length}>(${means.map(getWGSLFloatLiteral).join(', ')});
 `,
       body: `let queryIndex = getChunkParameter(0u) + index;
-${grid ? 'let candidateQuery = index;' : ''}
 write_results(index, vec4<f32>(getNaN(), getNaN(), 0.0, 0.0));
 statuses[statusesOffset + index] = 1u;
 ${props.output.weights ? 'for (var column = 0u; column < NEIGHBOR_COUNT; column++) { weights[weightsOffset + index * NEIGHBOR_COUNT + column] = 0.0; }' : ''}
@@ -1237,6 +1292,7 @@ for (var column = 0u; column < driftColumnCount; column++) {
 statuses[statusesOffset + index] = 2u;
 if (!solveSystem(retained + driftColumnCount)) { results[resultsOffset + index * 4u + 2u] = pivotRatio; return; }
 var prediction = ${driftCount ? '0.0' : 'MEANS[TARGET_VARIABLE]'};
+${driftCount ? '' : exactPredictionSupport}
 var variance = 0.0;
 for (var first = 0u; first < SUPPORT_COUNT; first++) {
   for (var second = 0u; second < SUPPORT_COUNT; second++) {
@@ -1246,9 +1302,10 @@ for (var first = 0u; first < SUPPORT_COUNT; first++) {
 let varianceScale = max(variance, 1e-20);
 for (var row = 0u; row < retained; row++) {
   let observation = read_observations(neighbors[row]);
-  prediction += solution[row] * (observation.x ${driftCount ? '' : `- MEANS[${props.mode === 'co-kriging' ? 'u32(observation.z)' : '0u'}]`});
+  ${accumulatePrediction}
   variance -= solution[row] * crossValues[row];
 }
+${driftCount ? '' : 'if (exactPredictionRow < retained) { prediction = read_observations(neighbors[exactPredictionRow]).x; }'}
 for (var column = 0u; column < driftColumnCount; column++) { variance -= solution[retained + column] * queryDesign[column] * covarianceScale; }
 if (!isFiniteValue(prediction) || !isFiniteValue(variance) || variance < -1e-4 * varianceScale) { return; }
 write_results(index, vec4<f32>(prediction, max(variance, 0.0), pivotRatio, f32(retained)));
@@ -1302,8 +1359,8 @@ ${props.output.weights ? 'for (var row = 0u; row < retained; row++) { weights[we
         {name: 'gridPositions', view: gridPositions, type: 'f32', access: 'read_write'}
       ],
       // Encode the reader's cell centre so index assignment and the walk share one cell rule.
-      declarations: `${getPackedPredictionAccessors({positions: 2, observations: 4})}\n${GET_NAN_WGSL}\n${IS_FINITE_VALUE_WGSL}\n${latticeWGSL}\n${usableSampleWGSL}\n${POINT_NEIGHBOR_GRID_UNIT_POSITION_WGSL}`,
-      body: `let lattice = readLattice(); var unitPosition = vec2<f32>(getNaN());
+      declarations: `${getPackedPredictionAccessors({positions: 2, observations: 4})}\n${GET_NAN_WGSL}\n${IS_FINITE_VALUE_WGSL}\n${latticeWGSL}\n${LOCAL_KRIGING_GRID_LATTICE_WGSL}\n${usableSampleWGSL}\n${POINT_NEIGHBOR_GRID_UNIT_POSITION_WGSL}`,
+      body: `let lattice = readKrigingGridLattice(); var unitPosition = vec2<f32>(getNaN());
 if (lattice.valid && isUsableSample(index)) { unitPosition = getGridUnitPosition(lattice, read_positions(index).x, read_positions(index).y); }
 gridPositions[gridPositionsOffset + index * 2u] = unitPosition.x;
 gridPositions[gridPositionsOffset + index * 2u + 1u] = unitPosition.y;`
@@ -1381,7 +1438,7 @@ candidates[positionsBase + index * 2u + 1u] = positions[positionsOffset + index 
         {name: 'sortedTargets', view: grid.sortedTargets, type: 'u32', access: 'read'},
         {name: 'candidates', view: grid.candidates, type: 'u32', access: 'read_write'}
       ],
-      declarations: `${getPackedPredictionAccessors({supports: props.supports.format === 'float32x4' ? 4 : 2})}\n${latticeWGSL}\n${IS_FINITE_VALUE_WGSL}\n${getInsertNeighborWGSL(candidateCount)}`,
+      declarations: `${getPackedPredictionAccessors({supports: props.supports.format === 'float32x4' ? 4 : 2})}\n${latticeWGSL}\n${IS_FINITE_VALUE_WGSL}\n${LOCAL_KRIGING_GRID_LATTICE_WGSL}\n${LOCAL_KRIGING_GRID_RESCAN_WGSL}\n${getInsertNeighborWGSL(candidateCount)}`,
       body: `for (var slot = 0u; slot < K; slot++) { candidates[candidatesOffset + index * K + slot] = 0xffffffffu; }
 var center = vec2<f32>(0.0); var weightSum = 0.0;
 for (var support = 0u; support < ${this.supportCount}u; support++) {
@@ -1392,8 +1449,13 @@ for (var support = 0u; support < ${this.supportCount}u; support++) {
 }
 if (!(weightSum > 0.0) || !isFiniteValue(weightSum)) { return; }
 center /= weightSum;
-let x = center.x; let y = center.y; let lattice = readLattice();
-if (!lattice.valid || cellOffsets[cellOffsetsOffset + CELL_COUNT] == 0u) { return; }
+let x = center.x; let y = center.y;
+let lattice = readKrigingGridLattice();
+if (!lattice.valid) {
+  candidates[candidatesOffset + index * K] = GRID_RESCAN;
+  return;
+}
+if (cellOffsets[cellOffsetsOffset + CELL_COUNT] == 0u) { return; }
 var found = 0u; var bestDistances: array<f32, ${candidateCount}>; var bestIds: array<u32, ${candidateCount}>;
 ${getNearestNeighborSearchWGSL('true')}
 for (var slot = 0u; slot < found; slot++) { candidates[candidatesOffset + index * K + slot] = bestIds[slot]; }`

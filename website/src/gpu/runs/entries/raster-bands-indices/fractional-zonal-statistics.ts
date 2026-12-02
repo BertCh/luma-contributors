@@ -27,13 +27,13 @@ import {
 import {readFloat32, readUint32} from './support/labels';
 
 const RANGES = {
-  means: [0, 1],
+  mean: [0, 1],
   totals: [0, 0.1],
   coveredArea: [0, 0.05],
   validArea: [0, 0.05]
 } as const;
 
-const STATISTICS = ['means', 'totals', 'coveredArea', 'validArea'] as const;
+const STATISTICS = ['mean', 'totals', 'coveredArea', 'validArea'] as const;
 
 export default defineOperationRun({
   parameters,
@@ -51,7 +51,7 @@ export default defineOperationRun({
     const zoneCount = features.featureCount;
     const output = {
       totals: builder.allocate('totals', 'float32', zoneCount),
-      means: builder.allocate('means', 'float32', zoneCount),
+      mean: builder.allocate('means', 'float32', zoneCount),
       coveredArea: builder.allocate('covered-area', 'float32', zoneCount),
       validArea: builder.allocate('valid-area', 'float32', zoneCount),
       validity: builder.allocate('validity', 'uint32', zoneCount)
@@ -65,7 +65,7 @@ export default defineOperationRun({
         quantity: 'extensive',
         output: {
           totals: output.totals.view,
-          means: output.means.view,
+          mean: output.mean.view,
           coveredArea: output.coveredArea.view,
           validArea: output.validArea.view,
           validity: output.validity.view
@@ -160,7 +160,7 @@ export default defineOperationRun({
       );
       outputs.hover.write(hover);
       if (tract < 0) return {readout: 'outside the tracts'};
-      const means = peek(outputs.means);
+      const means = peek(outputs.mean);
       return {
         glyphs: [{shape: 'polyline', closed: true, points: getTractRing(inputs.features, tract)}],
         readout: `tract ${inputs.features.geoids[tract].slice(-6)} | ${summary.status !== 'complete' ? `coverage ${summary.status}` : `mean ${means && Number.isFinite(means[tract]) ? means[tract].toFixed(2) : 'unavailable'} | ${summary.area.toFixed(1)} cells`}`

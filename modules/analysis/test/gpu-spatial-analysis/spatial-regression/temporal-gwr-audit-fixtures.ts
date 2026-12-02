@@ -140,6 +140,9 @@ export type TemporalAuditModel = (typeof TEMPORAL_AUDIT_MODELS)[number];
 export type TemporalAuditOptions = {
   straightLine?: boolean;
   rescaled?: boolean;
+  coordinateScale?: number;
+  timeCoordinateScale?: number;
+  centerSites?: boolean;
   multiscale?: boolean;
   indexed?: boolean;
   search?: boolean;
@@ -154,9 +157,11 @@ export function createTemporalAuditCase(
   model: TemporalAuditModel,
   options: TemporalAuditOptions = {}
 ) {
-  const locationScale = options.rescaled ? 4 : 1;
+  const coordinateScale = options.coordinateScale ?? 1;
+  const timeCoordinateScale = options.timeCoordinateScale ?? coordinateScale;
+  const locationScale = (options.rescaled ? 4 : 1) * coordinateScale;
   const predictorScale = options.rescaled ? 2 : 1;
-  const timeScale = options.rescaled ? 4 : 1;
+  const timeScale = (options.rescaled ? 4 : 1) * (coordinateScale / timeCoordinateScale) ** 2;
   const bandwidth = model.adaptive ? 8 : 5 * locationScale;
   const parameters =
     options.multiscale && !options.search
@@ -240,15 +245,18 @@ export function createTemporalAuditCase(
     },
     positions: port(
       'float32x2',
-      [0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 1, 1].flatMap(value =>
-        options.rescaled ? [32 + 4 * value, -16] : [value, 0]
-      )
+      [0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 1, 1].flatMap(value => {
+        const centered = value - (options.centerSites ? 1 : 0);
+        const position = options.rescaled ? [32 + 4 * centered, -16] : [centered, 0];
+        return position.map(component => component * coordinateScale);
+      })
     ),
     times: port(
       'float32',
-      [0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 1, 1].map(value =>
-        options.rescaled ? 16 + 2 * value : value
-      )
+      [0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 1, 1].map(value => {
+        const centered = value - (options.centerSites ? 1.5 : 0);
+        return (options.rescaled ? 16 + 2 * centered : centered) * timeCoordinateScale;
+      })
     ),
     predictors: port(
       'float32',
@@ -294,6 +302,7 @@ export function createTemporalAuditCase(
     : new GPUGeographicallyTemporallyWeightedRegression({
         ...props,
         searchStructure: options.indexed ? 'grid' : 'brute-force',
+        gaussianCutoff: options.indexed && model.kernel === 'gaussian' ? 3 : undefined,
         output: {
           ...output,
           hatDiagonal: outputs['hatDiagonal'] as GraphDataView<'float32'>,

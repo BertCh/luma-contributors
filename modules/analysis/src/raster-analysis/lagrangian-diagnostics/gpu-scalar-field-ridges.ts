@@ -19,6 +19,10 @@ import {
   type GPURasterCellSizeMode
 } from '../../analysis-core/contracts/raster-grid';
 import {
+  captureConstructionFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   validateCapacity,
   validateFiniteNumber,
   validateGPUStorageBindingByteLength,
@@ -34,6 +38,7 @@ import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-node
 import {
   getRasterBandViews,
   getRasterBufferBandNodes,
+  snapshotRasterBand,
   validateRasterBand,
   validateRasterBuffersDistinct,
   validateRasterBandBelongsToGraph,
@@ -41,6 +46,7 @@ import {
   validateRasterGridAxisAligned,
   validateRasterGridOrthogonal
 } from '../raster-band-utils';
+import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 
 const OPERATION = 'GPUScalarFieldRidges';
 /** Maximum grid axis: bounds row-major addressing to uint32. */
@@ -146,7 +152,24 @@ export class GPUScalarFieldRidges implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUScalarFieldRidgesProps;
 
-  constructor(props: GPUScalarFieldRidgesProps) {
+  constructor(inputProps: GPUScalarFieldRidgesProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'input',
+      'grid',
+      'spatialContext',
+      'cellSizeMode',
+      'parameters',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      input: Object.freeze(snapshotRasterBand(captured.input)),
+      spatialContext:
+        captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
+      output: captureConstructionFields(captured.output, ['ridges', 'validity', 'strength'])
+    });
     const id = props.id ?? 'scalar-field-ridges';
     const {grid, input, output} = props;
     validateCapacity(id, 'grid.width', grid.width, 3, GPU_SCALAR_FIELD_RIDGES_MAXIMUM_GRID_AXIS);

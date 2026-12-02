@@ -245,6 +245,7 @@ function vector<Format extends 'float32x2' | 'float32' | 'unorm8x4' | 'uint32'>(
 ): GPUVector<Format> {
   return new GPUVector({
     type: 'data',
+    name: 'column-attribute',
     format,
     ownsData: false,
     data: rows.map(

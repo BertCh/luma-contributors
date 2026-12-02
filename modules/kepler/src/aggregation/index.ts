@@ -10,5 +10,29 @@ export type {
   GPUKeplerAggregationPolygons
 } from './gpu-kepler-aggregation';
 
-export * from './kepler-group-by';
-export * from './kepler-group-by-passes';
+export {
+  MAXIMUM_KEPLER_GROUP_BY_GROUPS,
+  MAXIMUM_KEPLER_GROUP_BY_MEASURES,
+  MAXIMUM_KEPLER_GROUP_BY_SOURCE_ROWS,
+  addKeplerGroupBy,
+  getKeplerGroupByMemoryEstimate,
+  parseKeplerGroupBySettings
+} from './kepler-group-by';
+export type {
+  KeplerGroupByOperation,
+  KeplerGroupByOutputs,
+  KeplerGroupByProps,
+  KeplerGroupBySettings
+} from './kepler-group-by';
+export {
+  KEPLER_GROUP_BY_PASS_WORKING_BYTES,
+  mergeKeplerGroupByPasses,
+  planKeplerGroupByPasses
+} from './kepler-group-by-passes';
+export type {
+  KeplerGroupByMeasureColumn,
+  KeplerGroupByMergedResult,
+  KeplerGroupByPass,
+  KeplerGroupByPassPlan,
+  KeplerGroupByPassResult
+} from './kepler-group-by-passes';

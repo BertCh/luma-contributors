@@ -89,7 +89,12 @@ export type GPUPermutationStatisticAdapter = {
 export type GPUCircularStatisticsContract = {
   mode: 'directional' | 'axial';
   angleUnit: 'radians' | 'degrees';
-  origin: 'positive-x-counter-clockwise' | 'positive-y-clockwise';
+  /** Zero direction and sense of increasing angle. */
+  origin:
+    | 'positive-x-counter-clockwise'
+    | 'positive-x-clockwise'
+    | 'positive-y-counter-clockwise'
+    | 'positive-y-clockwise';
   binCount: number;
 };
 

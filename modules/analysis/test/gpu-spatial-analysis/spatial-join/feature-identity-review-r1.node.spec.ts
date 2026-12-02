@@ -273,5 +273,5 @@ it('U1 CPU buffer operation accepts radius descriptors', () => {
     output
   };
   const operation = createCPUBufferSelectionOperation(input);
-  expect(operation.inputs['distance']).toBe('radius');
+  expect(operation.inputs['radius']).toBe('radius');
 });

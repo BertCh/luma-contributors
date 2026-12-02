@@ -94,11 +94,11 @@ export function getCellResolution(family: CellFamily, resolution: number): numbe
 
 export type CellTableBuffers = {
   cells: RunBuffer<'uint32x2'>;
-  counts: RunBuffer<'uint32'>;
-  sums: RunBuffer<'uint32x2'>;
-  sumValues: RunBuffer<'float32'>;
-  minimums: RunBuffer<'float32'>;
-  maximums: RunBuffer<'float32'>;
+  rowCount: RunBuffer<'uint32'>;
+  fixedPointSum: RunBuffer<'uint32x2'>;
+  sum: RunBuffer<'float32'>;
+  minimum: RunBuffer<'float32'>;
+  maximum: RunBuffer<'float32'>;
   count: RunBuffer<'uint32'>;
   overflow: RunBuffer<'uint32'>;
   candidateOverflow: RunBuffer<'uint32'>;
@@ -113,11 +113,11 @@ export function allocateCellTable(
 ): CellTableBuffers {
   return {
     cells: builder.allocate(`${prefix}-cells`, 'uint32x2', capacity),
-    counts: builder.allocate(`${prefix}-counts`, 'uint32', capacity),
-    sums: builder.allocate(`${prefix}-sums`, 'uint32x2', capacity),
-    sumValues: builder.allocate(`${prefix}-sum-values`, 'float32', capacity),
-    minimums: builder.allocate(`${prefix}-minimums`, 'float32', capacity),
-    maximums: builder.allocate(`${prefix}-maximums`, 'float32', capacity),
+    rowCount: builder.allocate(`${prefix}-counts`, 'uint32', capacity),
+    fixedPointSum: builder.allocate(`${prefix}-sums`, 'uint32x2', capacity),
+    sum: builder.allocate(`${prefix}-sum-values`, 'float32', capacity),
+    minimum: builder.allocate(`${prefix}-minimums`, 'float32', capacity),
+    maximum: builder.allocate(`${prefix}-maximums`, 'float32', capacity),
     count: builder.allocate(`${prefix}-count`, 'uint32', 1),
     overflow: builder.allocate(`${prefix}-overflow`, 'uint32', 1),
     candidateOverflow: builder.allocate(`${prefix}-candidate-overflow`, 'uint32', 1),
@@ -129,10 +129,10 @@ export function allocateCellTable(
 export function getCellTableViews(table: CellTableBuffers) {
   return {
     ...getCountTableViews(table),
-    sums: table.sums.view,
-    sumValues: table.sumValues.view,
-    minimums: table.minimums.view,
-    maximums: table.maximums.view
+    fixedPointSum: table.fixedPointSum.view,
+    sum: table.sum.view,
+    minimum: table.minimum.view,
+    maximum: table.maximum.view
   };
 }
 
@@ -140,7 +140,7 @@ export function getCellTableViews(table: CellTableBuffers) {
 export function getCountTableViews(table: CellTableBuffers) {
   return {
     cells: table.cells.view,
-    counts: table.counts.view,
+    rowCount: table.rowCount.view,
     status: {
       count: table.count.view,
       overflow: table.overflow.view,

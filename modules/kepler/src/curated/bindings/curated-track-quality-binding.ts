@@ -212,8 +212,7 @@ export const CURATED_TRACK_QUALITY_BINDING: CatalogOperationBinding = {
   id: BINDING_ID,
   title: 'Track quality',
   domain: 'analysis',
-  summary:
-    'Check raw observations for excessive step speeds and time gaps, with per-track metrics.',
+  summary: 'Check raw observations for speed outliers and time gaps, with per-track metrics.',
   capabilityIds: ['movement-analysis'],
   contributorNames: ['GPUTrajectoryMetrics'],
   gpuContributorNames: ['GPUTrajectoryMetrics'],
@@ -231,7 +230,7 @@ export const CURATED_TRACK_QUALITY_BINDING: CatalogOperationBinding = {
     ...TRAJECTORY_PARAMETERS,
     numberParameter('maximumSpeed', 'Maximum speed', 50, 0, MAXIMUM_SPEED, 'length / second'),
     numberParameter('maximumGap', 'Maximum observation gap', 60, 0, MAXIMUM_GAP_SECONDS, 'seconds'),
-    enumParameter('speedOutlierMode', 'Speed check', ['step', 'point-centred'])
+    enumParameter('speedOutlierMode', 'Speed check', ['step', 'point-centred'], 'point-centred')
   ],
   outputs: [
     {
@@ -256,7 +255,7 @@ export const CURATED_TRACK_QUALITY_BINDING: CatalogOperationBinding = {
     'Missing IDs, invalid positions/times and duplicate timestamps reject preparation; null geometries are skipped and counted. At most 2048 fixes and 128 tracks.',
     'Geographic observations use the existing local azimuthal equidistant frame in metres; planar data uses shifted coordinate units. Metrics are two dimensional; source altitude survives publication.',
     'Speeds and gap thresholds use seconds at the interface and milliseconds in the recipe. Zero is a literal threshold, not a disable switch. Recipe comparisons are strictly greater than the uploaded float32 thresholds.',
-    'Step mode flags the step ending at a fix, including the valid fix after a displaced observation. Point-centred mode uses the recipe single pass over adjacent steps. All observations remain in the output.',
+    'Point-centred mode (the default) flags a fix only when both of its adjacent steps exceed the speed limit, so the valid fix after a displaced observation stays clear; an endpoint is flagged when its sole step fails and the next step inward is absent or passes, and the single pass flags neither of two consecutive displaced fixes when the step between them passes. Step mode flags the step ending at a fix, including the valid fix after a displaced observation. All observations remain in the output.',
     'First fixes have speed zero and no elapsed step (null time_gap_seconds). Singleton tracks have zero length, duration and maximum speed. Flags are bits: invalidPosition=1, invalidTime=2, excessiveSpeed=4, timeGap=8, invalidThreshold=16; an unwritten word is unknown.',
     'Per-track flagged_count counts observations with any flag, not the number of bits. Turning angles, acceleration, reference-route comparison and map matching are not computed.'
   ],

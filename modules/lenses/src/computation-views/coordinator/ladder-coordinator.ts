@@ -44,7 +44,7 @@ export type CoordinatorAction = {
   sequence: number;
   label: string;
   writer: CoordinatorWriter;
-  kind: 'param' | 'clause' | 'clear' | 'record';
+  kind: 'param' | 'clause' | 'clear' | 'resolution' | 'record';
   time: number;
 };
 
@@ -255,13 +255,19 @@ export class LadderCoordinator {
     return true;
   }
 
-  /** Defines combination semantics, preserving existing source clauses. */
+  /** Defines how source clauses combine. Updates preserve clauses and notify on resolution changes. */
   defineSelection(selectionId: string, resolution: SelectionResolution): void {
     this.assertAvailable();
-    this.selections.set(selectionId, {
-      resolution,
-      clauses: this.selections.get(selectionId)?.clauses ?? []
-    });
+    const selection = this.selections.get(selectionId);
+    if (!selection) {
+      this.selections.set(selectionId, {resolution, clauses: []});
+      return;
+    }
+    if (selection.resolution === resolution) return;
+
+    selection.resolution = resolution;
+    this.recordAction('resolution', `Set ${selectionId} resolution to ${resolution}`);
+    this.emitChange({type: 'selection', selectionId, writer: this.writer, heat: 'hot'});
   }
 
   /** Replaces a source's clause and makes it the most recent for single resolution. */
@@ -415,13 +421,19 @@ export class LadderCoordinator {
     return {status: 'ok', marks, offView: {count: offViewCount}};
   }
 
-  /** Adds the preimage of picked marks as a key clause owned by the view. */
+  /**
+   * Adds the preimage of picked marks as a key clause owned by the view.
+   * Returns the accepted clause, or `undefined` when `ifWriter` no longer matches the current writer.
+   */
   pick(
     selectionId: string,
     view: {viewId: string; keySpace: KeySpaceId; markRelation?: KeyRelation},
     markKeys: readonly number[],
     options: CoordinatorChangeOptions & {additive?: boolean} = {}
-  ): SelectionClause {
+  ): SelectionClause | undefined {
+    this.assertAvailable();
+    // Discard a delayed gesture before validating its relation, so a stale pick cannot throw.
+    if (options.ifWriter !== undefined && options.ifWriter !== this.writer) return undefined;
     const relation = view.markRelation;
     // A pick cannot claim keys from an uncaptured relation or a different domain.
     assert(!relation || (relation.available && relation.from === view.keySpace));
@@ -441,8 +453,11 @@ export class LadderCoordinator {
       predicate: {kind: 'keys', keys: [...keys]},
       label: options.label ?? `Pick ${markKeys.join(', ')}`
     };
-    this.addClause(selectionId, clause, {...options, origin: options.origin ?? view.viewId});
-    return clause;
+    const accepted = this.addClause(selectionId, clause, {
+      ...options,
+      origin: options.origin ?? view.viewId
+    });
+    return accepted ? clause : undefined;
   }
 
   /** Reads the current gesture owner. */

@@ -13,7 +13,7 @@
     "value": "1/1"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-spatial-analysis.gaussian-random-field</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{values}{Z(x)}=\\mu+\\sqrt{s/M}\\sum_{j=1}^{M}(a_j\\cos(k_j\\cdot x)+b_j\\sin(k_j\\cdot x))+\\epsilon_x</pre><p class=\"lens-ascii\">Spectral mode sum with Gaussian amplitudes and independent nugget; finite modes set status.approximation. FFT instead inverts a random spectrum from a doubled covariance torus, clipping negative eigenvalues and reporting their mass. Optional local kriged residuals condition the field.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-gaussian-random-field-compiled:GPUGaussianRandomField-publish\" data-value=\"values\">values · output · values</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-spatial-analysis.gaussian-random-field</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{values}{Z(x)}=\\mu+\\sqrt{s/M}\\sum_{j=1}^{M}(a_j\\cos(k_j\\cdot x)+b_j\\sin(k_j\\cdot x))+\\epsilon_x</pre><p class=\"lens-ascii\">Spectral mode sum with Gaussian amplitudes and independent nugget; finite modes set status.approximation. FFT instead inverts a random spectrum from a doubled covariance torus, clipping negative eigenvalues and reporting their mass. Optional local kriged residuals condition the field.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-gaussian-random-field-compiled:GPUGaussianRandomField-publish\" data-value=\"gpu-spatial-analysis-gaussian-random-field-compiled:GPUGaussianRandomField-publish\" data-symbol-id=\"values\">values · output · values</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -58,8 +58,8 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:24.105Z",
-    "runId": "run-1fd15f00",
+    "date": "2026-12-02T09:40:06.391Z",
+    "runId": "run-02e4bbba",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -67,7 +67,7 @@
     ]
   },
   "state": {
-    "runId": "run-1fd15f00",
+    "runId": "run-02e4bbba",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

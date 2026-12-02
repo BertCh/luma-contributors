@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {OPERATION_FORM_CONTRACTS} from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/operation-form-contracts';
 import {RECIPE_OPERATION_FORMS} from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/recipe-operation-forms';
@@ -19,9 +20,13 @@ import {createSamplingCPUInputs} from '../point-process/validation-sampling-oper
 import {getGPUSpatialPredicateJoinExecutionPlan} from '../../../src/gpu-spatial-analysis/spatial-join/spatial-predicate-route-plan';
 import {computeDelaunayTessellationOnCPU} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/cpu-delaunay-tessellation-operation';
 import {GPUDelaunayTessellationOperation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation-operation';
+import {addExcessRiskRecipe} from '../../../src/gpu-spatial-analysis/recipes/rate-mapping-recipes';
+import {addRasterZonalDistributionRecipe} from '../../../src/gpu-spatial-analysis/recipes/raster-summary-recipes';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   getGPUAnalysisOperator,
   getGPUAnalysisOperatorCatalog,
+  getGPUAnalysisOperatorForms,
   describeOutputs,
   searchGPUAnalysisTasks
 } from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog';
@@ -29,6 +34,54 @@ import {
 const SPATIAL = '@luma-contributors/analysis/gpu-spatial-analysis' as const;
 const lineIdentity = {package: SPATIAL, exportName: 'GPULineChunk'};
 const olsIdentity = {package: SPATIAL, exportName: 'GPUOrdinaryLeastSquares'};
+
+it('lists the excess-risk stages declared in the caller graph', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const result = addExcessRiskRecipe(graph, {
+      events: createTransientView(graph, 'events', 'float32', 2),
+      populations: createTransientView(graph, 'populations', 'float32', 2)
+    });
+    const contributors = result.contributors.map(contributor => contributor.constructor.name);
+    expect(contributors).toContain('GPUEmpiricalBayesRates');
+    expect(contributors).not.toContain('GPUSpatialJoinPrepared');
+    const stages = getGPUAnalysisOperatorForms({
+      package: SPATIAL,
+      exportName: 'addExcessRiskRecipe'
+    })?.recipeStages;
+    expect(stages?.map(stage => stage.exportName)).toEqual(['GPUEmpiricalBayesRates']);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('lists only whole-cell membership stages for raster zonal distribution', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const result = addRasterZonalDistributionRecipe(graph, {
+      grid: {width: 2, height: 2, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'area'},
+      input: {
+        id: 'values',
+        format: 'float32',
+        storage: {kind: 'buffer', values: createTransientView(graph, 'values', 'float32', 4)}
+      },
+      zones: createTransientView(graph, 'zones', 'uint32', 4),
+      zoneCount: 2
+    });
+    const contributors = result.contributors.map(contributor => contributor.constructor.name);
+    expect(contributors).toContain('GPUGroupStatistics');
+    expect(contributors).not.toContain('GPUPointInPolygonJoin');
+    const stages = getGPUAnalysisOperatorForms({
+      package: SPATIAL,
+      exportName: 'addRasterZonalDistributionRecipe'
+    })?.recipeStages;
+    expect(stages?.map(stage => stage.exportName)).toEqual(['GPUGroupStatistics']);
+  } finally {
+    device.destroy();
+  }
+});
 
 function assertRadius(result: {radiusOfGyration: Float32Array}) {
   expect(result.radiusOfGyration).toHaveLength(1);
@@ -735,7 +788,6 @@ it('B10 independently pins contributor/form identities and outline conditions', 
   }
   const stages = getGPUAnalysisOperator('addClusterAndOutlineRecipe')?.forms?.recipeStages;
   expect(stages?.map(stage => stage.exportName)).toEqual([
-    'GPUSpatialJoinPrepared',
     'GPUDBSCAN',
     'GPUGroupGeometry',
     'GPUGroupConvexHull',
@@ -874,45 +926,41 @@ it('B10 pins each qualified recipe stage mapping independently of the catalog ta
   // inline kernels/upstream primitives. Names are GPU stems, in first reachable source order.
   const spatial: Record<string, string> = {
     HotSpotAnalysis:
-      'SpatialJoinPrepared LonLatPolygonPreparation CellCover CellAggregation PointToCell CellGeometry CellMeasures NeighborSearch CellTopology LatticeWeights HotSpotAnalysis LocalPermutationTest ClassBreaks ColorScale',
+      'LonLatPolygonPreparation CellCover CellAggregation PointToCell CellGeometry CellMeasures NeighborSearch CellTopology LatticeWeights HotSpotAnalysis LocalPermutationTest ClassBreaks ColorScale',
     RateClusterMap:
-      'SpatialJoinPrepared EmpiricalBayesRates ContiguityWeights SpatialWeightsTransform LocalMoran LocalPermutationTest',
+      'EmpiricalBayesRates ContiguityWeights SpatialWeightsTransform LocalMoran LocalPermutationTest',
     SpatialRegression:
-      'SpatialJoinPrepared OrdinaryLeastSquares SpatialRegressionDiagnostics LocalMoran GeographicallyWeightedRegression',
-    SpaceTimeHotSpots:
-      'SpatialJoinPrepared CalendarBuckets PeriodIndex GroupStatistics EmergingHotSpots ColorScale',
-    PeriodComparison: 'SpatialJoinPrepared CellAggregation CellTableCompare ClassBreaks ColorScale',
+      'OrdinaryLeastSquares SpatialRegressionDiagnostics LocalMoran GeographicallyWeightedRegression',
+    SpaceTimeHotSpots: 'CalendarBuckets PeriodIndex GroupStatistics EmergingHotSpots ColorScale',
+    PeriodComparison: 'CellAggregation CellTableCompare ClassBreaks ColorScale',
     PointsInPolygonsChoropleth:
-      'SpatialJoinPrepared LonLatPolygonPreparation PointInPolygonJoin GroupStatistics ZonalStatistics ClassBreaks ColorScale',
-    ClusterAndOutline:
-      'SpatialJoinPrepared DBSCAN GroupGeometry GroupConvexHull GeometryMeasures GroupConcaveHull',
-    ChangeOfSupport:
-      'SpatialJoinPrepared LonLatPolygonPreparation PolygonRasterization ArealInterpolation SpatialLag',
-    StraightLineCatchments: 'SpatialJoinPrepared DistanceField RasterZonalStatistics',
-    FleetDwell: 'SpatialJoinPrepared TrajectoryMetrics PointInPolygonJoin GroupStatistics',
-    FleetDwellZoneEvents: 'SpatialJoinPrepared ZoneEvents GroupStatistics',
-    ZonalDistribution: 'SpatialJoinPrepared PointInPolygonJoin GroupStatistics',
-    InterpolationDiagnostics: 'SpatialJoinPrepared Kriging',
-    RasterZonalDistribution: 'SpatialJoinPrepared PointInPolygonJoin GroupStatistics',
-    ExposureByZone: 'SpatialJoinPrepared RasterZonalStatistics',
-    RegionalRasterChange: 'SpatialJoinPrepared ChangeDetection RasterZonalStatistics',
-    SurfacePreparation: 'SpatialJoinPrepared RasterFillNoData RasterRankFilter',
+      'LonLatPolygonPreparation PointInPolygonJoin GroupStatistics ZonalStatistics ClassBreaks ColorScale',
+    ClusterAndOutline: 'DBSCAN GroupGeometry GroupConvexHull GeometryMeasures GroupConcaveHull',
+    ChangeOfSupport: 'LonLatPolygonPreparation PolygonRasterization ArealInterpolation SpatialLag',
+    StraightLineCatchments: 'DistanceField RasterZonalStatistics',
+    FleetDwell: 'TrajectoryMetrics PointInPolygonJoin GroupStatistics',
+    FleetDwellZoneEvents: 'ZoneEvents GroupStatistics',
+    ZonalDistribution: 'PointInPolygonJoin GroupStatistics',
+    InterpolationDiagnostics: 'Kriging',
+    RasterZonalDistribution: 'GroupStatistics',
+    ExposureByZone: 'RasterZonalStatistics',
+    RegionalRasterChange: 'ChangeDetection RasterZonalStatistics',
+    SurfacePreparation: 'RasterFillNoData RasterRankFilter',
     DrainageNetwork:
-      'SpatialJoinPrepared TerrainFlow TerrainStreamOrder TerrainWatersheds TerrainFlowDistance TerrainStreamNetwork GroupStatistics',
-    LocalVariability: 'SpatialJoinPrepared LocalSpatialHeteroscedasticity LocalMoran',
-    CellFlowTopology: 'SpatialJoinPrepared H3CellIdentities',
-    DasymetricRedistribution:
-      'SpatialJoinPrepared RasterFractionalCoverage ArealInterpolation SpatialLag',
-    ExcessRisk: 'SpatialJoinPrepared EmpiricalBayesRates',
-    SpatialRate: 'SpatialJoinPrepared SpatialEmpiricalBayesRates',
+      'TerrainFlow TerrainStreamOrder TerrainWatersheds TerrainFlowDistance TerrainStreamNetwork GroupStatistics',
+    LocalVariability: 'LocalSpatialHeteroscedasticity LocalMoran',
+    CellFlowTopology: 'H3CellIdentities',
+    DasymetricRedistribution: 'RasterFractionalCoverage ArealInterpolation SpatialLag',
+    ExcessRisk: 'EmpiricalBayesRates',
+    SpatialRate: 'SpatialEmpiricalBayesRates',
     ContiguityOrderCorrelogram:
-      'SpatialJoinPrepared SpatialWeightsAlgebra SpatialWeightsTransform GlobalSpatialStatistics',
+      'SpatialWeightsAlgebra SpatialWeightsTransform GlobalSpatialStatistics',
     StreetProfiles: '',
-    BuildingAdjacency: 'SpatialJoinPrepared PolygonOverlay',
+    BuildingAdjacency: 'PolygonOverlay',
     Isovists: '',
     VisibilityGraph: '',
-    BuildingTessellation: 'PolygonTriangulation SpatialJoinPrepared PolygonOverlay',
-    BuildingTessellationReference: 'SpatialJoinPrepared PolygonOverlay',
+    BuildingTessellation: 'PolygonTriangulation PolygonOverlay',
+    BuildingTessellationReference: 'PolygonOverlay',
     LocalBuildingTessellation: 'PolygonTriangulation',
     LandscapeMetrics: 'RasterPatchMetrics',
     PatchProximity: '',
@@ -925,10 +973,10 @@ it('B10 pins each qualified recipe stage mapping independently of the catalog ta
   };
   const network: Record<string, string> = {
     DriveTimeCatchment:
-      'SpatialJoinPrepared NetworkSnapping NetworkServiceAreas NetworkIsochrones PointInPolygonJoin GroupStatistics',
-    NetworkDisruption: 'SpatialJoinPrepared NetworkCostMatrix NetworkAccessibility',
-    FacilityScenario: 'SpatialJoinPrepared NetworkAccessibility',
-    TrackQuality: 'SpatialJoinPrepared TrajectoryMetrics TrackSimilarity MapMatching',
+      'NetworkSnapping NetworkServiceAreas NetworkIsochrones PointInPolygonJoin GroupStatistics',
+    NetworkDisruption: 'NetworkCostMatrix NetworkAccessibility',
+    FacilityScenario: 'NetworkAccessibility',
+    TrackQuality: 'TrajectoryMetrics TrackSimilarity MapMatching',
     VisibilityGraph: 'NetworkCentrality NetworkReachability'
   };
   for (const [packageName, expected] of [

@@ -51,3 +51,27 @@ it('matches the factory treatment of default entry points and serialized constan
   expect(getGPUCommandNodePipelineKeys(nodes).size).toBe(2);
   expect(countDistinctPipelines(nodes)).toBe(2);
 });
+
+it('uses the factory default for omitted constants and preserves explicit constants', () => {
+  const defaultNodes = [createNode({}), createNode({constants: {}})];
+  expect(getGPUCommandNodePipelineKeys(defaultNodes).size).toBe(1);
+  expect(countDistinctPipelines(defaultNodes)).toBe(1);
+  expect(countDistinctPipelines([...defaultNodes, createNode({constants: {tileSize: 8}})])).toBe(2);
+  expect(countDistinctPipelines([...defaultNodes, createNode({constants: undefined})])).toBe(2);
+});
+
+it.each([/fit/g, /fit/y])('matches each pipeline ID independently with %s', idPattern => {
+  const nodes = [
+    createNode({id: 'fit-0', entryPoint: 'first'}),
+    createNode({id: 'fit-1', entryPoint: 'second'}),
+    createNode({id: 'unrelated', constants: {tileSize: 8}})
+  ];
+  const options = {idPattern};
+  const expected = getGPUCommandNodePipelineKeys(nodes, {idPattern: /fit/});
+  expect(expected.size).toBe(2);
+  idPattern.lastIndex = 2;
+  expect(getGPUCommandNodePipelineKeys(nodes, options)).toEqual(expected);
+  expect(idPattern.lastIndex).toBe(2);
+  expect(getGPUCommandNodePipelineKeys(nodes, options)).toEqual(expected);
+  expect(idPattern.lastIndex).toBe(2);
+});

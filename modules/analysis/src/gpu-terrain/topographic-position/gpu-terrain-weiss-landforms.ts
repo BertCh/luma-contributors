@@ -139,7 +139,7 @@ export type GPUTerrainWeissLandformsOutput = TerrainAtLeastOne<{
   /** Optional standardized positions: two planes of `width * height` values, small then large. */
   standardizedPosition?: GraphDataView<'float32'>;
   /** Optional per-pixel 1 where the class is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
 }>;
 
 /**
@@ -178,7 +178,7 @@ export type GPUTerrainWeissLandformsProps = {
 const OUTPUT_FIELDS = [
   'landforms',
   'standardizedPosition',
-  'outputValidity'
+  'validity'
 ] as const satisfies readonly (keyof GPUTerrainWeissLandformsOutput)[];
 
 const CONSTRUCTION_FIELDS = [
@@ -313,7 +313,7 @@ export class GPUTerrainWeissLandforms implements GPUCommandNodeProducer {
     // Distances and gradients use the two pixel-axis lengths as if perpendicular.
     validateRasterGridOrthogonal(id, props.grid);
     validateRasterParameters(id, props.parameters, GPU_TERRAIN_WEISS_LANDFORMS_PARAMETER_LENGTH);
-    if (!output.landforms && !output.standardizedPosition && !output.outputValidity) {
+    if (!output.landforms && !output.standardizedPosition && !output.validity) {
       throw new Error(`${id} requires at least one output`);
     }
     if (output.standardizedPosition) {
@@ -328,7 +328,7 @@ export class GPUTerrainWeissLandforms implements GPUCommandNodeProducer {
     }
     for (const [name, view] of [
       ['landforms', output.landforms],
-      ['outputValidity', output.outputValidity]
+      ['validity', output.validity]
     ] as const) {
       if (view) {
         validateSinglePackedView(view, ['uint32'], `${id} output.${name}`);
@@ -339,7 +339,7 @@ export class GPUTerrainWeissLandforms implements GPUCommandNodeProducer {
     }
     validateRasterBuffersDistinct(
       id,
-      [output.landforms, output.standardizedPosition, output.outputValidity],
+      [output.landforms, output.standardizedPosition, output.validity],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
   }
@@ -366,7 +366,7 @@ export class GPUTerrainWeissLandforms implements GPUCommandNodeProducer {
       props.parameters,
       output.landforms,
       output.standardizedPosition,
-      output.outputValidity
+      output.validity
     ]);
     const pixelCount = width * height;
     validateMaximumCount(
@@ -398,7 +398,7 @@ export class GPUTerrainWeissLandforms implements GPUCommandNodeProducer {
         quantum: props.quantum,
         output: {
           ...(isGlobal ? {topographicPositionIndex: position} : {deviationFromMean: position}),
-          outputValidity: positionValidity
+          validity: positionValidity
         }
       }).getCommandNodes(graph)
     );
@@ -486,7 +486,7 @@ fn readElevation(column: i32, row: i32) -> vec2<f32> {
     for (const [name, view, type] of [
       ['landformValues', output.landforms, 'u32'],
       ['standardizedValues', output.standardizedPosition, 'f32'],
-      ['validityValues', output.outputValidity, 'u32']
+      ['validityValues', output.validity, 'u32']
     ] as const) {
       if (view) {
         classifyBindings.push({name, view, type, access: 'read_write'});
@@ -544,7 +544,7 @@ fn getPositionClass(value: f32, threshold: f32) -> u32 {
   standardizedValues[standardizedValuesOffset + PIXEL_COUNT + index] = select(invalidValue, large, isValid);`
       : ''
   }
-  ${output.outputValidity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
+  ${output.validity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
       })
     );
     return nodes;

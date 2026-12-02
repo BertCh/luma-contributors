@@ -129,7 +129,7 @@ export type GPUGeomorphonsOutput = TerrainAtLeastOne<{
   /** Optional 6561-valued ternary pattern code, sum of `(digit + 1) * 3^direction`; 0 where invalid. */
   pattern?: GraphDataView<'uint32'>;
   /** Optional per-pixel 1 where the geomorphon is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
 }>;
 
 /**
@@ -230,14 +230,14 @@ export class GPUGeomorphons implements GPUCommandNodeProducer {
     if (!['anglev1', 'anglev2', 'anglev2-distance'].includes(props.comparison ?? 'anglev1')) {
       throw new Error(`${id} comparison must be anglev1, anglev2, or anglev2-distance`);
     }
-    if (!output.forms && !output.ternary && !output.pattern && !output.outputValidity) {
+    if (!output.forms && !output.ternary && !output.pattern && !output.validity) {
       throw new Error(`${id} requires at least one output`);
     }
     for (const [name, view] of [
       ['forms', output.forms],
       ['ternary', output.ternary],
       ['pattern', output.pattern],
-      ['outputValidity', output.outputValidity]
+      ['validity', output.validity]
     ] as const) {
       if (view) {
         validateSinglePackedView(view, ['uint32'], `${id} output.${name}`);
@@ -254,7 +254,7 @@ export class GPUGeomorphons implements GPUCommandNodeProducer {
     this.rowDirection = resolveTerrainRowDirection(id, props.grid, props.rowDirection);
     validateRasterBuffersDistinct(
       id,
-      [output.forms, output.ternary, output.pattern, output.outputValidity],
+      [output.forms, output.ternary, output.pattern, output.validity],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
     this.searchRadius = props.searchRadius;
@@ -276,7 +276,7 @@ export class GPUGeomorphons implements GPUCommandNodeProducer {
       output.forms,
       output.ternary,
       output.pattern,
-      output.outputValidity
+      output.validity
     ]);
     const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
     const validity = source.band.validity;
@@ -292,7 +292,7 @@ export class GPUGeomorphons implements GPUCommandNodeProducer {
       ['formValues', output.forms],
       ['ternaryValues', output.ternary],
       ['patternValues', output.pattern],
-      ['validityValues', output.outputValidity]
+      ['validityValues', output.validity]
     ] as const) {
       if (view) {
         bindings.push({name, view, type: 'u32', access: 'read_write'});
@@ -413,7 +413,7 @@ function getBody(props: GPUGeomorphonsProps): string {
     props.output.forms ? 'formValues[formValuesOffset + index] = outputForm;' : '',
     props.output.ternary ? 'ternaryValues[ternaryValuesOffset + index] = outputTernary;' : '',
     props.output.pattern ? 'patternValues[patternValuesOffset + index] = outputPattern;' : '',
-    props.output.outputValidity
+    props.output.validity
       ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);'
       : ''
   ].join('\n  ');

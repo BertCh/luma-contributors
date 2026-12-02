@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  isRootObjectPrototype
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {VertexFormat} from '@luma.gl/core';
 import {
   registerRecipeContributor,
@@ -113,23 +116,9 @@ export function getRecipeDestinationKeys(...selections: (object | undefined)[]):
   for (const selection of selections) {
     for (
       let descriptor = selection;
-      descriptor && descriptor !== Object.prototype;
+      descriptor && !isRootObjectPrototype(descriptor);
       descriptor = Object.getPrototypeOf(descriptor)
     ) {
-      // Stop at Object.prototype from the selection's realm. A caller-created null-prototype
-      // map still contributes its own ports, as do custom prototypes above this intrinsic.
-      const prototypeConstructor = Object.getOwnPropertyDescriptor(
-        descriptor,
-        'constructor'
-      )?.value;
-      if (
-        Object.getPrototypeOf(descriptor) === null &&
-        typeof prototypeConstructor === 'function' &&
-        Function.prototype.toString.call(prototypeConstructor) ===
-          Function.prototype.toString.call(Object) &&
-        prototypeConstructor.prototype === descriptor
-      )
-        break;
       for (const name of Object.getOwnPropertyNames(descriptor))
         if (name !== 'constructor') names.add(name);
     }
@@ -491,7 +480,7 @@ export function createIdentityOffsetsNode<Parameters>(
 /**
  * Adapter: turns a cell table into the per-row analysis columns the statistics read.
  *
- * `values[i]` is `sumValues[i]` when the table has it, else the row count as f32. `mask[i]` is 1
+ * `values[i]` is `table.sum[i]` when present, else `table.rowCount[i]` as f32. `mask[i]` is 1
  * for occupied rows and 0 for the empty tail of the capacity-bounded table. An optional
  * status.sumOverflow suppresses occupied sum values with NaN, retaining the occupancy mask.
  * @internal
@@ -499,21 +488,21 @@ export function createIdentityOffsetsNode<Parameters>(
 export function addCellTableColumnsNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  table: Pick<GPUCellTable, 'counts' | 'sumValues'> & {
+  table: Pick<GPUCellTable, 'rowCount' | 'sum'> & {
     status?: Pick<GPUCellTable['status'], 'sumOverflow'>;
   },
   output: {values: GraphDataView<'float32'>; mask: GraphDataView<'uint32'>}
 ): void {
-  const rows = table.counts.length;
-  const sumOverflow = table.sumValues ? table.status?.sumOverflow : undefined;
+  const rows = table.rowCount.length;
+  const sumOverflow = table.sum ? table.status?.sumOverflow : undefined;
   graph.add(
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-cell-table-columns`,
       operation: 'GPURecipeCellTableColumns',
       bindings: [
-        {name: 'counts', view: table.counts, type: 'u32', access: 'read'},
-        ...(table.sumValues
-          ? [{name: 'sumValues', view: table.sumValues, type: 'f32', access: 'read'} as const]
+        {name: 'counts', view: table.rowCount, type: 'u32', access: 'read'},
+        ...(table.sum
+          ? [{name: 'sumValues', view: table.sum, type: 'f32', access: 'read'} as const]
           : []),
         ...(sumOverflow
           ? [{name: 'sumOverflow', view: sumOverflow, type: 'u32', access: 'read'} as const]
@@ -525,7 +514,7 @@ export function addCellTableColumnsNode<Parameters>(
       declarations: sumOverflow ? GET_NAN_WGSL : undefined,
       body: `let rowCount = counts[countsOffset + index];
   columnValues[columnValuesOffset + index] = ${
-    table.sumValues
+    table.sum
       ? sumOverflow
         ? 'select(sumValues[sumValuesOffset + index], getNaN(), rowCount > 0u && sumOverflow[sumOverflowOffset] != 0u)'
         : 'sumValues[sumValuesOffset + index]'

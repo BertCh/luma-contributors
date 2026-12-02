@@ -7,7 +7,7 @@ import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {WeightsRig} from '../spatial-weights/spatial-weights-harness';
 import {createPartitionLossPorts} from './partition-loss-ports';
 import type {GPUSpatialWeights} from '../../../src/gpu-spatial-analysis/spatial-weights/spatial-weights';
-import {GPURedcapSingleLinkage} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+import {GPUConstrainedSingleLinkageRegions} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {
   computeAZPRegionsOnCPU,
   computeMaxPRegionsOnCPU,
@@ -242,7 +242,7 @@ it('refuses CSR requirement counts without final overflow and unsupported iterat
           output: {labels}
         }),
       (weights: GPUSpatialWeights) =>
-        new GPURedcapSingleLinkage({weights, values, parameters, output: {labels}}),
+        new GPUConstrainedSingleLinkageRegions({weights, values, parameters, output: {labels}}),
       (weights: GPUSpatialWeights) =>
         new GPURegionPartitionEvaluation({weights, values, labels, output: {summary: float(32)}})
     ];

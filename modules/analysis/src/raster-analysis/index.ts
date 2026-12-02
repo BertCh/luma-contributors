@@ -7,12 +7,56 @@ export * from './cost-distance/index';
 export * from './distance-field/index';
 export * from './flow-texture/index';
 export * from './focal-pairs/index';
-export * from './gpu-raster-fill-nodata';
-export * from './gpu-raster-fractional-categorical-statistics';
-export * from './gpu-raster-fractional-coverage';
-export * from './gpu-raster-fractional-zonal-distribution';
-export * from './gpu-raster-rank-filter';
-export * from './gpu-raster-reconstruction';
+export {GPURasterFillNoData} from './gpu-raster-fill-nodata';
+export type {
+  GPURasterFillNoDataOutput,
+  GPURasterFillNoDataProps
+} from './gpu-raster-fill-nodata';
+export {
+  GPURasterFractionalCategoricalStatistics,
+  MAXIMUM_CATEGORY_CAPACITY,
+  MAXIMUM_REFERENCE_TUPLES,
+  MAXIMUM_REFERENCE_ZONE_CATEGORY_GROUPS,
+  MAXIMUM_TUPLES,
+  MAXIMUM_TUPLE_TILE_SIZE,
+  MAXIMUM_ZONE_CATEGORY_GROUPS
+} from './gpu-raster-fractional-categorical-statistics';
+export type {GPURasterFractionalCategoricalStatisticsProps} from './gpu-raster-fractional-categorical-statistics';
+export {
+  GPURasterFractionalCoverage,
+  GPURasterFractionalZonalStatistics,
+  GPU_RASTER_FRACTIONAL_COVERAGE_LOCAL_PARAMETER_LENGTH,
+  GPU_RASTER_FRACTIONAL_COVERAGE_PARAMETER_LENGTH,
+  getGPURasterFractionalCoverageParameterValues
+} from './gpu-raster-fractional-coverage';
+export type {
+  GPURasterFractionalCoverageParameterOptions,
+  GPURasterFractionalCoverageProps,
+  GPURasterFractionalZonalStatisticsProps
+} from './gpu-raster-fractional-coverage';
+export {
+  GPURasterFractionalZonalDistribution,
+  GPU_RASTER_FRACTIONAL_ZONAL_DISTRIBUTION_MAXIMUM_QUANTILES,
+  GPU_RASTER_FRACTIONAL_ZONAL_DISTRIBUTION_MAXIMUM_TUPLES,
+  GPU_RASTER_FRACTIONAL_ZONAL_DISTRIBUTION_STATUS
+} from './gpu-raster-fractional-zonal-distribution';
+export type {
+  GPURasterFractionalZonalDistributionOutput,
+  GPURasterFractionalZonalDistributionProps
+} from './gpu-raster-fractional-zonal-distribution';
+export {GPURasterRankFilter} from './gpu-raster-rank-filter';
+export type {
+  GPURasterRankFilterOutput,
+  GPURasterRankFilterProps
+} from './gpu-raster-rank-filter';
+export {
+  GPURasterFillHoles,
+  GPURasterReconstruction
+} from './gpu-raster-reconstruction';
+export type {
+  GPURasterFillHolesProps,
+  GPURasterReconstructionProps
+} from './gpu-raster-reconstruction';
 export {
   GPURasterReprojection,
   getGPURasterReprojectionParameterValues,
@@ -24,11 +68,47 @@ export type {
   GPURasterReprojectionProps,
   GPURasterReprojectionSettings
 } from './gpu-raster-reprojection';
-export * from './gpu-raster-skeleton';
-export * from './gpu-raster-spectral-indices';
-export * from './gpu-raster-tile-reprojection';
-export * from './gpu-raster-walking-cost';
-export * from './gpu-raster-watershed-segmentation';
+export {
+  GPURasterMedialAxis,
+  GPURasterSkeleton
+} from './gpu-raster-skeleton';
+export type {
+  GPURasterMedialAxisProps,
+  GPURasterSkeletonProps
+} from './gpu-raster-skeleton';
+export {
+  GPURasterEVI,
+  GPURasterNBR,
+  GPURasterNDWI,
+  GPURasterSAVI
+} from './gpu-raster-spectral-indices';
+export type {
+  GPURasterEVIProps,
+  GPURasterNBRProps,
+  GPURasterNDWIProps,
+  GPURasterSAVIProps
+} from './gpu-raster-spectral-indices';
+export {GPURasterTileReprojection} from './gpu-raster-tile-reprojection';
+export type {
+  GPURasterReprojectionSourceTile,
+  GPURasterTileReprojectionOutput,
+  GPURasterTileReprojectionProps
+} from './gpu-raster-tile-reprojection';
+export {
+  GPURasterWalkingCost,
+  GPU_RASTER_WALKING_COST_PARAMETER_LENGTH,
+  getGPURasterWalkingCostParameterValues
+} from './gpu-raster-walking-cost';
+export type {
+  GPURasterWalkingCostModel,
+  GPURasterWalkingCostProps,
+  GPURasterWalkingCostSettings
+} from './gpu-raster-walking-cost';
+export {GPURasterWatershedSegmentation} from './gpu-raster-watershed-segmentation';
+export type {
+  GPURasterWatershedSegmentationProps,
+  GPURasterWatershedSegmentationStatus
+} from './gpu-raster-watershed-segmentation';
 export * from './isolines/index';
 export * from './lagrangian-diagnostics/index';
 export * from './particle-advection/index';

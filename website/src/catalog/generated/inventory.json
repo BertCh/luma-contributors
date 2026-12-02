@@ -626,11 +626,11 @@
           "name": "structures",
           "type": "GPUBuildingStructureGeometry | undefined",
           "optional": true,
-          "jsdoc": "Optional true union/exterior-perimeter analysis."
+          "jsdoc": "Enables union and exterior-perimeter analysis on the supplied upstrea…"
         },
         {
           "name": "output",
-          "type": "Partial<GPUBuildingAdjacencyOutput> | undefined",
+          "type": "Partial<GPUBuildingAdjacencyOutput> | (Partial<Omit<GPUBuil…",
           "optional": true,
           "jsdoc": "Caller-owned result views."
         }
@@ -2949,7 +2949,7 @@
         },
         {
           "name": "bands",
-          "type": "{ keys: GraphDataView<\"uint32\">; counts: GraphDataView<\"uin…",
+          "type": "{ keys: GraphDataView<\"uint32\">; rowCount: GraphDataView<\"u…",
           "optional": false,
           "jsdoc": ""
         },
@@ -3253,12 +3253,6 @@
           "jsdoc": ""
         },
         {
-          "name": "costs",
-          "type": "GraphDataView<\"float32\">",
-          "optional": false,
-          "jsdoc": "Facility-major costs to demand locations, typically from reverse-netw…"
-        },
-        {
           "name": "demand",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
@@ -3287,6 +3281,18 @@
           "type": "Partial<GPUFacilityScenarioOutput> | undefined",
           "optional": true,
           "jsdoc": ""
+        },
+        {
+          "name": "costs",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Raw facility-major costs."
+        },
+        {
+          "name": "matrix",
+          "type": "GPUNetworkCostMatrixResult | undefined",
+          "optional": true,
+          "jsdoc": "Reverse-search result with facilities in rows, demand in columns, and…"
         }
       ],
       "outputs": [
@@ -3465,7 +3471,7 @@
           "name": "table",
           "type": "GPUFleetDwellZoneTableViews",
           "optional": false,
-          "jsdoc": "Per-zone stop count (`counts`), total, mean and longest dwell."
+          "jsdoc": "Per-zone stop count (`rowCount`), total, mean and longest dwell."
         }
       ],
       "outputsExtracted": true,
@@ -3974,28 +3980,28 @@
       ],
       "outputs": [
         {
-          "name": "contributors",
-          "type": "readonly GPUCommandNodeProducer<never>[]",
-          "optional": false,
-          "jsdoc": "Contributors the recipe added to the graph, in declaration (execution…"
-        },
-        {
           "name": "outputs",
           "type": "GPUInterpolationDiagnosticsOutput",
           "optional": false,
           "jsdoc": "Stable named terminal outputs."
         },
         {
+          "name": "contributors",
+          "type": "readonly GPUCommandNodeProducer<never>[]",
+          "optional": false,
+          "jsdoc": "Contributors the recipe added to the graph, in declaration (execution…"
+        },
+        {
           "name": "intermediates",
-          "type": "Record<string, unknown>",
+          "type": "GPUInterpolationDiagnosticsRecipeIntermediates",
           "optional": false,
           "jsdoc": "Useful named ports between stages; graph-owned views are not readback…"
         },
         {
           "name": "status",
-          "type": "GPURecipeStatusPort",
+          "type": "{ stages: readonly [{ stage: \"kriging\"; status: Required<{ …",
           "optional": false,
-          "jsdoc": "GPU-resident completeness and convergence views, grouped by the respo…"
+          "jsdoc": ""
         }
       ],
       "outputsExtracted": true,
@@ -4907,12 +4913,6 @@
           "jsdoc": ""
         },
         {
-          "name": "output",
-          "type": "(Partial<GPULandscapeMetricsOutput> & Partial<GPUPatchProxi…",
-          "optional": true,
-          "jsdoc": "Caller-owned result views."
-        },
-        {
           "name": "width",
           "type": "number",
           "optional": false,
@@ -4995,6 +4995,12 @@
           "type": "\"open\" | \"edge\" | undefined",
           "optional": true,
           "jsdoc": "Treat domain exterior as an edge (default), or leave it open."
+        },
+        {
+          "name": "output",
+          "type": "Partial<GPUPatchProximityOutput> | undefined",
+          "optional": true,
+          "jsdoc": "Caller-owned result views."
         }
       ],
       "outputs": [
@@ -5193,12 +5199,6 @@
               "jsdoc": ""
             },
             {
-              "name": "output",
-              "type": "(Partial<GPULandscapeMetricsOutput> & Partial<GPUPatchProxi…",
-              "optional": true,
-              "jsdoc": "Caller-owned result views."
-            },
-            {
               "name": "width",
               "type": "number",
               "optional": false,
@@ -5281,6 +5281,12 @@
               "type": "\"open\" | \"edge\" | undefined",
               "optional": true,
               "jsdoc": "Treat domain exterior as an edge (default), or leave it open."
+            },
+            {
+              "name": "output",
+              "type": "Partial<GPUPatchProximityOutput> | undefined",
+              "optional": true,
+              "jsdoc": "Caller-owned result views."
             }
           ],
           "outputs": [
@@ -5325,12 +5331,6 @@
               "type": "string | undefined",
               "optional": true,
               "jsdoc": ""
-            },
-            {
-              "name": "output",
-              "type": "(Partial<GPULandscapeMetricsOutput> & Partial<GPUPatchProxi…",
-              "optional": true,
-              "jsdoc": "Caller-owned result views."
             },
             {
               "name": "width",
@@ -5415,6 +5415,12 @@
               "type": "\"open\" | \"edge\" | undefined",
               "optional": true,
               "jsdoc": "Treat domain exterior as an edge (default), or leave it open."
+            },
+            {
+              "name": "output",
+              "type": "(Partial<Omit<GPUPatchProximityBoundaryOutput, \"status\">> &…",
+              "optional": true,
+              "jsdoc": "Caller-owned result views."
             },
             {
               "name": "candidateRadius",
@@ -6984,7 +6990,7 @@
         },
         {
           "name": "randomization",
-          "type": "{ replicates: number; seed: number; swaps?: GraphDataView<\"…",
+          "type": "({ replicates: number; } & ({ seed: number; swaps?: undefin…",
           "optional": true,
           "jsdoc": "Paired within-support baseline/final label exchange, assuming exchang…"
         },
@@ -7016,7 +7022,7 @@
         }
       ],
       "outputsExtracted": true,
-      "summary": "Two-factor Shapley decomposition of the dissimilarity-index change, without randomization inference.",
+      "summary": "Two-factor Shapley decomposition of the dissimilarity-index change with optional randomization inference.",
       "docsSlug": "api/gpu-spatial-analysis/landscape-ecology",
       "lensScenarios": [
         "gpu-spatial-analysis.segregation-decomposition-recipe"
@@ -7135,7 +7141,7 @@
           "name": "occupiedCellsOnly",
           "type": "boolean | undefined",
           "optional": true,
-          "jsdoc": "Include only cells with at least one eligible event across all slices…"
+          "jsdoc": "Restrict inference to cells with at least one eligible event across a…"
         },
         {
           "name": "settings",
@@ -8334,7 +8340,7 @@
         },
         {
           "name": "intermediates",
-          "type": "Record<string, unknown>",
+          "type": "GPUSurfacePreparationRecipeIntermediates",
           "optional": false,
           "jsdoc": "Useful named ports between stages; graph-owned views are not readback…"
         },
@@ -8710,12 +8716,6 @@
               "jsdoc": ""
             },
             {
-              "name": "mode",
-              "type": "\"csr\"",
-              "optional": false,
-              "jsdoc": ""
-            },
-            {
               "name": "maximumDistance",
               "type": "number",
               "optional": false,
@@ -8738,6 +8738,12 @@
               "type": "number | undefined",
               "optional": true,
               "jsdoc": "Dispatch partition only, rounded up to a multiple of 64 for aligned r…"
+            },
+            {
+              "name": "mode",
+              "type": "\"csr\"",
+              "optional": false,
+              "jsdoc": ""
             },
             {
               "name": "tolerance",
@@ -10634,7 +10640,7 @@
           "name": "implementationRevision",
           "type": "string | undefined",
           "optional": true,
-          "jsdoc": "Implementation revision; defaults to `analysis-2026-11-18-review-1`."
+          "jsdoc": "Implementation revision; defaults to `analysis-2026-12-01-release-1`."
         },
         {
           "name": "dependencyRevision",
@@ -14453,7 +14459,7 @@
           "name": "ratios",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional supply-to-demand ratio per facility: `R_j = S_j / sum_i P_i …"
+          "jsdoc": "Optional supply-to-demand ratio per facility: `R_j = S_j / sum_i (P_i…"
         },
         {
           "name": "reachableFacilities",
@@ -14651,7 +14657,7 @@
           "name": "sumScale",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": "Fixed-point scale of `output.sums`, a positive float32 value; a power…"
+          "jsdoc": "Fixed-point scale of `output.fixedPointSum`, a positive float32 value…"
         },
         {
           "name": "output",
@@ -14680,7 +14686,7 @@
           "jsdoc": "64-bit cell identifiers stored as two uint32 words."
         },
         {
-          "name": "counts",
+          "name": "rowCount",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
           "jsdoc": "Optional source-row occupancy per cell."
@@ -14692,25 +14698,25 @@
           "jsdoc": "Occupied rows, retained-input requirement, final overflow and optiona…"
         },
         {
-          "name": "sums",
+          "name": "fixedPointSum",
           "type": "GraphDataView<\"uint32x2\"> | undefined",
           "optional": true,
           "jsdoc": "Fixed-point sums: signed 64-bit two's-complement integers as little-e…"
         },
         {
-          "name": "sumValues",
+          "name": "sum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "`sums / sumScale` as f32, for styling."
+          "jsdoc": "`fixedPointSum / sumScale` as f32, for styling."
         },
         {
-          "name": "minimums",
+          "name": "minimum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Minimum value per cell."
         },
         {
-          "name": "maximums",
+          "name": "maximum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Maximum value per cell."
@@ -15084,7 +15090,7 @@
           "name": "vertexCounts",
           "type": "GraphDataView<\"uint32\"> | GraphVectorView<\"uint32\"> | undef…",
           "optional": true,
-          "jsdoc": "One vertex count per cell: `GPU_CELL_GEOMETRY_VERTEX_COUNTS[family]`,…"
+          "jsdoc": "Number of stored vertices per cell, or `0` for invalid cells."
         },
         {
           "name": "validity",
@@ -15620,7 +15626,7 @@
           "name": "sumScale",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": "Fixed-point scale of `output.sums`, a positive float32 value; a power…"
+          "jsdoc": "Fixed-point scale of `output.fixedPointSum`, a positive float32 value…"
         },
         {
           "name": "scratchMode",
@@ -15765,7 +15771,7 @@
           "jsdoc": "64-bit cell identifiers stored as two uint32 words."
         },
         {
-          "name": "counts",
+          "name": "rowCount",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
           "jsdoc": "Optional source-row occupancy per cell."
@@ -15777,25 +15783,25 @@
           "jsdoc": "Occupied rows, retained-input requirement, final overflow and optiona…"
         },
         {
-          "name": "sums",
+          "name": "fixedPointSum",
           "type": "GraphDataView<\"uint32x2\"> | undefined",
           "optional": true,
           "jsdoc": "Fixed-point sums: signed 64-bit two's-complement integers as little-e…"
         },
         {
-          "name": "sumValues",
+          "name": "sum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "`sums / sumScale` as f32, for styling."
+          "jsdoc": "`fixedPointSum / sumScale` as f32, for styling."
         },
         {
-          "name": "minimums",
+          "name": "minimum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Minimum value per cell."
         },
         {
-          "name": "maximums",
+          "name": "maximum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Maximum value per cell."
@@ -15995,7 +16001,7 @@
           "name": "sumScale",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": "Fixed-point scale of both tables' `sums` (for `'sum'`)."
+          "jsdoc": "Fixed-point scale of both tables' `fixedPointSum` (for `'sum'`)."
         },
         {
           "name": "zScore",
@@ -18304,6 +18310,117 @@
           "exportName": "computeConstrainedDelaunayTriangulationOnCPU"
         }
       }
+    },
+    {
+      "questions": [
+        "which-groups-or-regions"
+      ],
+      "dataKinds": {
+        "input": [
+          "spatial-weights",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "regions",
+          "summary"
+        ]
+      },
+      "symbol": "GPUConstrainedSingleLinkageRegions",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
+      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions.ts",
+      "directory": "gpu-spatial-analysis/redcap-regions",
+      "propsType": "GPUConstrainedSingleLinkageRegionsProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Prefix for generated node IDs."
+        },
+        {
+          "name": "weights",
+          "type": "GPUSpatialWeights",
+          "optional": false,
+          "jsdoc": "Symmetric contiguity weights, as for {@link GPUSpatialWeightsMinimumS…"
+        },
+        {
+          "name": "values",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Attribute table, row-major with `columnCount` columns (`rows * column…"
+        },
+        {
+          "name": "columnCount",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Number of attribute columns."
+        },
+        {
+          "name": "standardize",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Standardise each column to mean 0 and population SD 1 first."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per-frame `uint32` words, see {@link getGPUConstrainedSingleLinkageRe…"
+        },
+        {
+          "name": "componentIterations",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Iterations of the label propagation that names the regions."
+        },
+        {
+          "name": "output",
+          "type": "GPUConstrainedSingleLinkageRegionsOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned outputs."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "labels",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Smallest row index per region once converged, or 0xffffffff throughou…"
+        },
+        {
+          "name": "regionCount",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional one-row region count after the cuts; 0 on weights loss."
+        },
+        {
+          "name": "status",
+          "type": "(GPUIterationStatusPort & { invalidCount?: GraphDataView<\"u…",
+          "optional": true,
+          "jsdoc": "Optional status scalars (one uint32 row each): `converged` is 1 when …"
+        }
+      ],
+      "outputsExtracted": true,
+      "summary": "Cuts the heaviest edges of the contiguity-constrained single-linkage tree to form regions.",
+      "docsSlug": "api/gpu-spatial-analysis/geographical-detector-redcap-entropy",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "group-and-regional-analysis",
+        "domain": "regional-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "spatial-weights",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "regions",
+          "summary"
+        ]
+      },
+      "cpuTwin": "none"
     },
     {
       "questions": [
@@ -20939,12 +21056,6 @@
       ],
       "outputs": [
         {
-          "name": "count",
-          "type": "GPUStatusScalar | undefined",
-          "optional": true,
-          "jsdoc": "Number of usable rows or elements written."
-        },
-        {
           "name": "includedCount",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
@@ -21098,12 +21209,6 @@
         }
       ],
       "outputs": [
-        {
-          "name": "count",
-          "type": "GPUStatusScalar | undefined",
-          "optional": true,
-          "jsdoc": "Number of usable rows or elements written."
-        },
         {
           "name": "includedCount",
           "type": "GraphDataView<\"uint32\"> | undefined",
@@ -25012,7 +25117,7 @@
           "jsdoc": "Optional 6561-valued ternary pattern code, sum of `(digit + 1) * 3^di…"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-pixel 1 where the geomorphon is valid, else 0."
@@ -26132,7 +26237,7 @@
           "name": "sumScale",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": "Fixed-point scale of the `sums` words only, a positive float32: one u…"
+          "jsdoc": "Fixed-point scale of the `fixedPointSum` words only, a positive float…"
         },
         {
           "name": "scaleMode",
@@ -26167,7 +26272,7 @@
           "jsdoc": "Distinct keys ascending, same format as the input keys."
         },
         {
-          "name": "counts",
+          "name": "rowCount",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
           "jsdoc": "Valid rows per group (mask set and key valid, regardless of value fin…"
@@ -26470,25 +26575,25 @@
           "jsdoc": "Distinct cell keys in ascending key order (`cellCapacity` entries); u…"
         },
         {
-          "name": "counts",
+          "name": "rowCount",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
-          "jsdoc": "Rows per cell (`cellCapacity` entries); 0 for unused entries."
+          "jsdoc": "Input rows per cell after excluding masked-out rows, rows with non-fi…"
         },
         {
-          "name": "sums",
+          "name": "sum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional per-cell sum of `values`, in row order within the cell (`cel…"
+          "jsdoc": "Optional per-cell float32 sum of `values` (`cellCapacity` entries)."
         },
         {
-          "name": "minimums",
+          "name": "minimum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-cell minimum of `values`."
         },
         {
-          "name": "maximums",
+          "name": "maximum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-cell maximum of `values`."
@@ -26501,7 +26606,7 @@
         }
       ],
       "outputsExtracted": true,
-      "summary": "Aggregates points that `GPUHealpixPointToCell` keyed into HEALPix cells: the distinct cells in key order with their row counts and, for a `…",
+      "summary": "Aggregates points that `GPUHealpixPointToCell` keyed into HEALPix cells: the distinct cells in key order with `rowCount` and optional `sum`…",
       "docsSlug": "api/gpu-spatial-analysis/healpix-cells-dggs-json",
       "lensScenarios": [],
       "ontology": {
@@ -27283,7 +27388,7 @@
           "name": "radii",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
-          "jsdoc": "Strictly increasing positive radii, validated on the GPU."
+          "jsdoc": "Positive, finite, strictly increasing radii, validated on the GPU for…"
         },
         {
           "name": "output",
@@ -28225,9 +28330,9 @@
         },
         {
           "name": "neighbors",
-          "type": "GPUSpatialWeights",
+          "type": "JacquezNeighborhood",
           "optional": false,
-          "jsdoc": "Spatial k-nearest-neighbor list, a self-join {@link GPUSpatialWeights…"
+          "jsdoc": "Spatial k-nearest-neighbor list, a self-join CSR: row `i` lists the `…"
         },
         {
           "name": "times",
@@ -28975,7 +29080,7 @@
         },
         {
           "name": "status",
-          "type": "{ invalidCount?: GraphDataView<\"uint32\"> | undefined; uncer…",
+          "type": "{ invalidCount?: GraphDataView<\"uint32\"> | undefined; unres…",
           "optional": true,
           "jsdoc": "Optional diagnostic counts."
         }
@@ -30162,7 +30267,7 @@
           "name": "grid",
           "type": "GPURasterMetadata",
           "optional": false,
-          "jsdoc": "Output raster grid: its width and height size the kernels."
+          "jsdoc": "Output raster grid."
         },
         {
           "name": "stepCount",
@@ -30194,7 +30299,7 @@
           "name": "values",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
-          "jsdoc": "Row-major LIC values in `[0, 1]`, `width * height` rows, row 0 with t…"
+          "jsdoc": "Row-major LIC values in `[0, 1]`, `width * height` rows, in grid inde…"
         },
         {
           "name": "speeds",
@@ -31954,7 +32059,7 @@
           "jsdoc": "Optional local dominance per pixel, NaN where the center is invalid."
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-pixel 1 where the center elevation is valid, else 0."
@@ -32427,7 +32532,7 @@
           "name": "neighborhoodOffsets",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional CSR offsets (query count + 1) replacing fixed candidate row …"
+          "jsdoc": "Optional CSR offsets (query count + 1)."
         },
         {
           "name": "neighborhoodCapacity",
@@ -33116,7 +33221,7 @@
           "name": "neighborhoodOffsets",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional CSR offsets from GPUNeighborSearch; replaces fixed candidate…"
+          "jsdoc": "Optional CSR offsets."
         },
         {
           "name": "neighborhoodCapacity",
@@ -33154,7 +33259,7 @@
           "name": "status",
           "type": "StatusRows",
           "optional": false,
-          "jsdoc": "0 success; 1 no usable neighborhood; 2 deficient polynomial/kernel ra…"
+          "jsdoc": "0 success; 1 invalid offsets or no usable neighborhood; 2 deficient p…"
         }
       ],
       "outputsExtracted": true,
@@ -34323,7 +34428,7 @@
         },
         {
           "name": "output",
-          "type": "{ edgeVolumes: GraphDataView<\"uint32\">; transitions?: Omit<…",
+          "type": "{ edgeVolumes: GraphDataView<\"uint32\">; transitions?: Match…",
           "optional": false,
           "jsdoc": ""
         }
@@ -34337,7 +34442,7 @@
         },
         {
           "name": "transitions",
-          "type": "Omit<GPUFlowAggregationOutput, \"zoneOutWeights\" | \"zoneInWe…",
+          "type": "MatchedEdgeTransitions | undefined",
           "optional": true,
           "jsdoc": "Optional turning movements: a {@link GPUFlowAggregationOutput} whose …"
         },
@@ -35318,7 +35423,7 @@
           "name": "status",
           "type": "{ candidateOverflow?: GraphDataView<\"uint32\"> | undefined; …",
           "optional": true,
-          "jsdoc": "Optional status scalars."
+          "jsdoc": "Status scalars."
         }
       ],
       "outputsExtracted": true,
@@ -36234,7 +36339,7 @@
           "jsdoc": "Optional relief per pixel, in elevation units times exaggeration, NaN…"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-pixel 1 where the center elevation is valid, else 0."
@@ -36335,12 +36440,6 @@
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
           "jsdoc": "Required per-row completion evidence; see GPU_LOCAL_VARIABILITY_STATU…"
-        },
-        {
-          "name": "count",
-          "type": "GPUStatusScalar | undefined",
-          "optional": true,
-          "jsdoc": "Number of usable rows or elements written."
         },
         {
           "name": "includedCount",
@@ -37024,7 +37123,7 @@
           "name": "distanceFloor",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": "Lower bound on the distance in the inverse-distance rule, so coincide…"
+          "jsdoc": "Lower bound on the distance in the inverse-distance rule to avoid div…"
         },
         {
           "name": "output",
@@ -39515,7 +39614,7 @@
           "name": "excludedEventIds",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
-          "jsdoc": "Query's coincident event row for leave-one-out, or 0xffffffff."
+          "jsdoc": "Per-query leave-one-out event row in [0, eventCount)."
         },
         {
           "name": "output",
@@ -49100,7 +49199,7 @@
           "name": "mean",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "`sum / count`."
+          "jsdoc": "`sum / validCount`."
         },
         {
           "name": "sum",
@@ -49127,16 +49226,16 @@
           "jsdoc": "Smallest valid layer value."
         },
         {
-          "name": "counts",
-          "type": "GraphDataView<\"uint32\"> | undefined",
-          "optional": true,
-          "jsdoc": "Number of valid layers, written for every cell (0 where `mask` is zer…"
-        },
-        {
           "name": "standardDeviation",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Population standard deviation, `sqrt(sum (v - mean)^2 / n)` (divisor …"
+        },
+        {
+          "name": "validCount",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Number of valid layers, written for every cell (0 where `mask` is zer…"
         },
         {
           "name": "majority",
@@ -50314,7 +50413,7 @@
           "name": "status",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional `[executedIterations, changedLabels, converged]`."
+          "jsdoc": "Optional `[iterationCount, changedLabels, converged]`."
         }
       ],
       "outputsExtracted": true,
@@ -52012,7 +52111,7 @@
         },
         {
           "name": "noDataPolicy",
-          "type": "\"ignore\" | \"strict\" | \"propagate\" | undefined",
+          "type": "\"ignore\" | \"propagate\" | undefined",
           "optional": true,
           "jsdoc": "Defaults to ignore: drop a pair if either calibrated observation is i…"
         },
@@ -52492,19 +52591,19 @@
       ],
       "outputs": [
         {
-          "name": "means",
+          "name": "mean",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
           "jsdoc": ""
         },
         {
-          "name": "populationVariances",
+          "name": "populationVariance",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Weighted population variance, M2 / W, where W is the sum of valid wei…"
         },
         {
-          "name": "sampleVariances",
+          "name": "sampleVariance",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
           "jsdoc": "Reliability-weighted sample variance, M2 / (W - W2 / W)."
@@ -52516,13 +52615,13 @@
           "jsdoc": "Kish support W * W / W2; each distinct source cell is one observation."
         },
         {
-          "name": "weightSums",
+          "name": "weightSum",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
           "jsdoc": ""
         },
         {
-          "name": "squaredWeightSums",
+          "name": "squaredWeightSum",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
           "jsdoc": ""
@@ -52677,7 +52776,7 @@
         },
         {
           "name": "output",
-          "type": "{ totals: GraphDataView<\"float32\">; means: GraphDataView<\"f…",
+          "type": "{ totals: GraphDataView<\"float32\">; mean: GraphDataView<\"fl…",
           "optional": false,
           "jsdoc": ""
         }
@@ -52690,7 +52789,7 @@
           "jsdoc": "Extensive totals retain input units; density/intensive integrals have…"
         },
         {
-          "name": "means",
+          "name": "mean",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
           "jsdoc": "Coverage-fraction weighted mean in input units, independent of the ar…"
@@ -53243,16 +53342,16 @@
           "jsdoc": "Per zone: points whose cell holds the zone."
         },
         {
-          "name": "sums",
-          "type": "GraphDataView<\"float32\"> | undefined",
-          "optional": true,
-          "jsdoc": "Per zone: sum of finite `values` of the zone's points (non-finite val…"
-        },
-        {
           "name": "boundaryCounts",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Per zone: points counted in `counts[zone]` that fall in a boundary ce…"
+        },
+        {
+          "name": "sums",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Per zone: sum of finite `values` of the zone's points (non-finite val…"
         },
         {
           "name": "unassignedBoundaryCount",
@@ -54323,9 +54422,9 @@
         },
         {
           "name": "noDataPolicy",
-          "type": "\"ignore\" | \"strict\" | \"propagate\" | undefined",
+          "type": "\"ignore\" | \"propagate\" | undefined",
           "optional": true,
-          "jsdoc": "Defaults to propagate; strict is an alias."
+          "jsdoc": "Defaults to propagate."
         },
         {
           "name": "output",
@@ -54986,9 +55085,9 @@
         },
         {
           "name": "noDataPolicy",
-          "type": "\"strict\" | \"propagate\" | \"renormalize\" | undefined",
+          "type": "\"propagate\" | \"renormalize\" | undefined",
           "optional": true,
-          "jsdoc": "Defaults to propagate."
+          "jsdoc": "Defaults to propagate, which requires every positive-weight interpola…"
         },
         {
           "name": "parameters",
@@ -55230,7 +55329,7 @@
           "jsdoc": "Sampled value per point; NaN outside the extent, for nodata results a…"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional `1` where the sampled value is not NaN, otherwise `0`."
@@ -56655,7 +56754,7 @@
         },
         {
           "name": "output",
-          "type": "{ values: RasterTimeSeriesView<\"float32\", Rows>; counts: Ra…",
+          "type": "{ values: RasterTimeSeriesView<\"float32\", Rows>; validCount…",
           "optional": false,
           "jsdoc": ""
         }
@@ -56668,10 +56767,10 @@
           "jsdoc": ""
         },
         {
-          "name": "counts",
+          "name": "validCount",
           "type": "RasterTimeSeriesView<\"uint32\", Rows>",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Accepted observations per cell, or per fitting window for Savitzky–Go…"
         },
         {
           "name": "chosenSlice",
@@ -56979,9 +57078,9 @@
         },
         {
           "name": "noDataPolicy",
-          "type": "\"strict\" | \"propagate\" | \"renormalize\" | undefined",
+          "type": "\"propagate\" | \"renormalize\" | undefined",
           "optional": true,
-          "jsdoc": "Defaults to propagate."
+          "jsdoc": "Defaults to propagate, which requires every positive-weight interpola…"
         },
         {
           "name": "sourceGrid",
@@ -57531,7 +57630,7 @@
           "name": "sumOrder",
           "type": "GPURasterZonalStatisticsSumOrder | undefined",
           "optional": true,
-          "jsdoc": "Accumulation order for `sums` and `means`."
+          "jsdoc": "Accumulation order for `sum` and `mean`."
         },
         {
           "name": "output",
@@ -57542,37 +57641,37 @@
       ],
       "outputs": [
         {
-          "name": "cellCounts",
+          "name": "cellCount",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Per zone: cells whose zone ID is in range and not ignored, regardless…"
         },
         {
-          "name": "valueCounts",
+          "name": "validCount",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Per zone: cells with a valid, finite calibrated value."
         },
         {
-          "name": "sums",
+          "name": "sum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Per zone: sum of valid calibrated values (0 for empty zones)."
         },
         {
-          "name": "means",
+          "name": "mean",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Per zone: mean of valid calibrated values (NaN for zones without vali…"
         },
         {
-          "name": "minimums",
+          "name": "minimum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Per zone: minimum valid calibrated value (NaN for zones without valid…"
         },
         {
-          "name": "maximums",
+          "name": "maximum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Per zone: maximum valid calibrated value (NaN for zones without valid…"
@@ -57584,28 +57683,28 @@
           "jsdoc": "Optional one-row status words, rewritten on every encoding."
         },
         {
-          "name": "weightSums",
+          "name": "weightSum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Per zone: sum of the cell weights of valid values."
         },
         {
-          "name": "variances",
+          "name": "sampleVariance",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Per zone: unbiased sample variance of the valid values."
         },
         {
-          "name": "populationVariances",
+          "name": "populationVariance",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "Per zone: corrected squared deviations divided by sum of weights (pop…"
+          "jsdoc": "Per zone: corrected squared deviations divided by `n` (uniform) or `V…"
         },
         {
-          "name": "standardDeviations",
+          "name": "standardDeviation",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "Per zone: `sqrt(variances)`, the sample standard deviation (divisor `…"
+          "jsdoc": "Per zone: square root of `sampleVariance`."
         },
         {
           "name": "sourceZoneIds",
@@ -57925,117 +58024,6 @@
         "outputs": [
           "lines",
           "polygons"
-        ]
-      },
-      "cpuTwin": "none"
-    },
-    {
-      "questions": [
-        "which-groups-or-regions"
-      ],
-      "dataKinds": {
-        "input": [
-          "spatial-weights",
-          "attributes",
-          "parameters"
-        ],
-        "output": [
-          "regions",
-          "summary"
-        ]
-      },
-      "symbol": "GPURedcapSingleLinkage",
-      "kind": "class",
-      "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
-      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage.ts",
-      "directory": "gpu-spatial-analysis/redcap-regions",
-      "propsType": "GPURedcapSingleLinkageProps",
-      "props": [
-        {
-          "name": "id",
-          "type": "string | undefined",
-          "optional": true,
-          "jsdoc": "Prefix for generated node IDs."
-        },
-        {
-          "name": "weights",
-          "type": "GPUSpatialWeights",
-          "optional": false,
-          "jsdoc": "Symmetric contiguity weights, as for {@link GPUSpatialWeightsMinimumS…"
-        },
-        {
-          "name": "values",
-          "type": "GraphDataView<\"float32\">",
-          "optional": false,
-          "jsdoc": "Attribute table, row-major with `columnCount` columns (`rows * column…"
-        },
-        {
-          "name": "columnCount",
-          "type": "number | undefined",
-          "optional": true,
-          "jsdoc": "Number of attribute columns."
-        },
-        {
-          "name": "standardize",
-          "type": "boolean | undefined",
-          "optional": true,
-          "jsdoc": "Standardise each column to mean 0 and population SD 1 first."
-        },
-        {
-          "name": "parameters",
-          "type": "GraphDataView<\"uint32\">",
-          "optional": false,
-          "jsdoc": "Per-frame `uint32` words, see {@link getGPURedcapSingleLinkageParamet…"
-        },
-        {
-          "name": "componentIterations",
-          "type": "number | undefined",
-          "optional": true,
-          "jsdoc": "Iterations of the label propagation that names the regions."
-        },
-        {
-          "name": "output",
-          "type": "GPURedcapSingleLinkageOutput",
-          "optional": false,
-          "jsdoc": "Caller-owned outputs."
-        }
-      ],
-      "outputs": [
-        {
-          "name": "labels",
-          "type": "GraphDataView<\"uint32\">",
-          "optional": false,
-          "jsdoc": "Smallest row index per region once converged, or 0xffffffff throughou…"
-        },
-        {
-          "name": "regionCount",
-          "type": "GraphDataView<\"uint32\"> | undefined",
-          "optional": true,
-          "jsdoc": "Optional one-row region count after the cuts; 0 on weights loss."
-        },
-        {
-          "name": "status",
-          "type": "(GPUIterationStatusPort & { invalidCount?: GraphDataView<\"u…",
-          "optional": true,
-          "jsdoc": "Optional status scalars (one uint32 row each): `converged` is 1 when …"
-        }
-      ],
-      "outputsExtracted": true,
-      "summary": "Contiguity-constrained single-linkage clustering: the single-linkage dendrogram of the contiguity graph cut at `k` regions, the region coun…",
-      "docsSlug": "api/gpu-spatial-analysis/geographical-detector-redcap-entropy",
-      "lensScenarios": [],
-      "ontology": {
-        "capability": "group-and-regional-analysis",
-        "domain": "regional-analysis",
-        "stage": "analyze",
-        "inputs": [
-          "spatial-weights",
-          "attributes",
-          "parameters"
-        ],
-        "outputs": [
-          "regions",
-          "summary"
         ]
       },
       "cpuTwin": "none"
@@ -58521,7 +58509,7 @@
           "jsdoc": "Optional packed RGBA8 grey (`pack4x8unorm`, red in the low byte, alph…"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-pixel 1 where every layer is finite, else 0."
@@ -58654,7 +58642,7 @@
           "jsdoc": "Packed RGBA8 color per pixel (`pack4x8unorm`, red in the low byte, al…"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Per-pixel 1 where every output is valid, else 0."
@@ -59382,7 +59370,7 @@
         },
         {
           "name": "circular",
-          "type": "Omit<GPUCircularStatisticsContract, \"angleUnit\" | \"origin\">…",
+          "type": "GPUCircularStatisticsContract",
           "optional": false,
           "jsdoc": "Angular units and origin affect meanAngle and bins; moments are compu…"
         },
@@ -60038,12 +60026,6 @@
           "type": "ClassificationRowView<\"uint32\", Rows> | undefined",
           "optional": true,
           "jsdoc": "Optional row-aligned packed or chunked `uint32` mask, one entry per s…"
-        },
-        {
-          "name": "validity",
-          "type": "ClassificationRowView<\"uint32\", Rows> | undefined",
-          "optional": true,
-          "jsdoc": ""
         },
         {
           "name": "domain",
@@ -61527,7 +61509,7 @@
           "jsdoc": "Optional relief per pixel, `verticalExaggeration * (z - mean_r(z))`, …"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-pixel 1 where the center elevation is valid, else 0."
@@ -62083,7 +62065,7 @@
           "jsdoc": "Energy in Wh/m^2 on the (inclined) surface summed over the sun table."
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Per-pixel 1 where every output is valid, else 0."
@@ -65076,7 +65058,7 @@
         },
         {
           "name": "constraint",
-          "type": "\"origin\" | \"unconstrained\" | \"destination\" | \"doubly\"",
+          "type": "\"unconstrained\" | \"origin\" | \"destination\" | \"doubly\"",
           "optional": false,
           "jsdoc": ""
         },
@@ -68568,7 +68550,7 @@
       "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
       "sourceFile": "modules/analysis/src/gpu-spatial-analysis/global-coordinates/gpu-spherical-convex-contains.ts",
       "directory": "gpu-spatial-analysis/global-coordinates",
-      "propsType": "GPUSphericalConvexContainsProps< QueryRows, SelectorRows, Co",
+      "propsType": "GPUSphericalConvexContainsProps<QueryRows, SelectorRows, Con",
       "props": [
         {
           "name": "id",
@@ -72437,7 +72419,7 @@
           "name": "sourceCounts",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
-          "jsdoc": "Source rows represented by each output row."
+          "jsdoc": "Number of represented source rows per live output row."
         },
         {
           "name": "rowStatus",
@@ -72952,7 +72934,7 @@
         },
         {
           "name": "incidence",
-          "type": "\"surface\" | \"none\" | undefined",
+          "type": "\"none\" | \"surface\" | undefined",
           "optional": true,
           "jsdoc": "Surface cosine or beam availability."
         },
@@ -74699,19 +74681,19 @@
       ],
       "outputs": [
         {
-          "name": "counts",
+          "name": "validCount",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
-          "jsdoc": "Rows reduced into each slot."
+          "jsdoc": "Accepted rows per slot, excluding NaN values."
         },
         {
-          "name": "minimums",
+          "name": "minimum",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
           "jsdoc": "Minimum value per slot; NaN for an empty slot."
         },
         {
-          "name": "maximums",
+          "name": "maximum",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
           "jsdoc": "Maximum value per slot; NaN for an empty slot."
@@ -75146,7 +75128,7 @@
           "jsdoc": "Horizon angle in degrees along the sun azimuth."
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Per-pixel 1 where the center elevation is valid, else 0."
@@ -75752,7 +75734,7 @@
           "jsdoc": "Optional multi-radius ring curvature (mt-image): per ring of radius `…"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-pixel 1 where every requested output is valid, else 0."
@@ -76142,7 +76124,7 @@
           "jsdoc": "Hillshade per pixel in `[0, 1]`."
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Per-pixel 1 where every output is valid, else 0."
@@ -76937,7 +76919,7 @@
           "jsdoc": "Anisotropic sky-view factor per pixel (Kokalj and Somrak 2019, RVT `a…"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Per-pixel 1 where the center elevation is valid, else 0."
@@ -77552,7 +77534,7 @@
           "jsdoc": "Float32 heights, one per pixel."
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
           "jsdoc": "Uint32 validity, one per pixel: 1 for decoded heights, 0 for nodata."
@@ -77653,7 +77635,7 @@
           "jsdoc": "Optional roughness: maximum minus minimum elevation of the 3x3 window."
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-pixel 1 where every output is valid, else 0."
@@ -77767,7 +77749,7 @@
           "jsdoc": "Repaired heights, one float32 per pixel."
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
           "jsdoc": "Usability (0 or 1) per pixel."
@@ -77915,7 +77897,7 @@
           "name": "lengths",
           "type": "GraphDataView<\"float32\">",
           "optional": false,
-          "jsdoc": "Reach lengths in affine units by default or ground metres in geograph…"
+          "jsdoc": "Tree-ordered reach lengths in affine units by default or ground metre…"
         },
         {
           "name": "reachCount",
@@ -78378,7 +78360,7 @@
           "jsdoc": "Optional per-pixel radius in cells of the scale with the largest |DEV…"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-pixel 1 where the centre elevation is valid, else 0."
@@ -78488,7 +78470,7 @@
           "jsdoc": "Optional vector ruggedness measure per pixel in `[0, 1]`; NaN where i…"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-pixel 1 where the output is valid, else 0."
@@ -78846,7 +78828,7 @@
           "jsdoc": "Optional standardized positions: two planes of `width * height` value…"
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional per-pixel 1 where the class is valid, else 0."
@@ -78955,7 +78937,7 @@
           "jsdoc": "Texture shade per pixel, in elevation units times `gain`."
         },
         {
-          "name": "outputValidity",
+          "name": "validity",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Per-pixel 1 where the center elevation is valid, else 0."
@@ -79732,7 +79714,7 @@
           "name": "maximumGap",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional per-frame gap limit, one float32 row in the timestamps' unit."
+          "jsdoc": "Optional per-frame gap limit, read from the first float32 row in the …"
         },
         {
           "name": "cellSize",
@@ -79780,7 +79762,7 @@
         }
       ],
       "outputsExtracted": true,
-      "summary": "Exact encounters between trajectories, the MobilityDB `tdwithin` / `nearestApproachDistance` question on the raw samples: tracks move linea…",
+      "summary": "Continuous-time encounters between trajectories, the MobilityDB `tdwithin` / `nearestApproachDistance` question on the raw samples: tracks …",
       "docsSlug": "api/gpu-spatial-analysis/operators-lines",
       "lensScenarios": [
         "gpu-spatial-analysis.trajectory-closest-approach"
@@ -80093,30 +80075,18 @@
           "name": "temporalContext",
           "type": "GPUTemporalContext | undefined",
           "optional": true,
-          "jsdoc": "Optional declaration of the time column; see `GPUTrajectoryGeometryPo…"
-        },
-        {
-          "name": "times",
-          "type": "GraphDataView<\"float32\"> | GraphDataView<\"uint32x2\"> | unde…",
-          "optional": true,
-          "jsdoc": "Time rows, as `timestamps` of the trajectory port."
-        },
-        {
-          "name": "offsets",
-          "type": "GraphDataView<\"uint32\"> | undefined",
-          "optional": true,
-          "jsdoc": "Track-to-row offsets with one terminal entry, as `trackOffsets` of th…"
+          "jsdoc": "Optional declaration of what `timestamps` mean: `float32` rows are `f…"
         },
         {
           "name": "timestamps",
-          "type": "GraphDataView<\"float32\"> | GraphDataView<\"uint32x2\"> | unde…",
-          "optional": true,
+          "type": "GraphDataView<\"float32\"> | GraphDataView<\"uint32x2\">",
+          "optional": false,
           "jsdoc": ""
         },
         {
           "name": "trackOffsets",
-          "type": "GraphDataView<\"uint32\"> | undefined",
-          "optional": true,
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
           "jsdoc": "Track-to-position offsets with one terminal entry."
         }
       ],
@@ -80555,7 +80525,7 @@
         }
       ],
       "outputsExtracted": true,
-      "summary": "Point-centred speed and acceleration outliers (review finding FX-08): unlike the `'step'` test of `addTrackQualityRecipe`, which flags the …",
+      "summary": "Point-centred speed and acceleration outliers (review finding FX-08).",
       "docsSlug": "api/gpu-spatial-analysis/movement-semantics",
       "lensScenarios": [],
       "ontology": {
@@ -80949,7 +80919,7 @@
           "name": "maximumGap",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional per-frame gap limit, one float32 row in the timestamps' unit…"
+          "jsdoc": "Optional per-frame gap limit for `spacing: 'clock'` and `'time'`, rea…"
         },
         {
           "name": "output",
@@ -81042,7 +81012,7 @@
           "name": "timeOrigin",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
-          "jsdoc": "Word `times` only: per-frame `[low, high]` uint32 origin."
+          "jsdoc": "Word `timestamps` only: per-frame `[low, high]` uint32 origin."
         },
         {
           "name": "parameters",
@@ -81108,30 +81078,18 @@
           "name": "temporalContext",
           "type": "GPUTemporalContext | undefined",
           "optional": true,
-          "jsdoc": "Optional declaration of the time column; see `GPUTrajectoryGeometryPo…"
-        },
-        {
-          "name": "times",
-          "type": "GraphDataView<\"float32\"> | GraphDataView<\"uint32x2\"> | unde…",
-          "optional": true,
-          "jsdoc": "Time rows, as `timestamps` of the trajectory port."
-        },
-        {
-          "name": "offsets",
-          "type": "GraphDataView<\"uint32\"> | undefined",
-          "optional": true,
-          "jsdoc": "Track-to-row offsets with one terminal entry, as `trackOffsets` of th…"
+          "jsdoc": "Optional declaration of what `timestamps` mean: `float32` rows are `f…"
         },
         {
           "name": "timestamps",
-          "type": "GraphDataView<\"float32\"> | GraphDataView<\"uint32x2\"> | unde…",
-          "optional": true,
+          "type": "GraphDataView<\"float32\"> | GraphDataView<\"uint32x2\">",
+          "optional": false,
           "jsdoc": ""
         },
         {
           "name": "trackOffsets",
-          "type": "GraphDataView<\"uint32\"> | undefined",
-          "optional": true,
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
           "jsdoc": "Track-to-position offsets with one terminal entry."
         }
       ],
@@ -81459,7 +81417,7 @@
           "name": "status",
           "type": "GPUCardinalityPort & GPUOverflowStatusPort & GPUCandidateSt…",
           "optional": false,
-          "jsdoc": "Segment count; `overflow` is 1 when segments or rows exceeded a capac…"
+          "jsdoc": "Count of retained whole segments."
         },
         {
           "name": "positions",
@@ -82311,7 +82269,7 @@
           "name": "totalMass",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional one row: the fixed-order float32 total mass, with rounding a…"
+          "jsdoc": "Optional one row: the raw fixed-order float32 total mass, or positive…"
         }
       ],
       "outputsExtracted": true,
@@ -82411,19 +82369,19 @@
       ],
       "outputs": [
         {
-          "name": "counts",
+          "name": "validCount",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
-          "jsdoc": "Binned rows per (cell, period): exact."
+          "jsdoc": "Rows with finite values binned per (cell, period): exact."
         },
         {
-          "name": "sums",
+          "name": "sum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Sum of the binned values per (cell, period), the exact 96-bit fixed-p…"
         },
         {
-          "name": "means",
+          "name": "mean",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Mean rounded directly from the retained exact total and integer finit…"
@@ -84113,70 +84071,70 @@
       ],
       "outputs": [
         {
-          "name": "counts",
+          "name": "pointCount",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Points assigned to the feature, regardless of value validity."
         },
         {
-          "name": "valueCounts",
+          "name": "validCount",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Assigned points with a finite value (and a finite weight when weights…"
         },
         {
-          "name": "sums",
+          "name": "sum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "`sum(v)`, or `sum(w * v)` with weights, over value-valid rows, omitti…"
         },
         {
-          "name": "weightSums",
+          "name": "weightSum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "`sum(w)` over value-valid rows, including rows whose product is omitt…"
         },
         {
-          "name": "means",
+          "name": "mean",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "`sum(v) / valueCount`, or `sum(w * v) / sum(w)` with weights."
+          "jsdoc": "`sum(v) / validCount`, or `sum(w * v) / sum(w)` with weights."
         },
         {
-          "name": "minima",
+          "name": "minimum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Minimum of the valid values, never weighted."
         },
         {
-          "name": "maxima",
+          "name": "maximum",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Maximum of the valid values, never weighted."
         },
         {
-          "name": "variances",
+          "name": "variance",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
           "jsdoc": "Unbiased sample variance of the valid values."
         },
         {
-          "name": "standardDeviations",
+          "name": "standardDeviation",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "`sqrt(variances)`; NaN for NaN or negative variance."
+          "jsdoc": "Sample standard deviation, the square root of the variance computed w…"
         },
         {
           "name": "densities",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "`counts / area` when the area is finite and positive, otherwise NaN."
+          "jsdoc": "`pointCount / area` when the area is finite and positive, otherwise N…"
         },
         {
           "name": "weightedDensities",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "`weightSums / area` (weighted density) when the area is finite and po…"
+          "jsdoc": "`weightSum / area` (weighted density) when the area is finite and pos…"
         },
         {
           "name": "featureAreas",
@@ -84305,7 +84263,7 @@
           "name": "leafCapacity",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": "Power-of-two BVH leaf slots."
+          "jsdoc": "Power-of-two BVH leaf slots, at least the edge count."
         },
         {
           "name": "spatialSort",
@@ -84317,7 +84275,7 @@
           "name": "maximumGap",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional per-frame gap limit, one float32 row in the timestamps' unit."
+          "jsdoc": "Optional per-frame gap limit, read from the first row of a nonempty f…"
         },
         {
           "name": "output",

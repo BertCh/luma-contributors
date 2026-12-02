@@ -46,27 +46,27 @@ export type ZonalStatisticsExtentStatistic =
 /** Which statistics must be computed for one set of requested outputs. @internal */
 export type ZonalStatisticsPlan = {
   /** Per-feature assigned point counts are needed. */
-  needCounts: boolean;
+  needPointCount: boolean;
   /** Per-feature counts of value-valid rows are needed. */
-  needValueCounts: boolean;
+  needValidCount: boolean;
   /** Per-feature sums are needed. */
-  needSums: boolean;
+  needSum: boolean;
   /** Per-feature weight sums are needed. */
-  needWeightSums: boolean;
+  needWeightSum: boolean;
   /** Per-feature means are needed. */
-  needMeans: boolean;
+  needMean: boolean;
   /** Per-feature minima are needed. */
-  needMinima: boolean;
+  needMinimum: boolean;
   /** Per-feature maxima are needed. */
-  needMaxima: boolean;
+  needMaximum: boolean;
   /** Per-feature densities are needed. */
   needDensities: boolean;
   /** Per-feature weight-sum densities are needed. */
   needWeightedDensities: boolean;
   /** Per-feature variances or standard deviations are needed. */
-  needVariances: boolean;
+  needVariance: boolean;
   /** Per-feature sums of squared weights are needed (weighted variances). */
-  needWeightSquareSums: boolean;
+  needWeightSquareSum: boolean;
   /** The GPU must compute polygon areas (otherwise caller `areas` are used or areas are not needed). */
   needGPUAreas: boolean;
   /** Any statistic that depends on a per-point value is needed. */
@@ -77,19 +77,19 @@ export type ZonalStatisticsPlan = {
 export type ZonalStatisticsPlanInput = {
   /** Requested outputs, reduced to presence flags. */
   outputs: {
-    counts: boolean;
-    valueCounts: boolean;
-    sums: boolean;
-    weightSums: boolean;
-    means: boolean;
-    minima: boolean;
-    maxima: boolean;
+    pointCount: boolean;
+    validCount: boolean;
+    sum: boolean;
+    weightSum: boolean;
+    mean: boolean;
+    minimum: boolean;
+    maximum: boolean;
     densities: boolean;
     featureAreas: boolean;
     extent: boolean;
     weightedDensities?: boolean;
-    variances?: boolean;
-    standardDeviations?: boolean;
+    variance?: boolean;
+    standardDeviation?: boolean;
   };
   /** Statistic that `extent` summarizes. */
   extentStatistic?: ZonalStatisticsExtentStatistic;
@@ -105,33 +105,34 @@ export type ZonalStatisticsPlanInput = {
 export function getZonalStatisticsPlan(input: ZonalStatisticsPlanInput): ZonalStatisticsPlan {
   const {outputs, extentStatistic, hasWeights, hasAreas} = input;
   const extent = outputs.extent ? extentStatistic : undefined;
-  const needVariances = Boolean(outputs.variances || outputs.standardDeviations);
+  const needVariance = Boolean(outputs.variance || outputs.standardDeviation);
   const needWeightedDensities = Boolean(outputs.weightedDensities);
-  const needMeans = outputs.means || extent === 'mean' || needVariances;
+  const needMean = outputs.mean || extent === 'mean' || needVariance;
   const needDensities = outputs.densities || extent === 'density';
-  const needMinima = outputs.minima || extent === 'minimum';
-  const needMaxima = outputs.maxima || extent === 'maximum';
-  const needSums = outputs.sums || needMeans || extent === 'sum';
-  const needValueCounts = outputs.valueCounts || ((needMeans || needVariances) && !hasWeights);
-  const needWeightSums =
-    outputs.weightSums || ((needMeans || needVariances) && hasWeights) || needWeightedDensities;
-  const needCounts = outputs.counts || needDensities || outputs.extent || extent === 'count';
+  const needMinimum = outputs.minimum || extent === 'minimum';
+  const needMaximum = outputs.maximum || extent === 'maximum';
+  const needSum = outputs.sum || needMean || extent === 'sum';
+  const needValidCount = outputs.validCount || ((needMean || needVariance) && !hasWeights);
+  const needWeightSum =
+    outputs.weightSum || ((needMean || needVariance) && hasWeights) || needWeightedDensities;
+  const needPointCount =
+    outputs.pointCount || needDensities || outputs.extent || extent === 'count';
   return {
-    needCounts,
+    needPointCount,
     // Variances need the valid-row count to require at least two rows, weighted or not.
-    needValueCounts: needValueCounts || needVariances,
-    needSums,
-    needWeightSums,
-    needMeans,
-    needMinima,
-    needMaxima,
+    needValidCount: needValidCount || needVariance,
+    needSum,
+    needWeightSum,
+    needMean,
+    needMinimum,
+    needMaximum,
     needDensities,
     needWeightedDensities,
-    needVariances,
-    needWeightSquareSums: needVariances && hasWeights,
+    needVariance,
+    needWeightSquareSum: needVariance && hasWeights,
     needGPUAreas: outputs.featureAreas || ((needDensities || needWeightedDensities) && !hasAreas),
     needValueStatistics:
-      needValueCounts || needVariances || needSums || needWeightSums || needMinima || needMaxima
+      needValidCount || needVariance || needSum || needWeightSum || needMinimum || needMaximum
   };
 }
 
@@ -150,13 +151,21 @@ const FINITE_HELPERS = /* wgsl */ `
 const FLOAT32_MAXIMUM: f32 = 3.402823466e+38;
 ${IS_FINITE_VALUE_WGSL}`;
 
-const QUOTIENT_HELPERS = /* wgsl */ `${FINITE_HELPERS}
+/** Float32 classification and quotient helpers for zonal statistic kernels. @internal */
+export const ZONAL_QUOTIENT_HELPERS = /* wgsl */ `${FINITE_HELPERS}
 ${SCALED_QUOTIENT_WGSL}
 fn getZonalQuotient(numerator: f32, denominator: f32) -> f32 {
   if (isFiniteValue(numerator) && isFiniteValue(denominator) && denominator != 0.0) {
     return getScaledQuotient(numerator, denominator, 1.0, 0);
   }
   return numerator / denominator;
+}`;
+
+/** The ordinary reliability-weight denominator, including the signed-weight path. @internal */
+export const ZONAL_WEIGHT_DENOMINATOR_WGSL = /* wgsl */ `
+fn getZonalWeightDenominator(weightSum: f32, squares: f32) -> f32 {
+  if (weightSum == 0.0) { return 0.0; }
+  return weightSum - getZonalQuotient(squares, weightSum);
 }`;
 
 /** Rows produced by the per-point prepare kernels. @internal */
@@ -393,7 +402,7 @@ export function createZonalStatisticsMeanNode<Parameters>(
     variant: 'means',
     bindings,
     invocationCount: props.featureCount,
-    declarations: QUOTIENT_HELPERS,
+    declarations: ZONAL_QUOTIENT_HELPERS,
     body: weighted
       ? `let weightSum = weightSums[weightSumsOffset + index];
   var mean = ${ZONAL_STATISTICS_NAN_BITS};
@@ -431,7 +440,7 @@ export function createZonalStatisticsDensityNode<Parameters>(
       {name: 'densities', view: props.densities, type: 'u32', access: 'read_write'}
     ],
     invocationCount: props.featureCount,
-    declarations: QUOTIENT_HELPERS,
+    declarations: ZONAL_QUOTIENT_HELPERS,
     body: `let area = areas[areasOffset + index];
   var density = ${ZONAL_STATISTICS_NAN_BITS};
   if (isFiniteValue(area) && area > 0.0) {
@@ -527,7 +536,7 @@ export function createZonalStatisticsWeightedDensityNode<Parameters>(
       {name: 'densities', view: props.weightedDensities, type: 'u32', access: 'read_write'}
     ],
     invocationCount: props.featureCount,
-    declarations: QUOTIENT_HELPERS,
+    declarations: ZONAL_QUOTIENT_HELPERS,
     body: `let area = areas[areasOffset + index];
   var density = ${ZONAL_STATISTICS_NAN_BITS};
   if (isFiniteValue(area) && area > 0.0) {
@@ -670,7 +679,7 @@ export function createZonalStatisticsRefinedMeanNode<Parameters>(
     variant: weighted ? 'refined-means-weighted' : 'refined-means',
     bindings,
     invocationCount: props.featureCount,
-    declarations: QUOTIENT_HELPERS,
+    declarations: ZONAL_QUOTIENT_HELPERS,
     body: `let mean = means[meansOffset + index];
   let total = ${weighted ? 'weightSums[weightSumsOffset + index]' : 'f32(valueCounts[valueCountsOffset + index])'};
   var refined = mean;
@@ -702,12 +711,15 @@ export function createZonalStatisticsVarianceNode<Parameters>(
     linearDeviationSums?: GraphDataView<'float32'>;
     weightSums?: GraphDataView<'float32'>;
     weightSquareSums?: GraphDataView<'float32'>;
+    weightDenominators?: GraphDataView<'float32'>;
     minimumWeights?: GraphDataView<'float32'>;
     variances?: GraphDataView<'float32'>;
     standardDeviations?: GraphDataView<'float32'>;
   }
 ): GPUCommandNode<Parameters> {
-  const weighted = Boolean(props.weightSums && props.weightSquareSums);
+  const weightStatistic = props.weightDenominators ?? props.weightSquareSums;
+  const weightStatisticName = props.weightDenominators ? 'weightDenominators' : 'weightSquareSums';
+  const weighted = Boolean(props.weightSums && weightStatistic);
   const bindings: WGSLKernelBinding[] = [
     {name: 'valueCounts', view: props.valueCounts, type: 'u32', access: 'read'},
     {name: 'squaredDeviationSums', view: props.squaredDeviationSums, type: 'f32', access: 'read'}
@@ -723,7 +735,7 @@ export function createZonalStatisticsVarianceNode<Parameters>(
   if (weighted) {
     bindings.push(
       {name: 'weightSums', view: props.weightSums!, type: 'f32', access: 'read'},
-      {name: 'weightSquareSums', view: props.weightSquareSums!, type: 'f32', access: 'read'}
+      {name: weightStatisticName, view: weightStatistic!, type: 'f32', access: 'read'}
     );
   }
   if (weighted && props.minimumWeights) {
@@ -751,19 +763,18 @@ export function createZonalStatisticsVarianceNode<Parameters>(
     variant: `${weighted ? 'variances-weighted' : 'variances'}${props.linearDeviationSums ? '-corrected' : ''}`,
     bindings,
     invocationCount: props.featureCount,
-    declarations: QUOTIENT_HELPERS,
+    declarations: `${ZONAL_QUOTIENT_HELPERS}
+${weighted && !props.weightDenominators ? ZONAL_WEIGHT_DENOMINATOR_WGSL : ''}`,
     body: `let valueCount = valueCounts[valueCountsOffset + index];
   var variance = ${ZONAL_STATISTICS_NAN_BITS};
   var deviation = ${ZONAL_STATISTICS_NAN_BITS};
-  var denominator = 0.0;
-  ${
+  let denominator = ${
     weighted
-      ? `let weightSum = weightSums[weightSumsOffset + index];
-  if (weightSum != 0.0) {
-    denominator = weightSum - getZonalQuotient(weightSquareSums[weightSquareSumsOffset + index], weightSum);
-  }`
-      : 'denominator = f32(valueCount) - 1.0;'
-  }
+      ? props.weightDenominators
+        ? 'weightDenominators[weightDenominatorsOffset + index]'
+        : 'getZonalWeightDenominator(weightSums[weightSumsOffset + index], weightSquareSums[weightSquareSumsOffset + index])'
+      : 'f32(valueCount) - 1.0'
+  };
   var squaredDeviationSum = squaredDeviationSums[squaredDeviationSumsOffset + index];
   ${
     props.linearDeviationSums

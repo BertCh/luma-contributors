@@ -282,7 +282,7 @@ it('tiled two-variable Geary and LOSH match a four-row closed form', async () =>
         output: {
           statistic: geary.view,
           status: rig.output('uint32', 4).view,
-          count: population.view
+          includedCount: population.view
         }
       }),
       new GPULocalSpatialHeteroscedasticity({

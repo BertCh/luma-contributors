@@ -422,20 +422,14 @@ export function readLatestVerificationReceipt(rootDirectory) {
   return readOptionalJson(join(rootDirectory, '.typecheck/verify/latest.json'));
 }
 
-/** Past suite durations are planning hints. Missing and invalid reports are ignored. */
-export function readHeadlessDurations(
-  rootDirectory,
-  receipt = readLatestVerificationReceipt(rootDirectory)
-) {
-  const durations = new Map();
-  const reports = receipt?.inventories?.headless?.reports;
-  if (!Array.isArray(reports)) return {};
+function* readDurationReports(rootDirectory, reports) {
+  if (!Array.isArray(reports)) return;
   const reportDirectory = resolve(rootDirectory, '.typecheck/verify');
   let canonicalReportDirectory;
   try {
     canonicalReportDirectory = join(realpathSync(rootDirectory), '.typecheck/verify');
   } catch {
-    return {};
+    return;
   }
   for (const evidence of reports) {
     if (typeof evidence?.file !== 'string') continue;
@@ -453,23 +447,103 @@ export function readHeadlessDurations(
     }
     if (!resolvedFile.startsWith(canonicalReportDirectory + sep)) continue;
     const report = readOptionalJson(resolvedFile);
-    if (!Array.isArray(report?.testResults)) continue;
+    if (Array.isArray(report?.testResults)) yield {evidence, report};
+  }
+}
+
+function getSuiteDurationSeconds(suite) {
+  if (
+    typeof suite?.name !== 'string' ||
+    !Number.isFinite(suite.startTime) ||
+    !Number.isFinite(suite.endTime) ||
+    suite.endTime < suite.startTime
+  )
+    return undefined;
+  const seconds = (suite.endTime - suite.startTime) / 1000;
+  return Number.isFinite(seconds) ? seconds : undefined;
+}
+
+function getRepositoryRelativeFile(rootDirectory, absolutePath) {
+  const file = relative(rootDirectory, absolutePath);
+  if (!file || isAbsolute(file) || file === '..' || file.startsWith(`..${sep}`)) return undefined;
+  return file.split(sep).join('/');
+}
+
+/** Past suite durations are planning hints. Missing and invalid reports are ignored. */
+export function readHeadlessDurations(
+  rootDirectory,
+  receipt = readLatestVerificationReceipt(rootDirectory)
+) {
+  const durations = new Map();
+  for (const {report} of readDurationReports(
+    rootDirectory,
+    receipt?.inventories?.headless?.reports
+  )) {
     for (const suite of report.testResults) {
-      if (
-        typeof suite?.name !== 'string' ||
-        !Number.isFinite(suite.startTime) ||
-        !Number.isFinite(suite.endTime) ||
-        suite.endTime < suite.startTime
-      )
+      const seconds = getSuiteDurationSeconds(suite);
+      if (seconds === undefined) continue;
+      const file = getRepositoryRelativeFile(rootDirectory, resolve(rootDirectory, suite.name));
+      if (file) durations.set(file, seconds);
+    }
+  }
+  return Object.fromEntries(durations);
+}
+
+function getNodeDurationFile(rootDirectory, canonicalRoot, name) {
+  if (!isAbsolute(name)) return undefined;
+  const file =
+    getRepositoryRelativeFile(rootDirectory, name) ??
+    getRepositoryRelativeFile(canonicalRoot, name);
+  if (!file) return undefined;
+  try {
+    return getRepositoryRelativeFile(canonicalRoot, realpathSync(name));
+  } catch (error) {
+    // A historical receipt can include files that have since been removed.
+    return error.code === 'ENOENT' ? file : undefined;
+  }
+}
+
+/** Read measured Node suites in a verify receipt's inventory, skipping unavailable evidence. */
+export function readNodeDurations(
+  rootDirectory,
+  receipt = readLatestVerificationReceipt(rootDirectory)
+) {
+  const inventory = receipt?.inventories?.node;
+  if (!Array.isArray(inventory?.selected)) return {};
+  let canonicalRoot;
+  try {
+    canonicalRoot = realpathSync(rootDirectory);
+  } catch {
+    return {};
+  }
+  const selected = new Set(inventory.selected);
+  const seen = new Set();
+  const durations = new Map();
+  for (const {evidence, report} of readDurationReports(rootDirectory, inventory.reports)) {
+    if (
+      evidence.outcome === 'failed' ||
+      report.success !== true ||
+      report.numFailedTests > 0 ||
+      report.numFailedTestSuites > 0
+    )
+      continue;
+    for (const suite of report.testResults) {
+      const seconds = getSuiteDurationSeconds(suite);
+      if (seconds === undefined) continue;
+      const file = getNodeDurationFile(rootDirectory, canonicalRoot, suite.name);
+      if (!file || !selected.has(file)) continue;
+      if (seen.has(file)) {
+        durations.delete(file);
         continue;
-      const file = relative(rootDirectory, resolve(rootDirectory, suite.name));
-      const seconds = (suite.endTime - suite.startTime) / 1000;
+      }
+      seen.add(file);
       if (
-        file &&
-        !isAbsolute(file) &&
-        file !== '..' &&
-        !file.startsWith(`..${sep}`) &&
-        Number.isFinite(seconds)
+        suite.status === 'passed' &&
+        Array.isArray(suite.assertionResults) &&
+        suite.assertionResults.every(assertion =>
+          ['passed', 'skipped', 'todo'].includes(assertion?.status)
+        ) &&
+        suite.assertionResults.some(assertion => assertion?.status === 'passed')
       )
         durations.set(file, seconds);
     }

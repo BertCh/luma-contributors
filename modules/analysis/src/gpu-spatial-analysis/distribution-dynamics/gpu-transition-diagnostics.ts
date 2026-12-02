@@ -10,6 +10,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {captureWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
@@ -139,7 +140,9 @@ function captureGPUTransitionDiagnosticsProps(
       homogeneity,
       steadyStates,
       stateSparsity,
-      status: status ? {converged: status.converged} : undefined
+      status: status
+        ? captureWritableStatusFields(id ?? 'transition-diagnostics', status, ['converged'])
+        : undefined
     }
   };
 }

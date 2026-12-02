@@ -25,26 +25,29 @@ export function getGPUPointCloudGridParameterValues(
   settings: GPUPointCloudGridSettings
 ): Float32Array {
   const identifier = 'gpu-pointcloud-grid';
+  const inputOrigin = settings.origin;
+  const cellSize = settings.cellSize;
+  const length = Array.isArray(inputOrigin) ? inputOrigin.length : 0;
+  const origin =
+    (length === 2 || length === 3) &&
+    Object.hasOwn(inputOrigin, 0) &&
+    Object.hasOwn(inputOrigin, 1) &&
+    (length === 2 || Object.hasOwn(inputOrigin, 2))
+      ? Array.from({length}, (_, axis) => inputOrigin[axis])
+      : undefined;
   validateRequirement(
     identifier,
-    settings.origin.length === 2 || settings.origin.length === 3,
-    'origin must hold two or three coordinates'
+    origin !== undefined,
+    'origin must hold two or three populated coordinates'
   );
-  settings.origin.forEach((value, axis) =>
-    validateFiniteNumber(identifier, `origin[${axis}]`, value)
-  );
-  validateFiniteNumber(identifier, 'cellSize', settings.cellSize);
+  origin.forEach((value, axis) => validateFiniteNumber(identifier, `origin[${axis}]`, value));
+  validateFiniteNumber(identifier, 'cellSize', cellSize);
   validateRequirement(
     identifier,
-    Math.fround(settings.cellSize) > 0,
+    Math.fround(cellSize) > 0,
     'cellSize must be positive in float32'
   );
-  return new Float32Array([
-    settings.origin[0],
-    settings.origin[1],
-    settings.origin[2] ?? 0,
-    settings.cellSize
-  ]);
+  return Float32Array.of(origin[0], origin[1], origin[2] ?? 0, cellSize);
 }
 
 /** Validate optional borrowed grid parameters once at contributor construction. */

@@ -10,6 +10,7 @@ export type {
 export {
   getGPULineIntegralConvolutionParameterValues,
   getGPULineIntegralConvolutionUint32ParameterValues,
+  GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT,
   GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH,
   GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH
 } from './line-integral-convolution-parameters';

@@ -65,7 +65,7 @@ for (const fixture of CURVATURE_FIXTURES)
           cellSizeMode: 'web-mercator',
           output: {
             curvatures,
-            outputValidity: importGraphBuffer(graph, 'validity', outputValidity, 'uint32', count)
+            validity: importGraphBuffer(graph, 'validity', outputValidity, 'uint32', count)
           }
         })
       );

@@ -372,33 +372,35 @@ it('ratio hull kernels pass the WGSL audit (execution is covered by the headless
   expect(memory).toBeDefined();
 });
 
-it('convex skeleton emits a rectangle ridge and rejects a concave source', () => {
-  for (const coordinates of [
-    [0, 0, 4, 0, 4, 2, 0, 2],
-    [0, 0, 4, 0, 1, 1, 0, 2]
-  ]) {
-    const {graph, memory, geometry} = createFixture(coordinates);
-    const output = {
-      segments: createTransientView(graph, 'segments', 'float32x4', 8),
-      sourceEdges: createTransientView(graph, 'edges', 'uint32x2', 8),
-      offsetPositions: createTransientView(graph, 'offset', 'float32x2', 4),
-      status: createTransientView(graph, 'status', 'uint32x4', 1)
-    };
-    const nodes = new GPUConvexStraightSkeleton({
-      positions: geometry.positions,
-      ringOffsets: geometry.ringOffsets,
-      maximumVertices: 4,
-      offsetDistance: 0.5,
-      output
-    }).getCommandNodes(graph);
-    for (const {source, constants} of getGPUCommandNodeKernelSources(nodes)) {
-      expect(auditWGSLModule(source, constants)).toEqual([]);
-    }
-    executeCommandNodesOnCPU(nodes, memory);
-    expect(Array.from(memory.readUint32(output.status))).toEqual(
-      coordinates[4] === 4 ? [5, 5, 4, 0] : [0, 0, 0, 1]
-    );
+it.each([
+  {name: 'rectangle', coordinates: [0, 0, 4, 0, 4, 2, 0, 2], expected: [5, 5, 4, 0]},
+  {name: 'concave ring', coordinates: [0, 0, 4, 0, 1, 1, 0, 2], expected: [0, 0, 0, 1]},
+  {
+    name: 'twice-traversed square',
+    coordinates: [0, 0, 2, 0, 2, 2, 0, 2, 0, 0, 2, 0, 2, 2, 0, 2],
+    expected: [0, 0, 0, 1]
   }
+])('convex skeleton handles a $name', ({coordinates, expected}) => {
+  const {graph, memory, geometry} = createFixture(coordinates);
+  const output = {
+    segments: createTransientView(graph, 'segments', 'float32x4', 16),
+    sourceEdges: createTransientView(graph, 'edges', 'uint32x2', 16),
+    offsetPositions: createTransientView(graph, 'offset', 'float32x2', 8),
+    status: createTransientView(graph, 'status', 'uint32x4', 1)
+  };
+  const nodes = new GPUConvexStraightSkeleton({
+    positions: geometry.positions,
+    ringOffsets: geometry.ringOffsets,
+    maximumVertices: 8,
+    segmentCapacity: 16,
+    offsetDistance: 0.25,
+    output
+  }).getCommandNodes(graph);
+  for (const {source, constants} of getGPUCommandNodeKernelSources(nodes)) {
+    expect(auditWGSLModule(source, constants)).toEqual([]);
+  }
+  executeCommandNodesOnCPU(nodes, memory);
+  expect(Array.from(memory.readUint32(output.status))).toEqual(expected);
 });
 
 it('polygon precision and loop-removal composition kernels pass static WGSL audit', () => {

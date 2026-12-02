@@ -70,9 +70,9 @@ export type ValueCubeEvent = {
 };
 
 export type ValueCubeOracle = {
-  counts: number[];
-  sums: number[];
-  means: number[];
+  validCount: number[];
+  sum: number[];
+  mean: number[];
   invalidCount: number;
 };
 
@@ -97,5 +97,5 @@ export function computeValueCubeOracle(
   const counts = binValues.map(values => values.length);
   const sums = binValues.map(values => getExactFloat32Sum(values));
   const means = binValues.map(getExactFloat32Mean);
-  return {counts, sums, means, invalidCount};
+  return {validCount: counts, sum: sums, mean: means, invalidCount};
 }

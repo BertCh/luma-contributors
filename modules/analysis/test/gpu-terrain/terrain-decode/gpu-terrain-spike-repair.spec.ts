@@ -95,7 +95,7 @@ async function runRepair(
     },
     output: {
       values: importGraphBuffer(graph, 'values', outputs.values, 'float32', pixelCount),
-      outputValidity: importGraphBuffer(graph, 'validity', outputs.validity, 'uint32', pixelCount),
+      validity: importGraphBuffer(graph, 'validity', outputs.validity, 'uint32', pixelCount),
       labels: importGraphBuffer(graph, 'labels', outputs.labels, 'uint32', pixelCount),
       statistics: importGraphBuffer(graph, 'statistics', outputs.statistics, 'uint32', 5),
       status: {

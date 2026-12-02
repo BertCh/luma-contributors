@@ -69,7 +69,7 @@ for (const fixture of RELIEF_CASES) {
           parameters: parameters.importToGraph(graph),
           output: {
             relief: importGraphBuffer(graph, 'relief', outputs.relief, 'float32', count),
-            outputValidity: importGraphBuffer(graph, 'validity', outputs.validity, 'uint32', count)
+            validity: importGraphBuffer(graph, 'validity', outputs.validity, 'uint32', count)
           }
         })
       );

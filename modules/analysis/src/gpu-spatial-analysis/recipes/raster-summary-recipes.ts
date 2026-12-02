@@ -225,7 +225,7 @@ exposed[exposedOffset + index] = select(missing, select(0.0, weight, value >= th
         producerOverflow: props.producerOverflow,
         values: {id: name, format: 'float32', storage: {kind: 'buffer', values}},
         zoneCapacity: props.zoneCount,
-        output: {sums, status: {overflow, incomplete: candidateOverflow}}
+        output: {sum: sums, status: {overflow, incomplete: candidateOverflow}}
       })
     );
     stages.push({stage: `${name}-population`, status: {overflow, candidateOverflow}});
@@ -372,7 +372,7 @@ changed[changedOffset + index] = select(missing, select(0.0, area, abs(delta) >=
         producerOverflow: props.producerOverflow,
         values: {id: name, format: 'float32', storage: {kind: 'buffer', values}},
         zoneCapacity: props.zoneCount,
-        output: {sums, status: {overflow, incomplete: candidateOverflow}}
+        output: {sum: sums, status: {overflow, incomplete: candidateOverflow}}
       })
     );
     stages.push({stage: `${name}-area`, status: {overflow, candidateOverflow}});
@@ -388,8 +388,8 @@ changed[changedOffset + index] = select(missing, select(0.0, area, abs(delta) >=
       values: {id: 'difference', format: 'float32', storage: {kind: 'buffer', values: difference}},
       zoneCapacity: props.zoneCount,
       output: {
-        valueCounts: validCounts,
-        means: meanChanges,
+        validCount: validCounts,
+        mean: meanChanges,
         status: {overflow: summaryOverflow, incomplete: summaryIncomplete}
       }
     })

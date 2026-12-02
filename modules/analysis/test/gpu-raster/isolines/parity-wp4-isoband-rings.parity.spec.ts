@@ -16,6 +16,7 @@ import {compareRoundFour} from '../../oracles/parity-wp4-round4-compare';
 import {compareContourRings} from '../../oracles/parity-wp4-contour-compare';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {makeContourTestGrid} from './isolines-oracle';
 
 for (const scene of ringCases) {
   it(`GPUIsobandRings scikit-image/Shapely parity: ${scene.name}`, async () => {
@@ -56,11 +57,10 @@ for (const scene of ringCases) {
           getGPUIsobandsParameterValues(
             {
               breakCount: scene.breaks.length,
-              extent: [0, 0, scene.width, scene.height],
               firstBand: scene.firstBand,
               lastBand: scene.lastBand
             },
-            grid
+            makeContourTestGrid(grid, [0, 0, scene.width, scene.height])
           )
         ),
         edgeCapacity,

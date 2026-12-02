@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isobands-parameters';
 import {createTransientView} from '@luma.gl/graph/gpu-core';
 import {Texture} from '@luma.gl/core';
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
@@ -16,7 +17,7 @@ it('accepts a published band at the isoband-ring public surface', () => {
     grid,
     values: band,
     breaks: view('float32', 1),
-    parameters: view('float32', 12),
+    parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH),
     edgeCapacity: 32,
     output: {
       ringOffsets: view('uint32', 9),
@@ -47,7 +48,7 @@ function createRingProps() {
       grid,
       values: band,
       breaks: view('float32', 1),
-      parameters: view('float32', 12),
+      parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH),
       edgeCapacity: 32,
       output: {
         ringOffsets: view('uint32', 9),

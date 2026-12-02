@@ -34,7 +34,7 @@ export type RealizedViewModel = {
     loopId: string;
     label: string;
     maximumIterations?: number;
-    executedIterations?: number;
+    iterationCount?: number;
     /** Proven executed iterations when other declared iterations remain unresolved. */
     executedIterationsLowerBound?: number;
     gated: boolean;
@@ -118,7 +118,7 @@ export function buildRealizedViewModel(context: ViewContext): RealizedViewModel 
     const evidence = [...iterations.values()];
     const count = evidence.filter(value => value === true).length;
     const loop = loopMap.get(loopId)!;
-    if (evidence.every(value => value !== undefined)) loop.executedIterations = count;
+    if (evidence.every(value => value !== undefined)) loop.iterationCount = count;
     else if (count > 0) loop.executedIterationsLowerBound = count;
   }
   // A contributor's own GPU iteration counter, read back as `executed iterations: <loop id>`,
@@ -139,7 +139,7 @@ export function buildRealizedViewModel(context: ViewContext): RealizedViewModel 
       label: loopReference,
       gated: true
     };
-    loop.executedIterations = count;
+    loop.iterationCount = count;
     delete loop.executedIterationsLowerBound;
     loopMap.set(loopId, loop);
   }
@@ -534,8 +534,8 @@ export const REALIZED_VIEW: ViewRegistration<RealizedViewModel> = {
     keyNumber: {
       label: 'iterations executed',
       value:
-        model.loops.length > 0 && model.loops.every(loop => loop.executedIterations !== undefined)
-          ? model.loops.reduce((sum, loop) => sum + (loop.executedIterations ?? 0), 0)
+        model.loops.length > 0 && model.loops.every(loop => loop.iterationCount !== undefined)
+          ? model.loops.reduce((sum, loop) => sum + (loop.iterationCount ?? 0), 0)
           : 'unknown'
     },
     facts: [

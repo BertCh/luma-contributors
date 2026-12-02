@@ -18,8 +18,10 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 
 /** @typedef {'static'|'side-effect'|'dynamic'|'type'|'type-reference'|'require'|'url'|'reference'} ImportKind */
 /** @typedef {{specifier: string, names: '*' | string[], kind: ImportKind, requiredNames?: string[]}} ImportRecord */
-/** @typedef {{specifier: string, name: string, imported: string, kind: 'static'|'type'}} NamedExport */
-/** @typedef {{specifier: string, kind: 'static'|'type'}} StarExport */
+/** @typedef {'static'|'type'} ExportKind */
+/** @typedef {{name: string, kind: ExportKind}} LocalExport */
+/** @typedef {{specifier: string, name: string, imported: string, kind: ExportKind}} NamedExport */
+/** @typedef {{specifier: string, kind: ExportKind}} StarExport */
 /**
  * @typedef {object} FileRecord
  * @property {string} path
@@ -29,7 +31,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
  * @property {ImportRecord[]} imports
  * @property {NamedExport[]} namedReexports
  * @property {StarExport[]} starReexports
- * @property {string[]} localExports
+ * @property {LocalExport[]} localExports
  * @property {boolean} ownCode
  * @property {string[][]} globs Each call has its own include and exclude patterns.
  * @property {(string|null)[]} [globBases] Optional Vite base per glob call.
@@ -71,7 +73,7 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
  * @property {(path: string, importer: string) => string | undefined} [barrelThrough]
  */
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 const GRAPH_ROOTS = ['modules', 'test', 'examples/deck', 'website', 'scripts'];
 const STRUCTURE_ROOTS = new Set([
   '.',
@@ -699,14 +701,28 @@ function isImportMetaProperty(typescript, node, property) {
   );
 }
 
-function recordImport(typescript, record, clause, specifier) {
+/** @param {Map<string, ExportKind>} kinds @param {string} name @param {ExportKind} kind */
+function addExportKind(kinds, name, kind) {
+  if (!kinds.has(name) || kind === 'static') kinds.set(name, kind);
+}
+
+function recordImport(typescript, record, clause, specifier, bindingsByName) {
   if (!clause) {
     record.imports.push({specifier, names: '*', kind: 'side-effect'});
     return;
   }
   const bindings = clause.namedBindings;
-  if (clause.name || (bindings && typescript.isNamespaceImport(bindings))) {
-    const kind = clause.isTypeOnly ? 'type' : 'static';
+  const namespace = bindings && typescript.isNamespaceImport(bindings);
+  const kind = clause.isTypeOnly ? 'type' : 'static';
+  if (clause.name) addExportKind(bindingsByName, clause.name.text, kind);
+  if (namespace) {
+    addExportKind(bindingsByName, bindings.name.text, kind);
+  } else {
+    for (const binding of bindings?.elements ?? []) {
+      addExportKind(bindingsByName, binding.name.text, binding.isTypeOnly ? 'type' : kind);
+    }
+  }
+  if (clause.name || namespace) {
     if (clause.name && kind === 'static') {
       // Keep the existing whole-module route while recording the names ESM must resolve.
       const requiredNames = ['default'];
@@ -734,16 +750,22 @@ function recordImport(typescript, record, clause, specifier) {
   if (types.length) record.imports.push({specifier, names: types, kind: 'type'});
 }
 
-function recordExports(typescript, record, statement, locals) {
+function recordExports(typescript, record, statement, localAliases) {
   const clause = statement.exportClause;
   const specifier = literalText(typescript, statement.moduleSpecifier);
+  const kind = statement.isTypeOnly ? 'type' : 'static';
   if (specifier === undefined) {
     if (clause && typescript.isNamedExports(clause)) {
-      for (const binding of clause.elements) locals.add(binding.name.text);
+      for (const binding of clause.elements) {
+        localAliases.push({
+          name: binding.name.text,
+          localName: (binding.propertyName ?? binding.name).text,
+          kind: binding.isTypeOnly ? 'type' : kind
+        });
+      }
     }
     return;
   }
-  const kind = statement.isTypeOnly ? 'type' : 'static';
   if (!clause) {
     record.starReexports.push({specifier, kind});
     if (kind === 'type') record.imports.push({specifier, names: '*', kind});
@@ -765,10 +787,18 @@ function recordExports(typescript, record, statement, locals) {
 }
 
 function parseStatements(typescript, sourceFile, record) {
-  const locals = new Set();
-  function addBinding(binding) {
-    if (typescript.isIdentifier(binding)) locals.add(binding.text);
-    else for (const element of binding.elements) if (element.name) addBinding(element.name);
+  const bindingsByName = new Map();
+  const locals = new Map();
+  const localAliases = [];
+  function addVariableBinding(binding, exported) {
+    if (typescript.isIdentifier(binding)) {
+      addExportKind(bindingsByName, binding.text, 'static');
+      if (exported) addExportKind(locals, binding.text, 'static');
+    } else {
+      for (const element of binding.elements) {
+        if (element.name) addVariableBinding(element.name, exported);
+      }
+    }
   }
   for (const statement of sourceFile.statements) {
     const imports = typescript.isImportDeclaration(statement);
@@ -784,36 +814,57 @@ function parseStatements(typescript, sourceFile, record) {
     if (imports) {
       const specifier = literalText(typescript, statement.moduleSpecifier);
       if (specifier !== undefined)
-        recordImport(typescript, record, statement.importClause, specifier);
-    } else if (
-      typescript.isImportEqualsDeclaration(statement) &&
-      typescript.isExternalModuleReference(statement.moduleReference)
-    ) {
-      const specifier = literalText(typescript, statement.moduleReference.expression);
-      if (specifier !== undefined) {
-        record.imports.push({
-          specifier,
-          names: '*',
-          kind: statement.isTypeOnly ? 'type' : 'require'
-        });
+        recordImport(typescript, record, statement.importClause, specifier, bindingsByName);
+    } else if (typescript.isImportEqualsDeclaration(statement)) {
+      if (typescript.isExternalModuleReference(statement.moduleReference)) {
+        const specifier = literalText(typescript, statement.moduleReference.expression);
+        if (specifier !== undefined) {
+          record.imports.push({
+            specifier,
+            names: '*',
+            kind: statement.isTypeOnly ? 'type' : 'require'
+          });
+        }
       }
     } else if (exports) {
-      recordExports(typescript, record, statement, locals);
+      recordExports(typescript, record, statement, localAliases);
     } else if (typescript.isExportAssignment(statement)) {
-      locals.add(statement.isExportEquals ? 'export=' : 'default');
-    }
-    if (statement.modifiers?.some(({kind}) => kind === typescript.SyntaxKind.ExportKeyword)) {
-      if (statement.modifiers.some(({kind}) => kind === typescript.SyntaxKind.DefaultKeyword)) {
-        locals.add('default');
-      } else if (typescript.isVariableStatement(statement)) {
-        for (const declaration of statement.declarationList.declarations)
-          addBinding(declaration.name);
-      } else if (statement.name && typescript.isIdentifier(statement.name)) {
-        locals.add(statement.name.text);
+      const name = statement.isExportEquals ? 'export=' : 'default';
+      if (typescript.isIdentifier(statement.expression)) {
+        localAliases.push({name, localName: statement.expression.text, kind: 'static'});
+      } else {
+        addExportKind(locals, name, 'static');
       }
     }
+    const exported = statement.modifiers?.some(
+      ({kind}) => kind === typescript.SyntaxKind.ExportKeyword
+    );
+    const kind =
+      typescript.isTypeAliasDeclaration(statement) ||
+      typescript.isInterfaceDeclaration(statement) ||
+      (typescript.isImportEqualsDeclaration(statement) && statement.isTypeOnly)
+        ? 'type'
+        : 'static';
+    const localName =
+      statement.name && typescript.isIdentifier(statement.name) ? statement.name.text : undefined;
+    if (localName !== undefined) addExportKind(bindingsByName, localName, kind);
+    if (typescript.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        addVariableBinding(declaration.name, exported);
+      }
+    } else if (exported) {
+      const name = statement.modifiers.some(
+        ({kind}) => kind === typescript.SyntaxKind.DefaultKeyword
+      )
+        ? 'default'
+        : localName;
+      if (name !== undefined) addExportKind(locals, name, kind);
+    }
   }
-  record.localExports = [...locals].sort();
+  for (const {name, localName, kind} of localAliases) {
+    addExportKind(locals, name, kind === 'type' ? kind : (bindingsByName.get(localName) ?? kind));
+  }
+  record.localExports = [...locals].map(([name, kind]) => ({name, kind}));
 }
 
 function parseExpressions(typescript, sourceFile, record, harvest, scanImports, scanBindings) {
@@ -1094,24 +1145,32 @@ function createSourceFile(typescript, path, text) {
   return typescript.createSourceFile(path, text, typescript.ScriptTarget.Latest, false, kind);
 }
 
+/**
+ * Record whether each export name has a path that can carry a value. An ordinary
+ * re-export can carry a value depending on its target, so keep its syntactic kind.
+ * @param {Pick<FileRecord, 'localExports'|'namedReexports'|'starReexports'>} record
+ */
+function getExportSignature(record) {
+  const signature = new Map();
+  for (const {name, kind} of record.localExports) addExportKind(signature, name, kind);
+  for (const {name, kind} of record.namedReexports) addExportKind(signature, name, kind);
+  for (const {specifier, kind} of record.starReexports) {
+    addExportKind(signature, `*:${specifier}`, kind);
+  }
+  return signature;
+}
+
 /** Return the sorted syntactic export names in a graph record, including star markers. */
 export function exportNames(record) {
-  return [
-    ...new Set([
-      ...record.localExports,
-      ...record.namedReexports.map(({name}) => name),
-      ...record.starReexports.map(({specifier}) => `*:${specifier}`)
-    ])
-  ].sort();
+  return [...getExportSignature(record).keys()].sort();
 }
 
 /**
- * List syntactic export names using the same parser as the graph.
+ * Read the syntactic export signature using the same parser as the graph.
  * @param {string} sourceText
  * @param {string} path
- * @returns {string[]}
  */
-export function listExportNames(sourceText, path) {
+export function listExportSignature(sourceText, path) {
   const typescript = localRequire('typescript');
   const record = {
     imports: [],
@@ -1121,10 +1180,24 @@ export function listExportNames(sourceText, path) {
     ownCode: false
   };
   parseStatements(typescript, createSourceFile(typescript, path, sourceText), record);
-  return exportNames(record);
+  return getExportSignature(record);
 }
 
-function parseFile(typescript, metadata, text) {
+/** List the sorted names without their export kinds for structural forwarding. */
+export function listExportNames(sourceText, path) {
+  return [...listExportSignature(sourceText, path).keys()].sort();
+}
+
+/** @param {Map<string, ExportKind>} before @param {Map<string, ExportKind>} after */
+export function equalExportSignatures(before, after) {
+  if (before.size !== after.size) return false;
+  for (const [name, kind] of before) {
+    if (after.get(name) !== kind) return false;
+  }
+  return true;
+}
+
+function parseFile(typescript, metadata, text, importsOnly = false) {
   const {path} = metadata;
   const sourceFile = createSourceFile(typescript, path, text);
   /** @type {FileRecord} */
@@ -1146,11 +1219,11 @@ function parseFile(typescript, metadata, text) {
     directoryLiterals: [],
     dynamicImports: [],
     commonJs: false,
-    usesFileSystem: FILE_SYSTEM_USE.test(text),
-    containsWgsl: WGSL_MARKER.test(text),
+    usesFileSystem: !importsOnly && FILE_SYSTEM_USE.test(text),
+    containsWgsl: !importsOnly && WGSL_MARKER.test(text),
     parseDiagnostics: sourceFile.parseDiagnostics.length
   };
-  const harvest = isTestFile(path) || path.startsWith('scripts/');
+  const harvest = !importsOnly && (isTestFile(path) || path.startsWith('scripts/'));
   const scanImports = NESTED_IMPORT_TOKENS.test(text);
   parseStatements(typescript, sourceFile, record);
   record.commonJs =
@@ -1159,6 +1232,7 @@ function parseFile(typescript, metadata, text) {
     !record.namedReexports.length &&
     !record.starReexports.length;
   const scanBindings =
+    !importsOnly &&
     !record.containsWgsl &&
     text.includes('name') &&
     text.includes('view') &&
@@ -1170,15 +1244,78 @@ function parseFile(typescript, metadata, text) {
   return record;
 }
 
+/**
+ * Find roots whose resolved import closure reaches a matching file. Parse each
+ * reachable file once, then walk the imports in reverse so cycles share the
+ * same result regardless of the order in which their roots were visited.
+ * Only parsed imports are reused. Resolve every edge against the live filesystem.
+ * @param {{root: string, files: string[], matches: (path: string) => boolean, cacheFile: string}} options
+ * @returns {{files: string[], saveCache: () => void}}
+ */
+export function findImportRoots({root, files, matches, cacheFile}) {
+  const typescript = loadTypeScript(root);
+  const fileSystem = createFileSystem(root);
+  const configuration = readResolutionConfig(root, typescript, fileSystem);
+  const resolveSpecifier = createResolver(root, configuration, typescript, fileSystem);
+  const cache = readCache(cacheFile, configuration.key);
+  const records = new Map();
+  let cacheChanged = !cache;
+  const roots = new Map(files.map(file => [file, fileSystem.canonical(file)]));
+  const pending = new Set([...roots.values()].filter(Boolean));
+  const reached = new Set();
+  const importers = new Map();
+  for (const path of pending) {
+    if (matches(path)) {
+      reached.add(path);
+      continue;
+    }
+    if (!CODE_FILE.test(path)) continue;
+    const source = readFileSync(fileSystem.absolute(path));
+    const hash = hashContent(source);
+    const previous = cache?.get(path);
+    const record =
+      previous?.hash === hash
+        ? previous
+        : parseFile(
+            typescript,
+            {path, hash, size: source.length, mtimeMs: fileSystem.stat(path).mtimeMs},
+            source.toString('utf8'),
+            true
+          );
+    records.set(path, record);
+    cacheChanged ||= record !== previous;
+    for (const {specifier, kind} of [
+      ...record.imports,
+      ...record.namedReexports,
+      ...record.starReexports
+    ]) {
+      if (kind === 'url' || BYTE_QUERY.test(specifier)) continue;
+      for (const target of resolveSpecifier(path, specifier, kind)?.targets ?? []) {
+        pending.add(target);
+        if (!importers.has(target)) importers.set(target, new Set());
+        importers.get(target).add(path);
+      }
+    }
+  }
+  for (const target of reached) {
+    for (const importer of importers.get(target) ?? []) reached.add(importer);
+  }
+  return {
+    files: files.filter(file => reached.has(roots.get(file))).sort(),
+    saveCache() {
+      if (cacheChanged || cache.size !== records.size)
+        writeCache(cacheFile, configuration.key, records);
+    }
+  };
+}
+
 function validStringArray(value) {
   return Array.isArray(value) && value.every(item => typeof item === 'string');
 }
 
 function validRecord(file) {
-  const validReexport = entry =>
-    entry &&
-    typeof entry.specifier === 'string' &&
-    (entry.kind === 'static' || entry.kind === 'type');
+  const validKind = entry => entry && (entry.kind === 'static' || entry.kind === 'type');
+  const validReexport = entry => validKind(entry) && typeof entry.specifier === 'string';
   return (
     file &&
     typeof file.path === 'string' &&
@@ -1189,7 +1326,8 @@ function validRecord(file) {
     typeof file.usesFileSystem === 'boolean' &&
     typeof file.containsWgsl === 'boolean' &&
     Number.isInteger(file.parseDiagnostics) &&
-    validStringArray(file.localExports) &&
+    Array.isArray(file.localExports) &&
+    file.localExports.every(entry => validKind(entry) && typeof entry.name === 'string') &&
     validStringArray(file.literals) &&
     validStringArray(file.directoryLiterals) &&
     Array.isArray(file.dynamicImports) &&
@@ -1341,7 +1479,7 @@ function resolveModules(records, resolveSpecifier, fileSystem, globWatches) {
       imports,
       named,
       stars,
-      locals: new Set(record.localExports),
+      locals: new Set(record.localExports.map(({name}) => name)),
       ownCode: record.ownCode,
       commonJs: record.commonJs
     });
@@ -2006,13 +2144,9 @@ export async function loadDependencyGraph({
       parsedRecords.set(path, record);
       parsed++;
       if (previous) {
-        const before = exportNames(previous);
-        previousExports.set(path, before);
-        const after = exportNames(record);
-        exportChanges.set(
-          path,
-          before.length !== after.length || before.some((name, index) => name !== after[index])
-        );
+        const before = getExportSignature(previous);
+        previousExports.set(path, [...before.keys()].sort());
+        exportChanges.set(path, !equalExportSignatures(before, getExportSignature(record)));
       }
     }
   }

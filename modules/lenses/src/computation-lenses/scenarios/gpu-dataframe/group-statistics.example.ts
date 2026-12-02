@@ -48,13 +48,13 @@ export async function runExample(
   const keys = importColumn('communityArea', tracts.communityArea, 'uint32');
   const poverty = importColumn('poverty150Pct', tracts.poverty150Pct, 'float32');
   const column = {
-    counts: view('counts', 'uint32', groupCount), // finite values per group
-    means: view('means', 'float32', groupCount),
-    variances: view('variances', 'float32', groupCount),
-    medians: view('medians', 'float32', groupCount)
+    validCount: view('counts', 'uint32', groupCount), // finite values per group
+    mean: view('means', 'float32', groupCount),
+    variance: view('variances', 'float32', groupCount),
+    median: view('medians', 'float32', groupCount)
   };
   const groupKeys = view('groupKeys', 'uint32', groupCount);
-  const groupRows = view('groupRows', 'uint32', groupCount); // valid rows per group
+  const rowCount = view('groupRows', 'uint32', groupCount); // valid rows per group
   graph.add(
     new GPUGroupStatistics({
       keys,
@@ -64,12 +64,12 @@ export async function runExample(
       variance: 'sample', // n - 1; 'population' divides by n
       output: {
         keys: groupKeys,
-        counts: groupRows,
+        rowCount,
         status: {count: view('groupStatus', 'uint32', 1), overflow: view('overflow', 'uint32', 1)}
       }
     })
   );
   // row g of every output describes the g-th smallest community area
   // #endregion example
-  return {keys, poverty, groupKeys, groupRows, ...column, buffers};
+  return {keys, poverty, groupKeys, rowCount, ...column, buffers};
 }

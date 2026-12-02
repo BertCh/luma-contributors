@@ -18,7 +18,7 @@ export {
 export {AGGREGATION_OPERATION_DESCRIPTORS} from './descriptors-aggregation';
 export {CLUSTERING_OPERATION_DESCRIPTORS} from './descriptors-clustering';
 export {CURATED_OPERATION_DESCRIPTORS} from './descriptors-curated';
-export * from './descriptors-curated-dasymetric-redistribution';
+export {CURATED_DASYMETRIC_REDISTRIBUTION_DESCRIPTOR} from './descriptors-curated-dasymetric-redistribution';
 export {GEOMETRY_A_OPERATION_DESCRIPTORS} from './descriptors-geometry-a';
 export {GEOMETRY_B_OPERATION_DESCRIPTORS} from './descriptors-geometry-b';
 export {INTERPOLATION_DENSITY_OPERATION_DESCRIPTORS} from './descriptors-interpolation-density';
@@ -122,15 +122,15 @@ export {
   type KeplerWorkbenchParameterValue,
   type KeplerWorkbenchSubject
 } from './workbench-adapters';
-export * from './descriptors-curated-emerging-hot-spots';
-export * from './descriptors-curated-track-quality';
-export * from './descriptors-curated-landscape-metrics';
-export * from './descriptors-curated-fleet-dwell';
+export {CURATED_EMERGING_HOT_SPOTS_DESCRIPTOR} from './descriptors-curated-emerging-hot-spots';
+export {CURATED_TRACK_QUALITY_DESCRIPTOR} from './descriptors-curated-track-quality';
+export {CURATED_LANDSCAPE_METRICS_DESCRIPTOR} from './descriptors-curated-landscape-metrics';
+export {CURATED_FLEET_DWELL_DESCRIPTOR} from './descriptors-curated-fleet-dwell';
 
-export * from './descriptors-curated-drainage-network';
-export * from './descriptors-curated-surface-preparation';
-export * from './descriptors-curated-zonal-exposure';
-export * from './descriptors-curated-regional-raster-change';
-export * from './descriptors-curated-network-disruption';
-export * from './descriptors-curated-cell-flow-topology';
-export * from './descriptors-curated-drive-time-bands';
+export {CURATED_DRAINAGE_NETWORK_DESCRIPTOR} from './descriptors-curated-drainage-network';
+export {CURATED_SURFACE_PREPARATION_DESCRIPTOR} from './descriptors-curated-surface-preparation';
+export {CURATED_ZONAL_EXPOSURE_DESCRIPTOR} from './descriptors-curated-zonal-exposure';
+export {CURATED_REGIONAL_RASTER_CHANGE_DESCRIPTOR} from './descriptors-curated-regional-raster-change';
+export {CURATED_NETWORK_DISRUPTION_DESCRIPTOR} from './descriptors-curated-network-disruption';
+export {CURATED_CELL_FLOW_TOPOLOGY_DESCRIPTOR} from './descriptors-curated-cell-flow-topology';
+export {CURATED_DRIVE_TIME_BANDS_DESCRIPTOR} from './descriptors-curated-drive-time-bands';

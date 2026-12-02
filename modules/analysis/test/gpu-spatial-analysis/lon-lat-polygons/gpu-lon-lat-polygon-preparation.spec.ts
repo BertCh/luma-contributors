@@ -153,7 +153,7 @@ function createFixture(
           candidateCapacity: queryPoints.length * input.featureOffsets.length
         },
         output: {
-          counts: output('zonalCounts', 'uint32', input.featureOffsets.length - 1),
+          pointCount: output('zonalCounts', 'uint32', input.featureOffsets.length - 1),
           status: {overflow: output('zonalOverflow', 'uint32', 1)}
         }
       })

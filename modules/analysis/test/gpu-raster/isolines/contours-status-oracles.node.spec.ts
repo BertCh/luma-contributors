@@ -4,6 +4,7 @@
 import {expect, it} from 'vitest';
 import {computeIsolinesOnCPU} from '../../../src/raster-analysis/isolines/cpu-isolines-operation';
 import {getGPUIsolinesParameterValues} from '../../../src/raster-analysis/isolines/isolines-parameters';
+import {makeContourTestGrid} from './isolines-oracle';
 
 for (const scene of [
   {segments: 2, vertices: 3, expected: [2, 2, 0, 0, 1, 3]},
@@ -21,7 +22,10 @@ for (const scene of [
       {
         values: Float32Array.of(0, 2, 0, 2, 0, 2),
         levels: Float32Array.of(1),
-        parameters: getGPUIsolinesParameterValues({levelCount: 1, extent: [0, 0, 2, 3]}, grid)
+        parameters: getGPUIsolinesParameterValues(
+          {levelCount: 1},
+          makeContourTestGrid(grid, [0, 0, 2, 3])
+        )
       },
       {grid, segmentCapacity: scene.segments, vertexCapacity: scene.vertices}
     );

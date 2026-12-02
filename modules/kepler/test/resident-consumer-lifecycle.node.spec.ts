@@ -229,6 +229,7 @@ test('explicit prefix preview permission reaches native domain, plot and table-i
   const binding = new ResidentScopeBinding({...properties, allowIncompletePopulation: true});
   const primary = session.openExplorer(dataset.id, {
     allowIncompletePopulation: true,
+    dimensions: [],
     workingMemoryBudgetBytes: 1024
   });
   const inspector = new GPUKeplerTableInspector({

@@ -12,7 +12,10 @@ import {
   importGraphBuffer
 } from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUIsobands} from '../../../src/raster-analysis/isolines/gpu-isobands';
-import {getGPUIsobandsParameterValues} from '../../../src/raster-analysis/isolines/isobands-parameters';
+import {
+  getGPUIsobandsParameterValues,
+  GPU_ISOBANDS_PARAMETER_LENGTH
+} from '../../../src/raster-analysis/isolines/isobands-parameters';
 import {
   createInputBuffer,
   createOutputBuffer,
@@ -20,6 +23,7 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {makeContourTestGrid} from './isolines-oracle';
 
 // Same-run A/B of the isoband triangle and boundary-edge paths (review C §5: isBorderShared cost).
 // Opt in with `VITE_ISOBANDS_BENCHMARK=true npx vitest run --project headless <this file>`.
@@ -57,10 +61,10 @@ async function measurePath(device: Device, values: Float32Array, path: Path): Pr
   const parameters = new GPUParameterBuffer(device, {
     id: 'isoband-settings',
     format: 'float32',
-    length: 12,
+    length: GPU_ISOBANDS_PARAMETER_LENGTH,
     values: getGPUIsobandsParameterValues(
-      {breakCount: BREAKS.length, extent: [0, 0, SIZE, SIZE]},
-      grid
+      {breakCount: BREAKS.length},
+      makeContourTestGrid(grid, [0, 0, SIZE, SIZE])
     )
   });
   const graph = new GPUCommandGraph(device, {id: `isobands-bench-${path}`});

@@ -52,10 +52,10 @@ async function runAggregation(options: {
     'uint32x2',
     options.cellCapacity
   );
-  const counts = rig.output('uint32', options.cellCapacity);
-  const sums = rig.output('float32', options.cellCapacity);
-  const minimums = rig.output('float32', options.cellCapacity);
-  const maximums = rig.output('float32', options.cellCapacity);
+  const rowCount = rig.output('uint32', options.cellCapacity);
+  const sum = rig.output('float32', options.cellCapacity);
+  const minimum = rig.output('float32', options.cellCapacity);
+  const maximum = rig.output('float32', options.cellCapacity);
   const status = {
     count: rig.output('uint32', 1),
     requiredCount: rig.output('uint32', 1),
@@ -76,7 +76,7 @@ async function runAggregation(options: {
       mask: options.mask ? rig.input(new Uint32Array(options.mask), 'uint32') : undefined,
       values: rig.input(new Float32Array(options.values), 'float32'),
       cellCapacity: options.cellCapacity,
-      output: {cells, counts, sums, minimums, maximums, status}
+      output: {cells, rowCount, sum, minimum, maximum, status}
     })
   );
   const rowBytes = await keyBuffer.readAsync();
@@ -97,10 +97,10 @@ async function runAggregation(options: {
       {length: options.cellCapacity},
       (_, cell) => (BigInt(cellWords[2 * cell + 1]) << 32n) | BigInt(cellWords[2 * cell])
     ),
-    counts: await rig.readUint(counts),
-    sums: await rig.readFloat(sums),
-    minimums: await rig.readFloat(minimums),
-    maximums: await rig.readFloat(maximums),
+    rowCount: await rig.readUint(rowCount),
+    sum: await rig.readFloat(sum),
+    minimum: await rig.readFloat(minimum),
+    maximum: await rig.readFloat(maximum),
     count: (await rig.readUint(status.count))[0],
     requiredCount: (await rig.readUint(status.requiredCount))[0],
     overflow: (await rig.readUint(status.overflow))[0],
@@ -139,6 +139,20 @@ const latitude = fixture.latitude.slice(0, rows);
 const values = Array.from({length: rows}, (_, row) => Math.fround(Math.sin(row * 0.37) * 40 + 5));
 
 describe('GPUHealpixCellAggregation', () => {
+  it('sums equal-key rows in the fixed lane-tree order', async () => {
+    const result = await runAggregation({
+      order: 1,
+      longitude: [10, 10, 10],
+      latitude: [20, 20, 20],
+      values: [2 ** 24, 1, -(2 ** 24)],
+      cellCapacity: 1
+    });
+    expect(result.count).toBe(1);
+    expect(result.rowCount).toEqual([3]);
+    // Lane 0 adds lane 2 before adding lane 1. A serial float32 fold would round the 1 away.
+    expect(result.sum).toEqual([1]);
+  });
+
   for (const scheme of ['nested', 'uniq'] as const) {
     it(`groups points at order 2 into sorted cells with counts, sums and extremes (${scheme})`, async () => {
       const result = await runAggregation({
@@ -165,15 +179,15 @@ describe('GPUHealpixCellAggregation', () => {
       expect(result.count).toBe(gpu.length);
       expect(result.invalidCount).toBe(0);
       expect(result.cellKeys.slice(0, gpu.length)).toEqual(gpu.map(cell => cell.key));
-      expect(result.counts.slice(0, gpu.length)).toEqual(gpu.map(cell => cell.count));
-      expect(result.counts.slice(gpu.length).every(count => count === 0)).toBe(true);
+      expect(result.rowCount.slice(0, gpu.length)).toEqual(gpu.map(cell => cell.count));
+      expect(result.rowCount.slice(gpu.length).every(count => count === 0)).toBe(true);
       expect(result.cellKeys.slice(gpu.length).every(key => key === 0n)).toBe(true);
       gpu.forEach((cell, index) => {
-        expect(Math.abs(result.sums[index] - cell.sum), `sum ${index}`).toBeLessThan(
+        expect(Math.abs(result.sum[index] - cell.sum), `sum ${index}`).toBeLessThan(
           1e-4 * Math.max(1, cell.count)
         );
-        expect(result.minimums[index]).toBe(cell.minimum);
-        expect(result.maximums[index]).toBe(cell.maximum);
+        expect(result.minimum[index]).toBe(cell.minimum);
+        expect(result.maximum[index]).toBe(cell.maximum);
       });
       // float32 keys agree with the binary64 reference cell for all but a handful of points.
       const agreeing = result.rowKeys.filter(
@@ -204,7 +218,7 @@ describe('GPUHealpixCellAggregation', () => {
     const kept = gpu.reduce((total, cell) => total + cell.count, 0);
     expect(result.invalidCount).toBe(rows - kept);
     expect(result.requiredCount).toBe(gpu.length);
-    expect(result.counts.slice(0, gpu.length)).toEqual(gpu.map(cell => cell.count));
+    expect(result.rowCount.slice(0, gpu.length)).toEqual(gpu.map(cell => cell.count));
     expect(result.cellKeys.slice(0, gpu.length)).toEqual(gpu.map(cell => cell.key));
   });
 
@@ -227,7 +241,7 @@ describe('GPUHealpixCellAggregation', () => {
     expect(small.requiredCount).toBe(full.requiredCount);
     expect(small.count).toBe(10);
     expect(small.cellKeys).toEqual(full.cellKeys.slice(0, 10));
-    expect(small.counts).toEqual(full.counts.slice(0, 10));
+    expect(small.rowCount).toEqual(full.rowCount.slice(0, 10));
   });
 
   it('orders and separates cells whose keys use the high word (order 24)', async () => {
@@ -249,9 +263,9 @@ describe('GPUHealpixCellAggregation', () => {
     expect(gpu.length).toBe(base);
     expect(gpu.every(cell => cell.count === 3)).toBe(true);
     expect(result.cellKeys.slice(0, base)).toEqual(gpu.map(cell => cell.key));
-    expect(result.counts.slice(0, base)).toEqual(gpu.map(() => 3));
+    expect(result.rowCount.slice(0, base)).toEqual(gpu.map(() => 3));
     expect(gpu.some(cell => cell.key > 0xffffffffn)).toBe(true);
-    expect(result.maximums.slice(0, base)).toEqual(gpu.map(cell => cell.maximum));
+    expect(result.maximum.slice(0, base)).toEqual(gpu.map(cell => cell.maximum));
   });
 
   it('keeps cell 0 of the nested scheme as a real cell', async () => {
@@ -264,7 +278,7 @@ describe('GPUHealpixCellAggregation', () => {
       cellCapacity: 4
     });
     expect(result.cellKeys[0]).toBe(0n);
-    expect(result.counts[0]).toBe(2);
-    expect(result.sums[0]).toBe(3);
+    expect(result.rowCount[0]).toBe(2);
+    expect(result.sum[0]).toBe(3);
   });
 });

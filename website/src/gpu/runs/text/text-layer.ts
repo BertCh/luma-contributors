@@ -243,8 +243,13 @@ export class TextLayer extends DemoLayer {
   private options: TextLayerOptions = {};
   private layoutKey = '';
   private layout: TextLayout | null = null;
-  private hasAtlas = false;
+  private fontLoad: Promise<void> | null = null;
   private isDestroyed = false;
+
+  /** Resolves when the atlas is bound and this layer can draw. */
+  get pendingFontLoad(): Promise<void> | null {
+    return this.fontLoad;
+  }
 
   constructor(device: Device, onReady?: () => void) {
     const capacity = 256;
@@ -270,12 +275,11 @@ export class TextLayer extends DemoLayer {
     this.uniformBuffer = uniformBuffer;
     this.placeholder = placeholder;
     this.capacity = capacity;
-    this.hasAtlas = Boolean(loaded);
     if (!loaded) {
-      void loadFontPixels().then(pixels => {
+      this.fontLoad = loadFontPixels().then(pixels => {
         if (this.isDestroyed) return;
         this.model.setBindings({atlas: acquireAtlas(device, pixels)});
-        this.hasAtlas = true;
+        this.fontLoad = null;
         onReady?.();
       });
     }
@@ -356,7 +360,7 @@ export class TextLayer extends DemoLayer {
   }
 
   override draw(renderPass: RenderPass): void {
-    if (!this.hasAtlas || !this.layout || this.layout.instanceCount === 0) return;
+    if (this.fontLoad || !this.layout || this.layout.instanceCount === 0) return;
     super.draw(renderPass);
   }
 
@@ -366,6 +370,6 @@ export class TextLayer extends DemoLayer {
     this.instanceBuffer.destroy();
     this.uniformBuffer.destroy();
     this.placeholder.destroy();
-    if (this.hasAtlas) releaseAtlas(this.device);
+    if (!this.fontLoad) releaseAtlas(this.device);
   }
 }

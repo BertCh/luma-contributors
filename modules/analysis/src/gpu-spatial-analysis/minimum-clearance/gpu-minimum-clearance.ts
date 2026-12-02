@@ -14,18 +14,21 @@ import {
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {IS_NAN_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {validateGeometryRetainedViews} from '../geometry-edit/geometry-storage-validation';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
   validateMaximumCount,
   validateSinglePackedView,
   validatePowerOfTwo,
-  validateRequirement
+  validateRequirement,
+  validateWritableBuffersDisjointFromReadOnly,
+  getNextPowerOfTwo
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
 import {createSegmentTableNode} from '../segment-intersection/segment-table';
@@ -35,11 +38,15 @@ import {
 } from '../segment-intersection/segment-intersection-wgsl';
 import type {GPUSegmentGeometry} from '../segment-intersection/segment-intersection-types';
 import {validateGPUMultipartGeometryPort} from '../../analysis-core/contracts/ports';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotJoinGeometry} from '../spatial-join/spatial-join-construction-snapshot';
 import {getGPUSegmentIntersectionMaximumVertexCount} from '../segment-intersection/segment-intersection-wgsl';
 import {GPU_SEGMENT_NONE} from '../segment-intersection/segment-intersection-types';
-import {getNextPowerOfTwo} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {CLEARANCE_DISTANCE_WGSL, CLEARANCE_SEGMENT_SIDE_WGSL} from './clearance-distance-wgsl';
+import {createVertexClearanceNodes} from './vertex-clearance-nodes';
 
 /** Spatial contexts supported by this distance-measuring operation. */
 const SPATIAL_CONTEXT_SUPPORT = Object.freeze({
@@ -48,7 +55,6 @@ const SPATIAL_CONTEXT_SUPPORT = Object.freeze({
 } as const);
 
 const OPERATION = 'GPUMinimumClearance';
-import {createVertexClearanceNodes} from './vertex-clearance-nodes';
 
 /** Vertex count from which `spatialSort` defaults to on. */
 const SPATIAL_SORT_MINIMUM_SLOTS = 1024;
@@ -76,15 +82,14 @@ export type GPUMinimumClearanceOutput = {
    */
   vertexIds?: GraphDataView<'uint32'>;
   /**
-   * Optional status scalars. There is no `count`: every output column has one row per feature
+   * Status scalars. There is no `count`: every output column has one row per feature
    * (`featureCount` rows), never a variable number of rows.
    */
   status?: {
     /**
-     * Optional caller-owned one-row `uint32` receiving `1` when `leafCapacity` is smaller than the
-     * segment count, so the BVH dropped the trailing segments (in Morton order when `spatialSort`
-     * is on) and clearances may be too large; otherwise `0`. The default `leafCapacity` never
-     * overflows.
+     * Caller-owned one-row `uint32`, required when `leafCapacity < geometry.positions.length`.
+     * Receives `1` when a BVH drops candidates and clearances may be too large; otherwise `0`.
+     * The default `leafCapacity` never overflows.
      */
     candidateOverflow?: GraphDataView<'uint32'>;
   };
@@ -117,8 +122,7 @@ export type GPUMinimumClearanceProps = {
   output: GPUMinimumClearanceOutput;
   /**
    * Power-of-two BVH leaf slots over the segments. Defaults to the next power of two of the vertex
-   * count. A smaller value drops the segments beyond it from the BVH and sets
-   * `output.status.candidateOverflow`.
+   * count. A capacity below the vertex count requires `output.status.candidateOverflow`.
    */
   leafCapacity?: number;
   /**
@@ -146,8 +150,9 @@ export type GPUMinimumClearanceProps = {
  * like their bit patterns, so the result is deterministic and ties go to the lowest vertex row.
  * Nothing is read back.
  *
- * **Precision.** Distances are f32. Subtract a common origin from large coordinates, as for
- * `GPUGeometryMeasures`; distances far below the coordinate magnitude times 1e-7 are not resolved.
+ * **Precision.** Distances are f32, with scaled intermediate arithmetic for extreme magnitudes.
+ * Subtract a common origin from large coordinates, as for `GPUGeometryMeasures`; distances far
+ * below the coordinate magnitude times 1e-7 are not resolved.
  *
  * **Cost.** The probe is bounded per vertex by the BVH, but the BVH spans all features, so densely
  * overlapping features visit each other's nodes before the vertex's own best distance prunes
@@ -155,7 +160,7 @@ export type GPUMinimumClearanceProps = {
  * may differ from GEOS on exact ties (the distance never differs).
  *
  * **Differences from GEOS.** Polygon rings with fewer than three vertices are ignored and
- * `NaN` coordinates are skipped instead of poisoning the feature.
+ * nonfinite coordinates are skipped instead of poisoning the feature.
  *
  * Planar only: `spatialContext` defaults to native planar coordinates and a longitude/latitude
  * context throws at construction. Project first, for example with `createGPULocalFrame` and
@@ -178,12 +183,6 @@ export class GPUMinimumClearance implements GPUCommandNodeProducer {
   readonly spatialSort: boolean;
 
   constructor(inputProps: GPUMinimumClearanceProps) {
-    this.id = inputProps.id ?? 'minimum-clearance';
-    this.spatialContext = resolveGPUSpatialContext(
-      this.id,
-      inputProps.spatialContext,
-      SPATIAL_CONTEXT_SUPPORT
-    );
     const snapshot = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
@@ -192,6 +191,12 @@ export class GPUMinimumClearance implements GPUCommandNodeProducer {
       'spatialSort',
       'output'
     ]);
+    this.id = snapshot.id ?? 'minimum-clearance';
+    this.spatialContext = resolveGPUSpatialContext(
+      this.id,
+      snapshot.spatialContext,
+      SPATIAL_CONTEXT_SUPPORT
+    );
     const output = captureConstructionFields(snapshot.output, [
       'clearances',
       'lines',
@@ -203,7 +208,9 @@ export class GPUMinimumClearance implements GPUCommandNodeProducer {
       geometry: snapshotJoinGeometry(snapshot.geometry),
       output: Object.freeze({
         ...output,
-        status: output.status && captureConstructionFields(output.status, ['candidateOverflow'])
+        status:
+          output.status &&
+          captureWritableStatusFields(this.id, output.status, ['candidateOverflow'])
       })
     });
     this.props = props;
@@ -256,21 +263,41 @@ export class GPUMinimumClearance implements GPUCommandNodeProducer {
         }
       }
     }
-    if (props.output.status?.candidateOverflow) {
-      validateSinglePackedView(
-        props.output.status.candidateOverflow,
-        ['uint32'],
-        `${id} output.status.candidateOverflow`
-      );
+    const candidateOverflow = props.output.status?.candidateOverflow;
+    if (candidateOverflow !== undefined) {
+      const path = 'output.status.candidateOverflow';
       validateRequirement(
         id,
-        props.output.status.candidateOverflow.length >= 1,
-        'output.status.candidateOverflow must hold one row'
+        candidateOverflow?.format === 'uint32' && candidateOverflow.length === 1,
+        `${path} must contain exactly one uint32 row`
       );
+      validateSinglePackedView(candidateOverflow, ['uint32'], `${id} ${path}`);
     }
     this.spatialSort = props.spatialSort ?? this.vertexCount >= SPATIAL_SORT_MINIMUM_SLOTS;
     this.leafCapacity = props.leafCapacity ?? getNextPowerOfTwo(Math.max(this.vertexCount, 1));
     validatePowerOfTwo(id, 'leafCapacity', this.leafCapacity);
+    validateRequirement(
+      id,
+      this.leafCapacity >= this.vertexCount || Boolean(candidateOverflow),
+      'output.status.candidateOverflow is required when leafCapacity is below geometry.positions.length'
+    );
+    const featureOutputs = {
+      'output.clearances': clearances,
+      'output.lines': lines,
+      'output.vertexIds': vertexIds
+    };
+    if (this.vertexCount > 0) {
+      validateWritableBuffersDisjointFromReadOnly(id, featureOutputs, {
+        'geometry.positions': geometry.positions
+      });
+      validateDisjointWritableViews(id, featureOutputs);
+    }
+    validateGeometryRetainedViews(id, this.getInputViews(), this.getOutputViews());
+    validateDisjointWritableViews(
+      id,
+      {...featureOutputs, 'output.status.candidateOverflow': candidateOverflow},
+      {separateDispatches: true}
+    );
   }
 
   private getInputViews(): GraphDataView[] {
@@ -309,7 +336,6 @@ export class GPUMinimumClearance implements GPUCommandNodeProducer {
       vertexCount,
       getGPUSegmentIntersectionMaximumVertexCount(graph.device)
     );
-    validateGraphOutputsDisjointFromInputs(id, this.getOutputViews(), this.getInputViews());
     const nodes: GPUCommandNode<Parameters>[] = [];
     if (vertexCount === 0) {
       for (const [name, view] of Object.entries({
@@ -496,28 +522,92 @@ fn lastAtMost(kind: u32, count: u32, value: u32) -> u32 {
         ],
         invocationCount: vertexCount,
         declarations: `const SEGMENT_NONE: u32 = ${GPU_SEGMENT_NONE}u;
-${IS_NAN_BITS_WGSL}
-const FLOAT32_MAXIMUM: f32 = 3.402823466e+38;
+${IS_FINITE_VALUE_WGSL}
+${CLEARANCE_DISTANCE_WGSL}
+${CLEARANCE_SEGMENT_SIDE_WGSL}
 const VERTEX_COUNT: u32 = ${vertexCount}u;
 const INTERNAL_NODE_COUNT: u32 = ${bvh.internalNodeCount}u;
 ${getSegmentTableAccessorsWGSL('right')}
 struct Candidate {
-  distanceSquared: f32,
+  band: i32,
+  squaredValue: f32,
   point: vec2f,
+}
+fn getCandidate(square: ClearanceSquare, point: vec2f) -> Candidate {
+  return Candidate(square.band, square.value, point);
+}
+fn scaledInteriorSegmentCandidate(
+  point: vec2f, start: vec2f, end: vec2f, edge: PlanarDistanceVector, side: PlanarDistanceValue
+) -> Candidate {
+  let lengthSquared = dotPlanarDistanceVectors(edge, edge);
+  let ratio = getPlanarDistanceValue(side.significand / lengthSquared.significand,
+    side.exponent - lengthSquared.exponent);
+  // Subtract the perpendicular displacement from the point to preserve its along-edge
+  // coordinate even when the segment endpoints are far away.
+  let closestX = addPlanarDistanceValues(getPlanarDistanceValue(point.x, 0),
+    multiplyPlanarDistanceValues(edge.y, ratio));
+  let closestY = addPlanarDistanceValues(getPlanarDistanceValue(point.y, 0),
+    negatePlanarDistanceValue(multiplyPlanarDistanceValues(edge.x, ratio)));
+  let closest = vec2f(convertPlanarDistanceValue(closestX), convertPlanarDistanceValue(closestY));
+  let square = multiplyPlanarDistanceValues(side, ratio);
+  return getCandidate(clearanceScaledSquare(square), clamp(closest, min(start, end), max(start, end)));
+}
+fn scaledSegmentCandidate(point: vec2f, start: vec2f, end: vec2f) -> Candidate {
+  let edge = getPlanarDistanceVector(end, start);
+  let offset = getPlanarDistanceVector(point, start);
+  let along = dotPlanarDistanceVectors(offset, edge);
+  if (along.significand <= 0.0) { return getCandidate(clearancePointSquare(point, start), start); }
+  let toEnd = getPlanarDistanceVector(point, end);
+  if (dotPlanarDistanceVectors(toEnd, edge).significand >= 0.0) {
+    return getCandidate(clearancePointSquare(point, end), end);
+  }
+  return scaledInteriorSegmentCandidate(point, start, end, edge, getClearanceSegmentSide(start, end, point));
 }
 // Squared distance from point to the segment (a, b) with a != b, and the closest point.
 fn segmentCandidate(point: vec2f, a: vec2f, b: vec2f) -> Candidate {
-  let edge = b - a;
-  let offset = point - a;
-  let lengthSquared = dot(edge, edge);
-  let along = dot(offset, edge);
-  if (along <= 0.0) { return Candidate(dot(offset, offset), a); }
-  if (along >= lengthSquared) {
-    let toEnd = point - b;
-    return Candidate(dot(toEnd, toEnd), b);
+  if (clearanceCanSubtract(b, a) && clearanceCanSubtract(point, a)) {
+    let edge = b - a;
+    let offset = point - a;
+    if (clearanceCanSquare(clearanceMagnitude(edge)) && clearanceCanSquare(clearanceMagnitude(offset))) {
+      let lengthSquared = dot(edge, edge);
+      let along = dot(offset, edge);
+      if (along <= 0.0) { return getCandidate(clearanceOrdinarySquare(dot(offset, offset)), a); }
+      if (along > lengthSquared) { return getCandidate(clearancePointSquare(point, b), b); }
+      // A rounded tie can hide a small displacement along the edge from b.
+      if (along == lengthSquared) { return scaledSegmentCandidate(point, a, b); }
+      let side = edge.x * offset.y - edge.y * offset.x;
+      let firstProduct = abs(edge.x * offset.y);
+      let secondProduct = abs(edge.y * offset.x);
+      // Allow eight unit roundoffs for the two differences, multiply and subtract.
+      let sideError = 4.76837158203125e-7 * (firstProduct + secondProduct);
+      if (abs(side) <= sideError) {
+        let bothProductsZero = (b.x == a.x || point.y == a.y) && (b.y == a.y || point.x == a.x);
+        var storedSide = PlanarDistanceValue(0.0, 0);
+        if (!bothProductsZero) { storedSide = getClearanceSegmentSide(a, b, point); }
+        if (side == 0.0) {
+          // Preserve the ordinary projection for an exact zero unless a product may have flushed.
+          if (storedSide.significand == 0.0 &&
+              (bothProductsZero || firstProduct >= CLEARANCE_FLOAT32_MINIMUM_NORMAL)) {
+            return getCandidate(clearanceOrdinarySquare(0.0), a + edge * (along / lengthSquared));
+          }
+          return scaledInteriorSegmentCandidate(point, a, b, getPlanarDistanceVector(b, a), storedSide);
+        }
+        // A confirmed determinant keeps the original squared-distance and projection arithmetic.
+        let roundedSide = getPlanarDistanceValue(side, 0);
+        if (storedSide.significand != roundedSide.significand || storedSide.exponent != roundedSide.exponent) {
+          return scaledInteriorSegmentCandidate(point, a, b, getPlanarDistanceVector(b, a), storedSide);
+        }
+      }
+      if (clearanceCanSquare(abs(side))) {
+        let sideSquared = side * side;
+        if (lengthSquared <= 1.0 || sideSquared >= CLEARANCE_FLOAT32_MINIMUM_NORMAL * lengthSquared) {
+          return getCandidate(clearanceOrdinarySquare(sideSquared / lengthSquared),
+            a + edge * (along / lengthSquared));
+        }
+      }
+    }
   }
-  let side = edge.x * offset.y - edge.y * offset.x;
-  return Candidate(side * side / lengthSquared, a + edge * (along / lengthSquared));
+  return scaledSegmentCandidate(point, a, b);
 }
 // Candidate of one segment row for a vertex: the segment itself, or its other endpoint when the
 // vertex is one of its endpoints.
@@ -525,28 +615,25 @@ fn rowCandidate(point: vec2f, row: u32) -> Candidate {
   let start = rightStart(row);
   let end = rightEnd(row);
   if (point.x == start.x && point.y == start.y) {
-    let toEnd = point - end;
-    return Candidate(dot(toEnd, toEnd), end);
+    return getCandidate(clearancePointSquare(point, end), end);
   }
   if (point.x == end.x && point.y == end.y) {
-    let toStart = point - start;
-    return Candidate(dot(toStart, toStart), start);
+    return getCandidate(clearancePointSquare(point, start), start);
   }
   return segmentCandidate(point, start, end);
 }
-fn boxDistanceSquared(node: u32, point: vec2f) -> f32 {
+fn boxDistanceSquared(node: u32, point: vec2f) -> ClearanceSquare {
   let component = node * 2u;
   let minimum = vec2f(nodeMinima[nodeMinimaOffset + component], nodeMinima[nodeMinimaOffset + component + 1u]);
   let maximum = vec2f(nodeMaxima[nodeMaximaOffset + component], nodeMaxima[nodeMaximaOffset + component + 1u]);
-  let gap = max(max(minimum - point, point - maximum), vec2f(0.0));
-  return dot(gap, gap);
+  return clearanceBoxSquare(point, minimum, maximum);
 }`,
         body: `let feature = vertexFeatures[vertexFeaturesOffset + index];
-  var bestSquared = FLOAT32_MAXIMUM;
+  var bestSquared = ClearanceSquare(CLEARANCE_MISSING_BAND, 0.0);
   var bestPoint = vec2f(0.0);
   var bestRow = SEGMENT_NONE;
   let point = vec2f(positions[positionsOffset + index * 2u], positions[positionsOffset + index * 2u + 1u]);
-  if (feature != SEGMENT_NONE && !isNanBits(point.x) && !isNanBits(point.y)) {
+  if (feature != SEGMENT_NONE && isFiniteValue(point.x) && isFiniteValue(point.y)) {
     // Seed the bound with this vertex's own segment and the previous slot (usually the other
     // incident segment). Any valid segment of the same feature is a legitimate candidate, so the
     // result is unchanged; the bound just starts at about the shortest incident edge, which
@@ -556,16 +643,17 @@ fn boxDistanceSquared(node: u32, point: vec2f) -> f32 {
       let seedRow = index - seed;
       if (!rightValid(seedRow) || rightFeature(seedRow) != feature) { continue; }
       let seedCandidate = rowCandidate(point, seedRow);
-      if (seedCandidate.distanceSquared < bestSquared ||
-          (seedCandidate.distanceSquared == bestSquared && seedRow < bestRow)) {
-        bestSquared = seedCandidate.distanceSquared;
+      let square = ClearanceSquare(seedCandidate.band, seedCandidate.squaredValue);
+      if (clearanceSquareBefore(square, bestSquared) ||
+          (clearanceSquareEqual(square, bestSquared) && seedRow < bestRow)) {
+        bestSquared = square;
         bestPoint = seedCandidate.point;
         bestRow = seedRow;
       }
     }
     // Stack entries carry their box distance, tested when pushed and again when popped.
     var stack: array<u32, 64>;
-    var stackLower: array<f32, 64>;
+    var stackLower: array<ClearanceSquare, 64>;
     var depth = 1u;
     stack[0] = 0u;
     stackLower[0] = boxDistanceSquared(0u, point);
@@ -573,38 +661,36 @@ fn boxDistanceSquared(node: u32, point: vec2f) -> f32 {
       if (depth == 0u) { break; }
       depth = depth - 1u;
       let node = stack[depth];
-      if (stackLower[depth] > bestSquared) { continue; }
+      if (clearanceSquareBefore(bestSquared, stackLower[depth])) { continue; }
       if (node < INTERNAL_NODE_COUNT) {
         let first = node * 2u + 1u;
         let second = first + 1u;
         let firstLower = boxDistanceSquared(first, point);
         let secondLower = boxDistanceSquared(second, point);
         // Push the farther child first so the nearer one is popped next.
-        if (firstLower <= secondLower) {
-          if (secondLower <= bestSquared) { stack[depth] = second; stackLower[depth] = secondLower; depth = depth + 1u; }
-          if (firstLower <= bestSquared) { stack[depth] = first; stackLower[depth] = firstLower; depth = depth + 1u; }
+        if (!clearanceSquareBefore(secondLower, firstLower)) {
+          if (!clearanceSquareBefore(bestSquared, secondLower)) { stack[depth] = second; stackLower[depth] = secondLower; depth = depth + 1u; }
+          if (!clearanceSquareBefore(bestSquared, firstLower)) { stack[depth] = first; stackLower[depth] = firstLower; depth = depth + 1u; }
         } else {
-          if (firstLower <= bestSquared) { stack[depth] = first; stackLower[depth] = firstLower; depth = depth + 1u; }
-          if (secondLower <= bestSquared) { stack[depth] = second; stackLower[depth] = secondLower; depth = depth + 1u; }
+          if (!clearanceSquareBefore(bestSquared, firstLower)) { stack[depth] = first; stackLower[depth] = firstLower; depth = depth + 1u; }
+          if (!clearanceSquareBefore(bestSquared, secondLower)) { stack[depth] = second; stackLower[depth] = secondLower; depth = depth + 1u; }
         }
         continue;
       }
       let row = leafIds[leafIdsOffset + node - INTERNAL_NODE_COUNT];
       if (row >= VERTEX_COUNT || !rightValid(row) || rightFeature(row) != feature) { continue; }
       let candidate = rowCandidate(point, row);
-      if (candidate.distanceSquared < bestSquared ||
-          (candidate.distanceSquared == bestSquared && row < bestRow)) {
-        bestSquared = candidate.distanceSquared;
+      let square = ClearanceSquare(candidate.band, candidate.squaredValue);
+      if (clearanceSquareBefore(square, bestSquared) ||
+          (clearanceSquareEqual(square, bestSquared) && row < bestRow)) {
+        bestSquared = square;
         bestPoint = candidate.point;
         bestRow = row;
       }
     }
   }
-  // A runtime zero keeps the bit pattern of infinity from being rejected as a constant.
-  let infinity = bitcast<f32>(0x7f800000u | (index & 0u));
-  let found = bestRow != SEGMENT_NONE;
   let base = nearestOffset + index * 4u;
-  nearest[base] = select(infinity, sqrt(bestSquared), found);
+  nearest[base] = clearanceSquareRoot(bestSquared);
   nearest[base + 1u] = bestPoint.x;
   nearest[base + 2u] = bestPoint.y;
   nearest[base + 3u] = 0.0;`

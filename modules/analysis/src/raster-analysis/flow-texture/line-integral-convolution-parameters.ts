@@ -9,13 +9,22 @@ import {
 } from './flow-raster-placement';
 
 import {
+  validateCapacity,
+  validateFiniteNumber,
   validateNonZeroFiniteNumber,
-  validateFiniteNumber
+  validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {RasterGridAffine} from '../../analysis-core/contracts/raster-grid';
 import {PHILOX_PURPOSES} from '../../analysis-core/kernels/philox-random';
 
 /** Number of float32 elements in a {@link GPULineIntegralConvolution} parameter view. */
-export const GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH = 12;
+export const GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH = 16;
+
+/**
+ * Minimum normalized determinant of the packed float32 output affine. At 2^-12,
+ * float32 product cancellation in the inverse leaves at least about 11 significant bits.
+ */
+export const GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT = 2 ** -12;
 
 /** Number of uint32 elements in a {@link GPULineIntegralConvolution} uint32 parameter view. */
 export const GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH = 4;
@@ -26,10 +35,8 @@ export const LINE_INTEGRAL_CONVOLUTION_NOISE_PURPOSE =
 
 /** Per-frame settings of {@link GPULineIntegralConvolution}. */
 export type GPULineIntegralConvolutionSettings = {
-  /** Optional common planar origin subtracted in binary64 before packing both placements.
-   * Defaults to [0, 0], preserving world-frame packet words. For precise relative placement,
-   * pass outputPlacement.origin as localOrigin.
-   * LIC outputs are scalars; they require no coordinate reconstruction. */
+  /** Common origin subtracted from the field and grid origins in binary64 before packing.
+   * Defaults to [0, 0]. Use [grid.affine[2], grid.affine[5]] for precise relative placement. */
   localOrigin?: readonly [number, number];
   /**
    * Field placement uses an outer-corner `origin` and signed `cellSize`.
@@ -40,16 +47,8 @@ export type GPULineIntegralConvolutionSettings = {
    */
   fieldPlacement: FlowRasterPlacement;
   /**
-   * Output raster placement with an outer-corner `origin` and `cellSize`. LIC starts at each
-   * output center, origin + `(column + 0.5, row + 0.5)` times cell size, independently of the
-   * field lattice. Signed cell sizes set row/column direction; zero or non-finite sizes throw.
-   * grid.affine and pixelInterpretation do not change this placement.
-   */
-  outputPlacement: FlowRasterPlacement;
-  /**
-   * Streamline step in output pixels. Defaults to 0.5. The step follows the field in world space;
-   * on non-square output cells its world length is the one that spans `stepLength` pixels in that
-   * direction.
+   * Streamline step in output pixel units measured along the output grid's axes. Defaults to 0.5.
+   * The step follows the field in world space.
    */
   stepLength?: number;
   /** A streamline stops where the field is slower than this. Defaults to 0. */
@@ -65,20 +64,100 @@ export type GPULineIntegralConvolutionSettings = {
 /** Settings accepted by the float parameter packer. */
 export type GPULineIntegralConvolutionParameterSettings = GPULineIntegralConvolutionSettings;
 
+/** Validates and packs the LIC affine, selecting a scaled inverse for extreme axes. @internal */
+export function packLineIntegralConvolutionGrid(
+  id: string,
+  grid: RasterGridAffine,
+  localOrigin: readonly [number, number]
+) {
+  validateRequirement(
+    id,
+    grid.affine.length === 6 && grid.affine.every(Number.isFinite),
+    'grid.affine must contain six finite values'
+  );
+  validateRequirement(
+    id,
+    grid.pixelInterpretation === 'area' || grid.pixelInterpretation === 'point',
+    'grid.pixelInterpretation must be area or point'
+  );
+  const [worldColumnX, worldRowX, worldOriginX, worldColumnY, worldRowY, worldOriginY] =
+    grid.affine;
+  const [originX, originY, columnX, rowX, columnY, rowY] = Float32Array.of(
+    worldOriginX - localOrigin[0],
+    worldOriginY - localOrigin[1],
+    worldColumnX,
+    worldRowX,
+    worldColumnY,
+    worldRowY
+  );
+  validateRequirement(
+    id,
+    [originX, originY, columnX, rowX, columnY, rowY].every(Number.isFinite),
+    'grid.affine relative to localOrigin must be finite in float32'
+  );
+  const largestAxis = Math.max(
+    Math.abs(columnX),
+    Math.abs(rowX),
+    Math.abs(columnY),
+    Math.abs(rowY)
+  );
+  // Scale the packed axes by a power of two in binary64 to preserve their significands.
+  const axisScale = 2 ** -Math.floor(Math.log2(largestAxis || 1));
+  const diagonalProduct = columnX * axisScale * (rowY * axisScale);
+  const offDiagonalProduct = rowX * axisScale * (columnY * axisScale);
+  const scaledDeterminant = diagonalProduct - offDiagonalProduct;
+  const productMagnitude = Math.abs(diagonalProduct) + Math.abs(offDiagonalProduct);
+  const normalizedDeterminant =
+    productMagnitude === 0 ? 0 : Math.abs(scaledDeterminant) / productMagnitude;
+  const minimum = GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT;
+  validateRequirement(
+    id,
+    normalizedDeterminant >= minimum,
+    `grid.affine packed normalized determinant must be at least GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT (${minimum})`,
+    {code: 'REQUIREMENT', path: 'grid.affine', received: normalizedDeterminant, expected: {minimum}}
+  );
+  validateRequirement(
+    id,
+    worldColumnX * worldRowY !== worldRowX * worldColumnY,
+    'grid.affine must be invertible before float32 conversion'
+  );
+  const determinant = scaledDeterminant / (axisScale * axisScale);
+  // Shader steps use only the direction of the inverse. Switch to the scaled adjugate
+  // when squaring the inverse axes approaches float32 range limits or the determinant
+  // cannot be represented in float32. Store only the determinant's sign on that path.
+  const packedDeterminant = Math.fround(determinant);
+  const scaledInverse =
+    largestAxis > 2 ** 60 ||
+    largestAxis / Math.abs(determinant) > 2 ** 60 ||
+    !Number.isFinite(packedDeterminant) ||
+    packedDeterminant === 0;
+  return {
+    originX,
+    originY,
+    columnX,
+    rowX,
+    columnY,
+    rowY,
+    determinant: scaledInverse ? Math.sign(determinant) : packedDeterminant,
+    scaledInverse: Number(scaledInverse)
+  };
+}
+
 /**
  * Packs float parameters of {@link GPULineIntegralConvolution}.
  *
- * Layout: `[fieldOriginX, fieldOriginY, fieldCellWidth, fieldCellHeight, outputOriginX,
- * outputOriginY, outputCellWidth, outputCellHeight, stepLength, minimumSpeed, phase, period]`.
- * By default the packet uses world-frame origin words. With localOrigin, both placement origins are
- * differenced against it in binary64 before narrowing. Choosing the output origin gives precise
- * field/output origin differences and zero output-origin words; cell sizes and units are unchanged.
+ * Layout: `[fieldOriginX, fieldOriginY, fieldCellWidth, fieldCellHeight, gridOriginX,
+ * gridOriginY, columnX, rowY, stepLength, minimumSpeed, phase, period, rowX, columnY,
+ * determinant, scaledInverse]`. The determinant belongs to the packed affine axes.
+ * When scaledInverse is 1, only its sign is stored.
  *
  * @param settings Per-frame settings.
- * @param target Optional destination of at least 12 elements.
+ * @param grid Output grid. Repack to change its affine, keeping dimensions and pixel interpretation fixed.
+ * @param target Optional destination of at least 16 elements.
  */
 export function getGPULineIntegralConvolutionParameterValues(
   settings: GPULineIntegralConvolutionParameterSettings,
+  grid: RasterGridAffine,
   target: Float32Array = new Float32Array(GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH)
 ): Float32Array {
   if (target.length < GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH) {
@@ -91,50 +170,53 @@ export function getGPULineIntegralConvolutionParameterValues(
     settings,
     'fieldPlacement'
   );
-  const outputPlacementWords = resolveFlowRasterPlacement(
+  const [fieldOriginX, fieldOriginY, fieldCellWidth, fieldCellHeight] = fieldPlacementWords;
+  validateNonZeroFiniteNumber(
     'GPULineIntegralConvolution',
-    settings,
-    'outputPlacement'
+    'fieldPlacement cellWidth',
+    fieldCellWidth
   );
-  for (const [name, extent] of [
-    ['fieldPlacement', fieldPlacementWords],
-    ['outputPlacement', outputPlacementWords]
-  ] as const) {
-    validateNonZeroFiniteNumber('GPULineIntegralConvolution', `${name} cellWidth`, extent[2]);
-    validateNonZeroFiniteNumber('GPULineIntegralConvolution', `${name} cellHeight`, extent[3]);
-  }
-  const [localOriginX, localOriginY] = resolveFlowLocalOrigin(
+  validateNonZeroFiniteNumber(
     'GPULineIntegralConvolution',
-    settings.localOrigin
+    'fieldPlacement cellHeight',
+    fieldCellHeight
   );
-  for (const [name, extent] of [
-    ['fieldPlacement', fieldPlacementWords],
-    ['outputPlacement', outputPlacementWords]
-  ] as const) {
-    validateFiniteNumber(
-      'GPULineIntegralConvolution',
-      name + ' originX - localOrigin',
-      extent[0] - localOriginX
-    );
-    validateFiniteNumber(
-      'GPULineIntegralConvolution',
-      name + ' originY - localOrigin',
-      extent[1] - localOriginY
-    );
-  }
+  const localOrigin = resolveFlowLocalOrigin('GPULineIntegralConvolution', settings.localOrigin);
+  const relativeFieldOriginX = fieldOriginX - localOrigin[0];
+  const relativeFieldOriginY = fieldOriginY - localOrigin[1];
+  validateFiniteNumber(
+    'GPULineIntegralConvolution',
+    'fieldPlacement originX - localOrigin',
+    relativeFieldOriginX
+  );
+  validateFiniteNumber(
+    'GPULineIntegralConvolution',
+    'fieldPlacement originY - localOrigin',
+    relativeFieldOriginY
+  );
+  const id = 'GPULineIntegralConvolution';
+  validateCapacity(id, 'grid.width', grid.width, 1);
+  validateCapacity(id, 'grid.height', grid.height, 1);
+  validateCapacity(id, 'grid cells', grid.width * grid.height, 1);
+  const {originX, originY, columnX, rowX, columnY, rowY, determinant, scaledInverse} =
+    packLineIntegralConvolutionGrid(id, grid, localOrigin);
   target.set([
-    fieldPlacementWords[0] - localOriginX,
-    fieldPlacementWords[1] - localOriginY,
-    fieldPlacementWords[2],
-    fieldPlacementWords[3],
-    outputPlacementWords[0] - localOriginX,
-    outputPlacementWords[1] - localOriginY,
-    outputPlacementWords[2],
-    outputPlacementWords[3],
+    relativeFieldOriginX,
+    relativeFieldOriginY,
+    fieldCellWidth,
+    fieldCellHeight,
+    originX,
+    originY,
+    columnX,
+    rowY,
     settings.stepLength ?? 0.5,
     settings.minimumSpeed ?? 0,
     settings.phase ?? 0,
-    settings.period ?? 0
+    settings.period ?? 0,
+    rowX,
+    columnY,
+    determinant,
+    scaledInverse
   ]);
   return target;
 }

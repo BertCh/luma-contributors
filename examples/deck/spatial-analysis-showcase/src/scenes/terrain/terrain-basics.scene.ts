@@ -588,7 +588,7 @@ const graph = new GPUCommandGraph(device, {id: 'terrain'});
 graph.add(new GPUTerrainRGBDecode({
   grid, encoding: '${state.encoding}',
   validRange: [${state.validRange === 'tight' ? '1800, 4200' : '-11000, 9000'}],${state.clampBathymetry ? '\n  clampBathymetry: true,' : ''}
-  input: {buffer: encodedView}, output: {values: heightsView, outputValidity: validityView}
+  input: {buffer: encodedView}, output: {values: heightsView, validity: validityView}
 }));
 const elevation = {id: 'dem', format: 'float32', storage: {kind: 'buffer', values: heightsView}, validity: validityView};
 

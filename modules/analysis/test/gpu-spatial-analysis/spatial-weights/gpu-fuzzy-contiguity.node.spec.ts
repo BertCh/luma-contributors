@@ -222,16 +222,59 @@ it('rejects overlapping scalar status and feature outputs written by different k
   }
 });
 
-it('accepts disjoint aligned output ranges sharing one logical buffer', () => {
-  const {device, graph, contributor} = setup(4, 8);
+it.each([
+  'neighbors',
+  'weights',
+  'distances'
+] as const)('rejects aligned binding overlap between output.%s and output.added at construction', field => {
+  const {device, graph, contributor} = setup(2, 2);
+  try {
+    const storage = createTransientView(graph, 'shared-output', 'uint32', 4);
+    const output = {
+      ...contributor.props.output,
+      [field]: graph.createDataView(storage.buffer, {
+        format: field === 'neighbors' ? 'uint32' : 'float32',
+        length: 2
+      }),
+      added: graph.createDataView(storage.buffer, {format: 'uint32', byteOffset: 8, length: 2})
+    };
+    expect(() => new GPUFuzzyContiguity({...contributor.props, output})).toThrow(
+      new RegExp(
+        `^fuzzy-contiguity output\\.${field} chunk 0 and output\\.added chunk 0 aligned binding byte ranges must not overlap`
+      )
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('requires output.offsets to use a separate buffer from the finish outputs', () => {
+  const {device, graph, contributor} = setup(2, 2);
   try {
     const storage = createTransientView(graph, 'shared-output', 'uint32', 128);
     const output = {
       ...contributor.props.output,
-      neighbors: graph.createDataView(storage.buffer, {format: 'uint32', length: 8}),
-      added: graph.createDataView(storage.buffer, {format: 'uint32', byteOffset: 256, length: 8})
+      offsets: graph.createDataView(storage.buffer, {format: 'uint32', length: 3}),
+      added: graph.createDataView(storage.buffer, {format: 'uint32', byteOffset: 256, length: 2})
     };
-    expect(() => new GPUFuzzyContiguity({...contributor.props, output})).not.toThrow();
+    expect(() => new GPUFuzzyContiguity({...contributor.props, output})).toThrow(
+      /^fuzzy-contiguity outputs must not share buffers with inputs: output\.added conflicts with output\.offsets/
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('registers disjoint aligned output ranges sharing one logical buffer', () => {
+  const {device, graph, contributor} = setup(2, 2);
+  try {
+    const storage = createTransientView(graph, 'shared-output', 'uint32', 128);
+    const output = {
+      ...contributor.props.output,
+      neighbors: graph.createDataView(storage.buffer, {format: 'uint32', length: 2}),
+      added: graph.createDataView(storage.buffer, {format: 'uint32', byteOffset: 256, length: 2})
+    };
+    expect(() => graph.add(new GPUFuzzyContiguity({...contributor.props, output}))).not.toThrow();
   } finally {
     device.destroy();
   }

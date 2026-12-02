@@ -38,6 +38,8 @@ import {expectValidShaderIdentifiers} from '../../gpu-dataframe/calendar-buckets
 // Local Moran separates classification from its neighbor pass to fit eight storage
 // bindings (row-state and integer-count buffers are included). Chunked classification uses runtime
 // view offsets instead of pipeline specializations.
+// After the default normalized spatial lag (release pass 2026-12-01): GPUSpatialMarkov has 23
+// distinct pipeline keys at every row and period count.
 
 const ROW_COUNTS = [37, 64, 65, 100] as const;
 
@@ -139,7 +141,7 @@ for (const rows of ROW_COUNTS) {
 
   it(`GPUSpatialMarkov pipeline count is independent of the period count (rows ${rows})`, () => {
     const base = countSpatialPipelines(rows, 3);
-    expect(base).toBe(18);
+    expect(base).toBe(23);
     expect(countSpatialPipelines(rows, 4)).toBe(base);
     expect(countSpatialPipelines(rows, 6)).toBe(base);
   });
@@ -185,7 +187,7 @@ it('packs an aligned spatial Markov panel when two read-only imports share its c
     }).getCommandNodes(graph);
     expect(nodes[0].id).toBe('m-pack-values');
     expect(nodes.some(node => node.id === 'm-unpack-lag-values')).toBe(true);
-    expect(getGPUCommandNodePipelineKeys(nodes).size).toBe(18);
+    expect(getGPUCommandNodePipelineKeys(nodes).size).toBe(23);
   } finally {
     shared.destroy();
     device.destroy();
@@ -241,7 +243,7 @@ it('stages an aligned Spatial Markov panel and admits a caller reading the lag b
     graph.compile().destroy();
     expect(nodes[0].id).toBe('m-pack-values');
     expect(nodes.map(node => node.id)).toContain('m-unpack-lag-values');
-    expect(getGPUCommandNodePipelineKeys(nodes).size).toBe(18);
+    expect(getGPUCommandNodePipelineKeys(nodes).size).toBe(23);
   } finally {
     panel.destroy();
     lag.destroy();

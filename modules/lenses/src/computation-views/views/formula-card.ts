@@ -7,20 +7,24 @@ import type {
   GPUComputationFormulaRef,
   GPUComputationFormulaSymbol
 } from '@luma-contributors/analysis/computation-record';
+import {getCaptureProducer} from '../registry/record-operator';
 import type {LensRecord, ViewContext, ViewRegistration} from '../registry/view-registration';
 import type {MarkProvenance} from '../types';
 import {h, rawHtml, viewNodeToDom, type ViewElementNode} from '../view-node';
 import {provenanceBadge} from '../encoding/provenance';
 import {
   getAdapterLabel,
+  getBoundIteration,
   getBoundNode,
   getFormula,
   getPinnedEntity,
   getRecordedOperatorPackKey
 } from './record-queries';
 import {
+  getCapturedSymbolValue,
   getSymbolValueAt,
   listTexTerms,
+  resolveFormulaOutputCapture,
   resolveSymbolBinding,
   formatTexValue,
   substituteTexTerms
@@ -36,7 +40,9 @@ export type FormulaCardModel = {
     id: string;
     label: string;
     role: GPUComputationFormulaSymbol['role'];
-    binding: ReturnType<typeof resolveSymbolBinding>;
+    binding:
+      | ReturnType<typeof resolveSymbolBinding>
+      | {status: 'bound'; kind: 'capture'; target: string; nodeIds: string[]};
     value?: number;
     provenance?: MarkProvenance;
   }[];
@@ -91,14 +97,47 @@ export function buildFormulaCardModel(context: ViewContext): FormulaCardModel {
   const formula = chooseFormulaRef(context);
   // The registration checks that a formula exists before building.
   assert(formula);
+  const {record} = context;
   const entity = getPinnedEntity(context);
-  const symbols = formula.symbols.map(symbol => ({
-    id: symbol.id,
-    label: symbol.label ?? symbol.id,
-    role: symbol.role,
-    binding: resolveSymbolBinding(context.record, symbol),
-    ...(entity === undefined ? {} : getSymbolValueAt(context.record, symbol, entity))
-  }));
+  const boundNode = getBoundNode(context);
+  const iteration = getBoundIteration(context) ?? boundNode?.node.loop?.iteration;
+  const symbols = formula.symbols.map((symbol): FormulaCardModel['symbols'][number] => {
+    const {id, role} = symbol;
+    const label = symbol.label ?? id;
+    if (!symbol.binding?.startsWith('capture:'))
+      return {
+        id,
+        label,
+        role,
+        binding: resolveSymbolBinding(record, symbol),
+        ...(entity === undefined ? undefined : getSymbolValueAt(record, symbol, entity))
+      };
+
+    const name = symbol.binding.slice('capture:'.length);
+    const resolved = resolveFormulaOutputCapture(record, name, {
+      graph: boundNode?.graph.id,
+      ...(iteration === undefined ? {} : {iteration})
+    });
+    const producer = resolved && getCaptureProducer(record, resolved.capture);
+    const resource = resolved?.capture.resource;
+    return {
+      id,
+      label,
+      role,
+      binding:
+        resolved && producer
+          ? {
+              status: 'bound',
+              kind: resource === undefined ? 'capture' : 'resource',
+              target: resource ?? name,
+              nodeIds: [`${resolved.graph.id}:${producer.id}`]
+            }
+          : {status: 'unknown', reason: `capture ${name} does not identify one writer`},
+      ...(resolved && entity !== undefined
+        ? getCapturedSymbolValue(record, resolved.capture, entity)
+        : undefined)
+    };
+  });
   const requestedStep = context.options?.['fadeStep'];
   const fadeStep =
     typeof requestedStep === 'number' && Number.isInteger(requestedStep) && requestedStep >= 0
@@ -182,6 +221,7 @@ export function renderFormulaCard(model: FormulaCardModel, context: ViewContext)
       {class: 'lens-symbols'},
       model.symbols.map(symbol => {
         const binding = symbol.binding;
+        const nodeId = binding.status === 'bound' ? binding.nodeIds[0] : undefined;
         const target =
           binding.status === 'bound'
             ? binding.target
@@ -189,14 +229,15 @@ export function renderFormulaCard(model: FormulaCardModel, context: ViewContext)
               ? `unknown — ${binding.reason}`
               : 'unbound — no binding declared';
         return h(
-          binding.status === 'bound' ? 'button' : 'span',
+          nodeId ? 'button' : 'span',
           {
-            type: binding.status === 'bound' ? 'button' : undefined,
+            type: nodeId ? 'button' : undefined,
             class: `lens-symbol-chip lens-symbol-chip--${binding.status}${model.fadedSymbolIds.includes(symbol.id) ? ' lens-formula-placeholder' : ''}`,
-            'data-action': binding.status === 'bound' ? 'bind' : undefined,
-            'data-axis': binding.status === 'bound' ? 'node' : undefined,
-            'data-key': binding.status === 'bound' ? binding.nodeIds[0] : undefined,
-            'data-value': symbol.id
+            'data-action': nodeId ? 'bind' : undefined,
+            'data-axis': nodeId ? 'node' : undefined,
+            'data-key': nodeId,
+            'data-value': nodeId ?? symbol.id,
+            'data-symbol-id': nodeId ? symbol.id : undefined
           },
           `${symbol.label} · ${symbol.role} · ${target}`,
           symbol.provenance ? provenanceBadge(symbol.provenance) : null

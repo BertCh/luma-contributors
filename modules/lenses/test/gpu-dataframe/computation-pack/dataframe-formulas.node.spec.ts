@@ -7,6 +7,16 @@ import {createRequire} from 'node:module';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {describe, expect, it} from 'vitest';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  createGPUComputationCaptures,
+  createGPUComputationRecord,
+  describeGPUCommandGraph
+} from '@luma-contributors/analysis/computation-record';
+import {GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis';
+import {createNullWebGPUDevice} from '../../../../analysis/src/testing/gpu-contributor-test-utils';
+import {buildFormulaCardModel} from '../../../src/computation-views/views/formula-card';
+import {makeContext} from '../../computation-views/fixtures/v4-record';
 import type {OperatorReduction, OperatorScope} from '../../../src/computation-views/types';
 import {FORMULA_TEX_MACROS, listTexTerms} from '../../../src/computation-views/views/formula-tex';
 import {DATAFRAME_GUARDS} from '../../../src/gpu-dataframe/computation-pack/guards';
@@ -106,6 +116,105 @@ function readPublicExportSources(path: string, visited = new Set<string>()): str
   ].join('\n');
 }
 
+it('links the group variance denominator to the column validCount writer', () => {
+  const device = createNullWebGPUDevice();
+  Object.defineProperty(device, 'props', {
+    value: {...device.props, _cacheShaders: false, _cachePipelines: false}
+  });
+  Object.defineProperty(device, 'createComputePipeline', {
+    value: () => ({hash: '', destroy() {}})
+  });
+  const graph = new GPUCommandGraph(device, {id: 'group-variance'});
+  const view = <Format extends 'float32' | 'uint32'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => createTransientView(graph, name, format, length);
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    graph.add(
+      new GPUGroupStatistics({
+        id: 'group-test',
+        keyCount: 1,
+        keys: view('keys', 'uint32', 2),
+        columns: [
+          {
+            values: view('values', 'float32', 2),
+            statistics: ['count', 'variance'],
+            output: {
+              validCount: view('column-valid-count', 'uint32', 1),
+              variance: view('variance', 'float32', 1)
+            }
+          }
+        ],
+        output: {
+          keys: view('group-keys', 'uint32', 1),
+          rowCount: view('group-row-count', 'uint32', 1),
+          status: {count: view('group-count', 'uint32', 1), overflow: view('overflow', 'uint32', 1)}
+        }
+      })
+    );
+    compiled = graph.compile();
+    const formula = GROUPS_JOINS_OPERATORS['GPUGroupStatistics'].formula;
+    if ('formula' in formula) throw new Error('Group statistics must declare a formula');
+    const record = createGPUComputationRecord({
+      id: 'group-variance-record',
+      adapter: {backend: 'webgpu'},
+      domains: ['dataframe'],
+      graphs: [describeGPUCommandGraph(compiled, {graph})],
+      formulas: [formula]
+    });
+
+    const [graphRecord] = record.graphs;
+    const rowCountWriter = graphRecord.nodes.find(node => node.writes.includes('group-row-count'));
+    const validCountWriter = graphRecord.nodes.find(node =>
+      node.writes.includes('column-valid-count')
+    );
+    expect(rowCountWriter?.workload?.variant).toBe('dense-groups');
+    expect(validCountWriter?.workload?.variant).toBe('finish-sums');
+
+    const captures = createGPUComputationCaptures({
+      runId: record.runId,
+      snapshots: [
+        {
+          id: 'row-count',
+          name: 'rowCount',
+          graph: graphRecord.id,
+          role: 'output',
+          resource: 'group-row-count',
+          elementType: 'u32',
+          provenance: 'gpu-readback',
+          values: [2]
+        },
+        {
+          id: 'valid-count',
+          name: 'validCount',
+          graph: graphRecord.id,
+          role: 'output',
+          resource: 'column-valid-count',
+          elementType: 'u32',
+          provenance: 'gpu-readback',
+          values: [1]
+        }
+      ]
+    });
+    const context = makeContext({record: {...record, captures}, bindings: {entity: 0}});
+    const model = buildFormulaCardModel(context);
+    expect(model.symbols.find(symbol => symbol.id === 'validCount')).toMatchObject({
+      value: 1,
+      binding: {
+        status: 'bound',
+        kind: 'resource',
+        target: 'column-valid-count',
+        nodeIds: [`${graphRecord.id}:${validCountWriter!.id}`]
+      }
+    });
+  } finally {
+    compiled?.destroy();
+    device.destroy();
+  }
+});
+
 describe('dataframe curated analysis formulas', () => {
   it('covers exactly the 23 public analysis contributors without duplicates', () => {
     expect(ENTRIES.map(([name]) => name).sort()).toEqual([...EXPECTED_ELEMENTS].sort());
@@ -159,10 +268,15 @@ describe('dataframe curated analysis formulas', () => {
           [...symbolIds].sort()
         );
         for (const symbol of formula.symbols) {
-          expect(symbol.binding).toMatch(/^wgsl:[A-Za-z_][A-Za-z_0-9]*$/);
           expect(['input', 'output', 'parameter', 'index', 'intermediate', 'constant']).toContain(
             symbol.role
           );
+          if (symbol.binding?.startsWith('capture:')) {
+            expect(symbol.role).toBe('output');
+            expect(symbol.binding).toBe(`capture:${symbol.id}`);
+            continue;
+          }
+          expect(symbol.binding).toMatch(/^wgsl:[A-Za-z_]\w*$/);
           const identifier = symbol.binding!.slice('wgsl:'.length);
           expect(
             sourceTexts.some(source => new RegExp(`\\b${identifier}\\b`).test(source)),

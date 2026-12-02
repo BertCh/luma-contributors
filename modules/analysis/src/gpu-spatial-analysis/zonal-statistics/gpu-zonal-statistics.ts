@@ -65,6 +65,7 @@ import {
   type ZonalStatisticsPlan
 } from './zonal-statistics-passes';
 import {getSortedSegmentSumNodes} from '../../analysis-core/kernels/sorted-segment-sums';
+import {getZonalWeightedVarianceReductionNodes} from './zonal-variance-reduction';
 
 import {
   createLonLatPolygonCheckNode,
@@ -176,36 +177,36 @@ export type GPUZonalStatisticsExtentStatistic =
  */
 type GPUZonalStatisticsOutputFields = {
   /** Points assigned to the feature, regardless of value validity. */
-  counts?: GraphDataView<'uint32'>;
+  pointCount?: GraphDataView<'uint32'>;
   /**
    * Assigned points with a finite value (and a finite weight when weights are given).
-   * Includes rows whose weighted product overflows float32 and is omitted from `sums`.
+   * Includes rows whose weighted product overflows float32 and is omitted from `sum`.
    */
-  valueCounts?: GraphDataView<'uint32'>;
+  validCount?: GraphDataView<'uint32'>;
   /**
    * `sum(v)`, or `sum(w * v)` with weights, over value-valid rows, omitting products that
-   * overflow float32. Their rows still contribute to `valueCounts`, `weightSums` and extrema.
+   * overflow float32. Their rows still contribute to `validCount`, `weightSum` and extrema.
    * 0 for empty features. Applies in both sum orders.
    */
-  sums?: GraphDataView<'float32'>;
+  sum?: GraphDataView<'float32'>;
   /**
-   * `sum(w)` over value-valid rows, including rows whose product is omitted from `sums`.
+   * `sum(w)` over value-valid rows, including rows whose product is omitted from `sum`.
    * Requires `weights`. 0 for empty features.
    */
-  weightSums?: GraphDataView<'float32'>;
+  weightSum?: GraphDataView<'float32'>;
   /**
-   * `sum(v) / valueCount`, or `sum(w * v) / sum(w)` with weights. Quiet NaN (`0x7fc00000`) when the
+   * `sum(v) / validCount`, or `sum(w * v) / sum(w)` with weights. Quiet NaN (`0x7fc00000`) when the
    * feature has no valid rows or the weight sum is 0.
    * An overflowing product is omitted only from the numerator: values `[2^127, 2]` and weights
-   * `[4, 1]` give `sums = 2`, `weightSums = 5`, `valueCounts = 2` and a mean of `0.4` in both
+   * `[4, 1]` give `sum = 2`, `weightSum = 5`, `validCount = 2` and a mean of `0.4` in both
    * sum orders. Variance refinement starts from this mean; extreme magnitudes can also overflow
    * its float32 deviation products, so variance and standard deviation need not be finite.
    */
-  means?: GraphDataView<'float32'>;
+  mean?: GraphDataView<'float32'>;
   /** Minimum of the valid values, never weighted. NaN for features without valid rows. */
-  minima?: GraphDataView<'float32'>;
+  minimum?: GraphDataView<'float32'>;
   /** Maximum of the valid values, never weighted. NaN for features without valid rows. */
-  maxima?: GraphDataView<'float32'>;
+  maximum?: GraphDataView<'float32'>;
   /**
    * Unbiased sample variance of the valid values. Unweighted: `sum (v - mean)^2 / (n - 1)`. With
    * `weights`, which act as reliability weights: `sum w (v - m)^2 / (V1 - V2 / V1)` with
@@ -214,7 +215,10 @@ type GPUZonalStatisticsOutputFields = {
    * mean: one pass over the points refines the float32 mean with the sum of `w (v - mean)`, a
    * second sums `w d^2` and `w d` around it, and the corrected two-pass term
    * `sum w d^2 - (sum w d)^2 / V1` is used, so values at projected-coordinate magnitudes (1e7)
-   * over many rows keep their small variance. Quiet NaN for features with fewer than two valid rows
+   * over many rows keep their small variance. For nonnegative weights at risk of cancellation or
+   * when the squared weight sum leaves the normal float32 range, a scaled pair-product reduction
+   * computes the equivalent denominator `2 * sum(i < j) w_i * w_j / V1`.
+   * Quiet NaN for features with fewer than two valid rows
    * or a non-positive denominator. Requires packed (not chunked) point views.
    * Deviation products that overflow float32 are omitted. This can leave a finite, misleading
    * result: values `[2^127, 2]` with weights `[4, 1]` yield variance about `0.8192` although the
@@ -222,21 +226,22 @@ type GPUZonalStatisticsOutputFields = {
    * Signed weights remain accepted; they can give a negative variance and NaN standard deviation.
    * The mean-refinement and deviation reductions use fixed trees in both public sum orders.
    */
-  variances?: GraphDataView<'float32'>;
+  variance?: GraphDataView<'float32'>;
   /**
-   * `sqrt(variances)`; NaN for NaN or negative variance. Same requirements and overflow-term
-   * limitations as `variances`: the `[2^127, 2]`, weights `[4, 1]` example gives about `0.9051`,
+   * Sample standard deviation, the square root of the variance computed with divisor
+   * `n - 1` when unweighted and `V1 - V2 / V1` with reliability weights. Here `V1 = sum w`
+   * and `V2 = sum w^2`. NaN for NaN or negative variance. The same overflow limitation applies: the `[2^127, 2]`, weights `[4, 1]` example gives about `0.9051`,
    * a finite but misleading result.
    */
-  standardDeviations?: GraphDataView<'float32'>;
+  standardDeviation?: GraphDataView<'float32'>;
   /**
-   * `counts / area` when the area is finite and positive, otherwise NaN. The area is `areas` when
+   * `pointCount / area` when the area is finite and positive, otherwise NaN. The area is `areas` when
    * given, otherwise the GPU polygon area (planar only: on a longitude/latitude context, pass
    * spherical `areas`, for example from `GPUGeometryMeasures`).
    */
   densities?: GraphDataView<'float32'>;
   /**
-   * `weightSums / area` (weighted density) when the area is finite and positive, otherwise NaN.
+   * `weightSum / area` (weighted density) when the area is finite and positive, otherwise NaN.
    * Requires `weights`. Same area rules as `densities`.
    */
   weightedDensities?: GraphDataView<'float32'>;
@@ -267,7 +272,7 @@ type GPUZonalStatisticsOutputFields = {
    * Two rows `[minimum, maximum]` of `extentStatistic` over features whose count is positive and
    * whose statistic is finite. `[0, 0]` when no feature qualifies. Counts and extrema are exact;
    * counts above 2^24 lose precision as float32. Sum and mean extents follow the overflowing
-   * product exclusions documented on `sums` and `means`.
+   * product exclusions documented on `sum` and `mean`.
    */
   extent?: GraphDataView<'float32'>;
   /**
@@ -294,7 +299,7 @@ type GPUZonalStatisticsOutputFields = {
        * One row: the number of (point, feature) candidate pairs whose containment could not be
        * proven (non-finite input, malformed offsets, or a predicate outside the double-single
        * arithmetic envelope). Uncertain pairs are never assigned: a point whose only candidates were
-       * uncertain stays unassigned, so a nonzero value means `counts` and the other statistics may be
+       * uncertain stays unassigned, so a nonzero value means `pointCount` and the other statistics may be
        * low. Feature-row inputs copy `features.status.uncertainCount`, or write 0 when absent.
        */
       uncertainCount?: GraphDataView<'uint32'>;
@@ -339,15 +344,15 @@ export type GPUZonalStatisticsProps = {
   positions?: GPUFloat32Positions;
   /**
    * Per-point values with the same total length as the points. Required by every value statistic
-   * (`valueCounts`, `sums`, `weightSums`, `means`, `minima`, `maxima` and extents of them).
+   * (`validCount`, `sum`, `weightSum`, `mean`, `minimum`, `maximum` and extents of them).
    * Non-finite values never contribute.
    */
   values?: GraphDataView<'float32'> | GraphVectorView<'float32'>;
   /**
-   * Per-point weights with the topology of `values`. Requires `values`. With weights, `sums` is
-   * `sum(w * v)` and `means` is `sum(w * v) / sum(w)`; a row with a non-finite weight is invalid
+   * Per-point weights with the topology of `values`. Requires `values`. With weights, `sum` is
+   * `sum(w * v)` and `mean` is `sum(w * v) / sum(w)`; a row with a non-finite weight is invalid
    * for every value statistic. Products that overflow float32 are dropped from sums.
-   * Such rows remain in value counts, weight sums and extrema; see `output.means` for the
+   * Such rows remain in value counts, weight sums and extrema; see `output.mean` for the
    * resulting numerator/denominator asymmetry and its effect on variance refinement.
    */
   weights?: GraphDataView<'float32'> | GraphVectorView<'float32'>;
@@ -368,18 +373,18 @@ export type GPUZonalStatisticsProps = {
 };
 
 const PER_FEATURE_FLOAT_OUTPUTS = [
-  'sums',
-  'weightSums',
-  'means',
-  'minima',
-  'maxima',
-  'variances',
-  'standardDeviations',
+  'sum',
+  'weightSum',
+  'mean',
+  'minimum',
+  'maximum',
+  'variance',
+  'standardDeviation',
   'densities',
   'weightedDensities',
   'featureAreas'
 ] as const;
-const PER_FEATURE_UINT32_OUTPUTS = ['counts', 'valueCounts'] as const;
+const PER_FEATURE_UINT32_OUTPUTS = ['pointCount', 'validCount'] as const;
 const OUTPUT_NAMES = [
   ...PER_FEATURE_UINT32_OUTPUTS,
   ...PER_FEATURE_FLOAT_OUTPUTS,
@@ -427,20 +432,20 @@ export type GPUZonalStatisticsOutput = GPUZonalStatisticsOutputFields &
  *
  * - A row is valid for value statistics when it is assigned to a feature row `< featureCount`,
  *   its value is finite, and, when weights are given, its weight is finite. Rows with non-finite
- *   values are still counted in `counts`.
- * - Empty features (no valid rows) have `sums` 0, `weightSums` 0, `valueCounts` 0, and NaN
- *   `means`, `minima` and `maxima` (quiet NaN `0x7fc00000`, as `GPUGroupAggregation`). A weighted
+ *   values are still counted in `pointCount`.
+ * - Empty features (no valid rows) have `sum` 0, `weightSum` 0, `validCount` 0, and NaN
+ *   `mean`, `minimum` and `maximum` (quiet NaN `0x7fc00000`, as `GPUGroupAggregation`). A weighted
  *   mean with a weight sum of 0 is NaN.
- * - Density is `counts[f] / area[f]` when the area is finite and positive, otherwise NaN. Weighted
- *   density is `weightSums[f] / area[f]`.
+ * - Density is `pointCount[f] / area[f]` when the area is finite and positive, otherwise NaN. Weighted
+ *   density is `weightSum[f] / area[f]`.
  * - Variance and standard deviation are the unbiased estimates described on
- *   `GPUZonalStatisticsOutput.variances`, with NaN below two valid rows.
- * - The extent covers features with `counts > 0` and a finite statistic, and is `[0, 0]` when none
+ *   `GPUZonalStatisticsOutput.variance`, with NaN below two valid rows.
+ * - The extent covers features with `pointCount > 0` and a finite statistic, and is `[0, 0]` when none
  *   qualifies.
  *
  * ## Determinism
  *
- * Counts, value counts, minima, maxima and extents of those are exact and independent of
+ * `pointCount`, `validCount`, `minimum`, `maximum`, and their extents are exact and independent of
  * scheduling. Both sum orders are bitwise reproducible across encodings with the same chunking
  * on one device. Grouped sums use row-block partials, and sorted sums use a stable sort of the
  * points by feature row. Their different addition orders can round differently.
@@ -615,8 +620,8 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
     if (weights && !values) {
       throw new Error(`${id} weights require values`);
     }
-    if (output.weightSums && !weights) {
-      throw new Error(`${id} output.weightSums requires weights`);
+    if (output.weightSum && !weights) {
+      throw new Error(`${id} output.weightSum requires weights`);
     }
     for (const [name, view] of [
       ['values', values],
@@ -696,19 +701,19 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
 
     this.plan = getZonalStatisticsPlan({
       outputs: {
-        counts: Boolean(output.counts),
-        valueCounts: Boolean(output.valueCounts),
-        sums: Boolean(output.sums),
-        weightSums: Boolean(output.weightSums),
-        means: Boolean(output.means),
-        minima: Boolean(output.minima),
-        maxima: Boolean(output.maxima),
+        pointCount: Boolean(output.pointCount),
+        validCount: Boolean(output.validCount),
+        sum: Boolean(output.sum),
+        weightSum: Boolean(output.weightSum),
+        mean: Boolean(output.mean),
+        minimum: Boolean(output.minimum),
+        maximum: Boolean(output.maximum),
         densities: Boolean(output.densities),
         featureAreas: Boolean(output.featureAreas),
         extent: Boolean(output.extent),
         weightedDensities: Boolean(output.weightedDensities),
-        variances: Boolean(output.variances),
-        standardDeviations: Boolean(output.standardDeviations)
+        variance: Boolean(output.variance),
+        standardDeviation: Boolean(output.standardDeviation)
       },
       extentStatistic: output.extentStatistic,
       hasWeights: Boolean(weights),
@@ -744,7 +749,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
       // Planar shoelace area of degrees is wrong; the caller supplies spherical areas.
       throw new Error(`${id} longitude-latitude densities need areas in square meters`);
     }
-    if (this.plan.needVariances) {
+    if (this.plan.needVariance) {
       for (const [name, view] of [
         ['positions', features.kind === 'polygons' ? props.positions : undefined],
         ['values', values],
@@ -804,7 +809,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props, featureCount, plan, sumOrder} = this;
     const {features, output, values, weights, areas} = props;
-    const sortedSums = sumOrder === 'sorted' && (plan.needSums || plan.needWeightSums);
+    const sortedSums = sumOrder === 'sorted' && (plan.needSum || plan.needWeightSum);
     validateZonalStatisticsBindings(
       graph,
       id,
@@ -872,17 +877,13 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
       view ??
       (needed ? createTransientView(graph, `${id}-${name}`, 'float32', featureCount) : undefined);
 
-    const counts = uint32Rows('feature-counts', output.counts, plan.needCounts);
-    const valueCounts = uint32Rows(
-      'feature-value-counts',
-      output.valueCounts,
-      plan.needValueCounts
-    );
-    const sums = float32Rows('feature-sums', output.sums, plan.needSums);
-    const weightSums = float32Rows('feature-weight-sums', output.weightSums, plan.needWeightSums);
-    const means = float32Rows('feature-means', output.means, plan.needMeans);
-    const minima = float32Rows('feature-minima', output.minima, plan.needMinima);
-    const maxima = float32Rows('feature-maxima', output.maxima, plan.needMaxima);
+    const counts = uint32Rows('feature-counts', output.pointCount, plan.needPointCount);
+    const valueCounts = uint32Rows('feature-value-counts', output.validCount, plan.needValidCount);
+    const sums = float32Rows('feature-sums', output.sum, plan.needSum);
+    const weightSums = float32Rows('feature-weight-sums', output.weightSum, plan.needWeightSum);
+    const means = float32Rows('feature-means', output.mean, plan.needMean);
+    const minima = float32Rows('feature-minima', output.minimum, plan.needMinimum);
+    const maxima = float32Rows('feature-maxima', output.maximum, plan.needMaximum);
     const densities = float32Rows('feature-densities', output.densities, plan.needDensities);
     const weightedDensities = float32Rows(
       'feature-weighted-densities',
@@ -978,10 +979,10 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
     let weightContributions: ReturnType<typeof createTransientFloat32Rows> | undefined;
     if (plan.needValueStatistics && values) {
       valueMask = createTransientUint32Rows(graph, `${id}-value-mask`, values);
-      if (plan.needSums && (weights || sumOrder === 'sorted')) {
+      if (plan.needSum && (weights || sumOrder === 'sorted')) {
         sumContributions = createTransientFloat32Rows(graph, `${id}-sum-contributions`, values);
       }
-      if (plan.needWeightSums && sumOrder === 'sorted') {
+      if (plan.needWeightSum && sumOrder === 'sorted') {
         weightContributions = createTransientFloat32Rows(
           graph,
           `${id}-weight-contributions`,
@@ -1072,14 +1073,14 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
           segmentKeys: pointFeatureRows as GraphDataView<'uint32'>,
           sumContributions: sumContributions as GraphDataView<'float32'> | undefined,
           weightContributions: weightContributions as GraphDataView<'float32'> | undefined,
-          sums: plan.needSums ? sums : undefined,
-          weightSums: plan.needWeightSums ? weightSums : undefined
+          sums: plan.needSum ? sums : undefined,
+          weightSums: plan.needWeightSum ? weightSums : undefined
         })
       );
     }
 
     // 5. Finalize derived statistics.
-    if (plan.needMeans) {
+    if (plan.needMean) {
       nodes.push(
         createZonalStatisticsMeanNode<Parameters>(graph, {
           id: `${id}-means`,
@@ -1107,7 +1108,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
     // and `sum (v - mean)^2` then carries `n * error^2`. Pass one sums `w * (v - mean)` to refine
     // the mean; pass two sums `w * (v - refined)^2` and `w * (v - refined)`, and the variance node
     // subtracts the corrected two-pass term `(sum w d)^2 / V1` (Chan, Golub and LeVeque).
-    if (plan.needVariances && valueMask && values) {
+    if (plan.needVariance && valueMask && values) {
       const packedValues = values as GraphDataView<'float32'>;
       const packedWeights = weights as GraphDataView<'float32'> | undefined;
       const packedMask = valueMask as GraphDataView<'uint32'>;
@@ -1121,10 +1122,11 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
       const refinedMeans = featureRows('refined-mean-rows');
       const squaredDeviations = pointRows('deviations');
       const linearDeviations = pointRows('linear-deviations');
-      const weightSquares = plan.needWeightSquareSums ? pointRows('weight-squares') : undefined;
+      const weightSquares = plan.needWeightSquareSum ? pointRows('weight-squares') : undefined;
       const squaredDeviationSums = featureRows('squared-deviation-sums');
       const linearDeviationSums = featureRows('linear-deviation-sums');
       const weightSquareSums = weightSquares ? featureRows('weight-square-sums') : undefined;
+      const weightDenominators = weightSquares ? featureRows('weight-denominators') : undefined;
       const minimumWeights = packedWeights ? featureRows('minimum-weights') : undefined;
       if (packedWeights && minimumWeights) {
         nodes.push(
@@ -1138,23 +1140,11 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
           }).getCommandNodes(graph)
         );
       }
-      const sumRows = (
-        name: string,
-        rows: readonly (readonly [string, GraphDataView<'float32'>, GraphDataView<'float32'>])[]
-      ): GPUCommandNode<Parameters>[] => {
-        // Keep the sorted reduction order for the variance corrections, regardless of sumOrder.
-        return getSortedSegmentSumNodes<Parameters>(graph, {
-          id: `${id}-${name}`,
-          operation: OPERATION,
-          segmentCount: featureCount,
-          segmentKeys: packedRows,
-          reductions: rows.map(([reductionName, contributions, output]) => ({
-            name: reductionName,
-            contributions,
-            output
-          }))
-        });
-      };
+      // Keep the sorted reduction order for the variance corrections, regardless of sumOrder.
+      const deviationReductions = [
+        {name: 'deviation', contributions: squaredDeviations, output: squaredDeviationSums},
+        {name: 'linear-deviation', contributions: linearDeviations, output: linearDeviationSums}
+      ];
       nodes.push(
         createZonalStatisticsDeviationNode<Parameters>(graph, {
           id: `${id}-first-deviation`,
@@ -1166,9 +1156,19 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
           means: means!,
           linearDeviations: firstLinearDeviations
         }),
-        ...sumRows('mean-refinement', [
-          ['first-linear-deviation', firstLinearDeviations, firstLinearDeviationSums]
-        ]),
+        ...getSortedSegmentSumNodes(graph, {
+          id: `${id}-mean-refinement`,
+          operation: OPERATION,
+          segmentCount: featureCount,
+          segmentKeys: packedRows,
+          reductions: [
+            {
+              name: 'first-linear-deviation',
+              contributions: firstLinearDeviations,
+              output: firstLinearDeviationSums
+            }
+          ]
+        }),
         createZonalStatisticsRefinedMeanNode<Parameters>(graph, {
           id: `${id}-refined-means`,
           featureCount,
@@ -1190,13 +1190,33 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
           linearDeviations,
           weightSquares
         }),
-        ...sumRows('variance', [
-          ['deviation', squaredDeviations, squaredDeviationSums],
-          ['linear-deviation', linearDeviations, linearDeviationSums],
-          ...(weightSquares && weightSquareSums
-            ? [['weight-square', weightSquares, weightSquareSums] as const]
-            : [])
-        ]),
+        ...(packedWeights &&
+        minimumWeights &&
+        weightSquares &&
+        weightSquareSums &&
+        weightDenominators
+          ? getZonalWeightedVarianceReductionNodes(graph, {
+              id: `${id}-variance`,
+              featureCount,
+              pointFeatureRows: packedRows,
+              reductions: [
+                ...deviationReductions,
+                {name: 'weight-square', contributions: weightSquares, output: weightSquareSums}
+              ],
+              weights: packedWeights,
+              valueMask: packedMask,
+              weightSums: weightSums!,
+              weightSquareSums,
+              minimumWeights,
+              weightDenominators
+            })
+          : getSortedSegmentSumNodes(graph, {
+              id: `${id}-variance`,
+              operation: OPERATION,
+              segmentCount: featureCount,
+              segmentKeys: packedRows,
+              reductions: deviationReductions
+            })),
         createZonalStatisticsVarianceNode<Parameters>(graph, {
           id: `${id}-variances`,
           featureCount,
@@ -1204,10 +1224,10 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
           squaredDeviationSums,
           linearDeviationSums,
           weightSums: weightSquares ? weightSums : undefined,
-          weightSquareSums,
+          weightDenominators,
           minimumWeights,
-          variances: output.variances,
-          standardDeviations: output.standardDeviations
+          variances: output.variance,
+          standardDeviations: output.standardDeviation
         })
       );
     }

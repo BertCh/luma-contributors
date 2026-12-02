@@ -163,6 +163,88 @@ function expectClose(actual: number, expected: number, label: string): void {
   );
 }
 
+it('keeps the mean and population deviation in value units for large members', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const magnitude = 2 ** 80;
+  const values = Float32Array.of(0, magnitude, -magnitude, 0);
+  const weights = createWeights([
+    [[1, magnitude]],
+    [],
+    [],
+    [
+      [1, 1],
+      [2, 1]
+    ]
+  ]);
+  const result = await runSummary(
+    device,
+    {weights, values, categories: new Uint32Array(values.length)},
+    {statistics: ['mean', 'standardDeviation']}
+  );
+  expect(result.table.slice(0, 2)).toEqual([magnitude, 0]);
+  expect(result.table.slice(2, 6)).toEqual([NaN, NaN, NaN, NaN]);
+  expect(result.table[6]).toBe(0);
+  expect(result.table[7] / magnitude).toBeCloseTo(1, 6);
+});
+
+const MAXIMUM_FLOAT32 = Math.fround(3.4028234663852886e38);
+
+it.each([
+  {constant: MAXIMUM_FLOAT32, focal: 0},
+  {constant: MAXIMUM_FLOAT32 - 2 ** 105, focal: MAXIMUM_FLOAT32}
+])('keeps the scaled mean of an unequal-weight constant row at $constant', async ({
+  constant,
+  focal
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const weights = createWeights([
+    [
+      [1, 1],
+      [2, 1.1]
+    ],
+    [],
+    []
+  ]);
+  const values = Float32Array.of(focal, constant, constant);
+  const result = await runSummary(
+    device,
+    {weights, values, categories: new Uint32Array(values.length)},
+    {statistics: ['mean', 'standardDeviation'], includeFocal: true, focalWeight: 0}
+  );
+  expect(result.table.slice(0, 2)).toEqual([constant, 0]);
+});
+
+it('recovers weighted moments across underflow while sum uses the raw products', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const tiny = 2 ** -80;
+  const large = 2 ** 120;
+  const values = Float32Array.of(0, tiny, 1 / large, large, 0);
+  const result = await runSummary(
+    device,
+    {
+      weights: createWeights([
+        [[1, tiny]],
+        [],
+        [],
+        [],
+        [
+          [2, large],
+          [3, 1 / large]
+        ]
+      ]),
+      values,
+      categories: new Uint32Array(values.length)
+    },
+    {statistics: ['sum', 'mean', 'standardDeviation']}
+  );
+  expect(result.table.slice(0, 3)).toEqual([0, tiny, 0]);
+  expect(result.table[13]).toBe(2 ** -119);
+  expect(result.table[14]).toBeCloseTo(1, 6);
+});
+
 for (const includeFocal of [false, true]) {
   it(`GPUNeighborhoodSummary matches the CPU oracle (includeFocal ${includeFocal})`, async () => {
     const device = await getWebGPUTestDevice();

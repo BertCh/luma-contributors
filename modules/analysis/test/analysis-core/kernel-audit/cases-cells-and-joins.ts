@@ -77,13 +77,13 @@ function cellTable(
 ): GPUCellTable {
   return {
     cells: view('uint32x2', capacity),
-    counts: view('uint32', capacity),
+    rowCount: view('uint32', capacity),
     ...(columns
       ? {
-          sums: view('uint32x2', capacity),
-          sumValues: view('float32', capacity),
-          minimums: view('float32', capacity),
-          maximums: view('float32', capacity)
+          fixedPointSum: view('uint32x2', capacity),
+          sum: view('float32', capacity),
+          minimum: view('float32', capacity),
+          maximum: view('float32', capacity)
         }
       : {}),
     status: {
@@ -2894,7 +2894,7 @@ export const CELLS_AND_JOINS_CASES: KernelAuditCase[] = [
               zones: geometry(context, 'polygons', zones, 1000) as never,
               candidateCapacity: 8192,
               trackEventCapacity: 64,
-              leafCapacity: 64,
+              leafCapacity: 1024,
               spatialSort,
               output: {
                 events: {

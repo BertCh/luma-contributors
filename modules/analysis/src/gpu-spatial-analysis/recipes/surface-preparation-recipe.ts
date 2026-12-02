@@ -24,7 +24,7 @@ import {
   validateRasterBandBelongsToGraph
 } from '../../raster-analysis/raster-band-utils';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
+import type {GPURasterBufferBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {createRecipeKernelNode as createWGSLKernelNode} from './recipe-utils';
 import {addRecipeCountNodes, RecipeBuilder, type GPURecipeResult} from './recipe-utils';
 
@@ -36,6 +36,14 @@ export type GPUSurfacePreparationOutput = {
   filtered: GraphDataView<'uint32'>;
   unresolvedCount: GraphDataView<'uint32'>;
 };
+
+/** Fill-stage views and the grid they cover. */
+export type GPUSurfacePreparationRecipeIntermediates = {
+  fillValues: GraphDataView<'float32'>;
+  fillValidity: GraphDataView<'uint32'>;
+  grid: GPURasterMetadata;
+};
+
 export type GPUSurfacePreparationRecipeProps = Omit<GPURasterFillNoDataProps, 'output'> & {
   filter?: Pick<GPURasterRankFilterProps, 'radius' | 'quantile' | 'borderMode' | 'noDataPolicy'>;
   /** Caller-owned terminal destinations. */
@@ -45,14 +53,18 @@ export type GPUSurfacePreparationRecipeProps = Omit<GPURasterFillNoDataProps, 'o
 export function addSurfacePreparationRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUSurfacePreparationRecipeProps
-): GPURecipeResult<GPUSurfacePreparationOutput> & {band: GPURasterBufferBand<'float32'>} {
+): GPURecipeResult<GPUSurfacePreparationOutput, GPUSurfacePreparationRecipeIntermediates> & {
+  band: GPURasterBufferBand<'float32'>;
+} {
   return addPreparedRecipe(graph, props, declareSurfacePreparationRecipe);
 }
 
 function declareSurfacePreparationRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUSurfacePreparationRecipeProps
-): GPURecipeResult<GPUSurfacePreparationOutput> & {band: GPURasterBufferBand<'float32'>} {
+): GPURecipeResult<GPUSurfacePreparationOutput, GPUSurfacePreparationRecipeIntermediates> & {
+  band: GPURasterBufferBand<'float32'>;
+} {
   const destinations = resolveRecipeDestinations(props.id ?? 'surface-preparation-recipe', props);
   props = captureConstructionFields(props, [
     'id',

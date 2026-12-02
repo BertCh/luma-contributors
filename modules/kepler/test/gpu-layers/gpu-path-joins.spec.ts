@@ -3,9 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Deck, OrbitView, MapView, type Layer} from '@deck.gl/core';
+import {TripsLayer} from '@deck.gl/geo-layers';
 import {PathLayer} from '@deck.gl/layers';
-// Import the pinned oracle directly; the geo-layers barrel also loads unrelated legacy WebGL layers.
-import TripsLayer from '../../../../node_modules/@deck.gl/geo-layers/src/trips-layer/trips-layer';
 import {
   GPUPathLayer,
   type GPUPathLayerProps
@@ -108,6 +107,7 @@ for (const {format, geographic} of [
     );
     const masks = new GPUVector({
       type: 'data',
+      name: 'path-selection',
       format: 'uint32',
       ownsData: false,
       data: PATHS.map(
@@ -263,9 +263,16 @@ for (const {format, geographic} of [
           opacity: 0.8,
           pickable: true
         };
-        const data = points.map(path => path.map(point => [point[0], point[1], point[2] ?? 0]));
+        const data = points.map(path =>
+          path.map((point): [number, number, number] => [point[0], point[1], point[2] ?? 0])
+        );
         const expected = await render(
-          new PathLayer({id: 'native-path', ...common, data, getPath: path => path})
+          new PathLayer<(typeof data)[number]>({
+            id: 'native-path',
+            ...common,
+            data,
+            getPath: path => path
+          })
         );
         const resident = new GPUPathLayer({
           id: 'resident-path',
@@ -292,9 +299,11 @@ for (const {format, geographic} of [
           trailLength: 20,
           fadeTrail
         };
-        const tripData = points.map(path => path.map(point => [point[0], point[1], point[2] ?? 0]));
+        const tripData = points.map(path =>
+          path.map((point): [number, number, number] => [point[0], point[1], point[2] ?? 0])
+        );
         const expectedTrip = await render(
-          new TripsLayer({
+          new TripsLayer<(typeof tripData)[number]>({
             id: 'native-trip',
             ...tripCommon,
             data: tripData,
@@ -530,6 +539,7 @@ function makeList<Format extends 'float32' | 'float32x2' | 'float32x3' | 'float3
 ): GPUVector<VertexList<Format>> {
   return new GPUVector({
     type: 'data',
+    name: 'path-attribute',
     format: `vertex-list<${format}>`,
     ownsData: false,
     data: rows.map(

@@ -45,7 +45,7 @@ for (const scene of samplingCases) {
         positions: rig.input('points', 'float32x2', new Float32Array(points)),
         pointCount: activeCount.importToGraph(rig.graph),
         parameters: parameters.importToGraph(rig.graph),
-        output: {values: outputValues.view, outputValidity: outputValidity.view}
+        output: {values: outputValues.view, validity: outputValidity.view}
       })
     );
     const compiled = rig.graph.compile();

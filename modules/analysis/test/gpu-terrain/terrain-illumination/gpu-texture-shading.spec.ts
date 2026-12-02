@@ -79,7 +79,7 @@ async function runTextureShading(
           'float32',
           PIXEL_COUNT
         ),
-        outputValidity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
+        validity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
       }
     })
   );

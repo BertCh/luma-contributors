@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotCellConstruction} from '../cell-indexing/cell-construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCellDispatchBindings,
   validateCellDispatchOutputs
@@ -65,14 +68,21 @@ export type GPUHealpixCellAggregationProps = {
 export type GPUHealpixCellAggregationOutput = {
   /** Distinct cell keys in ascending key order (`cellCapacity` entries); unused entries are zero. */
   cells: GraphDataView<'uint32x2'>;
-  /** Rows per cell (`cellCapacity` entries); 0 for unused entries. */
-  counts: GraphDataView<'uint32'>;
-  /** Optional per-cell sum of `values`, in row order within the cell (`cellCapacity` entries). */
-  sums?: GraphDataView<'float32'>;
+  /**
+   * Input rows per cell after excluding masked-out rows, rows with non-finite values and
+   * zero keys in the UNIQ scheme. Unused entries are zero.
+   */
+  rowCount: GraphDataView<'uint32'>;
+  /**
+   * Optional per-cell float32 sum of `values` (`cellCapacity` entries).
+   * Within each stably sorted cell, 256 lanes sum strided rows and merge in a fixed tree with
+   * strides 128, 64, ..., 1.
+   */
+  sum?: GraphDataView<'float32'>;
   /** Optional per-cell minimum of `values`. */
-  minimums?: GraphDataView<'float32'>;
+  minimum?: GraphDataView<'float32'>;
   /** Optional per-cell maximum of `values`. */
-  maximums?: GraphDataView<'float32'>;
+  maximum?: GraphDataView<'float32'>;
   /**
    * Status scalars (one uint32 row each): `count` is the number of cells written (clamped to
    * `cellCapacity`), `requiredCount` the number of distinct cells, `overflow` is 1 when cells were
@@ -83,13 +93,15 @@ export type GPUHealpixCellAggregationOutput = {
 
 /**
  * Aggregates points that `GPUHealpixPointToCell` keyed into HEALPix cells: the distinct cells in
- * key order with their row counts and, for a `values` column, per-cell sums, minima and maxima.
+ * key order with `rowCount` and optional `sum`, `minimum` and `maximum` of `values` per cell.
  *
  * The rows are stably sorted by `(left out, high word, low word)` with the library's lexicographic
  * radix sort (only the key bits the order needs), run boundaries are marked and numbered with an
  * inclusive scan, and per-cell reductions are the sorted segmented sums of the other aggregation
- * contributors. There are no atomics: the sums add in row order inside each cell, so the result is
- * bitwise reproducible. Cells keep their nested (or UNIQ) keys, so ascending key order is also
+ * contributors. Equal-cell rows retain source order after sorting. Lane `j` sums cell rows
+ * `j, j + 256, ...` in that order. The 256 partial sums merge in a tree with strides
+ * 128, 64, ..., 1, so the float32 sum has a fixed addition order. Cells keep their nested
+ * (or UNIQ) keys, so ascending key order is also
  * the order of the cells along the HEALPix curve.
  *
  * Why not `GPUCellAggregation`: its tables are keyed by the Quadbin and H3 bit layouts (header and
@@ -105,7 +117,7 @@ export class GPUHealpixCellAggregation implements GPUCommandNodeProducer {
   readonly props: GPUHealpixCellAggregationProps;
 
   constructor(props: GPUHealpixCellAggregationProps) {
-    props = snapshotCellConstruction(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'order',
       'scheme',
@@ -113,19 +125,47 @@ export class GPUHealpixCellAggregation implements GPUCommandNodeProducer {
       'mask',
       'values',
       'cellCapacity',
-      [
-        'output',
-        [
-          'cells',
-          'counts',
-          'sums',
-          'minimums',
-          'maximums',
-          ['status', ['count', 'requiredCount', 'overflow', 'invalidCount']]
-        ]
-      ]
+      'output'
     ]);
-    const id = props.id ?? 'healpix-cell-aggregation';
+    const id = captured.id ?? 'healpix-cell-aggregation';
+    for (const [legacy, current] of [
+      ['counts', 'rowCount'],
+      ['sums', 'sum'],
+      ['minimums', 'minimum'],
+      ['maximums', 'maximum']
+    ] as const) {
+      validateRequirement(
+        id,
+        !(legacy in captured.output),
+        `output.${legacy} was renamed to output.${current}`
+      );
+    }
+    const capturedOutput = captureConstructionFields(captured.output, [
+      'cells',
+      'rowCount',
+      'sum',
+      'minimum',
+      'maximum',
+      'status'
+    ]);
+    const status =
+      capturedOutput.status &&
+      captureWritableStatusFields(id, capturedOutput.status, [
+        'count',
+        'requiredCount',
+        'overflow',
+        'invalidCount'
+      ]);
+    for (const name of ['count', 'overflow'] as const) {
+      validateRequirement(id, Boolean(status?.[name]), `output.status.${name} is required`);
+    }
+    props = Object.freeze({
+      ...captured,
+      output: Object.freeze({
+        ...capturedOutput,
+        status
+      })
+    });
     this.id = id;
     this.props = props;
     const {output} = props;
@@ -145,13 +185,13 @@ export class GPUHealpixCellAggregation implements GPUCommandNodeProducer {
       }
     }
     validateSinglePackedView(output.cells, ['uint32x2'], `${id} output.cells`);
-    validateSinglePackedView(output.counts, ['uint32'], `${id} output.counts`);
+    validateSinglePackedView(output.rowCount, ['uint32'], `${id} output.rowCount`);
     validateRequirement(
       id,
-      output.cells.length === props.cellCapacity && output.counts.length === props.cellCapacity,
-      'output.cells and output.counts must have cellCapacity rows'
+      output.cells.length === props.cellCapacity && output.rowCount.length === props.cellCapacity,
+      'output.cells and output.rowCount must have cellCapacity rows'
     );
-    for (const name of ['sums', 'minimums', 'maximums'] as const) {
+    for (const name of ['sum', 'minimum', 'maximum'] as const) {
       const view = output[name];
       if (view) {
         validateRequirement(id, Boolean(props.values), `output.${name} needs values`);
@@ -166,29 +206,33 @@ export class GPUHealpixCellAggregation implements GPUCommandNodeProducer {
     for (const [name, view] of Object.entries(output.status)) {
       if (view) {
         validateSinglePackedView(view, ['uint32'], `${id} output.status.${name}`);
-        validateRequirement(id, view.length >= 1, `output.status.${name} must hold one row`);
+        validateRequirement(
+          id,
+          view.length === 1,
+          `output.status.${name} must hold exactly one row`
+        );
       }
     }
     validateCellDispatchOutputs(
       id,
       {
         cells: output.cells,
-        counts: output.counts,
-        sums: output.sums,
-        minimums: output.minimums,
-        maximums: output.maximums,
+        rowCount: output.rowCount,
+        sum: output.sum,
+        minimum: output.minimum,
+        maximum: output.maximum,
         ...output.status
       },
-      [{cells: output.cells, counts: output.counts}, {...output.status}]
+      [{cells: output.cells, rowCount: output.rowCount}, {...output.status}]
     );
     validateGraphOutputsDisjointFromInputs(
       id,
       [
         output.cells,
-        output.counts,
-        output.sums,
-        output.minimums,
-        output.maximums,
+        output.rowCount,
+        output.sum,
+        output.minimum,
+        output.maximum,
         ...Object.values(output.status)
       ],
       [props.cells, props.mask, props.values]
@@ -209,10 +253,10 @@ export class GPUHealpixCellAggregation implements GPUCommandNodeProducer {
         values: props.values,
         mask: props.mask,
         outputCells: output.cells,
-        counts: output.counts,
-        sums: output.sums,
-        minimums: output.minimums,
-        maximums: output.maximums,
+        rowCount: output.rowCount,
+        sum: output.sum,
+        minimum: output.minimum,
+        maximum: output.maximum,
         ...output.status
       },
       [
@@ -226,10 +270,10 @@ export class GPUHealpixCellAggregation implements GPUCommandNodeProducer {
       props.mask,
       props.values,
       output.cells,
-      output.counts,
-      output.sums,
-      output.minimums,
-      output.maximums,
+      output.rowCount,
+      output.sum,
+      output.minimum,
+      output.maximum,
       ...Object.values(output.status)
     ]);
     const rows = props.cells.length;
@@ -384,7 +428,7 @@ const CAPACITY: u32 = ${capacity}u;`;
           {name: 'totals', view: totals, type: 'u32', access: 'read'},
           {name: 'offsets', view: offsets, type: 'u32', access: 'read_write'},
           {name: 'cellsOut', view: output.cells, type: 'u32', access: 'read_write'},
-          {name: 'counts', view: output.counts, type: 'u32', access: 'read_write'}
+          {name: 'rowCount', view: output.rowCount, type: 'u32', access: 'read_write'}
         ],
         // One more than the capacity: the last offset closes the final cell.
         invocationCount: capacity + 1,
@@ -404,7 +448,7 @@ const CAPACITY: u32 = ${capacity}u;`;
     }
     cellsOut[cellsOutOffset + 2u * index] = key.x;
     cellsOut[cellsOutOffset + 2u * index + 1u] = key.y;
-    counts[countsOffset + index] = select(0u, end - begin, isCell);
+    rowCount[rowCountOffset + index] = select(0u, end - begin, isCell);
   }`
       })
     ];
@@ -420,9 +464,9 @@ const CAPACITY: u32 = ${capacity}u;`;
         }).getCommandNodes(graph)
       );
       for (const [name, reduction] of [
-        ['sums', 'sum'],
-        ['minimums', 'min'],
-        ['maximums', 'max']
+        ['sum', 'sum'],
+        ['minimum', 'min'],
+        ['maximum', 'max']
       ] as const) {
         const target = output[name];
         if (target) {

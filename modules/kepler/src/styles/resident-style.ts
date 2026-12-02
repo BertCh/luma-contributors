@@ -733,7 +733,7 @@ export class KeplerResidentStyle implements KeplerResidentStyleOutputs {
           new GPUScalarScale({
             id: `scalar-${index}`,
             values: input,
-            validity: validity?.data[index],
+            mask: validity?.data[index],
             domain,
             range,
             parameters,

@@ -493,7 +493,7 @@ export default defineScene<H3AggregationOptions>({
         ``,
         `// 2. Sort + count into a table of (cell, count), keys ascending, capacity-bounded.`,
         `graph.add(new GPUCellAggregation({family: ${family}, resolution, cells: keys,`,
-        `  output: {cells: tableCells, counts, status: {count, overflow}}}));`
+        `  output: {cells: tableCells, rowCount, status: {count, overflow}}}));`
       );
     }
     lines.push(

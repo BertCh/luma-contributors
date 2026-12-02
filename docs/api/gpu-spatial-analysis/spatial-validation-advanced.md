@@ -20,6 +20,8 @@ restarts retain their original convergence default. GPU clustering defaults to 1
 The CPU kNNDM route accepts at most 16,777,216 candidates. CPU fold masks, fold counts,
 environmental feature tables and kNNDM candidate tables each cap at 4,294,967,295 entries.
 The GPU NNDM route accepts `maximumDistance` in [0, 1e18] native planar units.
+Failed NNDM designs publish zero for every exclusion radius on both CPU and GPU, including
+when a GPU diagnostics buffer is reused across submissions.
 
 Buffer membership on both CPU and GPU is inclusive Euclidean distance on the stored float32
 coordinates: a training row at distance at most `bufferDistance` from a testing row is excluded.
@@ -313,6 +315,9 @@ accepts 1–64 folds.
 The moment pass centers each predictor around a usable training value before computing
 sample variance. Identical packed decimal predictors therefore have exact zero deviation and
 publish the constant-predictor/no-threshold status instead of a spurious positive variance.
+The moment pass scales very small columns up and very large columns down by powers of two
+before centering and accumulating squared deviations. The large-column guard accounts for
+the training row count. Standardization uses the same scale for training and query values.
 
 `GPUAreaOfApplicability` captures declared construction fields once, including inherited getters,
 and copies its cross-validation and output maps. Replacing predictor counts, fold metadata or

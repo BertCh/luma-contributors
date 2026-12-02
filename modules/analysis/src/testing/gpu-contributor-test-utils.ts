@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import {Buffer, ComputePipeline, type ComputePipelineProps, type Device} from '@luma.gl/core';
 import {
   GraphVectorView,
   type CompiledGPUCommandGraph,
@@ -78,13 +78,9 @@ export function getGPUCommandNodeKernelSources(
   const sources: RecordedGPUKernelSource[] = [];
   let operation = '';
   Object.defineProperty(device, 'createComputePipeline', {
-    value: (props: {
-      id?: string;
-      shader: {source: string};
-      constants?: Record<string, number>;
-      shaderLayout?: unknown;
-      entryPoint?: string;
-    }) => {
+    value: (props: ComputePipelineProps) => {
+      // PipelineFactory.createComputePipeline spreads defaults before hashing the configuration.
+      const configuration = {...ComputePipeline.defaultProps, ...props};
       sources.push({
         id: props.id ?? '',
         operation,
@@ -93,10 +89,10 @@ export function getGPUCommandNodeKernelSources(
         shaderLayout: props.shaderLayout,
         entryPoint: props.entryPoint ?? 'main',
         configurationKey: JSON.stringify([
-          props.shader.source,
-          props.shaderLayout,
-          props.entryPoint ?? 'main',
-          props.constants
+          configuration.shader.source,
+          configuration.shaderLayout,
+          configuration.entryPoint ?? 'main',
+          configuration.constants
         ])
       });
       return {id: props.id ?? '', hash: '', destroy: () => {}};
@@ -162,9 +158,12 @@ export function getGPUCommandNodePipelineKeys(
   options: PipelineKeyOptions = {}
 ): Set<string> {
   const keys = new Set<string>();
+  const {idPattern} = options;
+  const pattern = idPattern && new RegExp(idPattern);
   for (const kernel of getGPUCommandNodeKernelSources(nodes)) {
-    if (options.idPattern && !options.idPattern.test(kernel.id)) {
-      continue;
+    if (pattern) {
+      pattern.lastIndex = 0;
+      if (!pattern.test(kernel.id)) continue;
     }
     keys.add(kernel.configurationKey);
   }

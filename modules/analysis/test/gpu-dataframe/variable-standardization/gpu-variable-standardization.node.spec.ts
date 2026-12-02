@@ -6,7 +6,8 @@ import {createTransientView, GPUCommandGraph, GraphVectorView} from '@luma.gl/gr
 import {expect, it} from 'vitest';
 import {
   GPUVariableStandardization,
-  type GPUVariableStandardizationMethod
+  type GPUVariableStandardizationMethod,
+  type GPUVariableStandardizationProps
 } from '../../../src/dataframe-analysis/variable-standardization/index';
 import {
   createNullWebGPUDevice,
@@ -71,7 +72,7 @@ it('GPUVariableStandardization validates topology, format and ownership', () => 
         output: createTransientView(graph, 'short', 'float32', 2),
         method: 'mad'
       })
-  ).toThrow(/length/);
+  ).toThrow(/variable-standardization output must have 3 rows/);
   const overlapping = new GraphVectorView({
     id: 'overlap',
     name: 'overlap',
@@ -160,6 +161,51 @@ it('GPUVariableStandardization emits an unmasked recipe without a mask binding',
       .every(source => !source.includes('maskOffset'))
   ).toBe(true);
   device.destroy();
+});
+
+it.each([
+  false,
+  true
+])('GPUVariableStandardization preserves its captured method, mask (%s) and views', withMask => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const values = createTransientView(graph, 'values', 'float32', 3);
+    const output = createTransientView(graph, 'output', 'float32', 3);
+    const mask = createTransientView(graph, 'mask', 'uint32', 3);
+    const props: GPUVariableStandardizationProps = {
+      values,
+      output,
+      method: 'z-score',
+      variance: 'sample',
+      mask: withMask ? mask : undefined
+    };
+    const contributor = new GPUVariableStandardization(props);
+    props.values = createTransientView(graph, 'short-values', 'float32', 1);
+    props.output = createTransientView(graph, 'short-output', 'float32', 1);
+    props.mask = withMask ? undefined : mask;
+    props.variance = 'population';
+
+    const nodes = contributor.getCommandNodes(graph);
+    const prepare = nodes.find(node => node.id.endsWith('-prepare-0'));
+    const apply = nodes.find(node => node.id.endsWith('-apply-0'));
+    if (prepare?.type !== 'compute' || apply?.type !== 'compute')
+      throw new Error('Expected preparation and application kernels');
+    expect(prepare.resources?.[0]).toMatchObject({buffer: values, usage: 'storage-read'});
+    expect(
+      prepare.resources?.some(resource => 'buffer' in resource && resource.buffer === mask)
+    ).toBe(withMask);
+    const prepareSource = prepare.kernel?.source ?? '';
+    expect(prepareSource.includes('&& mask[maskOffset + index] != 0u')).toBe(withMask);
+    expect(apply.resources).toContainEqual({buffer: output, usage: 'storage-read-write'});
+    expect(apply.workload).toMatchObject({maximumInvocationCount: 3, variant: 'z-score'});
+    expect(apply.kernel?.source).toContain('countValue > 1u');
+
+    props.method = 'range-adjust';
+    expect(contributor.props.method).toBe('z-score');
+  } finally {
+    device.destroy();
+  }
 });
 
 it('standardization keeps uint32 count reduction and fixed pipelines across uneven chunk counts', () => {

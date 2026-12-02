@@ -49,7 +49,7 @@ function createFixture(): string {
       return this.props.values.data.map((chunk, index) => ({
         id: this.props.id + '-' + index, type: 'compute',
         resources: [{buffer: chunk, usage: 'storage-read'},
-          {buffer: this.props.output.sums, usage: 'storage-read-write'}],
+          {buffer: this.props.output.sum, usage: 'storage-read-write'}],
         compile: () => ({encode() {}})
       }));
     }

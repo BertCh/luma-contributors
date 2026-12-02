@@ -64,22 +64,22 @@ export function getGPUValueCubeMaximumBinCount(device: Device): number {
 
 /**
  * Caller-owned outputs of {@link GPUValueCube}. Every view holds `cellCount * periodCount` rows in
- * the cell-major layout `cell * periodCount + period`. Provide at least one of `counts`, `sums` and
- * `means`.
+ * the cell-major layout `cell * periodCount + period`. Provide at least one of `validCount`, `sum` and
+ * `mean`.
  */
 export type GPUValueCubeOutput = {
-  /** Binned rows per (cell, period): exact. */
-  counts?: GraphDataView<'uint32'>;
+  /** Rows with finite values binned per (cell, period): exact. */
+  validCount?: GraphDataView<'uint32'>;
   /**
    * Sum of the binned values per (cell, period), the exact 96-bit fixed-point sum rounded once to
    * the nearest float32 (ties to even). 0 for an empty bin.
    */
-  sums?: GraphDataView<'float32'>;
+  sum?: GraphDataView<'float32'>;
   /**
    * Mean rounded directly from the retained exact total and integer finite count to float32.
    * NaN for an empty bin. A finite mean remains finite even when the independent sum overflows.
    */
-  means?: GraphDataView<'float32'>;
+  mean?: GraphDataView<'float32'>;
   /** `status.invalidCount`: rows that passed the mask but were not binned, see {@link GPUValueCubeProps}. */
   status?: GPUInvalidStatusPort;
 };
@@ -180,13 +180,13 @@ export class GPUValueCube implements GPUCommandNodeProducer {
     );
     props = {
       ...props,
-      output: captureConstructionFields(props.output, ['counts', 'sums', 'means', 'status'])
+      output: captureConstructionFields(props.output, ['validCount', 'sum', 'mean', 'status'])
     };
     this.id = props.id ?? 'value-cube';
     props = Object.freeze({
       ...props,
       output: Object.freeze({
-        ...captureConstructionFields(props.output, ['counts', 'sums', 'means', 'status']),
+        ...captureConstructionFields(props.output, ['validCount', 'sum', 'mean', 'status']),
         status: props.output.status
           ? captureConstructionFields(props.output.status, ['invalidCount'])
           : undefined
@@ -212,13 +212,13 @@ export class GPUValueCube implements GPUCommandNodeProducer {
     }
     validateRequirement(
       id,
-      Boolean(output.counts || output.sums || output.means),
-      'output needs at least one of counts, sums and means'
+      Boolean(output.validCount || output.sum || output.mean),
+      'output needs at least one of validCount, sum and mean'
     );
     for (const [name, view, format] of [
-      ['counts', output.counts, 'uint32'],
-      ['sums', output.sums, 'float32'],
-      ['means', output.means, 'float32']
+      ['validCount', output.validCount, 'uint32'],
+      ['sum', output.sum, 'float32'],
+      ['mean', output.mean, 'float32']
     ] as const) {
       if (view) {
         validateSinglePackedView(view, [format], `${id} output.${name}`);
@@ -230,17 +230,17 @@ export class GPUValueCube implements GPUCommandNodeProducer {
     validateGraphOutputsDisjointFromInputs(id, outputs, this.getInputViews());
     {
       const writableOutputs: Readonly<Record<string, GraphDataView | undefined>> = {
-        counts: output.counts,
-        sums: output.sums,
-        means: output.means,
+        validCount: output.validCount,
+        sum: output.sum,
+        mean: output.mean,
         invalidCount: output.status?.invalidCount
       };
       const publicationPasses =
         props.scaleMode === 'per-bin'
           ? []
           : [
-              [output.counts, output.status?.invalidCount],
-              ...(output.means ? [[output.counts, output.means]] : [])
+              [output.validCount, output.status?.invalidCount],
+              ...(output.mean ? [[output.validCount, output.mean]] : [])
             ];
       validateDisjointWritableViews(id, writableOutputs, {separateDispatches: true});
       for (const fields of publicationPasses) {
@@ -284,9 +284,9 @@ export class GPUValueCube implements GPUCommandNodeProducer {
       'reduce cellCount * periodCount'
     );
     const counts =
-      (props.scaleMode === 'per-bin' ? undefined : output.counts) ??
-      createTransientView(graph, `${id}-counts`, 'uint32', binCount);
-    const sums = output.sums;
+      (props.scaleMode === 'per-bin' ? undefined : output.validCount) ??
+      createTransientView(graph, `${id}-internal-counts`, 'uint32', binCount);
+    const sums = output.sum;
     const scale = createTransientView(
       graph,
       `${id}-scale`,
@@ -494,7 +494,7 @@ ${getFixedPointAtomicAddWGSL('fixedWords')}`,
         })
       );
     }
-    if (output.means) {
+    if (output.mean) {
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
           id: `${id}-means`,
@@ -503,7 +503,7 @@ ${getFixedPointAtomicAddWGSL('fixedWords')}`,
           // Retained outputs may share one buffer with means; all co-bound ranges are writable.
           bindings: [
             {name: 'countsIn', view: counts, type: 'u32', access: 'read_write'},
-            {name: 'meansOut', view: output.means, type: 'f32', access: 'read_write'},
+            {name: 'meansOut', view: output.mean, type: 'f32', access: 'read_write'},
             {name: 'fixedWords', view: words, type: 'u32', access: 'read'},
             {name: 'scale', view: scale, type: 'u32', access: 'read'}
           ],
@@ -521,7 +521,7 @@ ${FINITE_MEAN_WGSL}`,
         })
       );
     }
-    if (props.scaleMode === 'per-bin' && output.counts) {
+    if (props.scaleMode === 'per-bin' && output.validCount) {
       nodes.push(
         createWGSLKernelNode(graph, {
           id: `${id}-publish-counts`,
@@ -530,7 +530,7 @@ ${FINITE_MEAN_WGSL}`,
           invocationCount: binCount,
           bindings: [
             read('countsIn', counts, 'u32'),
-            {name: 'countsOut', view: output.counts, type: 'u32', access: 'read_write'}
+            {name: 'countsOut', view: output.validCount, type: 'u32', access: 'read_write'}
           ],
           body: 'countsOut[countsOutOffset + index] = countsIn[countsInOffset + index];'
         })
@@ -546,7 +546,7 @@ ${FINITE_MEAN_WGSL}`,
 
   private getOutputViews(): GraphDataView[] {
     const {output} = this.props;
-    return [output.counts, output.sums, output.means, output.status?.invalidCount].filter(view =>
+    return [output.validCount, output.sum, output.mean, output.status?.invalidCount].filter(view =>
       Boolean(view)
     ) as GraphDataView[];
   }

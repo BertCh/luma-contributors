@@ -159,7 +159,7 @@ it('B3 snapshots inherited calibration, nodata, grid and output leaves by name',
     }
   );
   const output = Object.create({
-    get means() {
+    get mean() {
       return means;
     },
     get status() {
@@ -197,7 +197,7 @@ it('B3 snapshots inherited calibration, nodata, grid and output leaves by name',
   });
   expect(zonal.props.values.scale).toBe(3);
   expect(zonal.props.values.noDataValue).toBe(-9999);
-  expect(zonal.props.output.means).toBe(means);
+  expect(zonal.props.output.mean).toBe(means);
   expect(zonal.props.output.status?.incomplete).toBe(incomplete);
 });
 

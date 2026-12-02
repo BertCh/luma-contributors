@@ -112,7 +112,7 @@ function createCastShadowFixture(
         'float32',
         pixelCount
       ),
-      outputValidity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', pixelCount)
+      validity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', pixelCount)
     }
   });
   graph.add(contributor);

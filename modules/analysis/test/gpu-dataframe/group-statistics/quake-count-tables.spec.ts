@@ -98,15 +98,15 @@ it.each([
             values: importGraphBuffer(graph, 'depths', depths, 'float32', rowCount),
             statistics: ['mean', 'standardDeviation', 'percentiles'],
             output: {
-              means: means.view,
-              standardDeviations: deviations.view,
+              mean: means.view,
+              standardDeviation: deviations.view,
               quantiles: quantiles.view
             }
           }
         ],
         output: {
           ...table('distance', distanceBinCount),
-          counts: distanceCounts.view
+          rowCount: distanceCounts.view
         }
       })
     );
@@ -134,7 +134,7 @@ it.each([
           columns: [],
           output: {
             ...table('class', classBinCount),
-            counts: classCounts.view
+            rowCount: classCounts.view
           }
         })
       );
@@ -146,7 +146,7 @@ it.each([
           columns: [],
           output: {
             ...table('magnitude-table', magnitudeBinCount),
-            counts: magnitudeCounts.view
+            rowCount: magnitudeCounts.view
           }
         })
       );

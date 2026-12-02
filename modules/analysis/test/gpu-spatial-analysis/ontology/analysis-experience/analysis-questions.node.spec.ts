@@ -724,7 +724,7 @@ const BASELINE_OPERATOR_NAMES: readonly string[] = [
   'GPUTrajectoryThinning',
   'GPUTrajectoryTrackRelativeTimes',
   'GPUGeographicalDetector',
-  'GPURedcapSingleLinkage',
+  'GPUConstrainedSingleLinkageRegions',
   'GPUCategoryPairCounts',
   'GPUSpatialEntropy',
   'GPUColocationQuotient',

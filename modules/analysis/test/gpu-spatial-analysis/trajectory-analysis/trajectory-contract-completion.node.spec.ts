@@ -170,8 +170,8 @@ function createKalman(spatialContext?: unknown) {
   const {view} = createFixture();
   return new GPUTrajectoryKalman({
     positions: view('float32x2', 8),
-    times: view('float32', 8),
-    offsets: view('uint32', 2),
+    timestamps: view('float32', 8),
+    trackOffsets: view('uint32', 2),
     parameters: view('float32', 4),
     spatialContext,
     output: {
@@ -197,8 +197,8 @@ function createRestriction(overrides: Record<string, unknown> = {}) {
   const {view} = createFixture();
   return new GPUTrajectoryRestriction({
     positions: view('float32x2', 8),
-    times: view('float32', 8),
-    offsets: view('uint32', 2),
+    timestamps: view('float32', 8),
+    trackOffsets: view('uint32', 2),
     parameters: view('float32', 7),
     output: {
       intervals: view('float32x2', 8),

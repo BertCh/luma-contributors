@@ -13,7 +13,7 @@
     "value": "2/2"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.terrain-critical-points.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{changes}{c} = \\#\\{k : s_k \\ne s_{k+1}\\},\\quad s_k = [\\,h_k &gt; h_p \\ \\lor\\ (h_k = h_p \\land k &gt; p)\\,],\\quad \\text{class} = \\begin{cases}\\text{peak} &amp; c = 0,\\ \\term{higher}{H} = 0\\\\ \\text{pit} &amp; c = 0,\\ H = \\text{ring}\\\\ \\text{regular} &amp; c = 2\\\\ \\text{saddle} &amp; c \\ge 4\\end{cases}</pre><p class=\"lens-ascii\">walk the 8-neighbour ring (or the 6-ring) of p; s_k = 1 when neighbour k is higher (equal heights: higher iff its row-major index is larger); c = number of sign changes around the ring; c = 0 and no neighbour higher: peak; c = 0 and all higher: pit; c = 2: regular; c &gt;= 4: saddle (multiplicity c/2 - 1); grid-edge pixels and rings touching nodata are boundary, invalid pixels are noData</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-critical-points-compiled:terrain-critical-points-classify\" data-value=\"changes\">c · intermediate · changeCount</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-critical-points-compiled:terrain-critical-points-classify\" data-value=\"higher\">H · intermediate · higherCount</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.terrain-critical-points.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{changes}{c} = \\#\\{k : s_k \\ne s_{k+1}\\},\\quad s_k = [\\,h_k &gt; h_p \\ \\lor\\ (h_k = h_p \\land k &gt; p)\\,],\\quad \\text{class} = \\begin{cases}\\text{peak} &amp; c = 0,\\ \\term{higher}{H} = 0\\\\ \\text{pit} &amp; c = 0,\\ H = \\text{ring}\\\\ \\text{regular} &amp; c = 2\\\\ \\text{saddle} &amp; c \\ge 4\\end{cases}</pre><p class=\"lens-ascii\">walk the 8-neighbour ring (or the 6-ring) of p; s_k = 1 when neighbour k is higher (equal heights: higher iff its row-major index is larger); c = number of sign changes around the ring; c = 0 and no neighbour higher: peak; c = 0 and all higher: pit; c = 2: regular; c &gt;= 4: saddle (multiplicity c/2 - 1); grid-edge pixels and rings touching nodata are boundary, invalid pixels are noData</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-critical-points-compiled:terrain-critical-points-classify\" data-value=\"gpu-terrain-terrain-critical-points-compiled:terrain-critical-points-classify\" data-symbol-id=\"changes\">c · intermediate · changeCount</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-critical-points-compiled:terrain-critical-points-classify\" data-value=\"gpu-terrain-terrain-critical-points-compiled:terrain-critical-points-classify\" data-symbol-id=\"higher\">H · intermediate · higherCount</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -53,8 +53,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:34.422Z",
-    "runId": "run-87b1dac2",
+    "date": "2026-12-02T09:41:03.923Z",
+    "runId": "run-44eaf808",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -62,7 +62,7 @@
     ]
   },
   "state": {
-    "runId": "run-87b1dac2",
+    "runId": "run-44eaf808",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

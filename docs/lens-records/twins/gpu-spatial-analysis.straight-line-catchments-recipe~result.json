@@ -4,7 +4,7 @@
   "rung": "result",
   "size": "full",
   "example": {
-    "code": "const catchments = addStraightLineCatchmentsRecipe(graph, {\n  spatialContext,\n  grid,\n  parameters: parameters.importToGraph(graph),\n  facilities: {kind: 'points', positions: facilities},\n  values: observationCounts,\n  output: {allocation, distances, statistics}\n});\n// allocation colours each cell by its nearest facility; sums totals observations per catchment",
+    "code": "const catchments = addStraightLineCatchmentsRecipe(graph, {\n  spatialContext,\n  grid,\n  parameters: parameters.importToGraph(graph),\n  facilities: {kind: 'points', positions: facilities},\n  values: observationCounts,\n  output: {allocation, distances, statistics}\n});\n// allocation colours each cell by its nearest facility; sum totals observations per catchment",
     "language": "ts",
     "lineCount": 9
   },
@@ -37,12 +37,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:33.185Z",
-    "runId": "run-dd99689e",
+    "date": "2026-12-02T09:40:59.677Z",
+    "runId": "run-baa15b56",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-dd99689e",
+    "runId": "run-baa15b56",
     "rung": "result",
     "bindings": {},
     "clauses": [],

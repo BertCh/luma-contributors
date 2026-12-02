@@ -2,17 +2,39 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-export * from './gpu-terrain-breach';
+export {
+  GPUTerrainBreach,
+  TERRAIN_BREACH_MAXIMUM_SCRATCH_WORDS
+} from './gpu-terrain-breach';
+export type {GPUTerrainBreachProps} from './gpu-terrain-breach';
 export {
   GPUTerrainBranchingFlow,
   TERRAIN_BRANCHING_MAXIMUM_WALK_LENGTH
 } from './gpu-terrain-branching-flow';
 export type {GPUTerrainBranchingFlowProps} from './gpu-terrain-branching-flow';
-export * from './gpu-terrain-depression-hierarchy';
-export * from './gpu-terrain-catchment-summary';
-export * from './gpu-terrain-dem-coregistration';
-export * from './gpu-terrain-tiled-flow';
-export * from './gpu-terrain-flow-fractions';
+export {GPUTerrainDepressionHierarchy} from './gpu-terrain-depression-hierarchy';
+export type {
+  GPUTerrainDepressionHierarchyOutput,
+  GPUTerrainDepressionHierarchyProps
+} from './gpu-terrain-depression-hierarchy';
+export {GPUTerrainCatchmentSummary} from './gpu-terrain-catchment-summary';
+export type {GPUTerrainCatchmentSummaryProps} from './gpu-terrain-catchment-summary';
+export {GPUTerrainDEMCoregistration} from './gpu-terrain-dem-coregistration';
+export type {GPUTerrainDEMCoregistrationProps} from './gpu-terrain-dem-coregistration';
+export {
+  GPUTerrainTiledFlow,
+  TERRAIN_TILED_MAXIMUM_CELL_COUNT,
+  TERRAIN_TILED_MAXIMUM_DOMAIN_CELL_COUNT,
+  TERRAIN_TILED_MAXIMUM_FOREST_CELL_COUNT,
+  TERRAIN_TILED_MAXIMUM_GRID_EXTENT,
+  getTerrainTiledFlowExecutionPlan
+} from './gpu-terrain-tiled-flow';
+export type {
+  GPUTerrainFlowTile,
+  GPUTerrainTiledFlowProps
+} from './gpu-terrain-tiled-flow';
+export {GPUTerrainFlowFractions} from './gpu-terrain-flow-fractions';
+export type {GPUTerrainFlowFractionsProps} from './gpu-terrain-flow-fractions';
 export type {CPURasterOperationBand} from '../../raster-analysis/raster-grid/raster-operation-band';
 
 // GPUGraph operation forms and CPU twins (dev-docs/contributor-contract.md, section 14).

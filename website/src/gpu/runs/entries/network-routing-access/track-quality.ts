@@ -5,6 +5,7 @@
 // gap. Muted lines are the tracks; dots are the fixes, colored by their quality flag (clean,
 // excessive speed, time gap, both, invalid).
 
+import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
 import {addTrackQualityRecipe} from '@luma-contributors/analysis/gpu-network';
 import {defineOperationRun} from '../../define-run';
 import {createTrajectories} from '../../inputs';
@@ -14,11 +15,12 @@ import {parameters} from './track-quality.parameters';
 
 const TRACK_COUNT = 6;
 const STEP_COUNT = 40;
+const TRACK_LENGTH = STEP_COUNT + 1;
 
 export default defineOperationRun({
   parameters,
   caption:
-    'Simulated tracks with injected speed spikes and time gaps; fixes are colored by the quality flag the operation sets.',
+    'Simulated tracks with injected speed spikes and time gaps. Dots show fix quality flags. Bold legs show excessive step speeds.',
   createInputs: ({random, world}) => {
     const tracks = createTrajectories(random, world, TRACK_COUNT, STEP_COUNT);
     const fixCount = tracks.points.length / 2;
@@ -63,14 +65,38 @@ export default defineOperationRun({
         'result = select(select(select(select(0u, 1u, (value & 4u) != 0u), 2u, (value & 8u) != 0u), 3u, (value & 12u) == 12u), 4u, (value & 19u) != 0u);'
     });
     const lines = builder.upload('track-lines', 'float32x4', inputs.segments);
-    // The leg that arrives at a fix flagged for excessive speed (class 1) or for both (class 3),
-    // joined on the GPU from the recipe's flags; legs that follow only a time gap stay muted.
+    // Match the recipe's step test for float32 timestamps. The dots keep the point-centred flags.
+    const segmentMask = builder.allocate('excessive-speed-legs', 'uint32', fixCount);
+    builder.graph.add(
+      createWGSLKernelNode(builder.graph, {
+        id: 'excessive-speed-legs',
+        operation: 'display-excessive-speed-legs',
+        invocationCount: fixCount,
+        declarations: `
+fn isFiniteValue(value: f32) -> bool {
+  return (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u;
+}`,
+        bindings: [
+          {name: 'timestamps', view: timestamps.view, type: 'f32', access: 'read'},
+          {name: 'thresholds', view: thresholds.view, type: 'f32', access: 'read'},
+          {name: 'speeds', view: result.outputs.metrics.stepSpeeds, type: 'f32', access: 'read'},
+          {name: 'segmentMask', view: segmentMask.view, type: 'u32', access: 'read_write'}
+        ],
+        body: `
+  var excessive = false;
+  if (index % ${TRACK_LENGTH}u != 0u) {
+    let elapsed = timestamps[timestampsOffset + index] - timestamps[timestampsOffset + index - 1u];
+    let speed = speeds[speedsOffset + index];
+    excessive = isFiniteValue(elapsed) && elapsed > 0.0 && (!isFiniteValue(speed) || speed > thresholds[thresholdsOffset]);
+  }
+  segmentMask[segmentMaskOffset + index] = u32(excessive);`
+      })
+    );
     const speedLegs = addConsecutiveSegments(builder, {
       id: 'speed',
       positions,
-      trackLength: STEP_COUNT + 1,
-      flags,
-      flagValues: [1, 3]
+      trackLength: TRACK_LENGTH,
+      segmentMask
     });
     return {
       outputs: {positions, flags, lines, speedLegs},
@@ -164,7 +190,7 @@ export default defineOperationRun({
   },
   draw: ({outputs, theme}) => [
     {layer: 'lines', context: true, segments: outputs.lines, radius: 1, alpha: 0.55},
-    // Legs that arrive at a fix with an impossible speed: bold, in the speed class color.
+    // Excessive-speed legs are bold and use the speed class color.
     {
       layer: 'lines',
       segments: outputs.speedLegs,
@@ -189,7 +215,7 @@ export default defineOperationRun({
         title: 'fix flag',
         corner: 'top-left',
         entries: [
-          {label: 'excessive speed (bold leg)', swatch: 0},
+          {label: 'excessive speed', swatch: 0},
           {label: 'time gap', swatch: 1},
           {label: 'both', swatch: 2},
           {label: 'invalid', swatch: 3}

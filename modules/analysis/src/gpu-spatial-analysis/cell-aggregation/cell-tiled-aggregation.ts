@@ -34,11 +34,24 @@ export function getTiledCellAggregationNodes<Parameters>(
   // one physical buffer, whose read-only and writable storage usages cannot coexist.
   const callerOutput = props.output;
   const stagedOutput: GPUCellTable = {...callerOutput};
-  for (const field of ['cells', 'counts', 'sums', 'sumValues', 'minimums', 'maximums'] as const) {
+  const columns = [
+    ['cells', 'cells'],
+    ['rowCount', 'counts'],
+    ['fixedPointSum', 'sums'],
+    ['sum', 'sumValues'],
+    ['minimum', 'minimums'],
+    ['maximum', 'maximums']
+  ] as const;
+  for (const [field, resourceName] of columns) {
     const view = callerOutput[field];
     if (view)
       Object.assign(stagedOutput, {
-        [field]: createTransientView(graph, `${id}-working-${field}`, view.format, view.length)
+        [field]: createTransientView(
+          graph,
+          `${id}-working-${resourceName}`,
+          view.format,
+          view.length
+        )
       });
   }
   props = {...props, output: stagedOutput};
@@ -65,7 +78,7 @@ export function getTiledCellAggregationNodes<Parameters>(
     nodes.push(...result.uploads, result.node);
   };
   const rows = (props.positions ?? props.cells)!;
-  const wantsSums = Boolean(props.output.sums || props.output.sumValues);
+  const wantsSum = Boolean(props.output.fixedPointSum || props.output.sum);
   const tables: GPUCellTable[] = [];
   const accumulators: CellTableSumAccumulator[] = [];
   for (let tileIndex = 0; tileIndex < Math.ceil(rows.length / tileLength); tileIndex++) {
@@ -133,15 +146,15 @@ export function getTiledCellAggregationNodes<Parameters>(
     }
     const table: GPUCellTable = {
       cells: createTransientView(graph, `${tileId}-cells-out`, 'uint32x2', tileLength),
-      counts: createTransientView(graph, `${tileId}-counts-out`, 'uint32', tileLength),
-      ...(wantsSums
-        ? {sums: createTransientView(graph, `${tileId}-sums-out`, 'uint32x2', tileLength)}
+      rowCount: createTransientView(graph, `${tileId}-counts-out`, 'uint32', tileLength),
+      ...(wantsSum
+        ? {fixedPointSum: createTransientView(graph, `${tileId}-sums-out`, 'uint32x2', tileLength)}
         : {}),
-      ...(props.output.minimums
-        ? {minimums: createTransientView(graph, `${tileId}-minimums-out`, 'float32', tileLength)}
+      ...(props.output.minimum
+        ? {minimum: createTransientView(graph, `${tileId}-minimums-out`, 'float32', tileLength)}
         : {}),
-      ...(props.output.maximums
-        ? {maximums: createTransientView(graph, `${tileId}-maximums-out`, 'float32', tileLength)}
+      ...(props.output.maximum
+        ? {maximum: createTransientView(graph, `${tileId}-maximums-out`, 'float32', tileLength)}
         : {}),
       status: {
         count: createTransientView(graph, `${tileId}-count`, 'uint32', 1),
@@ -149,7 +162,7 @@ export function getTiledCellAggregationNodes<Parameters>(
         candidateOverflow: createTransientView(graph, `${tileId}-candidate-overflow`, 'uint32', 1)
       }
     };
-    const sumAccumulator = wantsSums
+    const sumAccumulator = wantsSum
       ? {
           guards: createTransientView(graph, `${tileId}-sum-guards`, 'uint32', tileLength),
           rowOverflow: createTransientView(graph, `${tileId}-row-overflow`, 'uint32', tileLength)
@@ -172,8 +185,8 @@ export function getTiledCellAggregationNodes<Parameters>(
   const union = getTiledKeyUnionNodes(
     graph,
     `${id}-union`,
-    tables.map(table => ({keys: table.cells, counts: table.counts, count: table.status.count})),
-    {keys: props.output.cells, counts: props.output.counts},
+    tables.map(table => ({keys: table.cells, counts: table.rowCount, count: table.status.count})),
+    {keys: props.output.cells, counts: props.output.rowCount},
     {
       count: props.output.status.count,
       overflow: props.output.status.overflow,
@@ -185,8 +198,8 @@ export function getTiledCellAggregationNodes<Parameters>(
   );
   nodes.push(...union.nodes);
   const output = props.output;
-  const sums = wantsSums
-    ? (output.sums ??
+  const sums = wantsSum
+    ? (output.fixedPointSum ??
       createTransientView(graph, `${id}-merged-sums`, 'uint32x2', output.cells.length))
     : undefined;
   if (sums) {
@@ -206,9 +219,9 @@ export function getTiledCellAggregationNodes<Parameters>(
         id: `${id}-sums-merge-${tileIndex}`,
         invocationCount: tileLength,
         bindings: [
-          read('tileCounts', table.counts),
+          read('tileCounts', table.rowCount),
           read('rank', union.ranks[tileIndex]),
-          read('sourceSums', table.sums!),
+          read('sourceSums', table.fixedPointSum!),
           read('sourceGuards', accumulators[tileIndex].guards),
           write('sums', sums),
           write('guards', guards)
@@ -229,7 +242,7 @@ export function getTiledCellAggregationNodes<Parameters>(
         invocationCount: tileLength,
         bindings: [
           read('rank', union.ranks[tileIndex]),
-          read('tileCounts', table.counts),
+          read('tileCounts', table.rowCount),
           read('rowOverflow', accumulators[tileIndex].rowOverflow),
           {name: 'sumFlag', view: sumFlag, type: 'atomic<u32>', access: 'read_write'}
         ],
@@ -266,34 +279,42 @@ export function getTiledCellAggregationNodes<Parameters>(
         ],
         body: 'sumOverflowOut[sumOverflowOutOffset] = select(0u, 1u, sumFlag[sumFlagOffset] != 0u);'
       });
-    if (output.sumValues)
+    if (output.sum)
       kernel({
         id: `${id}-sums-finish`,
         invocationCount: sums.length,
-        bindings: [read('sums', sums), write('values', output.sumValues, 'f32')],
+        bindings: [read('sums', sums), write('values', output.sum, 'f32')],
         declarations: `${getFixedPointWGSL(sumScale)}\n${SCALED_QUOTIENT_WGSL}`,
         // Exponent-scaled quotient: a division by SUM_SCALE may compile as a multiplication by a
         // subnormal reciprocal, flushed to zero, for scales above 2^126.
         body: 'values[valuesOffset + index] = getScaledQuotient(cellI64ToF32(vec2u(sums[sumsOffset + 2u * index + 1u], sums[sumsOffset + 2u * index])), SUM_SCALE, 1.0, 0);'
       });
   }
-  for (const field of ['minimums', 'maximums'] as const) {
+  for (const [field, resourceName] of [
+    ['minimum', 'minimums'],
+    ['maximum', 'maximums']
+  ] as const) {
     const destination = output[field];
     if (!destination) continue;
-    const ordered = createTransientView(graph, `${id}-${field}-keys`, 'uint32', destination.length);
-    const minimum = field === 'minimums';
+    const ordered = createTransientView(
+      graph,
+      `${id}-${resourceName}-keys`,
+      'uint32',
+      destination.length
+    );
+    const minimum = field === 'minimum';
     kernel({
-      id: `${id}-${field}-clear`,
+      id: `${id}-${resourceName}-clear`,
       invocationCount: destination.length,
       bindings: [write('ordered', ordered)],
       body: `ordered[orderedOffset + index] = ${minimum ? '0xffffffffu' : '0u'};`
     });
     for (const [tileIndex, table] of tables.entries())
       kernel({
-        id: `${id}-${field}-merge-${tileIndex}`,
+        id: `${id}-${resourceName}-merge-${tileIndex}`,
         invocationCount: tileLength,
         bindings: [
-          read('tileCounts', table.counts),
+          read('tileCounts', table.rowCount),
           read('rank', union.ranks[tileIndex]),
           read('sourceValues', table[field]!, 'f32'),
           write('ordered', ordered)
@@ -305,24 +326,24 @@ export function getTiledCellAggregationNodes<Parameters>(
   }`
       });
     kernel({
-      id: `${id}-${field}-finish`,
+      id: `${id}-${resourceName}-finish`,
       invocationCount: destination.length,
       bindings: [
         read('ordered', ordered),
-        read('counts', output.counts),
+        read('counts', output.rowCount),
         write('values', destination, 'f32')
       ],
       declarations: ORDERED_KEY_WGSL,
       body: 'values[valuesOffset + index] = select(getNaN(), decodeOrderedKey(ordered[orderedOffset + index]), counts[countsOffset + index] != 0u);'
     });
   }
-  for (const field of ['cells', 'counts', 'sums', 'sumValues', 'minimums', 'maximums'] as const) {
+  for (const [field, resourceName] of columns) {
     const source = stagedOutput[field];
     const destination = callerOutput[field];
     if (!source || !destination) continue;
     const components = source.rowByteLength / 4;
     kernel({
-      id: `${id}-publish-${field}`,
+      id: `${id}-publish-${resourceName}`,
       invocationCount: source.length,
       bindings: [read('source', source), write('destination', destination)],
       body: Array.from(

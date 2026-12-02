@@ -29,10 +29,10 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createGWRRuntimeKernelNode} from './gwr-runtime-kernel';
 import {
-  getRowTileMergeNodes,
   getRowTileMergeScratchLength,
   REGRESSION_TILE_MAXIMUM_TILE_COUNT,
-  REGRESSION_TILE_MERGE_GROUP_SIZE
+  REGRESSION_TILE_MERGE_GROUP_SIZE,
+  REGRESSION_TILE_WORKGROUP_SIZE
 } from './regression-row-tiles';
 import {getPairwiseSumWGSL} from './pairwise-sum-wgsl';
 import {LOCAL_REGRESSION_INTERCEPT_WGSL} from './local-regression-intercept-wgsl';
@@ -248,8 +248,9 @@ export type GPUGeographicallyWeightedRegressionNonstationarityTestProps = {
  *
  * Numerics and cost: per-location sums are fixed-order and Jacobi-style equilibrated Cholesky
  * solves as in the regression; the spread of each tile is accumulated about the first successful
- * observed estimate and merged in tile order, so results are bitwise reproducible for a seed and a
- * `tileRowCount` (other tilings agree to float32 rounding).
+ * observed estimate and merged in tile order. Large deviations use power-of-two scaling before
+ * squaring. Results are bitwise reproducible for a seed and a `tileRowCount` (other tilings agree
+ * to float32 rounding).
  * Above 4096 tiles, each channel uses the shared pairwise merge within consecutive groups of
  * at most 4096 tiles, then pairwise over groups. Through 4096 tiles the historical serial merge
  * is preserved. The tile limit is REGRESSION_TILE_MAXIMUM_TILE_COUNT (2^24); the per-batch partial
@@ -488,6 +489,8 @@ export class GPUGeographicallyWeightedRegressionNonstationarityTest
       validateSinglePackedView(output.approximation, ['uint32'], `${id} ${property}`);
       validateCapacity(id, `${property}.length`, output.approximation.length, 1);
     }
+    // Admission and default tiling use the historical count and two moment words per column.
+    // Lowering adds an internal scale word per column without changing these limits.
     const partialStride = 2 * this.coefficientCount + 1;
     this.batchRunCount = Math.min(
       maximumPermutations + 1,
@@ -598,6 +601,7 @@ export class GPUGeographicallyWeightedRegressionNonstationarityTest
       output.standardDeviations,
       output.approximation
     ]);
+    const partialStride = 3 * P + 1;
     validateGWRBindings(
       graph.device,
       id,
@@ -619,10 +623,13 @@ export class GPUGeographicallyWeightedRegressionNonstationarityTest
         ['anchor tiles and reduction scratch', Math.ceil(rowCount / SCAN_TILE_ROWS) * 4],
         ['compacted training rows', (rowCount * (predictorCount + 4) + 1) * 4],
         ['tile counts, offsets and scan scratch', (Math.ceil(rowCount / SCAN_TILE_ROWS) + 1) * 4],
-        ['coefficient and permutation partials', (batchRunCount * tileCount * (2 * P + 1) + 1) * 4],
+        [
+          'coefficient and permutation partials',
+          (batchRunCount * tileCount * partialStride + 1) * 4
+        ],
         [
           'coefficient and permutation merge groups',
-          getRowTileMergeScratchLength(tileCount, batchRunCount * (2 * P + 1)) * 4
+          getRowTileMergeScratchLength(tileCount, batchRunCount * partialStride) * 4
         ],
         ['fit-counts', (maximumPermutations + 1) * 4],
         ['standard-deviations', (maximumPermutations + 1) * P * 4],
@@ -630,7 +637,6 @@ export class GPUGeographicallyWeightedRegressionNonstationarityTest
       ]
     );
     const rowStride = predictorCount + 4;
-    const partialStride = 2 * P + 1;
     const scanTileCount = Math.ceil(rowCount / SCAN_TILE_ROWS);
     const transient = <Format extends 'uint32' | 'float32'>(
       name: string,
@@ -661,6 +667,7 @@ export class GPUGeographicallyWeightedRegressionNonstationarityTest
     const anchorTiles = transient('anchor-tiles', 'uint32', scanTileCount);
     const anchorRow = transient('anchor-row', 'uint32', 1);
     const partial = transient('partial', 'float32', batchRunCount * tileCount * partialStride + 1);
+    const mergeGroupCount = Math.ceil(tileCount / REGRESSION_TILE_MERGE_GROUP_SIZE);
     const fitCounts = transient('fit-counts', 'float32', maximumPermutations + 1);
     const standardDeviations =
       output.standardDeviations ??
@@ -703,6 +710,14 @@ const ADAPTIVE_FACTOR: f32 = ${GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_ADAPTIVE_B
 ${COMMON_WGSL}`;
     const permutationDeclarations = `${common}
 ${getPermutationParameterWGSL(maximumPermutations)}`;
+    const spreadMergeWGSL = getSpreadMergeWGSL(mergeGroupCount > 1);
+    const mergeDeclarations =
+      mergeGroupCount > 1
+        ? permutationDeclarations.replace(
+            `const TILE_COUNT: u32 = ${tileCount}u;`,
+            `const TILE_COUNT: u32 = ${mergeGroupCount}u;`
+          )
+        : permutationDeclarations;
     const gridDeclarations = indexGridSize ? getGridLookupWGSL(indexGridSize) : '';
     const rowCountSlot = rowCount * rowStride;
 
@@ -926,7 +941,8 @@ ${indexGridSize ? getRingNeighborDistancesWGSL() : ''}`,
         ],
         invocationCount: tileCount,
         declarations: `${common}
-${COEFFICIENT_ROW_WGSL}`,
+${COEFFICIENT_ROW_WGSL}
+${SPREAD_SCALE_WGSL}`,
         body: `var sums: array<f32, ${partialStride}>;
   let firstRow = index * TILE_ROWS;
   let endRow = min(firstRow + TILE_ROWS, ROW_COUNT);
@@ -936,9 +952,9 @@ ${COEFFICIENT_ROW_WGSL}`,
     }
     sums[0] += 1.0;
     for (var column = 0u; column < P; column++) {
-      let deviation = coefficients[coefficientsOffset + row * P + column] - shifts[shiftsOffset + column];
-      sums[1u + column] += deviation;
-      sums[1u + P + column] += deviation * deviation;
+      let estimate = coefficients[coefficientsOffset + row * P + column];
+      let shift = shifts[shiftsOffset + column];
+      ${ACCUMULATE_SPREAD_WGSL}
     }
   }
   let base = partialOffset + index * PARTIAL_STRIDE;
@@ -964,6 +980,15 @@ ${COEFFICIENT_ROW_WGSL}`,
         batchRunCount,
         maximumPermutations + 1 - batch * batchRunCount
       );
+      const mergeId = `${id}-batch-${batch}-merge`;
+      const mergeGroups =
+        mergeGroupCount > 1
+          ? transient(
+              `batch-${batch}-merge-partial-groups`,
+              'float32',
+              mergeGroupCount * currentRunCount * partialStride
+            )
+          : null;
       nodes.push(
         createGWRRuntimeKernelNode<Parameters>(graph, {
           id: `${id}-batch-${batch}-permuted-tiles`,
@@ -984,6 +1009,7 @@ ${COEFFICIENT_ROW_WGSL}`,
           invocationCount: tileGroupCount * PERMUTED_WORKGROUP_SIZE * currentRunCount,
           declarations: `${permutationDeclarations}
 ${gridDeclarations}
+${SPREAD_SCALE_WGSL}
 const TILE_GROUP_COUNT: u32 = ${tileGroupCount}u;
 const PERMUTED_WORKGROUP_SIZE: u32 = ${PERMUTED_WORKGROUP_SIZE}u;
 ${PERMUTATION_RANDOM_WGSL}
@@ -992,7 +1018,8 @@ ${gridDeclarations ? '' : IS_FINITE_VALUE_WGSL}
 ${getCholeskyWGSL(P)}
 ${getEquilibratedCholeskyWGSL(P)}
 ${getLocalKernelWeightWGSL(gaussianCutoff)}
-${getPermutedFitWGSL(P, Boolean(indexGridSize), gaussianCutoff)}`,
+${getPermutedFitWGSL(P, Boolean(indexGridSize), gaussianCutoff)}
+${PERMUTED_SPREAD_ANCHOR_WGSL}`,
           // No early return before the barrier: every invocation of the workgroup must reach it.
           body: `let permutationWorkgroup = index / PERMUTED_WORKGROUP_SIZE;
   let localRun = permutationWorkgroup / TILE_GROUP_COUNT;
@@ -1004,6 +1031,10 @@ ${getPermutedFitWGSL(P, Boolean(indexGridSize), gaussianCutoff)}`,
     loadSwapOrNotRounds(readSeedKey(), permutation, count, localInvocationIndex, PERMUTED_WORKGROUP_SIZE);
   }
   workgroupBarrier();
+  if (runsPermutation && localInvocationIndex == 0u) {
+    setPermutedSpreadAnchors(count);
+  }
+  workgroupBarrier();
   var sums: array<f32, ${partialStride}>;
   if (runsPermutation && tile < TILE_COUNT) {
     let firstRow = tile * TILE_ROWS;
@@ -1013,15 +1044,15 @@ ${getPermutedFitWGSL(P, Boolean(indexGridSize), gaussianCutoff)}`,
       if (!(bandwidth > 0.0)) {
         continue;
       }
-      var estimate: array<f32, ${P}>;
-      if (!fitPermuted(location, bandwidth, count, &estimate)) {
+      var estimates: array<f32, ${P}>;
+      if (!fitPermuted(location, bandwidth, count, &estimates)) {
         continue;
       }
       sums[0] += 1.0;
       for (var column = 0u; column < P; column++) {
-        let deviation = estimate[column] - shifts[shiftsOffset + column];
-        sums[1u + column] += deviation;
-        sums[1u + P + column] += deviation * deviation;
+        let estimate = estimates[column];
+        let shift = permutedSpreadAnchors[column];
+        ${ACCUMULATE_SPREAD_WGSL}
       }
     }
     let base = partialOffset + (localRun * TILE_COUNT + tile) * PARTIAL_STRIDE;
@@ -1029,42 +1060,54 @@ ${getPermutedFitWGSL(P, Boolean(indexGridSize), gaussianCutoff)}`,
       partial[base + slot] = sums[slot];
     }
   }`
-        }),
-        ...getRowTileMergeNodes<Parameters>(
-          graph,
-          {
-            id: `${id}-batch-${batch}-merge`,
+        })
+      );
+      if (mergeGroups) {
+        // Each scale word governs both moments for its column.
+        nodes.push(
+          createWGSLKernelNode<Parameters>(graph, {
+            id: `${mergeId}-partial-groups`,
             operation: OPERATION,
-            variant: 'merge',
-            bindings: [
-              read('partial', partial, 'f32'),
-              ...(tileCount > REGRESSION_TILE_MERGE_GROUP_SIZE
-                ? [read('batchState', partial, 'f32')]
-                : []),
-              read('parameters', props.parameters, 'u32'),
-              write('fitCounts', fitCounts, 'f32'),
-              write('standardDeviations', standardDeviations, 'f32')
-            ],
-            invocationCount: currentRunCount,
-            workgroupSize: 32,
-            declarations: permutationDeclarations,
-            body: `let run = u32(${tileCount > REGRESSION_TILE_MERGE_GROUP_SIZE ? 'batchState[batchStateOffset' : 'partial[partialOffset'} + BATCH_CURSOR]) + index;
+            variant: 'merge-groups',
+            bindings: [read('partial', partial, 'f32'), write('groups', mergeGroups, 'f32')],
+            invocationCount: mergeGroupCount * currentRunCount * partialStride,
+            workgroupSize: REGRESSION_TILE_WORKGROUP_SIZE,
+            declarations: `${common}\n${spreadMergeWGSL}`,
+            body: `let group = index / ${currentRunCount * partialStride}u;
+  let term = index % ${currentRunCount * partialStride}u;
+  let localRun = term / PARTIAL_STRIDE;
+  let slot = term % PARTIAL_STRIDE;
+  let firstTile = group * ${REGRESSION_TILE_MERGE_GROUP_SIZE}u;
+  let endTile = min(firstTile + ${REGRESSION_TILE_MERGE_GROUP_SIZE}u, ${tileCount}u);
+  let firstBase = partialOffset + (localRun * TILE_COUNT + firstTile) * PARTIAL_STRIDE;
+  let destination = (localRun * ${mergeGroupCount}u + group) * PARTIAL_STRIDE + slot;
+  groups[groupsOffset + destination] = mergeSpreadChannel(firstBase, endTile - firstTile, slot);`
+          })
+        );
+      }
+      nodes.push(
+        createGWRRuntimeKernelNode<Parameters>(graph, {
+          id: mergeId,
+          operation: OPERATION,
+          variant: 'merge',
+          bindings: [
+            read('partial', mergeGroups ?? partial, 'f32'),
+            ...(mergeGroups ? [read('batchState', partial, 'f32')] : []),
+            read('parameters', props.parameters, 'u32'),
+            write('fitCounts', fitCounts, 'f32'),
+            write('standardDeviations', standardDeviations, 'f32')
+          ],
+          invocationCount: currentRunCount,
+          workgroupSize: 32,
+          declarations: `${mergeDeclarations}\n${spreadMergeWGSL}`,
+          body: `let run = u32(${mergeGroups ? 'batchState[batchStateOffset' : 'partial[partialOffset'} + BATCH_CURSOR]) + index;
   if (run > ${maximumPermutations}u) { return; }
   let nan = getNaN();
   var sums: array<f32, ${partialStride}>;
   if (run <= readValidPermutationCount()) {
-    ${
-      tileCount > REGRESSION_TILE_MERGE_GROUP_SIZE
-        ? `for (var slot = 0u; slot < PARTIAL_STRIDE; slot++) {
-      ${getPairwiseSumWGSL({name: 'slotSum', count: 'TILE_COUNT', term: 'partial[partialOffset + (index * TILE_COUNT + slotSumItem) * PARTIAL_STRIDE + slot]'})}
-      sums[slot] = slotSum;
-    }`
-        : `for (var tile = 0u; tile < TILE_COUNT; tile++) {
-      let base = partialOffset + (index * TILE_COUNT + tile) * PARTIAL_STRIDE;
-      for (var slot = 0u; slot < PARTIAL_STRIDE; slot++) {
-        sums[slot] += partial[base + slot];
-      }
-    }`
+    let firstBase = partialOffset + index * TILE_COUNT * PARTIAL_STRIDE;
+    for (var slot = 0u; slot < PARTIAL_STRIDE; slot++) {
+      sums[slot] = mergeSpreadChannel(firstBase, TILE_COUNT, slot);
     }
   } else {
     sums[0] = -1.0;
@@ -1074,23 +1117,20 @@ ${getPermutedFitWGSL(P, Boolean(indexGridSize), gaussianCutoff)}`,
     var spread = nan;
     if (sums[0] > 0.0) {
       let mean = sums[1u + column] / sums[0];
-      spread = sqrt(max(sums[1u + P + column] / sums[0] - mean * mean, 0.0));
+      let square = sums[1u + P + column];
+      spread = sqrt(max(square / sums[0] - mean * mean, 0.0));
+      let mode = sums[1u + 2u * P + column];
+      if (mode == SPREAD_LARGE) {
+        // The population spread of finite f32 values is at most the largest f32, even if
+        // rounding of the normalized moments puts the estimate slightly above that bound.
+        spread = min(spread, MAXIMUM_SCALED_SPREAD) * INVERSE_SPREAD_SCALE;
+      } else if (mode == SPREAD_TINY) {
+        spread = scaleSpreadValue(spread, -SPREAD_TINY_SHIFT);
+      }
     }
     standardDeviations[standardDeviationsOffset + run * P + column] = spread;
   }`
-          },
-          {
-            tileCount,
-            partials: [
-              {
-                name: 'partial',
-                termCount: currentRunCount * partialStride,
-                blockWidth: partialStride
-              }
-            ]
-          },
-          createGWRRuntimeKernelNode
-        )
+        })
       );
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
@@ -1118,7 +1158,9 @@ ${getPermutedFitWGSL(P, Boolean(indexGridSize), gaussianCutoff)}`,
           write('summary', output.summary, 'f32')
         ],
         invocationCount: P,
-        declarations: `${permutationDeclarations}\n${ROUNDED_DIFFERENCE_WGSL}`,
+        declarations: `${permutationDeclarations}
+${ROUNDED_DIFFERENCE_WGSL}
+${ROUND_FAILED_FIT_COUNT_WGSL}`,
         body: `let nan = getNaN();
   let permutationCount = readValidPermutationCount();
   let observed = standardDeviations[standardDeviationsOffset + index];
@@ -1161,14 +1203,18 @@ ${getPermutedFitWGSL(P, Boolean(indexGridSize), gaussianCutoff)}`,
   table[base + 5u] = select(nan, (observed - mean) / simulatedDeviation, hasCompleteDistribution && simulatedDeviation > 0.0);
   if (index == 0u) {
     let count = rows[rowsOffset + ${rowCountSlot}u];
-    var failed = 0.0;
+    var failedLow = 0u;
+    var failedHigh = 0u;
     for (var run = 1u; run <= permutationCount; run++) {
-      failed += count - fitCounts[fitCountsOffset + run];
+      let failedThisRun = u32(count) - u32(fitCounts[fitCountsOffset + run]);
+      let nextLow = failedLow + failedThisRun;
+      failedHigh += select(0u, 1u, nextLow < failedLow);
+      failedLow = nextLow;
     }
     summary[summaryOffset + ${GPU_GWR_NONSTATIONARITY_SUMMARY.permutationCount}u] = select(nan, f32(permutationCount), isPermutationCountValid());
     summary[summaryOffset + ${GPU_GWR_NONSTATIONARITY_SUMMARY.locationCount}u] = count;
     summary[summaryOffset + ${GPU_GWR_NONSTATIONARITY_SUMMARY.observedFitCount}u] = fitCounts[fitCountsOffset];
-    summary[summaryOffset + ${GPU_GWR_NONSTATIONARITY_SUMMARY.failedFitCount}u] = failed;
+    summary[summaryOffset + ${GPU_GWR_NONSTATIONARITY_SUMMARY.failedFitCount}u] = roundFailedFitCount(failedLow, failedHigh);
   }`
       })
     );
@@ -1195,6 +1241,202 @@ ${GET_NAN_WGSL}
 
 ${IS_FINITE_BITS_WGSL}
 `;
+
+const ROUND_FAILED_FIT_COUNT_WGSL = /* wgsl */ `
+fn roundFailedFitCount(low: u32, high: u32) -> f32 {
+  if (high == 0u && low <= 0x1000000u) { return f32(low); }
+  // At most 2^24 rows times 2^20 runs. At most 21 discarded bits, all in low.
+  var shift = 0u;
+  if (high == 0u) {
+    shift = 8u - countLeadingZeros(low);
+  } else {
+    shift = 40u - countLeadingZeros(high);
+  }
+  var significand = (high << (32u - shift)) | (low >> shift);
+  let halfway = 1u << (shift - 1u);
+  let remainder = low & ((halfway << 1u) - 1u);
+  if (remainder > halfway || (remainder == halfway && (significand & 1u) != 0u)) {
+    significand += 1u;
+  }
+  // Both the conversion (including a carry to 2^24) and power-of-two scaling are exact.
+  return f32(significand) * bitcast<f32>((127u + shift) << 23u);
+}
+`;
+
+const SPREAD_SCALE_WGSL = /* wgsl */ `
+// 2^51 is safe unscaled: at most 2^24 deviations give a square sum <= 2^126.
+const SPREAD_SAFE_DEVIATION: f32 = ${getWGSLFloatLiteral(2 ** 51)};
+const SPREAD_LARGE_SHIFT: i32 = 80;
+const INVERSE_SPREAD_SCALE: f32 = ${getWGSLFloatLiteral(2 ** 80)};
+const MAXIMUM_SCALED_SPREAD: f32 = ${getWGSLFloatLiteral((2 ** 128 - 2 ** 104) * 2 ** -80)};
+// Even 2^-149 is normal after shifting up, and its square is normal too.
+// At the upper end, 2^24 squares of shifted 2^-38 deviations remain below 2^125.
+const SPREAD_TINY_SHIFT: i32 = 88;
+const SPREAD_TINY_DEVIATION_BITS: u32 = 0x20000000u; // 2^-63: squared minimum normal
+const SPREAD_PROMOTABLE_DEVIATION_BITS: u32 = 0x2c800000u; // 2^-38
+// When merging, a tiny term promotes compatible native moments. Beyond that range
+// the tiny squares are negligible even if every other row contributes one.
+const SPREAD_PROMOTABLE: f32 = 1.0;
+const SPREAD_TINY: f32 = 2.0;
+const SPREAD_NATIVE: f32 = 3.0;
+const SPREAD_LARGE: f32 = 4.0;
+
+fn spreadUnitExponent(mode: f32) -> i32 {
+  if (mode == SPREAD_LARGE) { return SPREAD_LARGE_SHIFT; }
+  if (mode == SPREAD_TINY) { return -SPREAD_TINY_SHIFT; }
+  return 0i;
+}
+
+fn scaleSpreadValue(value: f32, shift: i32) -> f32 {
+  if (shift == 0i) { return value; }
+  let bits = bitcast<u32>(value);
+  let magnitude = bits & 0x7fffffffu;
+  if (magnitude == 0u) { return value; }
+  let sign = bits & 0x80000000u;
+  var exponent = i32(magnitude >> 23u);
+  var significand = (magnitude & 0x007fffffu) | 0x00800000u;
+  if (exponent == 0i) {
+    let normalization = 23u - firstLeadingBit(magnitude);
+    significand = magnitude << normalization;
+    exponent = 1i - i32(normalization);
+  }
+  // Bias the sum so all exponent comparisons and subnormal shifts are unsigned.
+  let exponentBias = 512u;
+  let shiftedExponent = u32(exponent + shift + i32(exponentBias));
+  if (shiftedExponent > exponentBias) {
+    return bitcast<f32>(sign | ((shiftedExponent - exponentBias) << 23u) | (significand & 0x007fffffu));
+  }
+  if (shiftedExponent + 23u < exponentBias) { return bitcast<f32>(sign); }
+  let discarded = 1u + exponentBias - shiftedExponent;
+  let units = significand >> discarded;
+  let remainder = significand & ((1u << discarded) - 1u);
+  let halfway = 1u << (discarded - 1u);
+  let roundUp = remainder > halfway || (remainder == halfway && (units & 1u) != 0u);
+  return bitcast<f32>(sign | (units + select(0u, 1u, roundUp)));
+}
+
+fn spreadSlot(column: u32) -> u32 { return 1u + 2u * P + column; }
+`;
+
+const PERMUTED_SPREAD_ANCHOR_WGSL = /* wgsl */ `
+var<workgroup> permutedSpreadAnchors: array<f32, P>;
+
+// The spacing between floats reaches two at 2^24, enough to erase differences
+// between ordinary refits before either moment is accumulated.
+fn needsPermutedSpreadAnchor(observedAnchor: f32) -> bool {
+  return (bitcast<u32>(observedAnchor) & 0x7fffffffu) >= 0x4b800000u;
+}
+
+fn setPermutedSpreadAnchors(count: u32) {
+  var needsRefit = false;
+  for (var column = 0u; column < P; column++) {
+    let observedAnchor = shifts[shiftsOffset + column];
+    permutedSpreadAnchors[column] = observedAnchor;
+    if (needsPermutedSpreadAnchor(observedAnchor)) {
+      permutedSpreadAnchors[column] = 0.0;
+      needsRefit = true;
+    }
+  }
+  if (needsRefit && count > 0u) {
+    // Every workgroup in a draw uses the same anchor so tile moments can be merged.
+    // If the first compacted location cannot fit, zero is a common finite origin.
+    let bandwidth = rows[rowsOffset + 2u];
+    var anchorFit: array<f32, P>;
+    if (bandwidth > 0.0 && fitPermuted(0u, bandwidth, count, &anchorFit)) {
+      for (var column = 0u; column < P; column++) {
+        if (needsPermutedSpreadAnchor(shifts[shiftsOffset + column])) {
+          permutedSpreadAnchors[column] = anchorFit[column];
+        }
+      }
+    }
+  }
+}
+`;
+
+const ACCUMULATE_SPREAD_WGSL = /* wgsl */ `
+  let sumSlot = 1u + column;
+  let squareSlot = sumSlot + P;
+  let modeSlot = spreadSlot(column);
+  let operandMagnitude = max(bitcast<u32>(estimate) & 0x7fffffffu, bitcast<u32>(shift) & 0x7fffffffu);
+  var deviation: f32;
+  var mode = SPREAD_NATIVE;
+  if (operandMagnitude > 0x7e800000u) {
+    // Adjust exponent words before subtraction so relaxed math cannot reassociate it.
+    deviation = scaleSpreadValue(estimate, -SPREAD_LARGE_SHIFT) -
+      scaleSpreadValue(shift, -SPREAD_LARGE_SHIFT);
+    mode = SPREAD_LARGE;
+  } else if (operandMagnitude < 0x0c800000u) {
+    // Below 2^-102 even a difference between two normal coefficients can be subnormal.
+    deviation = scaleSpreadValue(estimate, SPREAD_TINY_SHIFT) -
+      scaleSpreadValue(shift, SPREAD_TINY_SHIFT);
+    mode = SPREAD_TINY;
+  } else {
+    deviation = estimate - shift;
+    let magnitude = bitcast<u32>(deviation) & 0x7fffffffu;
+    if (abs(deviation) > SPREAD_SAFE_DEVIATION) {
+      deviation = scaleSpreadValue(deviation, -SPREAD_LARGE_SHIFT);
+      mode = SPREAD_LARGE;
+    } else if (magnitude < SPREAD_TINY_DEVIATION_BITS) {
+      deviation = scaleSpreadValue(deviation, SPREAD_TINY_SHIFT);
+      mode = SPREAD_TINY;
+    } else if (magnitude <= SPREAD_PROMOTABLE_DEVIATION_BITS) {
+      mode = SPREAD_PROMOTABLE;
+    }
+  }
+  // Empty tiles and zero deviations never force a change of units.
+  if (deviation != 0.0) {
+    let previousMode = sums[modeSlot] + 0.0;
+    let targetMode = max(previousMode, mode);
+    let targetExponent = spreadUnitExponent(targetMode);
+    if (targetMode != previousMode && previousMode != 0.0) {
+      let conversion = spreadUnitExponent(previousMode) - targetExponent;
+      sums[sumSlot] = scaleSpreadValue(sums[sumSlot], conversion);
+      sums[squareSlot] = scaleSpreadValue(sums[squareSlot], 2i * conversion);
+    }
+    deviation = scaleSpreadValue(deviation, spreadUnitExponent(mode) - targetExponent);
+    sums[modeSlot] = targetMode;
+    sums[squareSlot] += deviation * deviation;
+    sums[sumSlot] += deviation;
+  }`;
+
+/** Merge one channel in the original sum order, with common units when a tile is scaled. */
+function getSpreadMergeWGSL(pairwise: boolean): string {
+  return /* wgsl */ `
+${SPREAD_SCALE_WGSL}
+fn readSpreadTerm(base: u32, slot: u32, modeSlot: u32, targetExponent: i32) -> f32 {
+  let value = partial[base + slot];
+  if (slot == 0u) { return value; }
+  let conversion = spreadUnitExponent(partial[base + modeSlot]) - targetExponent;
+  return scaleSpreadValue(value, select(conversion, 2i * conversion, slot > P));
+}
+
+fn mergeSpreadChannel(firstBase: u32, count: u32, slot: u32) -> f32 {
+  var mode = 0.0;
+  var modeSlot = 0u;
+  if (slot != 0u) {
+    modeSlot = spreadSlot((slot - 1u) % P);
+    for (var tile = 0u; tile < count; tile++) {
+      mode = max(mode, partial[firstBase + tile * PARTIAL_STRIDE + modeSlot]);
+      if (mode == SPREAD_LARGE) { break; }
+    }
+    if (slot == modeSlot) { return mode; }
+  }
+  let targetExponent = spreadUnitExponent(mode);
+  ${
+    pairwise
+      ? getPairwiseSumWGSL({
+          count: 'count',
+          term: 'readSpreadTerm(firstBase + sumItem * PARTIAL_STRIDE, slot, modeSlot, targetExponent)'
+        })
+      : `var sum = 0.0;
+  for (var tile = 0u; tile < count; tile++) {
+    sum += readSpreadTerm(firstBase + tile * PARTIAL_STRIDE, slot, modeSlot, targetExponent);
+  }`
+  }
+  return sum;
+}
+`;
+}
 
 /** `isFiniteRow`: every coefficient of a row is finite. Needs the `coefficients` binding. */
 const COEFFICIENT_ROW_WGSL = /* wgsl */ `

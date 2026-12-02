@@ -74,7 +74,7 @@ it('B4 captures inherited and non-enumerable declared props and nested ports', (
           columns: [],
           output: {
             keys: view('uint32', 2),
-            counts: view('uint32', 2),
+            rowCount: view('uint32', 2),
             status: {count: view('uint32', 1), overflow: view('uint32', 1)}
           }
         }
@@ -96,7 +96,7 @@ it('B4 captures inherited and non-enumerable declared props and nested ports', (
           periods: view('uint32', 2),
           values: view('float32', 2),
           output: Object.create({
-            get means() {
+            get mean() {
               return means;
             }
           })
@@ -104,7 +104,7 @@ it('B4 captures inherited and non-enumerable declared props and nested ports', (
       )
     );
     expect(cube.props.mask).toBe(mask);
-    expect(cube.props.output.means).toBe(means);
+    expect(cube.props.output.mean).toBe(means);
     expect(
       getGPUCommandNodeKernelSources(cube.getCommandNodes(graph)).find(kernel =>
         kernel.id.endsWith('-accumulate')
@@ -139,7 +139,7 @@ it('earlier oracle fix directly rounds a sum above a float32 midpoint', () => {
     sumScale: 1
   });
   // Sum is strictly above midpoint 1+2^-24. Nearest binary32 is 1+2^-23.
-  expect(result.sumValue).toBe(1.0000001192092896);
+  expect(result.sum).toBe(1.0000001192092896);
 });
 
 it('B3 independent reductions derive headroom from resident local counts', () => {
@@ -164,12 +164,12 @@ it('B3 independent reductions derive headroom from resident local counts', () =>
           {
             values: view('float32', 4),
             statistics: ['sum', 'mean'],
-            output: {sumValues: view('float32', 2), means: view('float32', 2)}
+            output: {sum: view('float32', 2), mean: view('float32', 2)}
           }
         ],
         output: {
           keys: view('uint32', 2),
-          counts: view('uint32', 2),
+          rowCount: view('uint32', 2),
           status: {count: view('uint32', 1), overflow: view('uint32', 1)}
         }
       }),
@@ -180,7 +180,7 @@ it('B3 independent reductions derive headroom from resident local counts', () =>
         cells: view('uint32', 4),
         periods: view('uint32', 4),
         values: view('float32', 4),
-        output: {sums: view('float32', 2), means: view('float32', 2)}
+        output: {sum: view('float32', 2), mean: view('float32', 2)}
       })
     ];
     for (const producer of producers) {
@@ -222,7 +222,7 @@ it('B4 captures a non-enumerable cube mask once', () => {
       cells: view('uint32', 2),
       periods: view('uint32', 2),
       values: view('float32', 2),
-      output: {means: view('float32', 1)}
+      output: {mean: view('float32', 1)}
     };
     Object.defineProperty(props, 'mask', {
       get() {

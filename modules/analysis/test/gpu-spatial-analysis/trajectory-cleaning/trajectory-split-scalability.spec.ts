@@ -226,6 +226,7 @@ it('executes seeded near-overflow split prefixes without wrapping output writes'
     }).getCommandNodes(graph);
     const write = nodes.find(node => node.id === 'seeded-write')!;
     const status = nodes.find(node => node.id === 'seeded-status')!;
+    const fillOffsets = nodes.find(node => node.id === 'seeded-offsets-sentinel')!;
     const writeRecord = getWGSLKernelNodeRecord(graph, write.id)!;
     const statusRecord = getWGSLKernelNodeRecord(graph, status.id)!;
     const find = (name: string) =>
@@ -242,7 +243,6 @@ it('executes seeded near-overflow split prefixes without wrapping output writes'
         {name: 'tracks', view: trackOffsets, type: 'u32', access: 'read_write'},
         {name: 'rowPrefixes', view: rowPrefixes, type: 'u32', access: 'read_write'},
         {name: 'segmentPrefixes', view: segmentPrefixes, type: 'u32', access: 'read_write'},
-        {name: 'totalRows', view: find('totalRows'), type: 'u32', access: 'read_write'},
         {name: 'totalSegments', view: find('totalSegments'), type: 'u32', access: 'read_write'},
         {name: 'rows', view: rows.view, type: 'u32', access: 'read_write'},
         {name: 'outTracks', view: tracks.view, type: 'u32', access: 'read_write'}
@@ -251,7 +251,7 @@ it('executes seeded near-overflow split prefixes without wrapping output writes'
         tracks[0] = 0u; tracks[1] = ${segmentOverflow ? '4u' : '2u'}; tracks[2] = 4u;
         rowPrefixes[0] = 0u; rowPrefixes[1] = 0xffffffffu;
         segmentPrefixes[0] = ${segmentOverflow ? '0xffffffffu' : '0u'}; segmentPrefixes[1] = 0xffffffffu;
-        totalRows[0] = 0xffffffffu; totalSegments[0] = 0xffffffffu;
+        totalSegments[0] = 0xffffffffu;
         rows[0] = 99u; rows[1] = 99u; rows[2] = 99u; rows[3] = 99u;
         outTracks[0] = 99u; outTracks[1] = 99u;`
     });
@@ -265,7 +265,10 @@ it('executes seeded near-overflow split prefixes without wrapping output writes'
       ],
       body: 'captured[index] = prefixes[index];'
     });
-    graph.add({id: 'seeded-test', getCommandNodes: () => [seed, write, status, capture]});
+    graph.add({
+      id: 'seeded-test',
+      getCommandNodes: () => [seed, fillOffsets, write, status, capture]
+    });
     const compiled = graph.compile();
     try {
       submitGraph(device, compiled, undefined);

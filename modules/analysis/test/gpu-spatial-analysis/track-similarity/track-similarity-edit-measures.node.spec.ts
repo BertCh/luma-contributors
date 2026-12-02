@@ -5,6 +5,10 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
+  computeTrackSimilarityOnCPU,
+  type CPUTrackSimilarityOptions
+} from '../../../src/gpu-spatial-analysis/track-similarity/cpu-track-similarity-operation';
+import {
   GPUTrackSimilarity,
   GPUTrackSimilaritySearch
 } from '../../../src/gpu-spatial-analysis/track-similarity/index';
@@ -193,6 +197,83 @@ it('GPUTrackSimilarity validates the edit-measure props', () => {
     () =>
       new GPUTrackSimilarity({...props, output: {editDistanceOnRealSequence: view('float32', 3)}})
   ).toThrow(/pair capacity/);
+});
+
+it('both GPU track similarity constructors and the CPU twin agree on tolerance and gap inputs', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const view = <Format extends 'uint32' | 'float32' | 'float32x2'>(
+      id: string,
+      format: Format,
+      length = 1
+    ) => createTransientView(graph, id, format, length);
+    const cpuInput = {
+      linesA: {positions: Float32Array.of(0, 0), lineOffsets: Uint32Array.of(0, 1)},
+      pairA: Uint32Array.of(0),
+      pairB: Uint32Array.of(0)
+    };
+    const gpuInput = {
+      linesA: {
+        kind: 'lines' as const,
+        positions: view('positions', 'float32x2'),
+        lineOffsets: view('offsets', 'uint32', 2)
+      },
+      pairA: view('pairA', 'uint32'),
+      pairB: view('pairB', 'uint32')
+    };
+    const directOutput = {editDistanceOnRealSequence: view('direct-distance', 'float32')};
+    const searchOutput = {
+      distance: view('search-distance', 'float32'),
+      lowerBound: view('bound', 'float32'),
+      matched: view('matched', 'uint32'),
+      status: view('status', 'uint32')
+    };
+    const threshold = view('threshold', 'float32');
+    const validations = {
+      'test-track-similarity': (options: CPUTrackSimilarityOptions) =>
+        new GPUTrackSimilarity({
+          ...gpuInput,
+          ...options,
+          id: 'test-track-similarity',
+          output: directOutput
+        }),
+      'test-track-similarity-search': (options: CPUTrackSimilarityOptions) =>
+        new GPUTrackSimilaritySearch({
+          ...gpuInput,
+          ...options,
+          id: 'test-track-similarity-search',
+          metric: 'edit-distance-on-real-sequence',
+          threshold,
+          output: searchOutput
+        }),
+      computeTrackSimilarityOnCPU: (options: CPUTrackSimilarityOptions) =>
+        computeTrackSimilarityOnCPU(cpuInput, options)
+    };
+    const invalidInputs = [
+      ['lcssTolerance', -1e-50],
+      ['editDistanceTolerance', -1e-50],
+      ['lcssTolerance', Number.MAX_VALUE],
+      ['editDistanceTolerance', Number.MAX_VALUE],
+      ['editDistanceGapPoint', [0, 0, NaN]],
+      ['editDistanceGapPoint', ['1', 0]],
+      ['editDistanceGapPoint', [0]],
+      ['editDistanceGapPoint', [0, NaN]],
+      ['editDistanceGapPoint', [Number.MAX_VALUE, 0]]
+    ] as const;
+    for (const [id, validate] of Object.entries(validations)) {
+      for (const [prop, value] of invalidInputs) {
+        expect(() => validate({[prop]: value}), `${id} ${prop}: ${String(value)}`).toThrow(
+          new RegExp(`^${id} ${prop}\\b`)
+        );
+      }
+      expect(() =>
+        validate({lcssTolerance: 0, editDistanceTolerance: 1e-50, editDistanceGapPoint: [1, -2]})
+      ).not.toThrow();
+    }
+  } finally {
+    device.destroy();
+  }
 });
 
 it('GPUTrackSimilaritySearch builds the bound kernel of each new measure', () => {

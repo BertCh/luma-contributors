@@ -4,7 +4,10 @@
 
 import {POINT_CLOUD_NORM_COMPARISON_WGSL} from './pointcloud-norm-comparison-wgsl';
 import {getPointCloudReadbackLaneReader} from './pointcloud-readback';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createTransientView,
@@ -22,13 +25,17 @@ import {
   validateCapacity,
   validateCommandNodeBudget,
   validateFiniteNumber,
-  validateGPUStorageBindingByteLength,
+  validateMaximumCount,
   validateRequirement,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUPointCloudFeatures} from './gpu-pointcloud-features';
 import {GPUPointCloudNeighborhoods} from './gpu-pointcloud-neighborhoods';
-import {getPointCloudKernelNodes, validatePointCloudPackedViews} from './pointcloud-kernel-nodes';
+import {
+  getPointCloudKernelNodes,
+  validatePointCloudPackedViews,
+  validatePointCloudScratchBindings
+} from './pointcloud-kernel-nodes';
 import {
   GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY,
   GPU_POINT_CLOUD_MAXIMUM_NORMAL_SCALE_COUNT,
@@ -164,12 +171,43 @@ const OUTPUT_FIELDS = [
   'normalVariances',
   'status'
 ] as const satisfies readonly (keyof GPUPointCloudNormalScaleProps['output'])[];
+const SELECTION_INPUT_FIELDS = ['candidateNormals', 'eigenvalues', 'featureStatus'] as const;
 
 type GPUPointCloudNormalScaleSnapshot = Readonly<
   Pick<GPUPointCloudNormalScaleProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
     output: Readonly<Pick<GPUPointCloudNormalScaleProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
   }
 >;
+
+function captureNormalScaleRadii(id: string, radii: readonly number[]): readonly number[] {
+  validateRequirement(id, Array.isArray(radii), 'radii must be an array');
+  const length = radii.length;
+  validateCapacity(id, 'radii.length', length, 1, GPU_POINT_CLOUD_MAXIMUM_NORMAL_SCALE_COUNT);
+  const snapshot: number[] = [];
+  let previousSquare = 0;
+  for (let index = 0; index < length; index++) {
+    const radius = radii[index];
+    const name = `radii[${index}]`;
+    validateFiniteNumber(id, name, radius);
+    const square = Math.fround(radius ** 2);
+    validateRequirement(
+      id,
+      radius > 0 && Number.isFinite(square) && square > previousSquare,
+      `${name} must be positive with a finite float32 square greater than ${index === 0 ? 'zero' : `radii[${index - 1}] squared`}`
+    );
+    snapshot.push(radius);
+    previousSquare = square;
+  }
+  return Object.freeze(snapshot);
+}
+
+function captureSearchGridTuple(values: PointCloudGrid['origin']): PointCloudGrid['origin'] {
+  if (!Array.isArray(values) || values.length !== 3) return values;
+  const snapshot = [0, 1, 2].map(index =>
+    Object.hasOwn(values, index) ? values[index] : undefined
+  );
+  return Object.freeze(snapshot) as PointCloudGrid['origin'];
+}
 
 /**
  * Select the minimum-roughness normal over a bounded set of spherical scales.
@@ -191,10 +229,28 @@ export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
 
   constructor(inputProps: GPUPointCloudNormalScaleProps) {
-    this.props = inputProps;
     const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     this.id = captured.id ?? 'gpu-pointcloud-normal-scale';
-    validateGraphPorts(this.id, captured, {
+    const radii = captureNormalScaleRadii(this.id, captured.radii);
+    const grid =
+      captured.grid &&
+      captureConstructionFields(captured.grid, ['origin', 'cellSize', 'dimensions']);
+    const props = Object.freeze({
+      ...captured,
+      ...(grid && {
+        grid: Object.freeze({
+          ...grid,
+          origin: captureSearchGridTuple(grid.origin),
+          dimensions: captureSearchGridTuple(grid.dimensions)
+        })
+      }),
+      radii,
+      ...(captured.spatialContext && {
+        spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)
+      }),
+      output: captured.output && captureConstructionFields(captured.output, OUTPUT_FIELDS)
+    });
+    validateGraphPorts(this.id, props, {
       positions: {required: true, viewType: 'data', formats: ['float32x3']},
       queryRows: {required: false, viewType: 'data', formats: ['uint32']},
       gridParameters: {required: false, viewType: 'data', formats: ['float32']},
@@ -203,15 +259,6 @@ export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
       'output.normalScales': {required: true, viewType: 'data', formats: ['float32']},
       'output.normalVariances': {required: true, viewType: 'data', formats: ['float32']},
       'output.status': {required: true, viewType: 'data', formats: ['uint32']}
-    });
-    validateRequirement(
-      this.id,
-      captured.output !== undefined && captured.output !== null,
-      'output must be given'
-    );
-    const props = Object.freeze({
-      ...captured,
-      output: captureConstructionFields(captured.output, OUTPUT_FIELDS)
     });
     this.props = props;
     validatePointCloudGridParameters(this.id, props.gridParameters);
@@ -227,23 +274,6 @@ export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
     });
     validateCapacity(
       this.id,
-      'radii.length',
-      props.radii.length,
-      1,
-      GPU_POINT_CLOUD_MAXIMUM_NORMAL_SCALE_COUNT
-    );
-    props.radii.forEach((radius, index) => {
-      validateRequirement(
-        this.id,
-        radius > 0 &&
-          Math.fround(radius ** 2) > 0 &&
-          Number.isFinite(Math.fround(radius ** 2)) &&
-          (index === 0 || Math.fround(radius ** 2) > Math.fround(props.radii[index - 1] ** 2)),
-        'radii must be strictly increasing with positive finite distinct float32 squares'
-      );
-    });
-    validateCapacity(
-      this.id,
       'capacity',
       props.capacity,
       3,
@@ -256,6 +286,12 @@ export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
       GPU_POINT_CLOUD_NORMAL_SCALE_PARAMETER_LENGTH
     );
     const rows = props.queryRows?.length ?? props.positions.length;
+    validateMaximumCount(
+      this.id,
+      'query rows x capacity',
+      rows * props.capacity,
+      GRAPH_CHUNK_MAXIMUM_ROW_COUNT
+    );
     if (props.gridParameters)
       validateCapacity(
         this.id,
@@ -303,6 +339,14 @@ export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
     );
     if (props.grid) {
       validatePointCloudSearchGrid(this.id, 'grid', props.grid);
+      // A nonempty indexed search builds a GPUSort over the source positions.
+      if (rows)
+        validateMaximumCount(
+          this.id,
+          'indexed positions.length',
+          props.positions.length,
+          0x80000000
+        );
       validateRequirement(
         this.id,
         Number.isFinite(Math.fround(props.radii.at(-1)! / props.grid.cellSize)),
@@ -326,20 +370,13 @@ export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {
-      positions,
-      queryRows,
-      capacity,
-      output: {normals, normalScales, normalVariances, status}
-    } = this.props;
+    const {positions, queryRows, capacity, output} = this.props;
+    const {normals, normalScales} = output;
     if (!normals.length) return [];
     validateGraphChunkBindingRanges(graph, this.id, {
       positions,
       queryRows,
-      normals,
-      normalScales,
-      normalVariances,
-      status,
+      ...output,
       parameters: this.props.parameters,
       gridParameters: this.props.gridParameters
     });
@@ -353,29 +390,22 @@ export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
       );
     validatePointCloudDispatchParameterBindings(graph, this.id, 12, 1);
     const rows = normals.length;
-    // Check the largest row-proportional scratch before constructing any nodes.
-    validateGPUStorageBindingByteLength(
-      graph.device,
+    // Selection has the most bindings (tied with support when queryRows is present).
+    // Include the runtime kernel's chunk parameter binding.
+    validateMaximumCount(
       this.id,
-      'rows x capacity scratch',
-      rows * capacity * 4,
-      'reduce queryRows or capacity'
+      'storage binding count',
+      SELECTION_INPUT_FIELDS.length + OUTPUT_FIELDS.length + 1,
+      graph.device.limits.maxStorageBuffersPerShaderStage,
+      'maxStorageBuffersPerShaderStage'
     );
-    validateGPUStorageBindingByteLength(
-      graph.device,
-      this.id,
-      'feature scratch',
-      rows * 12,
-      'reduce queryRows'
-    );
-    if (this.props.gridParameters)
-      validateGPUStorageBindingByteLength(
-        graph.device,
-        this.id,
-        'runtime-grid neighborhood scratch',
-        rows * (2 * capacity + 1) * 4,
-        'reduce queryRows or capacity'
-      );
+    validatePointCloudScratchBindings(graph, this.id, {
+      'rows x capacity scratch': rows * capacity * 4,
+      'feature scratch': rows * 12,
+      ...(this.props.gridParameters && {
+        'runtime-grid neighborhood scratch': rows * (2 * capacity + 1) * 4
+      })
+    });
     const indices = createTransientView(graph, `${this.id}-indices`, 'uint32', rows * capacity);
     const distances = createTransientView(
       graph,
@@ -394,6 +424,10 @@ export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
     const eigenvalues = createTransientView(graph, `${this.id}-eigenvalues`, 'float32x3', rows);
     const shapes = createTransientView(graph, `${this.id}-shapes`, 'float32x3', rows);
     const featureStatus = createTransientView(graph, `${this.id}-feature-status`, 'uint32', rows);
+    const selectionInputs = captureConstructionFields(
+      {candidateNormals, eigenvalues, featureStatus},
+      SELECTION_INPUT_FIELDS
+    );
     const nodes: GPUCommandNode<Parameters>[] = [
       ...new GPUPointCloudNeighborhoods({
         id: `${this.id}-neighborhoods`,
@@ -411,7 +445,7 @@ export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
         id: `${this.id}-initialize`,
         length: rows,
         inputs: {},
-        outputs: {normals, normalScales, normalVariances, status},
+        outputs: output,
         body: 'writeNormals(index, vec3f(0.0)); writeNormalScales(index, 0.0); writeNormalVariances(index, 0.0); writeStatus(index, 1u);'
       })
     );
@@ -463,8 +497,8 @@ writeScaleCounts(index, support);`
         ...getPointCloudRuntimeKernelNodes(graph, {
           id: `${this.id}-select-${scaleIndex}`,
           length: rows,
-          inputs: {candidateNormals, eigenvalues, featureStatus},
-          outputs: {normals, normalScales, normalVariances, status},
+          inputs: selectionInputs,
+          outputs: output,
           runtimeWords: [new Uint32Array(new Float32Array([radius]).buffer)[0]],
           body: `let flags = readFeatureStatus(index);
 var resultStatus = readStatus(index) | (flags & 6u);

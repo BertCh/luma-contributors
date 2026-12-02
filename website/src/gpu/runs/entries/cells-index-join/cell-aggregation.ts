@@ -69,9 +69,9 @@ export default defineOperationRun({
       const cell = readPointerCell(peek, outputs.pointerCell);
       const tableKeys = peek(outputs.table.cells);
       const tableCount = peek(outputs.table.count);
-      const counts = peek(outputs.table.counts);
-      const sums = peek(outputs.table.sumValues);
-      const maximums = peek(outputs.table.maximums);
+      const counts = peek(outputs.table.rowCount);
+      const sums = peek(outputs.table.sum);
+      const maximums = peek(outputs.table.maximum);
       const pointKeys = peek(outputs.keys);
       const glyphs: RunGlyph[] = cell.outline ? [cell.outline] : [];
       let readout = `cell ${cell.key} · empty`;
@@ -99,9 +99,7 @@ export default defineOperationRun({
       positions: outputs.fill.boundaries,
       indices: outputs.fill.indices,
       owners: outputs.fill.owners,
-      values: [outputs.table.sumValues, outputs.table.minimums, outputs.table.maximums][
-        values.measure
-      ],
+      values: [outputs.table.sum, outputs.table.minimum, outputs.table.maximum][values.measure],
       triangleCount: outputs.fill.triangleCount,
       ramp: 'sequential',
       range: values.measure === 0 ? [0, 80] : [4, 7]

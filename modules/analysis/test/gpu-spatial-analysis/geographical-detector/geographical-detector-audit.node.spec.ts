@@ -3,7 +3,10 @@
 
 import {expect, it} from 'vitest';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {GPUGeographicalDetector} from '../../../src/gpu-spatial-analysis/geographical-detector/gpu-geographical-detector';
+import {
+  GPUGeographicalDetector,
+  GPU_GEOGRAPHICAL_DETECTOR_LAYOUT
+} from '../../../src/gpu-spatial-analysis/geographical-detector/gpu-geographical-detector';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
@@ -451,5 +454,75 @@ it('audit-validation summary p-values retain the documented shift-dependent nonc
       pValue: probability,
       unavailableReason: null
     });
+  }
+});
+
+it('keeps representable noncentrality when the unscaled root sum square overflows', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  let serial = 0;
+  const view = <Format extends 'float32' | 'uint32'>(format: Format, length: number) =>
+    createTransientView(graph, `large-detector-moments-${serial++}`, format, length);
+  try {
+    const contributor = new GPUGeographicalDetector({
+      values: view('float32', 4),
+      labels: view('uint32', 4),
+      labelCapacity: 2,
+      output: {summary: view('float32', 8)}
+    });
+    const [meanKernel, summaryKernel] = getGPUCommandNodeKernelSources(
+      contributor
+        .getCommandNodes(graph)
+        .filter(node =>
+          ['geographical-detector-mean-tiles', 'geographical-detector-summary'].includes(node.id)
+        )
+    );
+    const partition = GPU_REGION_PARTITION_EVALUATION_LAYOUT;
+    const evaluation = new Float32Array(partition.length);
+    const magnitude = new Uint32Array(1);
+    const tiles = new Float32Array(2);
+    const summary = new Float32Array(8);
+    const layout = GPU_GEOGRAPHICAL_DETECTOR_LAYOUT;
+    const unit = 2 ** 62;
+    // [0.5h, 1.5h] and [2.5h, 3.5h] give means h and 3h, SSW=h², SSB=4h².
+    executeSpatialAuditKernel(meanKernel, {
+      sizes: Uint32Array.of(2, 2),
+      means: Float32Array.of(unit, 3 * unit),
+      tiles
+    });
+    expect(Math.fround(tiles[1] * tiles[1])).toBe(Infinity);
+    evaluation[partition.regionCount] = 2;
+    evaluation[partition.withinSumOfSquares] = unit * unit;
+    evaluation[partition.betweenSumOfSquares] = 4 * unit * unit;
+    evaluation[partition.totalSumOfSquares] = 5 * unit * unit;
+    evaluation[partition.pseudoF] = 8;
+    executeSpatialAuditKernel(summaryKernel, {evaluation, magnitude, tiles, summary});
+    expect(summary[layout.q]).toBe(Math.fround(0.8));
+    expect(summary[layout.fStatistic]).toBe(8);
+    expect(summary[layout.nonCentrality]).toBeCloseTo(1.6, 5);
+    const probability = getGeographicalDetectorPValue(summary);
+    expect(Number.isFinite(probability)).toBe(true);
+    expect(probability).toBeGreaterThan(0);
+    expect(probability).toBeLessThan(1);
+
+    const summaryWords = new Uint32Array(summary.buffer);
+    const ordinary = new Float32Array(1);
+    const ordinaryWord = new Uint32Array(ordinary.buffer);
+    const round = Math.fround;
+    evaluation[partition.ignoredRows] = 1;
+    for (let power = -20; power <= 20; power += 2) {
+      const scale = 2 ** power;
+      const means = Float32Array.of(-1.315 * scale, 3.712 * scale);
+      executeSpatialAuditKernel(meanKernel, {sizes: Uint32Array.of(1, 2), means, tiles});
+      evaluation[partition.totalSumOfSquares] = 24.35 * scale * scale;
+      const observations = 3;
+      const variance = round(evaluation[partition.totalSumOfSquares] / observations);
+      const [squares, roots] = tiles;
+      ordinary[0] = round(round(squares - round(round(roots * roots) / observations)) / variance);
+      executeSpatialAuditKernel(summaryKernel, {evaluation, magnitude, tiles, summary});
+      expect(summaryWords[layout.nonCentrality], `scale 2^${power}`).toBe(ordinaryWord[0]);
+    }
+  } finally {
+    device.destroy();
   }
 });

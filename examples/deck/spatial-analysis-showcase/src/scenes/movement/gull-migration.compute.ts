@@ -636,9 +636,9 @@ export async function createGullMigration(
         cellCount: trackCount,
         bucketCount: BUCKET_COUNT,
         output: {
-          counts,
-          minimums: temporalView(`${name}-min`, columns.min, 'float32', slotCount),
-          maximums: temporalView(`${name}-max`, columns.max, 'float32', slotCount),
+          validCount: counts,
+          minimum: temporalView(`${name}-min`, columns.min, 'float32', slotCount),
+          maximum: temporalView(`${name}-max`, columns.max, 'float32', slotCount),
           first: temporalView(`${name}-first`, columns.first, 'float32', slotCount),
           last: temporalView(`${name}-last`, columns.last, 'float32', slotCount),
           occupiedSlots: {

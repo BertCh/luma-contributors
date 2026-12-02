@@ -732,6 +732,63 @@ it('GPUColorScale linear interpolation blends adjacent palette entries within 1 
   fixture.destroy();
 });
 
+it.each([
+  {
+    label: 'Y4 descending four-colour step ramp',
+    stopWords: [0x3bbfff2c, 0x3b00005c],
+    valueWord: 0x3b3fe7f6,
+    palette: [0xff000000, 0xff555555, 0xffaaaaaa, 0xffffffff],
+    interpolation: 'step' as const,
+    expectedClass: 2,
+    expectedColor: 0xffaaaaaa
+  },
+  {
+    label: 'X07 F2 midpoint',
+    stopWords: [0x3b7fffc0, 0x3b800020],
+    valueWord: 0x3b800000,
+    palette: [0xff000000, 0xffffffff],
+    interpolation: 'linear' as const,
+    expectedClass: 1,
+    expectedColor: 0xff808080
+  },
+  {
+    label: 'F4-xreview #2 wider midpoint',
+    stopWords: [0x3b7ff100, 0x3b800880],
+    valueWord: 0x3b800080,
+    palette: [0xff000000, 0xffffffff],
+    interpolation: 'linear' as const,
+    expectedClass: 1,
+    expectedColor: 0xff808080
+  }
+])('GPUColorScale preserves the base symlog words for $label', async ({
+  stopWords,
+  valueWord,
+  palette,
+  interpolation,
+  expectedClass,
+  expectedColor
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const domain = Array.from(new Float32Array(Uint32Array.from(stopWords).buffer));
+  const fixture = createFixture(device, {
+    values: new Float32Array(Uint32Array.of(valueWord).buffer),
+    maximumDomainCount: domain.length,
+    maximumPaletteCount: palette.length
+  });
+  try {
+    const result = await fixture.run({
+      domain,
+      palette,
+      options: {scale: 'symlog', interpolation}
+    });
+    expect([...result.classIndices]).toEqual([expectedClass]);
+    expect([...result.colors]).toEqual([expectedColor]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
 it('DPC-122: GPUColorScale writes all seven output subsets with literal results on reuse', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

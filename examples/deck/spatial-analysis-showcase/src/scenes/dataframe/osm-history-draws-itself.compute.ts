@@ -228,9 +228,9 @@ export async function createOsmDrawsItself(
         bucketCount: AUDIT_BUCKET_COUNT,
         sorted,
         output: {
-          counts: view('counts', counts, 'uint32', AUDIT_KIND_COUNT),
-          minimums: view('minimums', minimums, 'float32', AUDIT_KIND_COUNT),
-          maximums: view('maximums', maximums, 'float32', AUDIT_KIND_COUNT),
+          validCount: view('counts', counts, 'uint32', AUDIT_KIND_COUNT),
+          minimum: view('minimums', minimums, 'float32', AUDIT_KIND_COUNT),
+          maximum: view('maximums', maximums, 'float32', AUDIT_KIND_COUNT),
           first: view('first', first, 'float32', AUDIT_KIND_COUNT),
           last: view('last', last, 'float32', AUDIT_KIND_COUNT),
           occupiedSlots: {
@@ -607,9 +607,9 @@ const ROWS: u32 = ${rows}u;`,
         cellCount,
         bucketCount: BUCKET_COUNT,
         output: {
-          counts: countsView,
-          minimums: r('slot-min', slotMin, 'float32', slotCount),
-          maximums: r('slot-max', slotMax, 'float32', slotCount),
+          validCount: countsView,
+          minimum: r('slot-min', slotMin, 'float32', slotCount),
+          maximum: r('slot-max', slotMax, 'float32', slotCount),
           first: r('slot-first', slotFirst, 'float32', slotCount),
           last: r('slot-last', slotLast, 'float32', slotCount),
           occupiedSlots: {

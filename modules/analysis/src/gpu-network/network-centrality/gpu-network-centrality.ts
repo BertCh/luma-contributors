@@ -462,13 +462,13 @@ export class GPUNetworkCentrality implements GPUCommandNodeProducer {
       );
       const phaseLayout = getFrontierPhaseLayout(maximumRounds);
       const sigmaPhase: FrontierPhase = {
-        maxRounds: maximumRounds,
+        maximumIterations: maximumRounds,
         stampBase: 0,
         controlWordOffset: 0,
         dispatchSlotOffset: 0
       };
       const deltaPhase: FrontierPhase = {
-        maxRounds: maximumRounds,
+        maximumIterations: maximumRounds,
         stampBase: getFrontierPhaseMaximumStamp(sigmaPhase),
         controlWordOffset: phaseLayout.controlWordCount,
         dispatchSlotOffset: phaseLayout.dispatchSlotCount

@@ -11,6 +11,12 @@ import {
   getSplatSliceCamera,
   GPU_SPLAT_CAMERA_PARAMETER_LENGTH,
   GPU_SPLAT_CROSS_SECTION_PARAMETER_LENGTH,
+  GPU_SPLAT_FRAME_RECORD_AMPLITUDE,
+  GPU_SPLAT_FRAME_RECORD_CONIC_A,
+  GPU_SPLAT_FRAME_RECORD_CONIC_C,
+  GPU_SPLAT_FRAME_RECORD_MEAN_X,
+  GPU_SPLAT_FRAME_RECORD_MEAN_Y,
+  GPU_SPLAT_FRAME_RECORD_RADIUS,
   GPU_SPLAT_FRAME_RECORD_STRIDE,
   GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS,
   GPU_SPLAT_MAXIMUM_TILE_SIZE,
@@ -19,13 +25,22 @@ import {
   type GPUSplatCrossSectionProps,
   type GPUSplatFramePort
 } from '@luma-contributors/analysis/splat-analysis';
+import {
+  createWGSLKernelNode,
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
 import fieldOracle from './gpu-splat-cross-section-oracle.json';
 import {compositeSplatImageOnCPU, computeSplatFrameOnCPU} from './reference/splat-reference';
 import {makeSplatTestRandomScene, packSplatTestScene} from './reference/splat-test-scenes';
 
-function makeSection() {
+function makeSection(rowCount = 2) {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
   const floatView = (name: string, length: number) =>
     createTransientView(graph, name, 'float32', length);
@@ -36,11 +51,11 @@ function makeSection() {
     width: 3,
     height: 2,
     tileSize: 2,
-    rowCount: 2,
+    rowCount,
     cameraParameters: floatView('camera', GPU_SPLAT_CAMERA_PARAMETER_LENGTH),
-    records: floatView('records', 2 * GPU_SPLAT_FRAME_RECORD_STRIDE),
+    records: floatView('records', rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE),
     tileOffsets: integerView('tile-offsets', 3),
-    sceneRows: integerView('scene-rows', 6),
+    sceneRows: integerView('scene-rows', Math.max(6, rowCount)),
     status: {
       count: integerView('pair-count', 1),
       requiredCount: integerView('required-count', 1),
@@ -51,15 +66,15 @@ function makeSection() {
   const props = {
     frame,
     scene: {
-      positions: createTransientView(graph, 'positions', 'float32x3', 2),
-      scales: createTransientView(graph, 'scales', 'float32x3', 2),
-      rotations: createTransientView(graph, 'rotations', 'float32x4', 2),
-      opacities: floatView('opacities', 2),
-      colors: createTransientView(graph, 'source-colors', 'unorm8x4', 2),
-      semanticIds: integerView('source-classes', 2)
+      positions: createTransientView(graph, 'positions', 'float32x3', rowCount),
+      scales: createTransientView(graph, 'scales', 'float32x3', rowCount),
+      rotations: createTransientView(graph, 'rotations', 'float32x4', rowCount),
+      opacities: floatView('opacities', rowCount),
+      colors: createTransientView(graph, 'source-colors', 'unorm8x4', rowCount),
+      semanticIds: integerView('source-classes', rowCount)
     },
     parameters: floatView('parameters', GPU_SPLAT_CROSS_SECTION_PARAMETER_LENGTH),
-    maximumTileSplats: 2,
+    maximumTileSplats: rowCount,
     output: {
       fieldDensity: floatView('fieldDensity', 6),
       occupancy: floatView('occupancy', 6),
@@ -73,6 +88,125 @@ function makeSection() {
   } satisfies GPUSplatCrossSectionProps;
   return {graph, props, floatView, integerView};
 }
+
+const MAXIMUM_FLOAT32 = 2 ** 128 - 2 ** 104;
+
+// wgsl_reflect evaluates hexadecimal float literals as zero. Keep their exact f32 values.
+function spellFloatLiteralsInDecimal(source: string): string {
+  return source.replace(
+    /\b0x([\da-f]+)(?:\.([\da-f]+))?p([+-]?\d+)f\b/g,
+    (_match, integer: string, fraction: string | undefined, exponent: string) => {
+      const fractionDigits = fraction ?? '';
+      const significand = Number.parseInt(integer + fractionDigits, 16);
+      const value = Math.fround(significand * 2 ** (Number(exponent) - 4 * fractionDigits.length));
+      return `${value.toExponential()}f`;
+    }
+  );
+}
+
+it.each([
+  {
+    name: 'visit-order cancellation below overflow',
+    red: [2 ** 112, -(2 ** 111), 1, 2 ** 25, -(2 ** 25)],
+    alpha: [0.5, 1, 1, 1, 1],
+    expected: 1 / 4.5
+  },
+  {
+    name: 'same-sign numerator overflow',
+    red: [2 ** 127, 2 ** 127],
+    alpha: [1, 1],
+    expected: 2 ** 127
+  },
+  {
+    name: 'a correction carried through rescaling and cancellation',
+    red: [2 ** 127, 1, 2 ** 127, -(2 ** 127), -(2 ** 127)],
+    alpha: [1, 1, 1, 1, 1],
+    expected: 1 / 5
+  },
+  {
+    name: 'a near-maximum sum that overflows when combined with its correction',
+    red: [MAXIMUM_FLOAT32, 2 ** 102, 2 ** 102],
+    alpha: [1, 1, 1],
+    expected: 2 ** 128 / 3
+  },
+  {
+    name: 'independent numerator and density rounding near the maximum mean',
+    red: [MAXIMUM_FLOAT32, MAXIMUM_FLOAT32],
+    alpha: [0.16991567611694336, 0.19391782581806183],
+    expected: MAXIMUM_FLOAT32
+  },
+  {
+    name: 'a large color weighted by a tiny normal alpha',
+    red: [2 ** 127, 0],
+    alpha: [2 ** -120, 0.5],
+    expected: 256
+  }
+])('keeps finite section colors with $name', ({red, alpha, expected}) => {
+  const rowCount = red.length;
+  const {graph, props} = makeSection(rowCount);
+  try {
+    recordWGSLKernelNodes(graph);
+    const colors = createTransientView(graph, 'source-float-colors', 'float32x4', rowCount);
+    const section = new GPUSplatCrossSection({...props, scene: {...props.scene, colors}});
+    const records = new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE);
+    for (let row = 0; row < rowCount; row++) {
+      const start = row * GPU_SPLAT_FRAME_RECORD_STRIDE;
+      records[start + GPU_SPLAT_FRAME_RECORD_MEAN_X] = 0.5;
+      records[start + GPU_SPLAT_FRAME_RECORD_MEAN_Y] = 0.5;
+      records[start + GPU_SPLAT_FRAME_RECORD_CONIC_A] = 1;
+      records[start + GPU_SPLAT_FRAME_RECORD_CONIC_C] = 1;
+      records[start + GPU_SPLAT_FRAME_RECORD_AMPLITUDE] = alpha[row];
+      records[start + GPU_SPLAT_FRAME_RECORD_RADIUS] = 1;
+    }
+    const memory = createCPUGraphMemory();
+    memory.write(props.frame.records, records);
+    memory.write(props.frame.tileOffsets, Uint32Array.of(0, rowCount, rowCount));
+    memory.write(
+      props.frame.sceneRows,
+      Uint32Array.from(red, (_, row) => row)
+    );
+    memory.write(props.frame.status.count, Uint32Array.of(rowCount));
+    memory.write(
+      colors,
+      red.flatMap(value => [value, -value, 0, 1])
+    );
+
+    const nodes = section.getCommandNodes(graph);
+    const composite = getWGSLKernelNodeRecord(graph, 'gpu-splat-cross-section-composite')!;
+    // wgsl_reflect needs a for-loop initializer and scalar select conditions.
+    const interpretedComposite = createWGSLKernelNode(graph, {
+      ...composite,
+      id: 'cross-section-cpu-composite',
+      workgroupSize: composite.workgroupSize[0],
+      declarations: spellFloatLiteralsInDecimal(composite.declarations!),
+      body: spellFloatLiteralsInDecimal(composite.body)
+        .replace('for (;', 'for (candidate = 0u;')
+        .replace(
+          'select(vec3f(0.0), sourceColor, finite)',
+          `vec3f(${['r', 'g', 'b']
+            .map(
+              channel =>
+                `select(0.0, sourceColor.${channel}, isSplatFinite(sourceColor.${channel}))`
+            )
+            .join(', ')})`
+        )
+    });
+    executeCommandNodesOnCPU(
+      nodes.map(node => (node.id === composite.id ? interpretedComposite : node)),
+      memory
+    );
+
+    expect(memory.readUint32(props.output.validity, 1)[0]).toBe(1);
+    expect(memory.readUint32(props.output.contributingCount, 1)[0]).toBe(rowCount);
+    expect(Array.from(memory.readFloat32(props.output.colors, 3))).toEqual([
+      Math.fround(expected),
+      Math.fround(-expected),
+      0
+    ]);
+  } finally {
+    graph.device.destroy();
+  }
+});
 
 it('refuses projected cameras and shapes above all shared image and walk caps', () => {
   const {props} = makeSection();

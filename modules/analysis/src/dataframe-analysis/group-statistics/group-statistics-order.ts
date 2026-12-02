@@ -24,17 +24,17 @@ import {ORDER_STATISTIC_WGSL} from '../column-classification/order-statistic-wgs
 
 /** Output views of one column written by the order statistics. @internal */
 export type GroupColumnOrderOutput = {
-  medians?: GraphDataView<'float32'>;
+  median?: GraphDataView<'float32'>;
   quantiles?: GraphDataView<'float32'>;
   modes?: GraphDataView<'float32'>;
-  uniqueCounts?: GraphDataView<'uint32'>;
+  uniqueCount?: GraphDataView<'uint32'>;
 };
 
 /**
  * Linear-interpolation quantile of the first `n` sorted keys of a group (numpy `linear`,
  * `d3.quantile`, R-7) under the shared order-statistic policy of `ORDER_STATISTIC_WGSL`: finite
  * values only, NaN for a probability that is NaN or outside `[0, 1]`, and the same f32 arithmetic
- * as `GPUColumnQuantiles`.
+ * as `GPUColumnQuantiles` for interior probabilities. Endpoints use exact integer indices.
  */
 const QUANTILE_WGSL = /* wgsl */ `
 ${ORDER_STATISTIC_WGSL}
@@ -42,6 +42,12 @@ ${ORDER_STATISTIC_WGSL}
 fn getQuantile(begin: u32, count: u32, p: f32) -> f32 {
   if (count == 0u || !isOrderStatisticProbability(p)) {
     return getNaN();
+  }
+  if (p == 0.0) {
+    return decodeOrderedKey(sortedKeys[sortedKeysOffset + begin]);
+  }
+  if (p == 1.0) {
+    return decodeOrderedKey(sortedKeys[sortedKeysOffset + begin + count - 1u]);
   }
   // Counts stay below 2^31, so this is a runtime zero that blocks multiply-add fusion.
   let zero = count >> 31u;
@@ -132,7 +138,7 @@ export function getColumnOrderNodes<Parameters>(
   const quantileDeclarations = `${ORDERED_KEY_WGSL}
 ${GROUP_VALUE_KEY_WGSL}
 ${QUANTILE_WGSL}`;
-  if (output.medians) {
+  if (output.median) {
     nodes.push(
       createGroupStatisticsKernelNode<Parameters>(graph, {
         id: `${id}-medians`,
@@ -142,7 +148,7 @@ ${QUANTILE_WGSL}`;
           readBinding('finiteCounts', finiteCounts),
           readBinding('offsets', structure.offsets),
           readBinding('sortedKeys', sortedKeys),
-          writeBinding('mediansOut', output.medians, 'f32')
+          writeBinding('mediansOut', output.median, 'f32')
         ],
         invocationCount: capacity,
         declarations: quantileDeclarations,
@@ -186,7 +192,7 @@ const PERCENTILE_COUNT: u32 = ${percentileCount}u;`,
 
   // 3. Modes and unique counts from runs of equal values.
   const wantsMode = Boolean(output.modes);
-  const wantsUnique = Boolean(output.uniqueCounts);
+  const wantsUnique = Boolean(output.uniqueCount);
   if (!wantsMode && !wantsUnique) {
     return nodes;
   }
@@ -359,7 +365,7 @@ const PERCENTILE_COUNT: u32 = ${percentileCount}u;`,
       })
     );
   }
-  if (output.uniqueCounts) {
+  if (output.uniqueCount) {
     nodes.push(
       createGroupStatisticsKernelNode<Parameters>(graph, {
         id: `${id}-finish-unique`,
@@ -367,7 +373,7 @@ const PERCENTILE_COUNT: u32 = ${percentileCount}u;`,
         variant: 'finish-unique',
         bindings: [
           readBinding('uniqueCounts', uniqueCounts),
-          writeBinding('uniqueOut', output.uniqueCounts)
+          writeBinding('uniqueOut', output.uniqueCount)
         ],
         invocationCount: capacity,
         body: 'uniqueOut[uniqueOutOffset + index] = uniqueCounts[uniqueCountsOffset + index];'

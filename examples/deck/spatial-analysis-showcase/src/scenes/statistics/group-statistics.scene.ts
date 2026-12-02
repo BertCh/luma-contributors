@@ -130,7 +130,7 @@ graph.add(new GPUGroupStatistics({
     {values: category, statistics: ['mode', 'uniqueCount'], output: categoryOutput},
     {values: taxon, statistics: ['uniqueCount'], output: taxonOutput}
   ],
-  output: {keys, counts, status: {count, overflow}}
+  output: {keys, rowCount: counts, status: {count, overflow}}
 }));
 // A contributor accepts up to four value columns; additional columns reuse the same keys and mask.
 graph.add(new GPUGroupStatistics({

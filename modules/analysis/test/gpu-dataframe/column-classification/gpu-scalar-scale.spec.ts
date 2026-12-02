@@ -50,7 +50,7 @@ function createFixture(device: Device, includeValidity: boolean) {
       new GPUScalarScale({
         id: `scale-${chunkIndex}`,
         values: graph.createDataView(valuesView.buffer, {format: 'float32', length, byteOffset: 4}),
-        validity: includeValidity
+        mask: includeValidity
           ? graph.createDataView(validityView.buffer, {format: 'uint32', length, byteOffset: 4})
           : undefined,
         domain: domainView,

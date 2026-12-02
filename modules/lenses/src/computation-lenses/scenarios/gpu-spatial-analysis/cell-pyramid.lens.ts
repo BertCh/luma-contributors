@@ -73,8 +73,8 @@ defineLensScenario({
             ]);
             return {
               // Totals compared between two individual levels, never summed across levels.
-              sumBefore: sumCapture(snapshots, 'level0Counts') ?? Number.NaN,
-              sumAfter: sumCapture(snapshots, 'level2Counts') ?? Number.NaN
+              sumBefore: sumCapture(snapshots, 'level0RowCount') ?? Number.NaN,
+              sumAfter: sumCapture(snapshots, 'level2RowCount') ?? Number.NaN
             };
           },
           async build(graph, uploads) {
@@ -141,8 +141,8 @@ defineLensScenario({
                 keySpace: 'finestCell',
                 meaning: 'zoom-18 Quadbin cell key as (low, high) uint32 words'
               },
-              level0Counts: {
-                view: finest.counts,
+              level0RowCount: {
+                view: finest.rowCount,
                 role: 'intermediate',
                 keySpace: 'finestCell',
                 meaning: 'places per zoom-18 cell (count)'
@@ -153,8 +153,8 @@ defineLensScenario({
                 keySpace: 'cell',
                 meaning: 'zoom-16 Quadbin cell key as (low, high) uint32 words'
               },
-              level2Counts: {
-                view: coarsest.counts,
+              level2RowCount: {
+                view: coarsest.rowCount,
                 role: 'intermediate',
                 keySpace: 'cell',
                 meaning: 'places per zoom-16 cell (count)'
@@ -172,7 +172,7 @@ defineLensScenario({
                 keySpace: 'boundaryVertex',
                 geometry: geographicGeometry('single-ring-polygons', {
                   offsetsCapture: 'boundaryOffsets',
-                  valuesCapture: 'level2Counts'
+                  valuesCapture: 'level2RowCount'
                 }),
                 meaning:
                   'zoom-16 pyramid level valued by place count; boundaries from GPUCellGeometry for display'

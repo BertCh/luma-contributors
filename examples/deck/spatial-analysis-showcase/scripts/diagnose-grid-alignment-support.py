@@ -131,7 +131,7 @@ def main():
         values = load_array(f'nir_{date}.bin', '<f4', (250, 250))
         mask = validity & numpy.isfinite(values)
         for method in ('nearest', 'bilinear'):
-            for policy in ('strict', 'renormalize'):
+            for policy in ('propagate', 'renormalize'):
                 output_mask = numpy.zeros(WIDTH * HEIGHT, dtype=bool)
                 boundary_candidates = []
                 for index, ((column, row), (easting, northing)) in enumerate(

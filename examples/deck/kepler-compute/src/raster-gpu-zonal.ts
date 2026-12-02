@@ -233,11 +233,11 @@ async function reduceTile(
       zoneCapacity: zoneCount,
       ignoredZone: RASTER_ZONE_NONE,
       output: {
-        cellCounts: importView('cell-counts', columns.cellCounts, 'uint32', zoneCount),
-        valueCounts: importView('value-counts', columns.valueCounts, 'uint32', zoneCount),
-        sums: importView('sums', columns.sums, 'float32', zoneCount),
-        minimums: importView('minimums', columns.minimums, 'float32', zoneCount),
-        maximums: importView('maximums', columns.maximums, 'float32', zoneCount)
+        cellCount: importView('cell-counts', columns.cellCounts, 'uint32', zoneCount),
+        validCount: importView('value-counts', columns.valueCounts, 'uint32', zoneCount),
+        sum: importView('sums', columns.sums, 'float32', zoneCount),
+        minimum: importView('minimums', columns.minimums, 'float32', zoneCount),
+        maximum: importView('maximums', columns.maximums, 'float32', zoneCount)
       }
     })
   );

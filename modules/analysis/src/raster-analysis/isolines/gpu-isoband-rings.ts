@@ -135,17 +135,13 @@ export type GPUIsobandRingsProps = {
  * `splitTouchingRings` is on. Cells with a nodata corner emit no edges, so their border with valid
  * cells becomes part of a ring.
  *
- * Changing breaks, `breakCount`, the extent or the band window never recompiles the graph. The
+ * Changing breaks, `breakCount`, affine placement or the band window never recompiles the graph. The
  * edge and ring capacities are compile-time; the `overflow` and `status.edgeOverflow` words say when they
  * were too small.
  *
- * Row direction: row-zero sample centers are half a cell above `minY` of the outer extent; rows advance
- * toward larger y. Only the width and height of `grid` are read; `grid.affine` is not
- * interpreted or validated. A north-up grid (row 0 at the top, the default of
- * `makeGPURasterMetadata`) therefore comes out mirrored north to south unless the caller reverses
- * the row order of the raster before upload. Mirroring the output instead (`y' = minY + maxY - y`)
- * also swaps the documented side: high values are then on the right of a segment, and ring
- * windings are reversed. Following the grid affine is deferred (roadmap 12.4).
+ * The frame grid's affine places the same area-pixel centers or point samples as `GPUIsobands`.
+ * Rotation and reflection follow the affine. Exterior rings wind counterclockwise and holes wind
+ * clockwise in world coordinates.
  */
 export class GPUIsobandRings implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */

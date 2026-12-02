@@ -44,6 +44,7 @@ for (const geographic of [false, true]) {
     ) =>
       new GPUVector({
         type: 'data',
+        name: 'point-label-attribute',
         format,
         ownsData: true,
         data: [values.slice(0, 2), values.slice(2)].map(

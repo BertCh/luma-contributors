@@ -44,8 +44,8 @@ function createProps(
   graph: GPUCommandGraph,
   overrides: Partial<GPUZonalStatisticsProps> = {},
   output: GPUZonalStatisticsOutput = {
-    counts: view(graph, 'out-counts', 'uint32', FEATURE_COUNT),
-    sums: view(graph, 'out-sums', 'float32', FEATURE_COUNT)
+    pointCount: view(graph, 'out-counts', 'uint32', FEATURE_COUNT),
+    sum: view(graph, 'out-sums', 'float32', FEATURE_COUNT)
   }
 ): GPUZonalStatisticsProps {
   return {
@@ -68,7 +68,9 @@ function createProps(
 function createRowsProps(
   graph: GPUCommandGraph,
   overrides: Partial<GPUZonalStatisticsProps> = {},
-  output: GPUZonalStatisticsOutput = {counts: view(graph, 'out-counts', 'uint32', FEATURE_COUNT)}
+  output: GPUZonalStatisticsOutput = {
+    pointCount: view(graph, 'out-counts', 'uint32', FEATURE_COUNT)
+  }
 ): GPUZonalStatisticsProps {
   return {
     id: 'z',
@@ -100,8 +102,8 @@ it('GPUZonalStatistics validates props', () => {
   // @ts-expect-error Exercise the JavaScript guard for an empty destination map.
   expect(() => create(createProps(graph, {}, {}))).toThrow(/at least one output/);
   expect(() => create(createProps(graph, {values: undefined}))).toThrow(/require values/);
-  expect(() => create(createProps(graph, {}, {weightSums: out('weight-sums')}))).toThrow(
-    /weightSums requires weights/
+  expect(() => create(createProps(graph, {}, {weightSum: out('weight-sums')}))).toThrow(
+    /weightSum requires weights/
   );
   expect(() =>
     create(createProps(graph, {weights: out('w', 'float32', POINT_COUNT), values: undefined}))
@@ -122,7 +124,7 @@ it('GPUZonalStatistics validates props', () => {
     create(createProps(graph, {}, {extent: out('extent2', 'float32', 3), extentStatistic: 'count'}))
   ).toThrow(/two float32 rows/);
   expect(() =>
-    create(createProps(graph, {}, {counts: out('short-counts', 'uint32', FEATURE_COUNT - 1)}))
+    create(createProps(graph, {}, {pointCount: out('short-counts', 'uint32', FEATURE_COUNT - 1)}))
   ).toThrow(/feature count/);
   expect(() =>
     create(createProps(graph, {}, {status: {uncertainCount: out('empty-uncertain', 'uint32', 0)}}))
@@ -216,7 +218,7 @@ it('GPUZonalStatistics validates props', () => {
       createRowsProps(
         graph,
         {values: graph.createDataView(shared, {format: 'float32', length: POINT_COUNT})},
-        {sums: graph.createDataView(shared, {format: 'float32', length: FEATURE_COUNT})}
+        {sum: graph.createDataView(shared, {format: 'float32', length: FEATURE_COUNT})}
       )
     )
   ).toThrow(/overlap/);
@@ -230,7 +232,7 @@ it('GPUZonalStatistics rejects views from another graph', () => {
   const props = createRowsProps(
     graph,
     {},
-    {counts: view(other, 'foreign-counts', 'uint32', FEATURE_COUNT)}
+    {pointCount: view(other, 'foreign-counts', 'uint32', FEATURE_COUNT)}
   );
   expect(() => new GPUZonalStatistics(props).getCommandNodes(graph)).toThrow(/target graph/);
   device.destroy();
@@ -249,13 +251,13 @@ it('GPUZonalStatistics schedules the atomic nodes in order', () => {
         sumOrder: 'atomic'
       },
       {
-        counts: view(graph, 'c', 'uint32', FEATURE_COUNT),
-        valueCounts: view(graph, 'vc', 'uint32', FEATURE_COUNT),
-        sums: f('s'),
-        weightSums: f('ws'),
-        means: f('m'),
-        minima: f('mn'),
-        maxima: f('mx'),
+        pointCount: view(graph, 'c', 'uint32', FEATURE_COUNT),
+        validCount: view(graph, 'vc', 'uint32', FEATURE_COUNT),
+        sum: f('s'),
+        weightSum: f('ws'),
+        mean: f('m'),
+        minimum: f('mn'),
+        maximum: f('mx'),
         densities: f('d'),
         status: {overflow: view(graph, 'o', 'uint32', 1)},
         extent: view(graph, 'e', 'float32', 2),
@@ -293,11 +295,7 @@ it('GPUZonalStatistics schedules sort, scan, and segmented sums only for sorted 
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const ids = getNodeIds(
-    createRowsProps(
-      graph,
-      {sumOrder: 'sorted'},
-      {sums: view(graph, 's', 'float32', FEATURE_COUNT)}
-    ),
+    createRowsProps(graph, {sumOrder: 'sorted'}, {sum: view(graph, 's', 'float32', FEATURE_COUNT)}),
     graph
   );
   for (const id of [
@@ -317,7 +315,7 @@ it('GPUZonalStatistics schedules sort, scan, and segmented sums only for sorted 
     createRowsProps(
       graph,
       {sumOrder: 'sorted', id: 'minima-only'},
-      {minima: view(graph, 'mn', 'float32', FEATURE_COUNT)}
+      {minimum: view(graph, 'mn', 'float32', FEATURE_COUNT)}
     ),
     graph
   );
@@ -333,7 +331,7 @@ it('GPUZonalStatistics gives chunked inputs per-chunk prepare nodes and unique I
     view(graph, 'v1', 'float32', 4)
   ]);
   const ids = getNodeIds(
-    createRowsProps(graph, {values}, {sums: view(graph, 's', 'float32', FEATURE_COUNT)}),
+    createRowsProps(graph, {values}, {sum: view(graph, 's', 'float32', FEATURE_COUNT)}),
     graph
   );
   expect(ids).toContain('z-prepare-chunk-0');
@@ -348,34 +346,34 @@ it('GPUZonalStatistics gives chunked inputs per-chunk prepare nodes and unique I
 
 it('getZonalStatisticsPlan derives transient statistics', () => {
   const none = {
-    counts: false,
-    valueCounts: false,
-    sums: false,
-    weightSums: false,
-    means: false,
-    minima: false,
-    maxima: false,
+    pointCount: false,
+    validCount: false,
+    sum: false,
+    weightSum: false,
+    mean: false,
+    minimum: false,
+    maximum: false,
     densities: false,
     featureAreas: false,
     extent: false
   };
   const meanPlan = getZonalStatisticsPlan({
-    outputs: {...none, means: true},
+    outputs: {...none, mean: true},
     hasWeights: false,
     hasAreas: false,
     sorted: false
   });
-  expect(meanPlan).toMatchObject({needSums: true, needValueCounts: true, needWeightSums: false});
+  expect(meanPlan).toMatchObject({needSum: true, needValidCount: true, needWeightSum: false});
   const weightedMeanPlan = getZonalStatisticsPlan({
-    outputs: {...none, means: true},
+    outputs: {...none, mean: true},
     hasWeights: true,
     hasAreas: false,
     sorted: false
   });
   expect(weightedMeanPlan).toMatchObject({
-    needSums: true,
-    needValueCounts: false,
-    needWeightSums: true
+    needSum: true,
+    needValidCount: false,
+    needWeightSum: true
   });
   const densityPlan = getZonalStatisticsPlan({
     outputs: {...none, extent: true},
@@ -386,7 +384,7 @@ it('getZonalStatisticsPlan derives transient statistics', () => {
   });
   expect(densityPlan).toMatchObject({
     needDensities: true,
-    needCounts: true,
+    needPointCount: true,
     needGPUAreas: true,
     needValueStatistics: false
   });
@@ -401,11 +399,11 @@ it('getZonalStatisticsPlan derives transient statistics', () => {
   ).toBe(false);
   expect(
     getZonalStatisticsPlan({
-      outputs: {...none, sums: true},
+      outputs: {...none, sum: true},
       hasWeights: false,
       hasAreas: false,
       sorted: true
-    }).needCounts
+    }).needPointCount
   ).toBe(false);
   expect(
     getZonalStatisticsPlan({
@@ -415,7 +413,7 @@ it('getZonalStatisticsPlan derives transient statistics', () => {
       hasAreas: false,
       sorted: false
     })
-  ).toMatchObject({needMinima: true, needMaxima: false, needSums: false});
+  ).toMatchObject({needMinimum: true, needMaximum: false, needSum: false});
 });
 
 it('getSortKeyBits counts the bits of the largest key', () => {
@@ -433,14 +431,14 @@ it('zonal statistics oracle follows the documented semantics', () => {
     values: [1, 3, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 5, 100, 100],
     areas: [2, 0, Number.NaN]
   });
-  expect(result.counts).toEqual([3, 2, 1]);
-  expect(result.valueCounts).toEqual([2, 0, 1]);
-  expect(result.sums).toEqual([4, 0, 5]);
-  expect(result.means[0]).toBe(2);
-  expect(result.means[1]).toBeNaN();
-  expect(result.minima[0]).toBe(1);
-  expect(result.maxima[0]).toBe(3);
-  expect(result.minima[1]).toBeNaN();
+  expect(result.pointCount).toEqual([3, 2, 1]);
+  expect(result.validCount).toEqual([2, 0, 1]);
+  expect(result.sum).toEqual([4, 0, 5]);
+  expect(result.mean[0]).toBe(2);
+  expect(result.mean[1]).toBeNaN();
+  expect(result.minimum[0]).toBe(1);
+  expect(result.maximum[0]).toBe(3);
+  expect(result.minimum[1]).toBeNaN();
   expect(result.densities[0]).toBe(1.5);
   expect(result.densities[1]).toBeNaN();
   expect(result.densities[2]).toBeNaN();
@@ -451,11 +449,11 @@ it('zonal statistics oracle follows the documented semantics', () => {
     values: [2, 4, 100, 1],
     weights: [1, 3, Number.NaN, 0]
   });
-  expect(weighted.sums).toEqual([14, 0, 0]);
-  expect(weighted.weightSums).toEqual([4, 0, 0]);
-  expect(weighted.means[0]).toBe(3.5);
-  expect(weighted.means[1]).toBeNaN();
-  expect(weighted.valueCounts).toEqual([2, 1, 0]);
+  expect(weighted.sum).toEqual([14, 0, 0]);
+  expect(weighted.weightSum).toEqual([4, 0, 0]);
+  expect(weighted.mean[0]).toBe(3.5);
+  expect(weighted.mean[1]).toBeNaN();
+  expect(weighted.validCount).toEqual([2, 1, 0]);
 });
 
 it('zonal statistics oracle computes areas and extents', () => {
@@ -507,8 +505,8 @@ it('zonal statistics oracle variances match numpy.var and numpy.cov', () => {
   });
   for (let feature = 0; feature < 5; feature++) {
     for (const [actual, expected] of [
-      [unweightedResult.variances[feature], unweighted[feature]],
-      [weightedResult.variances[feature], weighted[feature]],
+      [unweightedResult.variance[feature], unweighted[feature]],
+      [weightedResult.variance[feature], weighted[feature]],
       [weightedResult.weightedDensities[feature], weightedDensities[feature]]
     ] as const) {
       if (expected === null) {
@@ -517,48 +515,48 @@ it('zonal statistics oracle variances match numpy.var and numpy.cov', () => {
         expect(actual).toBeCloseTo(expected, 12);
       }
     }
-    expect(weightedResult.standardDeviations[feature]).toEqual(
-      Math.sqrt(weightedResult.variances[feature])
+    expect(weightedResult.standardDeviation[feature]).toEqual(
+      Math.sqrt(weightedResult.variance[feature])
     );
   }
 });
 
 it('getZonalStatisticsPlan derives variance and weighted density needs', () => {
   const none = {
-    counts: false,
-    valueCounts: false,
-    sums: false,
-    weightSums: false,
-    means: false,
-    minima: false,
-    maxima: false,
+    pointCount: false,
+    validCount: false,
+    sum: false,
+    weightSum: false,
+    mean: false,
+    minimum: false,
+    maximum: false,
     densities: false,
     featureAreas: false,
     extent: false
   };
   expect(
     getZonalStatisticsPlan({
-      outputs: {...none, standardDeviations: true},
+      outputs: {...none, standardDeviation: true},
       hasWeights: false,
       hasAreas: false,
       sorted: true
     })
   ).toMatchObject({
-    needVariances: true,
-    needMeans: true,
-    needSums: true,
-    needValueCounts: true,
-    needWeightSums: false,
-    needWeightSquareSums: false
+    needVariance: true,
+    needMean: true,
+    needSum: true,
+    needValidCount: true,
+    needWeightSum: false,
+    needWeightSquareSum: false
   });
   expect(
     getZonalStatisticsPlan({
-      outputs: {...none, variances: true},
+      outputs: {...none, variance: true},
       hasWeights: true,
       hasAreas: false,
       sorted: true
     })
-  ).toMatchObject({needWeightSums: true, needWeightSquareSums: true, needValueCounts: true});
+  ).toMatchObject({needWeightSum: true, needWeightSquareSum: true, needValidCount: true});
   expect(
     getZonalStatisticsPlan({
       outputs: {...none, weightedDensities: true},
@@ -566,7 +564,7 @@ it('getZonalStatisticsPlan derives variance and weighted density needs', () => {
       hasAreas: false,
       sorted: true
     })
-  ).toMatchObject({needWeightedDensities: true, needWeightSums: true, needGPUAreas: true});
+  ).toMatchObject({needWeightedDensities: true, needWeightSum: true, needGPUAreas: true});
 });
 
 it('GPUZonalStatistics variances add a second pass and validate their inputs', () => {
@@ -574,10 +572,10 @@ it('GPUZonalStatistics variances add a second pass and validate their inputs', (
     const graph = new GPUCommandGraph(createNullWebGPUDevice());
     return getNodeIds(createProps(graph, {}, output(graph)), graph);
   };
-  const base = nodeIds(graph => ({means: view(graph, 'base-means', 'float32', FEATURE_COUNT)}));
+  const base = nodeIds(graph => ({mean: view(graph, 'base-means', 'float32', FEATURE_COUNT)}));
   const withVariance = nodeIds(graph => ({
-    variances: view(graph, 'variances', 'float32', FEATURE_COUNT),
-    standardDeviations: view(graph, 'deviations', 'float32', FEATURE_COUNT)
+    variance: view(graph, 'variances', 'float32', FEATURE_COUNT),
+    standardDeviation: view(graph, 'deviations', 'float32', FEATURE_COUNT)
   }));
   expect(withVariance.some(id => id.includes('deviation'))).toBe(true);
   expect(withVariance.some(id => id.endsWith('-variances'))).toBe(true);
@@ -599,7 +597,7 @@ it('GPUZonalStatistics variances add a second pass and validate their inputs', (
               view(graph, 'chunk-b', 'float32', 6)
             ])
           },
-          {variances: out('chunked-variances')}
+          {variance: out('chunked-variances')}
         )
       )
   ).toThrow(/packed/);
@@ -621,8 +619,8 @@ it('GPUZonalStatistics variances refine the mean and subtract the corrected two-
             weights: weighted ? view(graph, 'weights', 'float32', POINT_COUNT) : undefined
           },
           {
-            variances: view(graph, 'variances', 'float32', FEATURE_COUNT),
-            standardDeviations: view(graph, 'deviations', 'float32', FEATURE_COUNT)
+            variance: view(graph, 'variances', 'float32', FEATURE_COUNT),
+            standardDeviation: view(graph, 'deviations', 'float32', FEATURE_COUNT)
           }
         )
       ).getCommandNodes(graph);
@@ -805,7 +803,7 @@ it('GPUZonalStatistics accepts either local frame for means without computing ar
             frame: {id: 'f', kind}
           }
         },
-        {means: view(graph, 'means', 'float32', FEATURE_COUNT)}
+        {mean: view(graph, 'means', 'float32', FEATURE_COUNT)}
       )
     );
     expect(zonal.plan.needGPUAreas).toBe(false);

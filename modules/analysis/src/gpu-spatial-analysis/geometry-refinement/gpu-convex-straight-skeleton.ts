@@ -223,7 +223,8 @@ if (flags == 0u) {
       // slanted float32 edges, recomputing that cross product can round slightly
       // negative and falsely reject an otherwise strictly convex polygon.
       if (otherVertexIndex == vertex || otherVertexIndex == nextVertexIndex) { continue; }
-      if (cross(tangent, point(first + otherVertexIndex) - current) * orientation < 0.0) { flags |= 1u; }
+      let otherPoint = point(first + otherVertexIndex);
+      if (all(otherPoint == current) || cross(tangent, otherPoint - current) * orientation < 0.0) { flags |= 1u; }
     }
     let following = point(first + (vertex + 2u) % count) - next;
     if (cross(tangent, following) * orientation <= 0.0) { flags |= 1u; }

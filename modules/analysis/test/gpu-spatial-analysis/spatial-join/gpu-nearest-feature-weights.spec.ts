@@ -20,6 +20,70 @@ import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contribu
 
 type Point = [number, number];
 
+it.each([
+  127.9, 128
+])('inverse-distance weights respect the float32 limit at power %s', async power => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = new WeightsRig(device);
+  try {
+    const output = rig.weightsOutput(1, 1);
+    const overflow = rig.output('uint32', 1);
+    rig.run(
+      new GPUNearestFeatureWeights({
+        slotCapacity: 1,
+        weightType: 'inverse-distance',
+        power,
+        neighborRows: rig.input(Uint32Array.of(0), 'uint32', 1),
+        neighborCounts: rig.input(Uint32Array.of(1), 'uint32', 1),
+        neighborDistances: rig.input(Float32Array.of(0.5), 'float32', 1),
+        output: {...output.spatialWeights, status: {overflow: overflow.view}}
+      })
+    );
+    const result = await output.read();
+    expect(result.offsets).toEqual([0, 1]);
+    expect(result.neighbors).toEqual([0]);
+    expect(await readUint32(overflow.buffer, 1)).toEqual([0]);
+    if (power === 128) expect(result.weights).toEqual([0]);
+    else expect(result.weights[0] / Math.fround(2 ** Math.fround(power))).toBeCloseTo(1, 4);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('inverse-distance weights preserve the normal limit and support subnormal weights', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = new WeightsRig(device);
+  try {
+    const distances = Float32Array.of(2 ** 62, 2 ** 63, 2 ** 64, 2 ** 65);
+    const output = rig.weightsOutput(distances.length, distances.length);
+    const overflow = rig.output('uint32', 1);
+    rig.run(
+      new GPUNearestFeatureWeights({
+        slotCapacity: 1,
+        weightType: 'inverse-distance',
+        power: 2,
+        neighborRows: rig.input(Uint32Array.of(0, 1, 2, 3), 'uint32', distances.length),
+        neighborCounts: rig.input(
+          new Uint32Array(distances.length).fill(1),
+          'uint32',
+          distances.length
+        ),
+        neighborDistances: rig.input(distances, 'float32', distances.length),
+        output: {...output.spatialWeights, status: {overflow: overflow.view}}
+      })
+    );
+    const {weights} = await output.read();
+    expect(weights.slice(0, 2)).toEqual([2 ** -124, 2 ** -126]);
+    expect([0, 2 ** -128]).toContain(weights[2]);
+    expect([0, 2 ** -130]).toContain(weights[3]);
+    expect(await readUint32(overflow.buffer, 1)).toEqual([0]);
+  } finally {
+    rig.destroy();
+  }
+});
+
 it('final2 nearest weights publish adjacent status words after caller-map mutation and clear them on reuse', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

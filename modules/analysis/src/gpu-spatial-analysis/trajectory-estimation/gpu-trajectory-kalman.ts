@@ -24,9 +24,9 @@ import {
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   getEffectiveMaximumGapWGSL,
-  getGPUTrajectoryTimeColumns,
   resolveGPUTrajectoryTemporalContext,
-  type GPUTrajectoryTimeColumns,
+  snapshotTrajectoryTemporalContext,
+  validateTrajectoryTimeColumns,
   type GPUTrajectoryTimeFields
 } from '../trajectory-analysis/trajectory-common';
 import type {
@@ -35,6 +35,7 @@ import type {
   GPUCommandNodeProducer,
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateSinglePackedView,
@@ -119,17 +120,12 @@ type GPUTrajectoryKalmanOptions = {
 };
 
 /**
- * Time is either the trajectory port (`timestamps`, `trackOffsets`, as for the other trajectory
- * contributors) or the equivalent `times` and `offsets`. `float32`: relative seconds, finite and
+ * Uses the trajectory port's `timestamps` and `trackOffsets`. `float32`: relative seconds, finite and
  * nondecreasing inside each track. `uint32x2`: Int64 `(low, high)` timestamp words; every step is
  * differenced exactly before the f32 conversion, so there is no epoch to choose and no resolution
  * loss far from it.
  */
 export type GPUTrajectoryKalmanProps = GPUTrajectoryKalmanOptions & GPUTrajectoryTimeFields;
-
-/** {@link GPUTrajectoryKalmanProps} with the time columns under one name. @internal */
-export type GPUTrajectoryKalmanResolvedProps = GPUTrajectoryKalmanOptions &
-  GPUTrajectoryTimeColumns;
 
 /** Ticks per second of each temporal context unit. */
 const TIME_UNITS_PER_SECOND = {second: 1, millisecond: 1e3, microsecond: 1e6, nanosecond: 1e9};
@@ -142,10 +138,22 @@ const TIME_UNITS_PER_SECOND = {second: 1, millisecond: 1e3, microsecond: 1e6, na
  */
 export class GPUTrajectoryKalman implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUTrajectoryKalmanResolvedProps;
+  readonly props: GPUTrajectoryKalmanProps;
   /** Resolved coordinate context: always planar. */
   readonly spatialContext: GPUSpatialContext;
-  constructor(input: GPUTrajectoryKalmanProps) {
+  constructor(source: GPUTrajectoryKalmanProps) {
+    const input = captureConstructionFields(source, [
+      'id',
+      'spatialContext',
+      'temporalContext',
+      'positions',
+      'timestamps',
+      'trackOffsets',
+      'timeUnitsPerSecond',
+      'covarianceMode',
+      'parameters',
+      'output'
+    ]);
     this.id = input.id ?? 'trajectory-kalman';
     validateRequirement(
       this.id,
@@ -159,8 +167,12 @@ export class GPUTrajectoryKalman implements GPUCommandNodeProducer {
       input.spatialContext,
       SPATIAL_CONTEXT_SUPPORT
     );
-    const {times, offsets} = getGPUTrajectoryTimeColumns(this.id, input);
-    const context = resolveGPUTrajectoryTemporalContext(this.id, times, input.temporalContext);
+    validateTrajectoryTimeColumns(this.id, input);
+    const context = resolveGPUTrajectoryTemporalContext(
+      this.id,
+      input.timestamps,
+      snapshotTrajectoryTemporalContext(input.temporalContext)
+    );
     const contextUnits = context && TIME_UNITS_PER_SECOND[context.unit];
     validateRequirement(
       this.id,
@@ -172,19 +184,24 @@ export class GPUTrajectoryKalman implements GPUCommandNodeProducer {
       this.id,
       context !== undefined ||
         input.timeUnitsPerSecond === undefined ||
-        times.format === 'uint32x2',
-      'timeUnitsPerSecond needs a temporalContext or uint32x2 times'
+        input.timestamps.format === 'uint32x2',
+      'timeUnitsPerSecond needs a temporalContext or uint32x2 timestamps'
     );
     this.props = {
       ...input,
-      output: {...input.output},
-      times,
-      offsets,
+      output: captureConstructionFields(input.output, [
+        'filteredState',
+        'filteredCovariance',
+        'status',
+        'smoothedState',
+        'smoothedCovariance'
+      ]),
+      temporalContext: context,
       timeUnitsPerSecond: contextUnits ?? input.timeUnitsPerSecond
     };
     const {props} = this;
     validateSinglePackedView(props.positions, ['float32x2'], this.id);
-    validateSinglePackedView(props.times, ['float32', 'uint32x2'], this.id);
+    validateSinglePackedView(props.timestamps, ['float32', 'uint32x2'], this.id);
     validateRequirement(
       this.id,
       props.timeUnitsPerSecond === undefined ||
@@ -192,10 +209,14 @@ export class GPUTrajectoryKalman implements GPUCommandNodeProducer {
           Math.fround(props.timeUnitsPerSecond) > 0),
       'timeUnitsPerSecond must be a positive finite number'
     );
-    validateSinglePackedView(props.offsets, ['uint32'], this.id);
+    validateSinglePackedView(props.trackOffsets, ['uint32'], this.id);
     validateSinglePackedView(props.parameters, ['float32'], this.id);
-    validateViewLength(this.id, 'times', props.times, props.positions.length);
-    validateRequirement(this.id, props.offsets.length >= 1, 'offsets must have at least 1 row');
+    validateViewLength(this.id, 'timestamps', props.timestamps, props.positions.length);
+    validateRequirement(
+      this.id,
+      props.trackOffsets.length >= 1,
+      'trackOffsets must have at least 1 row'
+    );
     validateViewLength(
       this.id,
       'parameters',
@@ -251,8 +272,8 @@ export class GPUTrajectoryKalman implements GPUCommandNodeProducer {
     }
     validateGraphOutputsDisjointFromInputs(this.id, Object.values(props.output), [
       props.positions,
-      props.times,
-      props.offsets,
+      props.timestamps,
+      props.trackOffsets,
       props.parameters
     ]);
   }
@@ -265,8 +286,8 @@ export class GPUTrajectoryKalman implements GPUCommandNodeProducer {
     if (props.positions.length === 0) return [];
     validateGraphViewsBelongToGraph(id, graph, [
       props.positions,
-      props.times,
-      props.offsets,
+      props.timestamps,
+      props.trackOffsets,
       props.parameters,
       ...Object.values(props.output)
     ]);
@@ -297,13 +318,13 @@ ${KALMAN_LOCAL_ORIGIN_WGSL}`;
         id: `${id}-filter`,
         operation: 'GPUTrajectoryKalman',
         variant: `filter${wordSuffix}`,
-        invocationCount: props.offsets.length - 1,
+        invocationCount: props.trackOffsets.length - 1,
         workgroupSize: 32,
         bindings: [
           {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
           {name: 'origins', view: origins, type: 'f32', access: 'read_write'},
-          {name: 'times', view: props.times, type: time.bindingType, access: 'read'},
-          {name: 'offsets', view: props.offsets, type: 'u32', access: 'read'},
+          {name: 'times', view: props.timestamps, type: time.bindingType, access: 'read'},
+          {name: 'offsets', view: props.trackOffsets, type: 'u32', access: 'read'},
           {name: 'parameters', view: props.parameters, type: 'f32', access: 'read'},
           {name: 'state', view: props.output.filteredState, type: 'f32', access: 'read_write'},
           {
@@ -390,11 +411,11 @@ for (var observation = start; observation < end; observation++) {
           id: `${id}-smooth`,
           operation: 'GPUTrajectoryKalman',
           variant: `smooth${wordSuffix}`,
-          invocationCount: props.offsets.length - 1,
+          invocationCount: props.trackOffsets.length - 1,
           workgroupSize: 32,
           bindings: [
-            {name: 'times', view: props.times, type: time.bindingType, access: 'read'},
-            {name: 'offsets', view: props.offsets, type: 'u32', access: 'read'},
+            {name: 'times', view: props.timestamps, type: time.bindingType, access: 'read'},
+            {name: 'offsets', view: props.trackOffsets, type: 'u32', access: 'read'},
             {name: 'parameters', view: metadata.parameters, type: 'f32', access: 'read_write'},
             {name: 'state', view: props.output.filteredState, type: 'f32', access: 'read'},
             {

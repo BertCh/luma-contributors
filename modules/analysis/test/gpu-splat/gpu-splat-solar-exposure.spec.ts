@@ -563,6 +563,75 @@ it('consumes a zero-row host nighttime schedule and still validates targets and 
   }
 });
 
+it('integrates a full polar summer day with shade and a full polar night', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const start = Date.UTC(2024, 5, 20);
+    const summer = getSplatSunDirections({
+      latitudeDegrees: 90,
+      longitudeDegrees: 0,
+      start,
+      end: start + 24 * 3600000,
+      stepMinutes: 30
+    });
+    const winter = getSplatSunDirections({
+      latitudeDegrees: -90,
+      longitudeDegrees: 0,
+      start,
+      end: start + 24 * 3600000,
+      stepMinutes: 30
+    });
+    expect(summer.length / 4).toBe(48);
+    expect(winter).toHaveLength(0);
+    const scene = makeScene([{centre: [0.5, 0.5, 1.5], scale: [1, 1, 1], opacity: 1}]);
+    const grid = makeProducedGrid(
+      fixture,
+      scene,
+      {origin: [-2, -2, -1], cellSize: 2, supportSigma: 1},
+      [6, 2, 2]
+    );
+    const options = {
+      grid,
+      targets: [0.5, 0.5, 0.5, 6.5, 0.5, 0.5],
+      incidence: 'none' as const,
+      settings: {maximumDistance: 2}
+    };
+    const day = makeSolarFixture(fixture, scene, summer, options);
+    const night = makeSolarFixture(fixture, scene, winter, options);
+    await fixture.run();
+
+    // The blocker is a unit sphere one metre above the first target. The ray peaks at
+    // distance up, with squared Gaussian distance 1 - up². The second target is open.
+    let shadedHours = 0;
+    for (let word = 0; word < summer.length; word += 4) {
+      const up = summer[word + 2] / Math.hypot(summer[word], summer[word + 1], summer[word + 2]);
+      const transmittance = 1 - Math.exp(-0.5 * (1 - up ** 2));
+      expect(transmittance).toBeLessThan(0.5);
+      shadedHours += summer[word + 3] * transmittance;
+    }
+    const daylight = await day.read();
+    checkExposure(daylight.exposures[0], shadedHours, 'shaded exposure hours');
+    checkExposure(daylight.exposures[1], 24, 'open exposure hours');
+    expect(daylight.unobstructed).toEqual([24, 24]);
+    checkZeroExposures(daylight.sunlit.slice(0, 1), 1, 'shaded direct sun hours');
+    expect(daylight.sunlit[1]).toBe(24);
+    const darkness = await night.read();
+    checkZeroExposures(darkness.exposures, 2, 'polar night exposure hours');
+    checkZeroExposures(darkness.unobstructed, 2, 'polar night unobstructed hours');
+    checkZeroExposures(darkness.sunlit, 2, 'polar night direct sun hours');
+    for (const result of [daylight, darkness]) {
+      expect(result.validity).toEqual([1, 1]);
+      expect(result.targetStatus).toEqual([0, 0]);
+      expect(result.candidateOverflow).toEqual([0]);
+      expect(result.invalidCount).toEqual([0]);
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
 it('preserves the combined attenuation of eight individually sub-ULP responses', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

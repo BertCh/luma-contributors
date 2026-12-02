@@ -63,10 +63,10 @@ function createSourceBuffers(device: Device, buffers: Buffer[], capacity: number
   };
   return {
     cells: input(cells),
-    counts: input(counts),
-    sums: input(sums),
-    minimums: input(minimums),
-    maximums: input(maximums),
+    rowCount: input(counts),
+    fixedPointSum: input(sums),
+    minimum: input(minimums),
+    maximum: input(maximums),
     count: input(Uint32Array.of(fixture.source.length)),
     overflow: input(Uint32Array.of(0)),
     candidateOverflow: input(Uint32Array.of(0))
@@ -99,11 +99,11 @@ async function runRollup(
   const packed = packedCountsAndSums ? output(sumWordOffset + 2 * outputCapacity) : undefined;
   const outputBuffers = {
     cells: output(2 * outputCapacity),
-    counts: packed ?? output(outputCapacity),
-    sums: packed ?? output(2 * outputCapacity),
-    sumValues: output(outputCapacity),
-    minimums: output(outputCapacity),
-    maximums: output(outputCapacity),
+    rowCount: packed ?? output(outputCapacity),
+    fixedPointSum: packed ?? output(2 * outputCapacity),
+    sum: output(outputCapacity),
+    minimum: output(outputCapacity),
+    maximum: output(outputCapacity),
     count: output(1),
     overflow: flags ?? output(1),
     candidateOverflow: flags ?? output(1),
@@ -118,25 +118,31 @@ async function runRollup(
       'uint32x2',
       sourceCapacity
     ),
-    counts: importGraphBuffer(
+    rowCount: importGraphBuffer(
       graph,
       'source-counts',
-      sourceBuffers.counts,
+      sourceBuffers.rowCount,
       'uint32',
       sourceCapacity
     ),
-    sums: importGraphBuffer(graph, 'source-sums', sourceBuffers.sums, 'uint32x2', sourceCapacity),
-    minimums: importGraphBuffer(
+    fixedPointSum: importGraphBuffer(
+      graph,
+      'source-sums',
+      sourceBuffers.fixedPointSum,
+      'uint32x2',
+      sourceCapacity
+    ),
+    minimum: importGraphBuffer(
       graph,
       'source-minimums',
-      sourceBuffers.minimums,
+      sourceBuffers.minimum,
       'float32',
       sourceCapacity
     ),
-    maximums: importGraphBuffer(
+    maximum: importGraphBuffer(
       graph,
       'source-maximums',
-      sourceBuffers.maximums,
+      sourceBuffers.maximum,
       'float32',
       sourceCapacity
     ),
@@ -153,38 +159,26 @@ async function runRollup(
     }
   };
   const overflow = importGraphBuffer(graph, 'overflow', outputBuffers.overflow, 'uint32', 1);
-  const counts = importGraphBuffer(graph, 'counts', outputBuffers.counts, 'uint32', outputCapacity);
+  const counts = importGraphBuffer(
+    graph,
+    'counts',
+    outputBuffers.rowCount,
+    'uint32',
+    outputCapacity
+  );
   const table: GPUCellTable = {
     cells: importGraphBuffer(graph, 'cells', outputBuffers.cells, 'uint32x2', outputCapacity),
-    counts,
-    sums: packedCountsAndSums
+    rowCount: counts,
+    fixedPointSum: packedCountsAndSums
       ? graph.createDataView(counts.buffer, {
           format: 'uint32x2',
           length: outputCapacity,
           byteOffset: sumWordOffset * 4
         })
-      : importGraphBuffer(graph, 'sums', outputBuffers.sums, 'uint32x2', outputCapacity),
-    sumValues: importGraphBuffer(
-      graph,
-      'sum-values',
-      outputBuffers.sumValues,
-      'float32',
-      outputCapacity
-    ),
-    minimums: importGraphBuffer(
-      graph,
-      'minimums',
-      outputBuffers.minimums,
-      'float32',
-      outputCapacity
-    ),
-    maximums: importGraphBuffer(
-      graph,
-      'maximums',
-      outputBuffers.maximums,
-      'float32',
-      outputCapacity
-    ),
+      : importGraphBuffer(graph, 'sums', outputBuffers.fixedPointSum, 'uint32x2', outputCapacity),
+    sum: importGraphBuffer(graph, 'sum-values', outputBuffers.sum, 'float32', outputCapacity),
+    minimum: importGraphBuffer(graph, 'minimums', outputBuffers.minimum, 'float32', outputCapacity),
+    maximum: importGraphBuffer(graph, 'maximums', outputBuffers.maximum, 'float32', outputCapacity),
     status: {
       count: importGraphBuffer(graph, 'count', outputBuffers.count, 'uint32', 1),
       overflow,
@@ -215,7 +209,7 @@ async function runRollup(
   if (packedCountsAndSums) {
     // Caller mutation after validation must not redirect either publisher or the sum accumulator.
     table.status.overflow = table.status.candidateOverflow!;
-    table.sums = source.sums;
+    table.fixedPointSum = source.fixedPointSum;
   }
   graph.add(contributor);
   const compiled = graph.compile();
@@ -228,13 +222,13 @@ async function runRollup(
     )[adjacentLossFlags ? 1 : 0],
     required: (await readUint32(outputBuffers.required, 1))[0],
     cells: await readUint32(outputBuffers.cells, 2 * outputCapacity),
-    counts: await readUint32(outputBuffers.counts, outputCapacity),
-    sums: (await readUint32(outputBuffers.sums, sumWordOffset + 2 * outputCapacity)).slice(
-      sumWordOffset
-    ),
-    sumValues: await readFloat32(outputBuffers.sumValues, outputCapacity),
-    minimums: await readFloat32(outputBuffers.minimums, outputCapacity),
-    maximums: await readFloat32(outputBuffers.maximums, outputCapacity)
+    rowCount: await readUint32(outputBuffers.rowCount, outputCapacity),
+    fixedPointSum: (
+      await readUint32(outputBuffers.fixedPointSum, sumWordOffset + 2 * outputCapacity)
+    ).slice(sumWordOffset),
+    sum: await readFloat32(outputBuffers.sum, outputCapacity),
+    minimum: await readFloat32(outputBuffers.minimum, outputCapacity),
+    maximum: await readFloat32(outputBuffers.maximum, outputCapacity)
   };
   const resubmittedStatus: number[][] = [];
   if (sourceStatus) {
@@ -299,8 +293,8 @@ it('GPUCellRollup submits counts and sums packed in disjoint aligned ranges', as
     expect([actual.count, actual.required, actual.overflow, actual.candidateOverflow]).toEqual([
       1, 1, 0, 1
     ]);
-    expect(actual.counts).toEqual([47]);
-    expect(actual.sums).toEqual(splitWords(838444606326n));
+    expect(actual.rowCount).toEqual([47]);
+    expect(actual.fixedPointSum).toEqual(splitWords(838444606326n));
     expect(actual.cells).toEqual(splitWords(0x8808000001fffffn));
     expect(actual.resubmittedStatus).toEqual([
       [0, 1],
@@ -328,20 +322,20 @@ it('GPUCellRollup equals h3 cell_to_parent folds of the source table (counts, in
     for (const [row, expected] of parents.entries()) {
       const key = (BigInt(actual.cells[2 * row + 1]) << 32n) | BigInt(actual.cells[2 * row]);
       expect(key.toString(16), `${label} key ${row}`).toBe(expected.cell);
-      expect(actual.counts[row], `${label} count ${row}`).toBe(expected.count);
+      expect(actual.rowCount[row], `${label} count ${row}`).toBe(expected.count);
       const sum = BigInt.asIntN(
         64,
-        (BigInt(actual.sums[2 * row + 1]) << 32n) | BigInt(actual.sums[2 * row])
+        (BigInt(actual.fixedPointSum[2 * row + 1]) << 32n) | BigInt(actual.fixedPointSum[2 * row])
       );
       expect(sum.toString(), `${label} sum ${row}`).toBe(expected.sum);
       // The extremes are float32 values by construction (the generator rounds them), but the JSON
       // module import can perturb the last printed digit of a float64 literal (seen in the headless
       // run: -931.7789306640625 arrived as -931.7789306640624). Math.fround restores the exact
       // float32 value, so the comparison stays exact.
-      expect(actual.minimums[row], `${label} minimum ${row}`).toBe(Math.fround(expected.minimum));
-      expect(actual.maximums[row], `${label} maximum ${row}`).toBe(Math.fround(expected.maximum));
+      expect(actual.minimum[row], `${label} minimum ${row}`).toBe(Math.fround(expected.minimum));
+      expect(actual.maximum[row], `${label} maximum ${row}`).toBe(Math.fround(expected.maximum));
       const sumValue = Number(BigInt(expected.sum)) / fixture.sumScale;
-      expect(Math.abs(actual.sumValues[row] - sumValue)).toBeLessThanOrEqual(
+      expect(Math.abs(actual.sum[row] - sumValue)).toBeLessThanOrEqual(
         Math.abs(sumValue) * 1e-6 + 1e-6
       );
     }
@@ -349,7 +343,7 @@ it('GPUCellRollup equals h3 cell_to_parent folds of the source table (counts, in
     for (let row = parents.length; row < capacity; row++) {
       expect(actual.cells[2 * row], `${label} tail key ${row}`).toBe(EMPTY_KEY_WORD);
       expect(actual.cells[2 * row + 1], `${label} tail key ${row}`).toBe(EMPTY_KEY_WORD);
-      expect(actual.counts[row], `${label} tail count ${row}`).toBe(0);
+      expect(actual.rowCount[row], `${label} tail count ${row}`).toBe(0);
     }
   }
   device.destroy?.();
@@ -368,7 +362,7 @@ it('GPUCellRollup reports the exact requirement when the output table is too sma
   for (let row = 0; row < capacity; row++) {
     const key = (BigInt(actual.cells[2 * row + 1]) << 32n) | BigInt(actual.cells[2 * row]);
     expect(key.toString(16)).toBe(parents[row].cell);
-    expect(actual.counts[row]).toBe(parents[row].count);
+    expect(actual.rowCount[row]).toBe(parents[row].count);
   }
   device.destroy?.();
 });

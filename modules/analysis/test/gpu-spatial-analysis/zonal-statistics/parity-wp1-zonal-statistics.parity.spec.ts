@@ -13,6 +13,7 @@ import smallFixture from '../../oracles/fixtures/parity-wp1-zonal-small.json';
 import {
   decodeRound4Fixture,
   ZONAL_FLOAT_OUTPUTS,
+  ZONAL_OUTPUT_RESOURCE_NAMES,
   type ZonalCase
 } from '../../oracles/parity-wp1-round4-fixture';
 import {createRound4Harness} from '../../oracles/parity-wp1-round4-harness';
@@ -29,12 +30,12 @@ for (const sumOrder of ['atomic', 'sorted'] as const) {
         caseIndex === -1
           ? await decodeRound4Fixture<ZonalCase>(realFixture)
           : (await decodeRound4Fixture<{cases: ZonalCase[]}>(smallFixture)).cases[caseIndex];
-      const harness = createRound4Harness(device);
+      const harness = createRound4Harness(device, ZONAL_OUTPUT_RESOURCE_NAMES);
       try {
         const geometry = buildPolygonFeatureArrays(testCase.features);
         const output: GPUZonalStatisticsOutput = {
           extentStatistic: 'mean',
-          counts: harness.output('counts', testCase.featureCount, 'uint32')
+          pointCount: harness.output('pointCount', testCase.featureCount, 'uint32')
         };
         for (const key of ZONAL_FLOAT_OUTPUTS) {
           output[key] = harness.output(
@@ -43,14 +44,14 @@ for (const sumOrder of ['atomic', 'sorted'] as const) {
             'float32'
           );
         }
-        output.valueCounts = harness.output('valueCounts', testCase.featureCount, 'uint32');
+        output.validCount = harness.output('validCount', testCase.featureCount, 'uint32');
         output.pointFeatureRows = harness.output('pointFeatureRows', testCase.n, 'uint32');
         output.status = {
           overflow: harness.output('overflow', 1, 'uint32'),
           uncertainCount: harness.output('uncertainCount', 1, 'uint32')
         };
         if (testCase.weights.length) {
-          output.weightSums = harness.output('weightSums', testCase.featureCount, 'float32');
+          output.weightSum = harness.output('weightSum', testCase.featureCount, 'float32');
           output.weightedDensities = harness.output(
             'weightedDensities',
             testCase.featureCount,
@@ -98,8 +99,8 @@ for (const sumOrder of ['atomic', 'sorted'] as const) {
         harness.run();
         const context = {...testCase, name: `${testCase.name}-${sumOrder}`};
         for (const key of [
-          'counts',
-          'valueCounts',
+          'pointCount',
+          'validCount',
           'pointFeatureRows',
           'overflow',
           'uncertainCount'
@@ -123,7 +124,7 @@ for (const sumOrder of ['atomic', 'sorted'] as const) {
           );
         }
         if (testCase.weights.length) {
-          for (const key of ['weightSums', 'weightedDensities'] as const)
+          for (const key of ['weightSum', 'weightedDensities'] as const)
             compareParity(
               'GPUZonalStatistics',
               context,

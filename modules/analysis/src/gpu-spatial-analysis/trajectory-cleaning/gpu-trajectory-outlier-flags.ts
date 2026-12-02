@@ -104,8 +104,11 @@ export type GPUTrajectoryOutlierFlagsProps = GPUTrajectoryGeometryFields & {
 };
 
 /**
- * Point-centred speed and acceleration outliers (review finding FX-08): unlike the `'step'` test of
- * `addTrackQualityRecipe`, which flags the row ending a fast step, a fix is an outlier only when
+ * Point-centred speed and acceleration outliers (review finding FX-08). The default
+ * `speedOutlierMode: 'point-centred'` of `addTrackQualityRecipe` applies the same adjacency rule;
+ * its explicit `'step'` mode instead flags the row ending a fast step. The thresholds differ: here a
+ * `maximumSpeed` of 0 disables the speed test, while the recipe treats 0 as a literal limit. A fix is
+ * an outlier only when
  * both adjacent step speeds exceed the limit, so the valid fix after a spike is left alone. An
  * endpoint has one step and is flagged when that step fails unless the neighbour's step away from
  * it also fails.

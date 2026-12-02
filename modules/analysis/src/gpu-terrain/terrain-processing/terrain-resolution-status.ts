@@ -47,7 +47,7 @@ export function createTerrainResolutionStatusNodes<Parameters>(
     states: GraphDataView<'uint32'>;
     status?: TerrainResolutionStatusPort;
     /** Termination evidence and a uint32 boolean WGSL expression over source/sourceOffset. */
-    iterationLimit: {source: GraphDataView<'uint32'>; expression: string};
+    iterationLimitReached: {source: GraphDataView<'uint32'>; expression: string};
   }
 ): GPUCommandNode<Parameters>[] {
   const {id, operation, states, status} = props;
@@ -95,7 +95,7 @@ export function createTerrainResolutionStatusNodes<Parameters>(
           operation,
           invocationCount: 1,
           bindings: [
-            {name: 'source', view: props.iterationLimit.source, type: 'u32', access: 'read'},
+            {name: 'source', view: props.iterationLimitReached.source, type: 'u32', access: 'read'},
             {name: 'unresolved', view: unresolved, type: 'u32', access: 'read'},
             {
               name: 'iterationLimitReached',
@@ -104,7 +104,7 @@ export function createTerrainResolutionStatusNodes<Parameters>(
               access: 'read_write'
             }
           ],
-          body: `iterationLimitReached[iterationLimitReachedOffset] = u32((${props.iterationLimit.expression}) != 0u && unresolved[unresolvedOffset] != 0u);`
+          body: `iterationLimitReached[iterationLimitReachedOffset] = u32((${props.iterationLimitReached.expression}) != 0u && unresolved[unresolvedOffset] != 0u);`
         })
       );
     }

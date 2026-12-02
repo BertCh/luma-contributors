@@ -102,7 +102,7 @@ export async function createCompositeEvidence(
         operation,
         output: {
           values: floatView('raw-composite', buffers.value),
-          counts: wordView('valid-count', buffers.count),
+          validCount: wordView('valid-count', buffers.count),
           chosenSlice: wordView('chosen-date', buffers.source),
           status: wordView('status', buffers.status)
         }

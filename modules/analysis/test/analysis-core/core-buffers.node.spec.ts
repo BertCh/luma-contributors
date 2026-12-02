@@ -13,6 +13,7 @@ import {validateGPUSpatialContext} from '../../src/analysis-core/contracts/spati
 import {getGPUSpatialFrameContextUnits} from '../../src/analysis-core/contracts/spatial-frame';
 import {createGPUSpatialFrameFromCRS} from '../../src/analysis-core/contracts/spatial-frame-crs';
 import {sliceGraphChunkGroupView} from '../../src/analysis-core/kernels/graph-chunk-groups';
+import {getGPUResourceCounts, getGPUResourceLeaks} from '../../src/testing/gpu-resource-counts';
 import {
   GPUParameterBuffer,
   getPackedUint32Values,
@@ -658,6 +659,49 @@ describe('LIF-12: parameter initialization ownership', () => {
     expect(destroy).not.toHaveBeenCalled();
     parameters.destroy();
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('F3 late handoff: retries a failed construction cleanup instead of leaking the buffer', () => {
+    const device = createNullWebGPUDevice();
+    const baseline = getGPUResourceCounts();
+    const failure = new Error('upload refused');
+    const createBuffer = device.createBuffer.bind(device);
+    let failedBuffer: Buffer | undefined;
+    const spy = vi.spyOn(device, 'createBuffer').mockImplementationOnce(props => {
+      const buffer = createBuffer(props);
+      failedBuffer = buffer;
+      vi.spyOn(buffer, 'write').mockImplementation(() => {
+        throw failure;
+      });
+      const realDestroy = buffer.destroy.bind(buffer);
+      vi.spyOn(buffer, 'destroy')
+        .mockImplementationOnce(() => {
+          throw new Error('cleanup refused');
+        })
+        .mockImplementation(realDestroy);
+      return buffer;
+    });
+    try {
+      expect(
+        () =>
+          new GPUParameterBuffer(device, {
+            id: 'failed-upload',
+            format: 'uint32',
+            length: 1,
+            values: Uint32Array.of(1)
+          })
+      ).toThrow(failure);
+      // The refused cleanup leaves the buffer live until the next use of the device.
+      expect(getGPUResourceLeaks(baseline).buffers).toBe(1);
+      const next = new GPUParameterBuffer(device, {id: 'next', format: 'uint32', length: 1});
+      expect(failedBuffer!.destroy).toHaveBeenCalledTimes(2);
+      expect(getGPUResourceLeaks(baseline).buffers).toBe(1);
+      next.destroy();
+      expect(getGPUResourceLeaks(baseline)).toEqual({buffers: 0, textures: 0});
+    } finally {
+      spy.mockRestore();
+      device.destroy();
+    }
   });
 });
 

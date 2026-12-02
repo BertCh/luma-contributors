@@ -315,7 +315,7 @@ it.each([
             values: metadata('float32', rows),
             cellCount: 1,
             periodCount: 1,
-            output: {counts: view('uint32', 1)}
+            output: {validCount: view('uint32', 1)}
           })
       },
       {
@@ -330,11 +330,11 @@ it.each([
             cellCount: 1,
             bucketCount: 1,
             output: {
-              counts: view('uint32', 1),
+              validCount: view('uint32', 1),
               first: view('float32', 1),
               last: view('float32', 1),
-              minimums: view('float32', 1),
-              maximums: view('float32', 1),
+              minimum: view('float32', 1),
+              maximum: view('float32', 1),
               occupiedSlots: {
                 ids: view('uint32', 1),
                 status: {count: view('uint32', 1), overflow: view('uint32', 1)}

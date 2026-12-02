@@ -48,7 +48,7 @@ export type KeplerPointKrigingOutputs = {
     /** Core invalid settings or insufficient distinct-neighbor cells. */
     invalidCount?: GraphDataView<'uint32'>;
     /** Core rejected solve or unreliable variance cells. */
-    uncertainCount?: GraphDataView<'uint32'>;
+    unresolvedCount?: GraphDataView<'uint32'>;
   };
 };
 
@@ -78,7 +78,7 @@ export type KeplerPointKrigingProps = KeplerAnalysisProvenance & {
  * Singular/ill-conditioned solves are rejected, with only tiny negative variance roundoff clamped.
  * Final validity additionally requires finite prediction and finite nonnegative variance; both
  * outputs are NaN otherwise. noDataCellCount includes final arithmetic overflow beyond the core's
- * separate invalidCount/uncertainCount categories. No neighborhood-count raster is fabricated.
+ * separate invalidCount/unresolvedCount categories. No neighborhood-count raster is fabricated.
  *
  * Borrowed inputs and supplied outputs must survive submission. Destroy the 48-byte parameter
  * buffer only after dependent work completes. Omitted outputs and scratch belong to the graph.
@@ -132,7 +132,7 @@ export function addKeplerPointKriging<Parameters>(
     [provided.status?.validCellCount, 'uint32', 1],
     [provided.status?.noDataCellCount, 'uint32', 1],
     [provided.status?.invalidCount, 'uint32', 1],
-    [provided.status?.uncertainCount, 'uint32', 1]
+    [provided.status?.unresolvedCount, 'uint32', 1]
   ] as const) {
     if (!view) continue;
     validatePackedView(view, [format], id);
@@ -174,15 +174,15 @@ export function addKeplerPointKriging<Parameters>(
     invalidCount:
       provided.status?.invalidCount ??
       createTransientView(graph, `${id}-invalid-count-output`, 'uint32', 1),
-    uncertainCount:
-      provided.status?.uncertainCount ??
+    unresolvedCount:
+      provided.status?.unresolvedCount ??
       createTransientView(graph, `${id}-uncertain-count-output`, 'uint32', 1)
   };
   const coreValues = createTransientView(graph, `${id}-core-values`, 'float32', cellCount);
   const coreVariance = createTransientView(graph, `${id}-core-variance`, 'float32', cellCount);
   const coreStatus = {
     invalidCount: createTransientView(graph, `${id}-core-invalid-count`, 'uint32', 1),
-    uncertainCount: createTransientView(graph, `${id}-core-uncertain-count`, 'uint32', 1)
+    unresolvedCount: createTransientView(graph, `${id}-core-uncertain-count`, 'uint32', 1)
   };
   const positions = createTransientView(graph, `${id}-positions`, 'float32x2', rowCount);
   const effectiveMask = createTransientView(graph, `${id}-effective-mask`, 'uint32', rowCount);
@@ -300,7 +300,7 @@ validity[validityOffset + index] = select(0u, 1u, valid);`
       1,
       [
         {name: 'invalidCount', view: coreStatus.invalidCount},
-        {name: 'uncertainCount', view: coreStatus.uncertainCount},
+        {name: 'uncertainCount', view: coreStatus.unresolvedCount},
         {name: 'compactStatus', view: compactStatus, write: true, atomic: true}
       ],
       `atomicStore(&compactStatus[compactStatusOffset], 0u);

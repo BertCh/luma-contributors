@@ -5,6 +5,7 @@
 import {describe, expect, test} from 'vitest';
 import {createRequire} from 'node:module';
 import {dirname} from 'node:path';
+import type {Bin} from '@kepler.gl/types';
 import {
   NATIVE_NUMERIC_PLOT_BINS,
   getResidentNumericPlotBin,
@@ -15,10 +16,33 @@ import {
 // The pinned native package is the oracle (CommonJS build; it cannot be imported in Node as ESM).
 const require = createRequire(import.meta.url);
 const nativeDirectory = dirname(require.resolve('@kepler.gl/utils'));
-const {histogramFromDomain, histogramFromThreshold, getNumericBinThresholds} = require(
-  `${nativeDirectory}/plot.js`
+type ValueAccessor = (index: number) => number | null;
+const {
+  histogramFromDomain,
+  histogramFromThreshold,
+  getNumericBinThresholds
+}: {
+  histogramFromDomain(
+    domain: readonly [number, number],
+    rows: number[],
+    binCount: number,
+    valueAccessor?: ValueAccessor
+  ): Bin[];
+  histogramFromThreshold(
+    thresholds: number[],
+    rows: number[],
+    valueAccessor?: ValueAccessor,
+    filterEmptyBins?: boolean
+  ): Bin[];
+  getNumericBinThresholds(
+    domain: readonly number[],
+    interval?: number,
+    binCount?: number
+  ): number[];
+} = require(`${nativeDirectory}/plot.js`);
+const {BINS}: {BINS: number} = require(
+  `${dirname(require.resolve('@kepler.gl/constants'))}/time.js`
 );
-const {BINS} = require(`${dirname(require.resolve('@kepler.gl/constants'))}/time.js`);
 
 function makeRandom(initialSeed: number): () => number {
   let seed = initialSeed;
@@ -119,7 +143,7 @@ describe('resident numeric plot edges', () => {
           : histogramFromDomain([start, end], [], BINS);
       expect(plot.edges, `${start} ${end} ${interval}`).toEqual([
         native[0].x0,
-        ...native.map((bin: {x1: number}) => bin.x1)
+        ...native.map(bin => bin.x1)
       ]);
     }
   });

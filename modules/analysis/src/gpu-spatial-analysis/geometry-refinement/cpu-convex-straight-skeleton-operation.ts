@@ -155,10 +155,10 @@ export function computeConvexStraightSkeletonOnCPU(
         if (!current.every(Number.isFinite)) flags |= 8;
         for (let other = 0; other < count; other++) {
           if (other === vertex || other === nextVertex) continue;
+          const otherPoint = getPoint(first + other);
           if (
-            getCrossProduct(tangent, subtractPoints(getPoint(first + other), current)) *
-              orientation <
-            0
+            (otherPoint[0] === current[0] && otherPoint[1] === current[1]) ||
+            getCrossProduct(tangent, subtractPoints(otherPoint, current)) * orientation < 0
           )
             flags |= 1;
         }

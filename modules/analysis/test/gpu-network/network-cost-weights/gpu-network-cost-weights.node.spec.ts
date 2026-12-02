@@ -84,7 +84,7 @@ it('getGPUNetworkCostWeightsParameterValues packs limit, decay, beta and floor',
   );
   expect(() =>
     getGPUNetworkCostWeightsParameterValues({costLimit: Infinity, decay: 'gaussian'})
-  ).toThrow(/gaussian/);
+  ).toThrow(/^GPUNetworkCostWeights costLimit must be a finite number/);
   expect(() => getGPUNetworkCostWeightsParameterValues({costLimit: 1, beta: -1})).toThrow(/beta/);
   expect(() =>
     getGPUNetworkCostWeightsParameterValues({costLimit: 1, decay: 'power', beta: 1, minimumCost: 0})

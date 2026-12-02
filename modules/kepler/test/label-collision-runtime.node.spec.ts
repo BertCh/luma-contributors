@@ -51,7 +51,10 @@ vi.mock(
     };
   }
 );
-import {makePointLabelRuntime} from '../../../examples/deck/kepler-compute/src/label-runtime';
+import {
+  makePointLabelRuntime,
+  type NativePointLabelMapState
+} from '../../../examples/deck/kepler-compute/src/label-runtime';
 
 function makeAtlas(): FontAtlas {
   return {
@@ -150,6 +153,7 @@ test('point label runtime applies CPU collision only with anchors and a viewport
   const makeVector = <Format extends 'float32x2' | 'uint32'>(format: Format, width: number) =>
     new GPUVector({
       type: 'data',
+      name: 'label-collision-attribute',
       format,
       ownsData: true,
       data: [
@@ -182,7 +186,7 @@ test('point label runtime applies CPU collision only with anchors and a viewport
   const resolve = (
     runtime: ReturnType<typeof makeRuntime>,
     collisionEnabled: boolean,
-    state = mapState
+    state: NativePointLabelMapState = mapState
   ) =>
     runtime.resolve({
       label: {field: {name: 'name'}, collisionEnabled},

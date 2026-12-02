@@ -158,6 +158,51 @@ test('recipe-zonal-distribution matches the CPU order statistics', async () => {
   expect((cpu.tables[0].columns['median'] as unknown[])[3]).toBeNull();
 });
 
+test('recipe-zonal-distribution GPU assigns overlap to the lowest source row in either order', async () => {
+  const device = await getDevice();
+  const binding = getBinding('recipe-zonal-distribution');
+  const polygonFeatures: CatalogFeatureCollection['features'] = [0, 5].map(left => ({
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [left, 0],
+          [left + 10, 0],
+          [left + 10, 10],
+          [left, 10],
+          [left, 0]
+        ]
+      ]
+    },
+    properties: {}
+  }));
+  const points: CatalogFeatureCollection = {
+    type: 'FeatureCollection',
+    features: [2, 7, 12].map((coordinate, index) => ({
+      geometry: {type: 'Point', coordinates: [coordinate, 5]},
+      properties: {value: 2 + 4 * index}
+    }))
+  };
+  for (const {features, expectedMedians} of [
+    {features: polygonFeatures, expectedMedians: [4, 10]},
+    {features: [...polygonFeatures].reverse(), expectedMedians: [8, 2]}
+  ]) {
+    const result = await runCatalogOperationAsync(
+      binding,
+      {valueProperty: 'value', probabilities: [0.5], coordinateSystem: 'planar'},
+      {points, polygons: {type: 'FeatureCollection', features}},
+      {device}
+    );
+    expect(result.engine, result.fallbackReason).toBe('gpu');
+    expect(result.dispatchedContributors).toEqual(binding.gpuContributorNames);
+    const columns = result.tables[0].columns;
+    expect(columns['feature_index']).toEqual([0, 1]);
+    expect(columns['row_count']).toEqual([2, 1]);
+    expect(columns['median']).toEqual(expectedMedians);
+    expect(result.summary['overlapRule']).toBe('lowest-row');
+  }
+});
+
 test('SEAM-108: recipe-zonal-distribution refuses GPU statistics after assignment loss', async () => {
   const device = await getDevice();
   const binding = getBinding('recipe-zonal-distribution');
@@ -227,7 +272,7 @@ test('recipe-straight-line-catchments matches the CPU allocation and statistics'
     {valueProperty: 'v', cellSize: 2, coordinateSystem: 'planar'},
     {facilities, observations: scatter(500, 5)}
   );
-  for (const column of ['cell_count', 'value_count', 'sum', 'mean', 'minimum', 'maximum'])
+  for (const column of ['cell_count', 'valid_count', 'sum', 'mean', 'minimum', 'maximum'])
     expectColumn(gpu.tables[0].columns[column], cpu.tables[0].columns[column], 1e-4, column);
   const cellCounts = cpu.tables[0].columns['cell_count'] as number[];
   expect(cellCounts.reduce((sum, count) => sum + count, 0)).toBe(

@@ -256,6 +256,13 @@ export const flowFieldMode: SpatialAnalysisModeDefinition = {
       await particleGraph.compileAsync()
     );
 
+    const licGrid = makeGPURasterMetadata({
+      width: LIC_WIDTH,
+      height: LIC_HEIGHT,
+      origin: [bounds[0], bounds[1]],
+      cellSize: [(bounds[2] - bounds[0]) / LIC_WIDTH, (bounds[3] - bounds[1]) / LIC_HEIGHT],
+      rowDirection: 'north'
+    });
     const licGraph = new GPUCommandGraph<void>(device, {id: 'flow-lic'});
     licGraph.add(
       new GPULineIntegralConvolution({
@@ -263,7 +270,7 @@ export const flowFieldMode: SpatialAnalysisModeDefinition = {
         velocities: velocityView(licGraph),
         fieldWidth,
         fieldHeight,
-        grid: makeGPURasterMetadata({width: LIC_WIDTH, height: LIC_HEIGHT}),
+        grid: licGrid,
         stepCount: LIC_STEP_COUNT,
         parameters: licParameters.importToGraph(licGraph),
         uint32Parameters: licWords.importToGraph(licGraph),
@@ -385,17 +392,16 @@ export const flowFieldMode: SpatialAnalysisModeDefinition = {
 
     function writeLicParameters(phase: number): void {
       licParameters.write(
-        getGPULineIntegralConvolutionParameterValues({
-          fieldPlacement,
-          outputPlacement: {
-            origin: [bounds[0], bounds[1]],
-            cellSize: [(bounds[2] - bounds[0]) / LIC_WIDTH, (bounds[3] - bounds[1]) / LIC_HEIGHT]
+        getGPULineIntegralConvolutionParameterValues(
+          {
+            fieldPlacement,
+            stepLength: LIC_STEP_PIXELS,
+            minimumSpeed: 0.05,
+            phase,
+            period: LIC_PERIOD
           },
-          stepLength: LIC_STEP_PIXELS,
-          minimumSpeed: 0.05,
-          phase,
-          period: LIC_PERIOD
-        })
+          licGrid
+        )
       );
     }
 

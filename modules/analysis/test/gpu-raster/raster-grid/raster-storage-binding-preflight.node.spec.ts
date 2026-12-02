@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isobands-parameters';
+import {GPU_ISOLINES_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isolines-parameters';
 import {Buffer} from '@luma.gl/core';
 import {
   GPUCommandGraph,
@@ -364,7 +366,7 @@ const cases: Case[] = [
         grid,
         values: band(),
         breaks: view('float32', 2),
-        parameters: view('float32', 12),
+        parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH),
         output: {bandClasses: view('uint32')}
       })
   },
@@ -422,7 +424,7 @@ cases.push(
         grid,
         values: band(),
         levels: view('float32', 2),
-        parameters: view('float32', 8),
+        parameters: view('float32', GPU_ISOLINES_PARAMETER_LENGTH),
         output: {
           segments: view('float32x4', 8),
           segmentLevels: view('uint32', 8),
@@ -437,7 +439,7 @@ cases.push(
         grid,
         values: band(),
         breaks: view('float32', 2),
-        parameters: view('float32', 12),
+        parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH),
         edgeCapacity: 8,
         output: {
           positions: view('float32x2', 32),
@@ -743,7 +745,7 @@ it('preflights nested ring shell BVH padding before declaring boundary edges', (
       grid,
       values: band(),
       breaks: view('float32', 1),
-      parameters: view('float32', 12),
+      parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH),
       edgeCapacity: 1,
       output: {
         positions: view('float32x2', 8),

@@ -6,6 +6,7 @@
 
 import {
   getGPUIsobandsParameterValues,
+  GPU_ISOBANDS_PARAMETER_LENGTH,
   GPUIsobands
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
@@ -28,10 +29,13 @@ export default defineOperationRun({
   }),
   build(builder, inputs) {
     const triangleCapacity = inputs.cellCount * 8;
-    const values = builder.upload('values', 'float32', inputs.valuesBottomUp);
-    const display = builder.upload('display', 'float32', inputs.valuesTopDown);
+    const values = builder.upload('values', 'float32', inputs.values);
     const breaks = builder.allocate('breaks', 'float32', LEVEL_CAPACITY);
-    const parameterBuffer = builder.allocate('parameters', 'float32', 12);
+    const parameterBuffer = builder.allocate(
+      'parameters',
+      'float32',
+      GPU_ISOBANDS_PARAMETER_LENGTH
+    );
     const triangles = builder.allocate('triangles', 'float32x2', triangleCapacity * 3);
     const triangleBands = builder.allocate('triangle-bands', 'uint32', triangleCapacity);
     builder.graph.add(
@@ -60,17 +64,17 @@ export default defineOperationRun({
     );
     const owners = builder.upload('owners', 'uint32', identity(triangleCapacity));
     return {
-      outputs: {display, triangles, triangleBands, vertexIndices, owners},
+      outputs: {display: values, triangles, triangleBands, vertexIndices, owners},
       update: current => {
         const anchor = inputs.cursorValue;
         breaks.write(
           anchor === null
-            ? getLevels(current.interval, current.interval)
-            : getBreaksThrough(anchor, current.interval, Math.round(current.breakCount))
+            ? getLevels(current['interval'], current['interval'])
+            : getBreaksThrough(anchor, current['interval'], Math.round(current['breakCount']))
         );
         parameterBuffer.write(
           getGPUIsobandsParameterValues(
-            {breakCount: Math.round(current.breakCount), extent: inputs.extent},
+            {breakCount: Math.round(current['breakCount'])},
             inputs.grid
           )
         );
@@ -93,7 +97,7 @@ export default defineOperationRun({
       return {
         rerun: changed,
         glyphs: [{shape: 'crosshair', at: [pointer.x, pointer.y]}],
-        readout: `break ${value.toFixed(1)} · next ${(value + values.interval).toFixed(1)}`
+        readout: `break ${value.toFixed(1)} · next ${(value + values['interval']).toFixed(1)}`
       };
     }
   },
@@ -113,7 +117,7 @@ export default defineOperationRun({
       values: outputs.triangleBands,
       triangleCount: outputs.owners.length,
       ramp: 'sequential',
-      range: [0, values.breakCount],
+      range: [0, values['breakCount']],
       alpha: 0.85
     }
   ]

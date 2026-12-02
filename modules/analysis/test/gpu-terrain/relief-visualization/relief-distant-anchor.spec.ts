@@ -59,7 +59,7 @@ async function runRadiusOneRelief(
     parameters: settings.importToGraph(graph),
     output: {
       relief: importGraphBuffer(graph, 'relief', reliefBuffer, 'float32', pixelCount),
-      outputValidity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', pixelCount)
+      validity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', pixelCount)
     }
   };
   if (multiScale) {

@@ -13,9 +13,11 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
+  snapshotRasterGrid,
   validateRasterGrid,
   validateRasterGridAxisAligned
 } from '../../raster-analysis/raster-band-utils';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGraphPorts,
   validateFiniteNumber,
@@ -53,6 +55,26 @@ export const TERRAIN_COREGISTRATION_COVARIANCE_TILE_SIZE = 256;
  * @internal
  */
 const TERRAIN_COREGISTRATION_MAXIMUM_CORRELATED_CELL_COUNT = 92672;
+
+const MEDIAN_MIDPOINT_WGSL = /* wgsl */ `
+fn getMedianMidpoint(lower: f32, upper: f32) -> f32 {
+  // Compare words so that opposite signed zeros still use the original averaging rule.
+  if (bitcast<u32>(lower) == bitcast<u32>(upper)) { return lower; }
+  let sameSign = (lower > 0.0 && upper > 0.0) || (lower < 0.0 && upper < 0.0);
+  let largerWord = bitcast<u32>(max(abs(lower), abs(upper)));
+  // Overflow can only occur if the larger finite magnitude is at least 2^127. In
+  // that binade each word is 2^104 apart. Rounding reaches infinity at half a step
+  // below 2^128, so measure the gap to that point without adding the endpoints.
+  if (sameSign && largerWord >= 0x7f000000u && largerWord < 0x7f800000u) {
+    let gap = (f32(0x7f800000u - largerWord) - 0.5) * 0x1p104;
+    if (min(abs(lower), abs(upper)) >= gap) {
+      // Metal reassociated half-scaled addition into the overflowing sum.
+      return lower + (upper - lower) * 0.5;
+    }
+  }
+  return (lower + upper) * 0.5;
+}
+`;
 
 export type GPUTerrainDEMCoregistrationProps = {
   id?: string;
@@ -103,7 +125,9 @@ export type GPUTerrainDEMCoregistrationProps = {
 /**
  * Robust vertical-shift model, matching xDEM's median VerticalShift objective. No horizontal registration is implied.
  * The stable count, covariance sum, volume sums and counts are `GPUReduction` sums and the median
- * comes from a `GPUSort`. With `correlationLength > 0`, every covariance row is split into
+ * comes from a `GPUSort`. The bias and absolute-deviation medians average their middle values
+ * without overflowing on large finite same-sign endpoints.
+ * With `correlationLength > 0`, every covariance row is split into
  * 256-cell tiles and joined with a fixed-order segmented reduction. The full dense model retains
  * quadratic arithmetic; no invocation walks an entire raster row of covariance terms. Scratch
  * uses two float32 planes of cellCount * ceil(cellCount / 256) entries, checked against the device
@@ -113,8 +137,30 @@ export type GPUTerrainDEMCoregistrationProps = {
  */
 export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
   readonly id: string;
-  constructor(readonly props: GPUTerrainDEMCoregistrationProps) {
-    validateGraphPorts(props.id ?? 'terrain-dem-coregistration', props, {
+  readonly props: GPUTerrainDEMCoregistrationProps;
+
+  constructor(inputProps: GPUTerrainDEMCoregistrationProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'cellSizeMode',
+      'reference',
+      'moving',
+      'validity',
+      'stableMask',
+      'differenceVariance',
+      'correlationLength',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      output:
+        captured.output &&
+        captureConstructionFields(captured.output, ['fit', 'differences', 'validity', 'volume'])
+    });
+    this.id = props.id ?? 'terrain-dem-coregistration';
+    validateGraphPorts(this.id, props, {
       reference: {required: true, viewType: 'data', formats: ['float32']},
       moving: {required: true, viewType: 'data', formats: ['float32']},
       validity: {required: false, viewType: 'data', formats: ['uint32']},
@@ -125,7 +171,6 @@ export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
       'output.validity': {required: true, viewType: 'data', formats: ['uint32']},
       'output.volume': {required: true, viewType: 'data', formats: ['float32']}
     });
-    this.id = props.id ?? 'terrain-dem-coregistration';
     const count = validateRasterGrid(this.id, props.grid);
     validateRasterCellSizeMode(this.id, props.cellSizeMode);
     validateRasterGridAxisAligned(this.id, props.grid, props.cellSizeMode);
@@ -181,6 +226,7 @@ export class GPUTerrainDEMCoregistration implements GPUCommandNodeProducer {
         {reads: [props.output.fit], writes: [props.output.volume]}
       ]
     );
+    this.props = props;
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
@@ -419,7 +465,7 @@ cells[cellsOffset + index] = index;`
           id: `${id}-${absoluteDeviation ? 'deviation' : 'bias'}-median`,
           operation,
           invocationCount: 1,
-          declarations,
+          declarations: `${declarations}\n${MEDIAN_MIDPOINT_WGSL}`,
           bindings: [
             ...inputs,
             terrainBinding('order', sortedCells),
@@ -431,8 +477,9 @@ cells[cellsOffset + index] = index;`
 let samples = f32(sampleCount);
 var median = getNaN();
 if (sampleCount > 0u) {
- let lower = order[orderOffset + (sampleCount - 1u) / 2u]; let upper = order[orderOffset + sampleCount / 2u];
- median = ${absoluteDeviation ? '(abs(residual(lower) - fit[fitOffset]) + abs(residual(upper) - fit[fitOffset])) * 0.5' : '(residual(lower) + residual(upper)) * 0.5'};
+ let lower = residual(order[orderOffset + (sampleCount - 1u) / 2u]);
+ let upper = residual(order[orderOffset + sampleCount / 2u]);
+ median = ${absoluteDeviation ? 'getMedianMidpoint(abs(lower - fit[fitOffset]), abs(upper - fit[fitOffset]))' : 'getMedianMidpoint(lower, upper)'};
 }
 ${
   absoluteDeviation

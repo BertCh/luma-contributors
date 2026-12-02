@@ -357,6 +357,9 @@ function snapshotRasterFillHolesProps(inputProps: GPURasterFillHolesProps) {
  * Fills background components not connected to the boundary, using the selected background
  * connectivity. The current fill is always published. When `status.converged` is 0, background
  * the boundary flood has not reached yet is still reported as a hole.
+ * The border flood preserves this partial output, and `status.iterationCount` includes the
+ * verification pass. Published connected-component labeling in luma.gl 10.0.0 clears all
+ * labels on exhaustion.
  */
 export class GPURasterFillHoles implements GPUCommandNodeProducer {
   readonly id: string;

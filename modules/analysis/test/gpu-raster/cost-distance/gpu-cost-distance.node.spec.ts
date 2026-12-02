@@ -456,7 +456,7 @@ function getTieScenario(width: number, height: number, plateau: (cell: number) =
       values,
       participates: cell => passable(cell) && Number.isFinite(costs[cell]),
       getEdgeCost: (cell, direction) => (((masks[cell] >> direction) & 1) === 0 ? Infinity : 1),
-      maxIterations: maximumIterations,
+      maximumIterations: maximumIterations,
       sweepAfterIteration,
       activateAllTiles: true
     });

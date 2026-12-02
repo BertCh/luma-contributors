@@ -343,7 +343,7 @@ export function InterpolationResults({analysis}: {analysis: AnalysisRuntime}) {
             <>
               <p>
                 {kriging.invalidCount.toLocaleString()} cells unavailable from invalid settings or
-                insufficient distinct neighbors · {kriging.uncertainCount.toLocaleString()} cells
+                insufficient distinct neighbors · {kriging.unresolvedCount.toLocaleString()} cells
                 unavailable from numerically unreliable solutions
               </p>
               <p>

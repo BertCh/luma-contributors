@@ -52,7 +52,12 @@ it.each([
 
 it('preserves signed field, viewport and seed-grid placement steps', () => {
   const fieldPlacement = {origin: [100, 220], cellSize: [10, -10]} as const;
-  const outputPlacement = {origin: [120, 220], cellSize: [-2, -2]} as const;
+  const grid = {
+    width: 2,
+    height: 2,
+    affine: [-2, 0, 120, 0, -2, 220],
+    pixelInterpretation: 'area'
+  } as const;
   // Outer corners and signed steps are fixed literal placements, not min/max bounds.
   expect(
     Array.from(
@@ -60,17 +65,14 @@ it('preserves signed field, viewport and seed-grid placement steps', () => {
     )
   ).toEqual([100, 220, 10, -10]);
   expect(
-    Array.from(
-      getGPULineIntegralConvolutionParameterValues({fieldPlacement, outputPlacement}).slice(0, 8)
-    )
+    Array.from(getGPULineIntegralConvolutionParameterValues({fieldPlacement}, grid).slice(0, 8))
   ).toEqual([100, 220, 10, -10, 120, 220, -2, -2]);
   expect(
     Array.from(
-      getGPULineIntegralConvolutionParameterValues({
-        fieldPlacement,
-        outputPlacement,
-        localOrigin: outputPlacement.origin
-      }).slice(0, 8)
+      getGPULineIntegralConvolutionParameterValues(
+        {fieldPlacement, localOrigin: [grid.affine[2], grid.affine[5]]},
+        grid
+      ).slice(0, 8)
     )
   ).toEqual([-20, 0, 10, -10, 0, 0, -2, -2]);
   expect(

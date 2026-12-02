@@ -371,7 +371,13 @@ export async function createStormOutageExposure(
         flashCount
       ),
       output: {
-        counts: importGraphBuffer(staticGraph, 'flash-totals', flashTotals, 'uint32', countyCount),
+        pointCount: importGraphBuffer(
+          staticGraph,
+          'flash-totals',
+          flashTotals,
+          'uint32',
+          countyCount
+        ),
         pointFeatureRows: importGraphBuffer(
           staticGraph,
           'point-county',
@@ -414,14 +420,14 @@ export async function createStormOutageExposure(
           ),
           statistics: ['maximum', 'sum'],
           output: {
-            maximums: importGraphBuffer(
+            maximum: importGraphBuffer(
               staticGraph,
               'peak-outage',
               peakOutage,
               'float32',
               countyCount
             ),
-            sumValues: importGraphBuffer(
+            sum: importGraphBuffer(
               staticGraph,
               'outage-sums',
               outageCustomerSnapshots,
@@ -433,7 +439,7 @@ export async function createStormOutageExposure(
       ],
       output: {
         keys: importGraphBuffer(staticGraph, 'peak-keys', peakKeys, 'uint32', countyCount),
-        counts: importGraphBuffer(staticGraph, 'peak-counts', peakCounts, 'uint32', countyCount),
+        rowCount: importGraphBuffer(staticGraph, 'peak-counts', peakCounts, 'uint32', countyCount),
         status: {
           count: importGraphBuffer(staticGraph, 'peak-count', peakCount, 'uint32', 1),
           overflow: importGraphBuffer(staticGraph, 'peak-overflow', peakOverflow, 'uint32', 1)
@@ -591,7 +597,7 @@ export async function createStormOutageExposure(
         values: importGraphBuffer(graph, 'flash-ones', flashOnesBuffer, 'float32', flashCount),
         weights: flashWeightsView,
         sumOrder,
-        output: {sums: flashSumsView}
+        output: {sum: flashSumsView}
       })
     );
     // Cell tracks up to the clip limit: later vertices repeat the last visible one (zero length).
@@ -742,12 +748,12 @@ export async function createStormOutageExposure(
               snapshotCount
             ),
             statistics: ['sum'],
-            output: {sumValues: outageNowView}
+            output: {sum: outageNowView}
           }
         ],
         output: {
           keys: importGraphBuffer(graph, 'now-keys', nowKeys, 'uint32', countyCount),
-          counts: importGraphBuffer(graph, 'now-counts', nowCounts, 'uint32', countyCount),
+          rowCount: importGraphBuffer(graph, 'now-counts', nowCounts, 'uint32', countyCount),
           status: {
             count: importGraphBuffer(graph, 'now-count', nowCount, 'uint32', 1),
             overflow: importGraphBuffer(graph, 'now-overflow', nowOverflow, 'uint32', 1)

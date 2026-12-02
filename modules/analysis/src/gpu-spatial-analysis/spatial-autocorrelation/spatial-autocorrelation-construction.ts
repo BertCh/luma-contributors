@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFieldSubset} from '../../analysis-core/kernels/construction-snapshot';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validatePermutationStatusKeys} from '../permutation-inference/permutation-cause-status';
 import {
+  getWeightsPortKeys,
   snapshotWeightsFields,
   snapshotWeightsPort
 } from '../spatial-weights/weights-construction-snapshot';
 
+type StatusValidation = {kind: 'analytic' | 'permutation'; id: string};
+
+const ANALYTIC_STATUS_FIELDS = ['invalidCount', 'overflow', 'candidateOverflow'] as const;
+
 /** @internal Capture the declared analytic/adapter metadata, preserving resident GPU contents. */
 export function snapshotSpatialAutocorrelationProps<T extends object>(
   value: T,
-  permutationInferenceDefaultId?: string
+  statusOptions?: {kind: StatusValidation['kind']; defaultId: string}
 ): T {
   const props = snapshotWeightsFields(value, [
     'id',
@@ -49,9 +56,7 @@ export function snapshotSpatialAutocorrelationProps<T extends object>(
     ...(props.weights ? {weights: snapshotWeightsPort(props.weights)} : {}),
     output: snapshotOutput(
       props.output,
-      permutationInferenceDefaultId === undefined
-        ? undefined
-        : (props.id ?? permutationInferenceDefaultId)
+      statusOptions && {kind: statusOptions.kind, id: props.id ?? statusOptions.defaultId}
     ),
     ...(props.additionalVariables
       ? {
@@ -68,7 +73,7 @@ export function snapshotSpatialAutocorrelationProps<T extends object>(
 
 function snapshotOutput(
   value: object,
-  permutationInferenceId?: string,
+  statusValidation?: StatusValidation,
   isInference = false
 ): object {
   const output = snapshotWeightsFields(value, [
@@ -104,9 +109,9 @@ function snapshotOutput(
     'joinCounts',
     'counts'
   ]) as {status?: object; inference?: object};
-  if (isInference && permutationInferenceId !== undefined && output.status)
+  if (isInference && statusValidation?.kind === 'permutation' && output.status)
     validatePermutationStatusKeys(
-      permutationInferenceId,
+      statusValidation.id,
       output.status,
       true,
       'output.inference.status'
@@ -114,22 +119,51 @@ function snapshotOutput(
   return Object.freeze({
     ...output,
     // Descriptive LOSH's status is a row view; other contributors use a map of scalar views.
-    ...(output.status && !('buffer' in output.status)
+    ...(output.status && (statusValidation?.kind === 'analytic' || !('buffer' in output.status))
       ? {
-          status: snapshotWeightsFields(output.status, [
-            'overflow',
-            'candidateOverflow',
-            'complete',
-            'invalidCount',
-            'weightsOverflow',
-            'neighborOverflow',
-            'invalidInput',
-            ...(isInference ? (['ineligibleCount'] as const) : ([] as const))
-          ])
+          status:
+            statusValidation?.kind === 'analytic'
+              ? snapshotAnalyticStatus(statusValidation.id, output.status)
+              : snapshotWeightsFields(output.status, [
+                  'overflow',
+                  'candidateOverflow',
+                  'complete',
+                  'invalidCount',
+                  'weightsOverflow',
+                  'neighborOverflow',
+                  'invalidInput',
+                  ...(isInference ? (['ineligibleCount'] as const) : ([] as const))
+                ])
         }
       : {}),
     ...(output.inference
-      ? {inference: snapshotOutput(output.inference, permutationInferenceId, true)}
+      ? {
+          inference: snapshotOutput(
+            output.inference,
+            statusValidation?.kind === 'permutation' ? statusValidation : undefined,
+            true
+          )
+        }
       : {})
   });
+}
+
+function snapshotAnalyticStatus(id: string, status: object): object {
+  const writableFields: readonly PropertyKey[] = ANALYTIC_STATUS_FIELDS;
+  const snapshot = snapshotWeightsFields(status, ANALYTIC_STATUS_FIELDS);
+  const unsupportedFields = getWeightsPortKeys(status).filter(
+    name => !writableFields.includes(name)
+  );
+  const unsupported = captureConstructionFieldSubset(
+    status as Partial<Record<PropertyKey, unknown>>,
+    unsupportedFields
+  );
+  for (const name of unsupportedFields) {
+    validateRequirement(
+      id,
+      unsupported[name] === undefined,
+      `output.status.${String(name)} has no writer`
+    );
+  }
+  return snapshot;
 }

@@ -38,7 +38,7 @@ export type GPURasterSamplingOutput = {
   /** Sampled value per point; NaN outside the extent, for nodata results and for inactive rows. */
   values: GraphDataView<'float32'>;
   /** Optional `1` where the sampled value is not NaN, otherwise `0`. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
 };
 
 /**
@@ -131,24 +131,18 @@ export class GPURasterSampling implements GPUCommandNodeProducer {
     }
     const capacity = props.positions.length;
     validateRasterSamplingView(id, 'output.values', output.values, 'float32', capacity);
-    if (output.outputValidity) {
-      validateRasterSamplingView(
-        id,
-        'output.outputValidity',
-        output.outputValidity,
-        'uint32',
-        capacity
-      );
+    if (output.validity) {
+      validateRasterSamplingView(id, 'output.validity', output.validity, 'uint32', capacity);
     }
     validateRasterWritableBuffers(id, {
       'output.values': output.values,
-      'output.outputValidity': output.outputValidity
+      'output.validity': output.validity
     });
     validateGraphOutputsDisjointFromInputs(
       id,
       {
         'output.values': output.values,
-        'output.outputValidity': output.outputValidity
+        'output.validity': output.validity
       },
       {
         ...getNamedRasterSamplingInputViews(props.values),
@@ -183,7 +177,7 @@ export class GPURasterSampling implements GPUCommandNodeProducer {
       props.pointCount,
       props.parameters,
       output.values,
-      output.outputValidity
+      output.validity
     ]);
     const source = getRasterAlgebraInputNodes(graph, `${id}-source`, props.values, props.grid);
     const bindings: WGSLKernelBinding[] = [
@@ -200,10 +194,10 @@ export class GPURasterSampling implements GPUCommandNodeProducer {
       {name: 'params', view: props.parameters, type: 'f32', access: 'read'},
       {name: 'valuesOut', view: output.values, type: 'f32', access: 'read_write'}
     );
-    if (output.outputValidity) {
+    if (output.validity) {
       bindings.push({
         name: 'validityOut',
-        view: output.outputValidity,
+        view: output.validity,
         type: 'u32',
         access: 'read_write'
       });
@@ -232,7 +226,7 @@ const POINT_CAPACITY: u32 = ${props.positions.length}u;`,
     );
   }
   valuesOut[valuesOutOffset + index] = result;
-  ${output.outputValidity ? 'validityOut[validityOutOffset + index] = select(1u, 0u, isNaNValue(result));' : ''}`
+  ${output.validity ? 'validityOut[validityOutOffset + index] = select(1u, 0u, isNaNValue(result));' : ''}`
       })
     ];
   }

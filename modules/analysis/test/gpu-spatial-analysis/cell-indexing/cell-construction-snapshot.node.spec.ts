@@ -266,7 +266,7 @@ it('captures all thirteen owned late-reading cell constructors while retaining l
         cellCapacity: 2,
         output: {
           cells: view('uint32x2', 2),
-          counts: view('uint32', 2),
+          rowCount: view('uint32', 2),
           status: {...status(), invalidCount: view('uint32')}
         }
       },

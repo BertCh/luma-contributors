@@ -10,6 +10,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
@@ -33,6 +34,7 @@ import {
 import {GPU_LINE_SEGMENTIZE_PARAMETER_LENGTH} from './line-segmentize-parameters';
 import {type GPULineCoordinateSystem, type GPULineGeometryOutput} from './line-segmentize-types';
 import {
+  captureLineGeometryOutput,
   createLineGeometryCountNode,
   getLineGeometryOutputViews,
   validateLineGeometryOutput
@@ -136,8 +138,25 @@ export class GPULineSegmentize implements GPUCommandNodeProducer {
   readonly radius: number;
   /** Resolved compile-time piece cap. */
   readonly maximumPieceCount: number;
+  private readonly separateSourceRows: boolean;
 
   constructor(props: GPULineSegmentizeProps) {
+    const fields = captureConstructionFields(props, [
+      'id',
+      'positions',
+      'lineOffsets',
+      'spatialContext',
+      'maximumPieceCount',
+      'closedLines',
+      'parameters',
+      'output'
+    ]);
+    props = Object.freeze({
+      ...fields,
+      output: captureLineGeometryOutput(fields.id ?? 'line-segmentize', fields.output, {
+        writesApproximation: true
+      })
+    });
     this.id = props.id ?? 'line-segmentize';
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(
@@ -147,6 +166,12 @@ export class GPULineSegmentize implements GPUCommandNodeProducer {
     );
     this.coordinateSystem =
       this.spatialContext.coordinateSpace === 'longitude-latitude' ? 'spherical' : 'planar';
+    this.separateSourceRows = Boolean(
+      props.closedLines &&
+        this.coordinateSystem === 'spherical' &&
+        props.output.measures &&
+        props.output.sourceRows
+    );
     this.radius = getGPUGreatCircleRadius(this.spatialContext) ?? 1;
     this.maximumPieceCount =
       props.maximumPieceCount ?? GPU_LINE_SEGMENTIZE_DEFAULT_MAXIMUM_PIECE_COUNT;
@@ -177,7 +202,9 @@ export class GPULineSegmentize implements GPUCommandNodeProducer {
         `${id} parameters must hold ${GPU_LINE_SEGMENTIZE_PARAMETER_LENGTH} float32 values`
       );
     }
-    validateLineGeometryOutput(id, props.output, props.lineOffsets.length - 1, true);
+    validateLineGeometryOutput(id, props.output, props.lineOffsets.length - 1, {
+      separateSourceRows: this.separateSourceRows
+    });
     validateGraphOutputsDisjointFromInputs(id, getLineGeometryOutputViews(props.output), [
       props.positions,
       props.lineOffsets,
@@ -193,7 +220,7 @@ export class GPULineSegmentize implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {props, id, coordinateSystem, radius} = this;
+    const {props, id, coordinateSystem, radius, separateSourceRows} = this;
     const {output} = props;
     validateGraphChunkBindingRanges(
       graph,
@@ -219,9 +246,6 @@ export class GPULineSegmentize implements GPUCommandNodeProducer {
       coordinateSystem === 'spherical'
         ? createTransientView(graph, `${id}-row-shifts`, 'float32', rowCount)
         : undefined;
-    const separateSourceRows = Boolean(
-      props.closedLines && rowShifts && rowMeasures && output.sourceRows
-    );
     const nodes: GPUCommandNode<Parameters>[] = [];
     if (rowMeasures || rowShifts) {
       nodes.push(

@@ -67,8 +67,9 @@ coverage without `selectCount` first minimizes the facilities needed to cover ev
 then maximizes the demand with at least two covering facilities at that count. Supplying a count
 instead fixes that count. P-dispersion maximizes the minimum selected pair distance and requires
 symmetric costs and at least two facilities. Capacitated p-median assigns whole demand rows,
-minimizing demand-weighted distance with individual capacity constraints. Assignments are published
-only for capacitated p-median; other modes leave the assignment sentinel intact.
+minimizing demand-weighted distance with individual capacity constraints. A facility's exact sum
+of nonnegative float32 demand must be at most its float32 capacity. Assignments are published only
+for capacitated p-median; other modes leave the assignment sentinel intact.
 
 All modes enforce at most 16 facilities, 64 total demand rows and 1,048,576 total candidates
 at construction. The candidate space is `2^facilityCount` for backup coverage and p-dispersion,
@@ -78,7 +79,8 @@ facility, p-median accepts 64 demand rows and rejects 65 even though the candida
 a larger candidate space or more demand rows.
 
 Candidates are scored independently in batches that reuse one score buffer. Each candidate
-retains input row order for floating-point sums and capacity checks. Hierarchical reductions select
+retains input row order for float32 objective sums. Capacity comparisons use a bounded integer
+comparison near capacity or at extreme demand magnitudes. Hierarchical reductions select
 the lowest original candidate index on objective ties, including ties across batches. A partial
 `maximumCandidates` still examines exactly the original enumeration prefix; batch padding does
 not count as examined work. Every encoding resets the cursor, incumbent and validation status.
@@ -106,7 +108,7 @@ velocity. Missing positions produce prediction-only steps after initialization; 
 invented before the first measurement. Nonfinite timestamps or backward time produce invalid
 estimates and reset initialization. Equal timestamps are supported as repeated measurements.
 The raw observations, filtered outputs and optional smoothed outputs remain separate. For both
-estimation and restriction, offsets must form a complete nondecreasing partition: first offset zero,
+estimation and restriction, `trackOffsets` must form a complete nondecreasing partition: first offset zero,
 last offset observation count, and every intermediate offset inside that range. Overlapping or
 incomplete partitions are outside the input contract; outputs outside supplied track spans are not
 implicitly initialized.
@@ -122,15 +124,15 @@ RTS fallback=8. A singular or nonfinite backward solve, or a nonfinite backward 
 retains both the filtered state and filtered covariance for that row and marks bit 8. The next
 backward step consumes that retained row. Noise units must match coordinates and
 relative seconds. Subtract a nearby epoch before converting timestamps to f32. Far from one epoch,
-pass `times` as `uint32x2` Int64 `(low, high)` words instead: each step is differenced exactly and
+pass `timestamps` as `uint32x2` Int64 `(low, high)` words instead: each step is differenced exactly and
 only then converted to f32, so 10 Hz samples stay 0.1 s apart however far they are from the epoch.
 Set `timeUnitsPerSecond` (default 1, for example 1000 for epoch milliseconds) so the model keeps
-running in seconds. Restriction word `times` need a per-frame `timeOrigin` (`[low, high]` uint32):
+running in seconds. Restriction word `timestamps` need a per-frame `timeOrigin` (`[low, high]` uint32):
 `minimumTime`, `maximumTime` and the output intervals are f32 relative to it, so keep the origin
 near the window. `maximumGap` is always in the timestamps' unit: relative seconds for f32 Kalman
-times, the word unit (for example milliseconds) for word times. 0 means no limit in both contributors.
+`timestamps`, the word unit (for example milliseconds) for word times. 0 means no limit in both contributors.
 Kalman and restriction also read the trajectory port (`timestamps`, `trackOffsets`) with an optional
-`temporalContext`; Kalman then takes `timeUnitsPerSecond` from `context.unit`, for float32 times too.
+`temporalContext`; Kalman then takes `timeUnitsPerSecond` from `context.unit`, for float32 `timestamps` too.
 Both also take an optional `spatialContext` that resolves to planar coordinates (the default); a
 longitude-latitude, grid or topology context throws at construction. Kalman and a restriction with
 a distance predicate additionally need the native metric and reject `local-lambert-equal-area` frames.
@@ -337,12 +339,12 @@ into an explicit local east/north plane and subtracts a bigint epoch before floa
 Its `spatialContext` describes planar meters; `projection.origin` is a captured longitude/latitude
 degree tuple. It performs no filtering or GPU readback.
 
-The two time columns have different metadata and are alternative Kalman `times` bindings:
+The two time columns have different metadata and are alternative Kalman `timestamps` bindings:
 
 | Prepared column | Graph format and binding | Unit and absolute origin |
 | --- | --- | --- |
-| `times` | scalar `float32`, bind as Kalman `times` | Elapsed **seconds**; `timesMetadata` retains exact `epochTicks` and `epochUnitsPerSecond` |
-| `timeWords` | `uint32x2`, bind as Kalman `times` | Absolute source ticks in signed Int64 `(low, high)` words; `timeWordsTemporalContext` describes the source tick unit |
+| `times` | scalar `float32`, bind as Kalman `timestamps` | Elapsed **seconds**; `timesMetadata` retains exact `epochTicks` and `epochUnitsPerSecond` |
+| `timeWords` | `uint32x2`, bind as Kalman `timestamps` | Absolute source ticks in signed Int64 `(low, high)` words; `timeWordsTemporalContext` describes the source tick unit |
 
 For source timestamps `[1000500n, 1001500n]`, choose `epoch: 1000500n` and
 `unitsPerSecond: 1000n`. Preparation gives `times = [0, 1]` and
@@ -367,9 +369,9 @@ export function getPreparedKalmanTimeBindings(
   elapsedTimesView: GraphDataView<'float32'>,
   absoluteTimeWordsView: GraphDataView<'uint32x2'>
 ) {
-  const elapsedTimeBinding = {times: elapsedTimesView}; // seconds; default tick rate 1
+  const elapsedTimeBinding = {timestamps: elapsedTimesView}; // seconds; default tick rate 1
   const absoluteTimeBinding = {
-    times: absoluteTimeWordsView,
+    timestamps: absoluteTimeWordsView,
     temporalContext: prepared.timeWordsTemporalContext, // int64-words, millisecond, Unix epoch
     timeUnitsPerSecond: 1000
   };
@@ -413,11 +415,18 @@ track. Repeated segment endpoints may appear in adjacent intervals. Zero common 
 unsupported gap interiors are unknown, never bridged. This is planar within-distance (distance zero
 also supports equality), not the full set of MobilityDB temporal predicates.
 
-`addTrackQualityRecipe` bit 4 (`excessiveSpeed`) is by default the step-speed test documented in the
-recipe contract, so the valid fix after an outlier is also flagged. Set
-`speedOutlierMode: 'point-centred'` for an outlier test on the fix: a fix is flagged only when the
-speed test fails on both adjacent steps, and a track-end fix when its single step fails and the next
-step inward does not. A single pass does not catch two consecutive displaced fixes.
+`addTrackQualityRecipe` defaults to `speedOutlierMode: 'point-centred'` for bit 4 (`excessiveSpeed`).
+An interior fix is flagged when both adjacent steps fail the speed test. An endpoint is flagged when
+its only step fails and the next step inward is absent or passes. Both endpoints of a fast two-fix
+track are flagged because that one step cannot distinguish between them. A one-fix track has no
+speed flag. Two consecutive interior fixes displaced together can both escape detection in a single
+pass if the step between them passes.
+
+Set `speedOutlierMode: 'step'` to audit arriving segments. Each failing step flags its destination,
+including the recovery fix after an isolated outlier. The first row has no arriving step. The
+recipe accepts `'point-centred'` and `'step'` and rejects other mode values at construction.
+Omitting the mode can change speed flags and per-track counts for callers that relied on the
+previous step default.
 
 ## Directed edge-position routing example
 

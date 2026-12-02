@@ -76,12 +76,12 @@ function createProps(
       {
         values: view('float32', 10),
         statistics,
-        output: {counts: view('uint32', 4), means: view('float32', 4)}
+        output: {validCount: view('uint32', 4), mean: view('float32', 4)}
       }
     ],
     output: {
       keys: view('uint32', 4),
-      counts: view('uint32', 4),
+      rowCount: view('uint32', 4),
       status: {count: view('uint32', 1), overflow: view('uint32', 1)}
     },
     ...overrides
@@ -112,12 +112,12 @@ it.each([512, 513])('unique-only count keeps the exact workload for %i rows', ro
       {
         values: createTransientView(graph, 'values', 'float32', rowCount),
         statistics: ['uniqueCount'],
-        output: {uniqueCounts}
+        output: {uniqueCount: uniqueCounts}
       }
     ],
     output: {
       keys: createTransientView(graph, 'keys-output', 'uint32', capacity),
-      counts: createTransientView(graph, 'counts-output', 'uint32', capacity),
+      rowCount: createTransientView(graph, 'counts-output', 'uint32', capacity),
       status: {
         count: createTransientView(graph, 'count', 'uint32', 1),
         overflow: createTransientView(graph, 'overflow', 'uint32', 1)
@@ -182,8 +182,8 @@ it('oracle: textbook statistics of 1, 2, 3, 4', () => {
     fractions: [0, 0.25, 1],
     sumScale: 65536
   });
-  expect(sample.count).toBe(4);
-  expect(sample.sum).toBe(10n * 65536n);
+  expect(sample.validCount).toBe(4);
+  expect(sample.fixedPointSum).toBe(10n * 65536n);
   expect(sample.mean).toBe(2.5);
   expect(sample.variance).toBeCloseTo(5 / 3, 12);
   expect(sample.skewness).toBeCloseTo(0, 12);
@@ -208,14 +208,14 @@ it('oracle: non-finite values, -0, ties, empty and single-value groups', () => {
   };
   // The mode of {3, 1, 1, 3, 2} ties between 1 and 3 and resolves to the smallest value.
   const tie = computeColumnStatistics([3, 1, NaN, 1, 3, Infinity, 2], options);
-  expect([tie.count, tie.mode, tie.uniqueCount]).toEqual([5, 1, 3]);
+  expect([tie.validCount, tie.mode, tie.uniqueCount]).toEqual([5, 1, 3]);
   const zero = computeColumnStatistics([-0, 0, -0], options);
   expect(Object.is(zero.minimum, 0)).toBe(true);
   expect(zero.uniqueCount).toBe(1);
   expect(Object.is(zero.median, 0)).toBe(true);
   const empty = computeColumnStatistics([NaN, -Infinity], options);
-  expect(empty.count).toBe(0);
-  expect(empty.sum).toBe(0n);
+  expect(empty.validCount).toBe(0);
+  expect(empty.fixedPointSum).toBe(0n);
   expect(Number.isNaN(empty.mean) && Number.isNaN(empty.median) && Number.isNaN(empty.mode)).toBe(
     true
   );
@@ -241,7 +241,7 @@ it('oracle: keys, masks, reserved keys, capacity and z-scores', () => {
     capacity: 1
   });
   expect(result.requiredCount).toBe(2);
-  expect(result.groups.map(group => [group.key, group.count])).toEqual([[2n, 2]]);
+  expect(result.groups.map(group => [group.key, group.rowCount])).toEqual([[2n, 2]]);
   expect(result.groups[0].columns[0].mean).toBe(15);
   // Group 2 has values 10 and 20: sd = sqrt(50), z = +-1/sqrt(2).
   expect(result.zScores[0][1]).toBeCloseTo(-Math.SQRT1_2, 12);
@@ -280,7 +280,7 @@ it('GPUGroupStatistics validates props', () => {
     graph => ({
       output: {
         keys: view(graph, 'uint32x2', 4),
-        counts: view(graph, 'uint32', 4),
+        rowCount: view(graph, 'uint32', 4),
         status: {count: view(graph, 'uint32', 1), overflow: view(graph, 'uint32', 1)}
       }
     }),
@@ -290,7 +290,7 @@ it('GPUGroupStatistics validates props', () => {
     graph => ({
       output: {
         keys: view(graph, 'uint32', 4),
-        counts: view(graph, 'uint32', 3),
+        rowCount: view(graph, 'uint32', 3),
         status: {count: view(graph, 'uint32', 1), overflow: view(graph, 'uint32', 1)}
       }
     }),
@@ -300,7 +300,7 @@ it('GPUGroupStatistics validates props', () => {
     graph => ({
       output: {
         keys: view(graph, 'uint32', 4),
-        counts: view(graph, 'uint32', 4),
+        rowCount: view(graph, 'uint32', 4),
         status: {count: view(graph, 'uint32', 0), overflow: view(graph, 'uint32', 1)}
       }
     }),
@@ -312,7 +312,7 @@ it('GPUGroupStatistics validates props', () => {
         {
           values: view(graph, 'float32', 9),
           statistics: ['count'],
-          output: {counts: view(graph, 'uint32', 4)}
+          output: {validCount: view(graph, 'uint32', 4)}
         }
       ]
     }),
@@ -324,11 +324,11 @@ it('GPUGroupStatistics validates props', () => {
         {
           values: view(graph, 'float32', 10),
           statistics: ['mean'],
-          output: {counts: view(graph, 'uint32', 4)}
+          output: {validCount: view(graph, 'uint32', 4)}
         }
       ]
     }),
-    /output.counts requires statistic 'count'|statistic 'mean' needs output.means/
+    /output.validCount requires statistic 'count'|statistic 'mean' needs output.mean/
   );
   expectThrows(
     graph => ({
@@ -340,7 +340,7 @@ it('GPUGroupStatistics validates props', () => {
         }
       ]
     }),
-    /statistic 'median' needs output.medians/
+    /statistic 'median' needs output.median/
   );
   expectThrows(
     graph => ({
@@ -385,7 +385,7 @@ it('GPUGroupStatistics validates props', () => {
       columns: Array.from({length: 5}, () => ({
         values: view(graph, 'float32', 10),
         statistics: ['count'] as const,
-        output: {counts: view(graph, 'uint32', 4)}
+        output: {validCount: view(graph, 'uint32', 4)}
       }))
     }),
     /at most 4 columns/
@@ -395,10 +395,17 @@ it('GPUGroupStatistics validates props', () => {
     const keys = view(graph, 'uint32', 10);
     return {
       keys,
+      columns: [
+        {
+          values: view(graph, 'float32', 10),
+          statistics: ['count'] as const,
+          output: {validCount: view(graph, 'uint32', 10)}
+        }
+      ],
       output: {
-        keys: view(graph, 'uint32', 4),
-        counts: view(graph, 'uint32', 4),
-        status: {count: keys, overflow: view(graph, 'uint32', 1)}
+        keys: view(graph, 'uint32', 10),
+        rowCount: keys,
+        status: {count: view(graph, 'uint32', 1), overflow: view(graph, 'uint32', 1)}
       }
     };
   }, /must not share buffers/);
@@ -434,20 +441,20 @@ it('GPUGroupStatistics emits deterministic nodes for every statistic', () => {
           'zScore'
         ],
         output: {
-          counts: view('uint32', 5),
-          sums: view('uint32x2', 5),
-          sumValues: view('float32', 5),
-          means: view('float32', 5),
-          minimums: view('float32', 5),
-          maximums: view('float32', 5),
-          variances: view('float32', 5),
-          standardDeviations: view('float32', 5),
+          validCount: view('uint32', 5),
+          fixedPointSum: view('uint32x2', 5),
+          sum: view('float32', 5),
+          mean: view('float32', 5),
+          minimum: view('float32', 5),
+          maximum: view('float32', 5),
+          variance: view('float32', 5),
+          standardDeviation: view('float32', 5),
           skewness: view('float32', 5),
           kurtosis: view('float32', 5),
-          medians: view('float32', 5),
+          median: view('float32', 5),
           quantiles: view('float32', 15),
           modes: view('float32', 5),
-          uniqueCounts: view('uint32', 5),
+          uniqueCount: view('uint32', 5),
           zScores: view('float32', 12)
         }
       },
@@ -459,7 +466,7 @@ it('GPUGroupStatistics emits deterministic nodes for every statistic', () => {
     ],
     output: {
       keys: view('uint32x2', 5),
-      counts: view('uint32', 5),
+      rowCount: view('uint32', 5),
       status: {
         count: view('uint32', 1),
         overflow: view('uint32', 1),
@@ -516,12 +523,12 @@ it('GPUGroupStatistics bounds moment work by rows rather than group capacity', (
             {
               values: view('float32', rowCount),
               statistics: ['variance'],
-              output: {variances: view('float32', capacity)}
+              output: {variance: view('float32', capacity)}
             }
           ],
           output: {
             keys: view('uint32', capacity),
-            counts: view('uint32', capacity),
+            rowCount: view('uint32', capacity),
             status: {count: view('uint32', 1), overflow: view('uint32', 1)}
           }
         })
@@ -581,12 +588,12 @@ it('NAM-01 and ERG-104 resolve canonical ports without duplicate writes', () => 
         {
           values: view('float32', 3),
           statistics: ['percentiles', 'sum'] as const,
-          output: {quantiles, sums: view('uint32x2', 2), status: {sumOverflow}}
+          output: {quantiles, fixedPointSum: view('uint32x2', 2), status: {sumOverflow}}
         }
       ],
       output: {
         keys: view('uint32', 2),
-        counts: view('uint32', 2),
+        rowCount: view('uint32', 2),
         status: {count: view('uint32', 1), overflow: view('uint32', 1)}
       }
     };

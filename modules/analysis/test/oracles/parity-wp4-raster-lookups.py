@@ -286,8 +286,8 @@ def sampling_case(name, values, validity, coordinates, metadata, localOrigin, ex
     points = (coordinates*[stepX, stepY]+[originX-localOrigin[0], originY-localOrigin[1]]).astype(np.float32).astype(float)
     # Recompute reference coordinates from the actual uploaded bits, not pre-rounding positions.
     coordinates = (points-[originX-localOrigin[0], originY-localOrigin[1]])/[stepX, stepY]
-    settings = [(method, policy, len(points)) for method in ['nearest', 'bilinear', 'bicubic'] for policy in ['strict', 'renormalize']]
-    if extraFrames: settings += [('bicubic', 'renormalize', 7), ('nearest', 'strict', 0), ('bilinear', 'strict', len(points)+17), ('nearest', 'strict', len(points))]
+    settings = [(method, policy, len(points)) for method in ['nearest', 'bilinear', 'bicubic'] for policy in ['propagate', 'renormalize']]
+    if extraFrames: settings += [('bicubic', 'renormalize', 7), ('nearest', 'propagate', 0), ('bilinear', 'propagate', len(points)+17), ('nearest', 'propagate', len(points))]
     return dict(name=name, reference='scipy.ndimage.map_coordinates + composite scipy.interpolate.CubicHermiteSpline (Catmull-Rom)',
         grid=metadata, localOrigin=localOrigin, values=pack(values), validity=pack(validity), points=pack(points), pointCount=len(points),
         frames=[dict(method=method, noDataPolicy=policy, activeCount=activeCount,

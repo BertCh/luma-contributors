@@ -4,7 +4,7 @@
 
 import {expect, test} from 'vitest';
 import * as arrow from 'apache-arrow';
-import {GPUVector} from '@luma.gl/graph/gpu-data';
+import {makeResidentChartTestMask} from './utils/resident-chart-test-mask';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {requireTestDevice} from '../../analysis/test/utils/require-test-device';
 import {KeplerComputeSession} from '../src/session/compute-session';
@@ -266,7 +266,7 @@ test.each([
     const fence = device.createFence();
     try {
       await scopes.destroy(fence.signaled);
-      await filter.destroy(fence.signaled);
+      await filter.destroy();
       await session.destroy(fence.signaled);
     } finally {
       fence.destroy();
@@ -306,13 +306,7 @@ test('calendar charts group nulls at epoch, exclude invalid dates and bound card
         dimensions: [],
         workingMemoryBudgetBytes: 8 * 1024 * 1024
       });
-      const sourceMask = new GPUVector({
-        name: 'selected',
-        type: 'data',
-        format: 'uint32',
-        data: dataset.value.columns['selected'].data,
-        ownsData: false
-      });
+      const sourceMask = makeResidentChartTestMask('selected', dataset.value.columns['selected']);
       const scopes = new GPUKeplerSelectionScopes({
         device,
         rows: dataset.value.timeColumns['time'].timestamps,

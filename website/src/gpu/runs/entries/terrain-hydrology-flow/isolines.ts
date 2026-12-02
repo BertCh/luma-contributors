@@ -7,6 +7,7 @@
 
 import {
   getGPUIsolinesParameterValues,
+  GPU_ISOLINES_PARAMETER_LENGTH,
   GPUIsolines
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
@@ -30,10 +31,13 @@ export default defineOperationRun({
     cursorValue: null as number | null
   }),
   build(builder, inputs) {
-    const values = builder.upload('values', 'float32', inputs.valuesBottomUp);
-    const display = builder.upload('display', 'float32', inputs.valuesTopDown);
+    const values = builder.upload('values', 'float32', inputs.values);
     const levels = builder.allocate('levels', 'float32', LEVEL_CAPACITY);
-    const parameterBuffer = builder.allocate('parameters', 'float32', 12);
+    const parameterBuffer = builder.allocate(
+      'parameters',
+      'float32',
+      GPU_ISOLINES_PARAMETER_LENGTH
+    );
     const segments = builder.allocate('segments', 'float32x4', SEGMENT_CAPACITY);
     const segmentCount = builder.allocate('segment-count', 'uint32', 1);
     builder.graph.add(
@@ -54,7 +58,11 @@ export default defineOperationRun({
     );
     // The contour through the cursor is a second run of the operation with that one level.
     const cursorLevel = builder.allocate('cursor-level', 'float32', LEVEL_CAPACITY);
-    const cursorParameters = builder.allocate('cursor-parameters', 'float32', 12);
+    const cursorParameters = builder.allocate(
+      'cursor-parameters',
+      'float32',
+      GPU_ISOLINES_PARAMETER_LENGTH
+    );
     const cursorSegments = builder.allocate('cursor-segments', 'float32x4', SEGMENT_CAPACITY);
     const cursorCount = builder.allocate('cursor-count', 'uint32', 1);
     builder.graph.add(
@@ -75,24 +83,22 @@ export default defineOperationRun({
       })
     );
     return {
-      outputs: {display, segments, segmentCount, cursorSegments, cursorCount},
+      outputs: {display: values, segments, segmentCount, cursorSegments, cursorCount},
       update: current => {
         const anchor = inputs.cursorValue;
         levels.write(
           anchor === null
-            ? getLevels(current.interval, current.interval)
-            : getLevelsAround(anchor, current.interval)
+            ? getLevels(current['interval'], current['interval'])
+            : getLevelsAround(anchor, current['interval'])
         );
         parameterBuffer.write(
           getGPUIsolinesParameterValues(
-            {levelCount: Math.round(current.levelCount), extent: inputs.extent},
+            {levelCount: Math.round(current['levelCount'])},
             inputs.grid
           )
         );
-        cursorLevel.write(Float32Array.of(anchor ?? current.interval));
-        cursorParameters.write(
-          getGPUIsolinesParameterValues({levelCount: 1, extent: inputs.extent}, inputs.grid)
-        );
+        cursorLevel.write(Float32Array.of(anchor ?? current['interval']));
+        cursorParameters.write(getGPUIsolinesParameterValues({levelCount: 1}, inputs.grid));
       }
     };
   },
@@ -109,7 +115,7 @@ export default defineOperationRun({
       return {
         rerun: changed,
         glyphs: [{shape: 'crosshair', at: [pointer.x, pointer.y]}],
-        readout: `level ${value.toFixed(1)} · interval ${values.interval}`
+        readout: `level ${value.toFixed(1)} · interval ${values['interval']}`
       };
     }
   },

@@ -54,7 +54,7 @@ it('executed group gates count the first unchanged round, including short groups
         id: 'group',
         operation: 'GPUCostDistance',
         state,
-        maxIterations: 100,
+        maximumIterations: 100,
         groupSize
       });
       const memory = createCPUGraphMemory();
@@ -120,7 +120,7 @@ it('executed continuation gates retain completed rounds, stop at the execution b
         width: 48,
         height: 1,
         cellSizeMode: 'uniform',
-        maxIterations: 3,
+        maximumIterations: 3,
         continuation: {state: persistent}
       },
       false
@@ -135,7 +135,7 @@ it('executed continuation gates retain completed rounds, stop at the execution b
       id: 'gate',
       operation: 'GPUCostDistance',
       state: relaxation.state,
-      maxIterations: 3,
+      maximumIterations: 3,
       groupSize
     });
     const memory = createCPUGraphMemory();

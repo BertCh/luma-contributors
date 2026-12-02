@@ -559,7 +559,8 @@ A coefficient's observed spread and every requested permuted spread must be fini
 pseudo p-value, exceedance count or simulated z score is published. If any is undefined, those
 three fields are NaN. An undefined simulation is never treated as a non-exceedance. The simulated
 mean and population standard deviation remain diagnostic summaries of the finite draws;
-`summary.failedFitCount` still counts failed local refits. For example, eight included locations
+`summary.failedFitCount` sums failed local refits exactly and rounds the total once to the nearest
+float32 value, with ties to even. For example, eight included locations
 with five wholly failed permutations report 40 failed refits and NaN inference, rather than
 an apparently significant `1 / 6` p-value. Clearing the failure on a later encoding restores
 the usual add-one inference. A per-frame permutation count outside `[1, maximumPermutations]`
@@ -568,7 +569,17 @@ No simulated draws run for an invalid request: the observed distribution row rem
 all simulated rows are cleared to NaN, and simulated mean/SD are NaN. Simulated moments are
 centered on the first finite draw, so identical nonzero draws give SD zero and z NaN.
 
-The observed and permuted spread merges preserve their historical serial order through 4,096 tiles.
+Observed and permuted spreads use power-of-two scaling when deviations risk overflow or
+underflow. Extreme coefficients are scaled before subtraction, and tile merges carry one scale
+word per column for both spread moments. The simulated mean, standard deviation and z score
+then use ordinary float32 arithmetic: at extreme spread scales they can overflow or underflow
+(SD Infinity or 0, z 0 or NaN), and the z numerator uses the rounded simulated mean, so two
+adjacent simulated spreads `[1, 1 + 2^-23]` give z `0` and `2` rather than `-1` and `1` (roadmap
+FIX-GWR-FINISH-SCALE). An observed coefficient
+anchor with magnitude at least `2^24` can erase small differences between permuted estimates.
+For that column, each draw centers on its first compacted location's refitted coefficient,
+or on zero if that location cannot be fit. The merges preserve the serial order through
+4,096 tiles.
 Above that, they use the hierarchical pairwise order described below for row-tile reductions. The
 per-batch partial budget and device binding limits can bind before the `2^24` tile limit.
 Batch sizing budgets four commands per batch above 4,096 tiles (including the group pass),
@@ -592,8 +603,9 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGeographical
 - Packer: `getGPUGeographicallyWeightedRegressionParameterValues(settings, maximumBandwidthCount?)`, writes `getGPUGeographicallyWeightedRegressionParameterLength(...)` `float32` values.
   - Input port: `bandwidthParameters`.
   - `maximumBandwidthCount` (`number`): Ladder capacity of the contributor (its `maximumBandwidthCount`).
-- Packer: `getGPUPermutationParameterValues(settings, options?)`, writes `GPU_PERMUTATION_PARAMETER_LENGTH` (4) `uint32` values.
+- Packer: `getGPUPermutationParameterValues(settings, {maximumPermutations})`, writes `GPU_PERMUTATION_PARAMETER_LENGTH` (4) `uint32` values.
   - Input port: `parameters`.
+  - This consumer reads only `seed`, `permutationCount`; other settings in the shared layout are ignored.
   - `options` (`{maximumPermutations?: number}`)
 
 Parameter-buffer settings packed by `getGPUGeographicallyWeightedRegressionParameterValues`:
@@ -611,8 +623,7 @@ Parameter-buffer settings packed by `getGPUPermutationParameterValues`:
 | Field | Type | Description |
 |---|---|---|
 | `seed` | `number` | Random seed, an integer in `[0, 2^53)`. Results are a pure function of the seed, the inputs and `permutationCount`, independent of the dispatch shape. Per frame. |
-| `permutationCount` | `number` | Number of permutations `P`, in `[1, maximumPermutations]` of the contributor. The count is never clamped: a value outside that range makes the kernels write NaN p-values and sets `output.status.invalidInput` if supplied. The global summary's `permutationCount` is NaN. Validate on the CPU with the contributor's `getParameterValues` or the `maximumPermutations` option of `getGPUPermutationParameterValues`. |
-| `significanceLevel` (optional) | `number` | Significance level for the local mask, strictly in (0, 1) after float32 rounding. Defaults to 0.05. Ignored by the global test. |
+| `permutationCount` | `number` | Integer number of permutations in `[1, maximumPermutations]`. Pass the contributor’s `maximumPermutations` to the packer to check this bound before uploading. For an invalid raw-buffer count, the test withholds inference and writes NaN to `summary.permutationCount`. The optional `output.status.approximation` is 1 for truncated Gaussian refits and 0 for bisquare or exact Gaussian refits. |
 
 {/* /parameters */}
 
@@ -1099,11 +1110,10 @@ n, infinityNorm)` (`= tr((I - rho W)^-1) = n + sum_q rho^q tr(W^q)`),
 `getSpatialLogDeterminantTruncationBound(rho, Q, n, infinityNorm)` and
 `getSpatialMultiplierTruncationBound(rho, Q, n, infinityNorm)`. Pass the traces' published normalization scale
 `infinityNorm` (including the all-zero fallback 1) for raw weights. A spectral radius alone cannot bound total multipliers
-on directed weights (a directed path has radius zero but nonzero omitted powers). WGSL generators
-`getSpatialLogDeterminantWGSL(Q, bindingName)`, `getSpatialMultiplierTraceWGSL(Q, bindingName, n)` and
-`getSpatialMultiplierTotalWGSL(Q, bindingName, n)` define `getSpatialLogDeterminant(rho)` and friends by
-Horner's rule over an f32 storage binding. The series require `|rho| * spectralRadius(W) < 1` (`|rho| < 1` for
-a row-standardized `W`) and are truncated. With `t = |rho| * infinityNorm < 1`, the log-determinant
+on directed weights (a directed path has radius zero but nonzero omitted powers). Internal WGSL
+generators evaluate the log determinant and multipliers using Horner's rule over an f32 storage
+binding. The series require `|rho| * spectralRadius(W) < 1` (`|rho| < 1` for a row-standardized `W`)
+and are truncated. With `t = |rho| * infinityNorm < 1`, the log-determinant
 error is below `n t^(Q+1) / ((Q+1)(1 - t))` and the multiplier error below `n t^(Q+1) / (1 - t)`.
 Choose `Q` from `t^Q` (`Q = 30` is accurate to 1e-9 at `t = 0.5` but needs about 300 terms at `t = 0.9`).
 
@@ -1164,6 +1174,14 @@ fit with a coefficient per row), `rhoIndex` (`predictorCount + 1` for the 2SLS t
 `traces: {powerTraces, powerSums, infinityNorm}` (the outputs of `GPUSpatialWeightsTraces`), optional `status` (a fit's `output.status.code`) and `rhoBound`
 (default 1), and `output: {impacts}`: `predictorCount * 3` f32 values `[direct, indirect, total]` per
 predictor.
+
+At zero dependence, the formulas reduce to the coefficient for direct and total impacts and zero
+for the indirect impact. If multiplying by the full multiplier risks float32 overflow, the GPU
+divides the multiplier by the row count before multiplying by the coefficient.
+When the full impacts nearly cancel, the GPU and `getSpatialLagImpactsFromTraces` (also used by
+the CPU operation) compute the indirect effect from the series of `powerSums[q] - powerTraces[q]`
+with a zero constant term. The GPU also uses that series when a full impact overflows, so the
+indirect impact can remain finite even when the total is infinite.
 
 Impacts are NaN when the fit `status` is nonzero, `rho` is not finite or
 `|rho| * infinityNorm >= rhoBound`. The bound applies to the scaled parameter: the default 1
@@ -1436,8 +1454,11 @@ CPU twins do not use trace tiling and retain their float64 reduction order.
   does not refine the coefficients as the two-stage kernel does). The check catches a search that ended away from a stationary point: a `rho`
   moved by 1e-4 on a high-fit scene, or by one standard error on an ordinary one, is status 3, and one moved
   by a fifth of a standard error is accepted. It shares the trace series with the search and cannot tell a
-  local maximum from the global one. The outputs are then NaN, except `residuals`, which keep those of the
-  rejected `rho`. `status.converged` (optional) is 1 for an interior maximum. A stationary maximum
+  local maximum from the global one. On stationarity rejection, both the GPU estimator and the CPU twin
+  publish status 3 and `status.converged = 0` when that port is requested. Every coefficient and inference
+  value in `table` and every field in `summary` other than the row count are NaN. The rejected
+  candidate's `residuals` and the defined weights-trace diagnostics are retained.
+  `status.converged` (optional) is 1 for an interior maximum. A stationary maximum
   exactly at either endpoint is a boundary candidate and reports `converged = 0`.
   Stationary endpoint minima do not increment the local-maximum count; a flat profile keeps
   one lower-bound candidate. A zero endpoint derivative does not replace an isolated interior maximum.
@@ -1498,6 +1519,14 @@ Equivalent representations preserve the panel-error outputs up to reduction roun
 to the panel's independent total-row, design and device limits. CPU panel-error forms accept
 both lengths without the GPU spectrum cap. See the [panel-error contract](./coverage-statistics.md#regimes-panels-and-sur)
 for its full Gaussian likelihood; panel-lag retains its distinct likelihood normalization.
+
+`getGPUSpatialPanelErrorMaximumLikelihoodModelResult` requires and returns the fitted `effects`.
+It reports `absorbedEffectCount` as `N` for `'unit'`, `T` for `'time'` and `N + T - 1` for `'twoWay'`.
+`parameterCount` adds the predictors and lambda. A successful fit must publish a balanced row
+count of at least two periods. When the producer withholds the count after failure, the reader
+preserves the fit status, the `NaN` row count and the unavailable fit statistics. For time and
+two-way fits with a withheld row count, supply `periodCount` to recover `absorbedEffectCount` and
+`parameterCount`. Without it, both counts are `NaN`. All three information criteria are `null`.
 
 `getGPUSpatialLagMaximumLikelihoodModelResult(readback, {predictorCount?, predictorNames?})` builds the shared
 `GPURegressionModelResult` (`kind: 'spatial-lag-maximum-likelihood'`, rows `CONSTANT`, predictors and `W_y` with role
@@ -1724,6 +1753,12 @@ the anchor after the centered solve; a large response intercept does not erase a
 The exact `y=1000000+x` regression checks slope 1 and zero residuals directly.
 It also checks changed units: scaling space by `a` and time ticks by `b` requires bandwidth
 `a*h` and time scale `tau*a²/b²` for the same fit. Adaptive neighbor counts stay unchanged.
+GTWR scales extreme coordinates before subtraction when needed and normalizes distances before
+squaring when their squared lengths can underflow or overflow. It carries the scale through
+bandwidth normalization when needed. Adaptive selection can use a kth distance outside the
+native float32 range. The grid also scales extreme bin extents to keep their
+reciprocals representable. It visits the full axis when its support bound could overflow, then
+checks the kernel weight for each candidate.
 Node specs interpret emitted WGSL; the headless companion checks dense and indexed fits against
 the same literals.
 GTWR and multiscale GTWR capture compile-time props, context metadata, nested output/status
@@ -1741,6 +1776,8 @@ The separate `temporal-gwr-audit.oracle.py` uses a simultaneous component block 
 balanced two-site fixture. It checks every output independently, including a nonzero first
 convergence score, the zero second score, selected parameter pairs, singleton-search status
 aggregation, masked rows and space/time/predictor rescaling.
+Initialization, component smoothing, and component bandwidth search share GTWR's scaled
+distance calculation for coordinate differences and squared lengths near the float32 limits.
 Multiscale GTWR refuses `gaussianCutoff` to keep the exact Gaussian/bisquare kernel in initialization
 and every component, and refuses `searchStructure` because component smoothing uses bounded
 exhaustive traversal. Omit those props for multiscale fitting; use
@@ -1788,6 +1825,14 @@ scalar `H_j` traces would give a different full-model effective parameter count.
 remain conditional on bandwidth history; bandwidth confidence intervals and full selection
 uncertainty are not provided.
 
+At extreme float32 magnitudes, GPU full inference accumulates residual squares exactly from
+the stored response and fitted values and rounds the variance once, with ties to even.
+It preserves representable subnormal variances. Scaling the smoother-derivative squares
+also preserves finite standard errors when an intermediate square would overflow.
+At and above the float32 round-to-nearest overflow midpoint (`2^128 - 2^103`), the residual
+variance in `inference.output.summary[2]` is infinity, inference status is 2, and standard
+errors and effective parameters are NaN.
+
 Planar bisquare and explicitly truncated Gaussian fits automatically use the shared GWR grid from
 1,024 rows. The square dimensions are `ceil(sqrt(rows / 8))`, capped at 1,024 per axis.
 `indexGridSize: false` forces the dense path. Untruncated Gaussian and great-circle
@@ -1814,6 +1859,10 @@ The independent [NumPy fixture generator](https://github.com/visgl/luma-contribu
 records the initialization and stopping differences and checks scalar selection plus coupled traces.
 
 MGWR construction uses exact logical lengths, unlike the capacity-prefix OLS/GWR outputs.
+The GPU contributor captures the settings and view bindings at construction, including the
+grid dimensions and the nested output and inference ports. Every lowering uses those bindings.
+The contributor rejects overlapping logical ranges among the writable outputs, including
+inference outputs supplied through inherited properties.
 For `n = response.length` and `p = predictorCount`, inputs are packed row-major predictors
 (`n * p`), `n` positions/responses and an optional `n`-row mask. `parameters` has capacity
 **at least `p + 2`**: tolerance followed by `p + 1` component bandwidths. When supplied,

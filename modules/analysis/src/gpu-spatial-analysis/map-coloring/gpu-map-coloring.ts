@@ -489,7 +489,7 @@ fn outranks(other: u32, otherDegree: u32, index: u32, rowDegree: u32, seed: u32)
           id: `${roundId}-gate`,
           operation: OPERATION,
           state,
-          maxIterations: maximumIterations
+          maximumIterations: maximumIterations
         })
       );
     }

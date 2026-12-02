@@ -324,7 +324,7 @@ export type GPUReliefShadingOutput = TerrainOutputSelection<{
   /** Packed RGBA8 color per pixel (`pack4x8unorm`, red in the low byte, alpha 255). */
   color?: GraphDataView<'uint32'>;
   /** Per-pixel 1 where every output is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
   /** Storage texture (`r32float` or `rgba32float`, channel 0) receiving the hillshade. */
   hillshadeTexture?: GraphTextureView<'r32float' | 'rgba32float'>;
   /** Storage texture (`r32float` or `rgba32float`, channel 0) receiving the relief. */
@@ -429,7 +429,7 @@ export class GPUReliefShading implements GPUCommandNodeProducer, GPURasterHaloSt
       !output.hillshade &&
       !output.relief &&
       !output.color &&
-      !output.outputValidity &&
+      !output.validity &&
       !output.hillshadeTexture &&
       !output.reliefTexture
     ) {
@@ -445,13 +445,7 @@ export class GPUReliefShading implements GPUCommandNodeProducer, GPURasterHaloSt
       validateTerrainIlluminationView(id, name, view, 'float32', pixelCount);
     }
     validateTerrainIlluminationView(id, 'output.color', output.color, 'uint32', pixelCount);
-    validateTerrainIlluminationView(
-      id,
-      'output.outputValidity',
-      output.outputValidity,
-      'uint32',
-      pixelCount
-    );
+    validateTerrainIlluminationView(id, 'output.validity', output.validity, 'uint32', pixelCount);
     validateRasterParameters(id, props.parameters, GPU_RELIEF_SHADING_PARAMETER_LENGTH);
     for (const [name, texture] of [
       ['output.hillshadeTexture', output.hillshadeTexture],
@@ -466,7 +460,7 @@ export class GPUReliefShading implements GPUCommandNodeProducer, GPURasterHaloSt
     this.rowDirection = resolveTerrainRowDirection(id, props.grid, props.rowDirection);
     validateRasterBuffersDistinct(
       id,
-      [output.hillshade, output.relief, output.color, output.outputValidity],
+      [output.hillshade, output.relief, output.color, output.validity],
       [
         ...getRasterBandViews(props.elevation),
         props.parameters,
@@ -484,7 +478,7 @@ export class GPUReliefShading implements GPUCommandNodeProducer, GPURasterHaloSt
     const needsComposition = Boolean(
       this.props.output.relief ||
         this.props.output.color ||
-        this.props.output.outputValidity ||
+        this.props.output.validity ||
         this.props.output.reliefTexture
     );
     validateTerrainBindings(
@@ -518,13 +512,13 @@ export class GPUReliefShading implements GPUCommandNodeProducer, GPURasterHaloSt
       output.hillshade,
       output.relief,
       output.color,
-      output.outputValidity
+      output.validity
     ]);
     const pixelCount = width * height;
     const borderMode = props.borderMode ?? 'clamp';
     const isOneSided = borderMode === 'one-sided';
     const needsCompose = Boolean(
-      output.relief || output.color || output.outputValidity || output.reliefTexture
+      output.relief || output.color || output.validity || output.reliefTexture
     );
     // The compose kernel reads calibrated elevation for the tint ramp, and the one-sided ring is
     // extrapolated from calibrated values.
@@ -695,7 +689,7 @@ ${getRasterGroundCellSizeWGSL(cellSizeMode, RELIEF_SHADING_GRID_SLOTS)}`,
         props.curvature,
         output.relief ?? output.reliefTexture,
         output.color,
-        output.outputValidity
+        output.validity
       ].filter(Boolean).length;
     const foldCurvature = needsCompose && Boolean(props.curvature) && composeBindingCount > 8;
     if (foldCurvature) {
@@ -725,7 +719,7 @@ ${getRasterGroundCellSizeWGSL(cellSizeMode, RELIEF_SHADING_GRID_SLOTS)}`,
           curvature: foldCurvature ? undefined : props.curvature,
           relief: reliefTarget,
           color: output.color,
-          validity: output.outputValidity
+          validity: output.validity
         })
       );
     }

@@ -619,7 +619,7 @@ export class GPUNetworkIsochrones implements GPUCommandNodeProducer {
     this.cellTableCapacity =
       cellOutline?.table?.cells.length ?? cellOutline?.tableCapacity ?? this.nodeCount;
     if (cellOutline) {
-      for (const name of ['sums', 'sumValues', 'minimums', 'maximums'] as const) {
+      for (const name of ['fixedPointSum', 'sum', 'minimum', 'maximum'] as const) {
         validateRequirement(
           id,
           !cellOutline.table?.[name],
@@ -793,7 +793,7 @@ export class GPUNetworkIsochrones implements GPUCommandNodeProducer {
             ...(!cellOutline.table
               ? {
                   'cellOutline table.cells': capacity * 8,
-                  'cellOutline table.counts': capacity * 4,
+                  'cellOutline table.rowCount': capacity * 4,
                   'cellOutline table.status.count': 4,
                   'cellOutline table.status.overflow': 4,
                   'cellOutline table.status.candidateOverflow': 4
@@ -852,12 +852,12 @@ export class GPUNetworkIsochrones implements GPUCommandNodeProducer {
     if (raster) {
       const {width, height} = raster;
       const pixelCount = width * height;
-      // The isobands read their extent from the per-frame parameters, so the grid only sizes them.
+      // Area pixels in the unit extent. The band parameter node packs the runtime world affine.
       const grid: GPURasterMetadata = {
         width,
         height,
-        affine: [1, 0, 0, 0, 1, 0],
-        pixelInterpretation: 'point'
+        affine: [1 / width, 0, 0, 0, 1 / height, 0],
+        pixelInterpretation: 'area'
       };
       const encoded = createTransientView(graph, `${id}-encoded`, 'uint32', pixelCount);
       const values =
@@ -1005,7 +1005,7 @@ export class GPUNetworkIsochrones implements GPUCommandNodeProducer {
       let cellFacilities: GraphDataView<'uint32'> | undefined;
       const table: GPUCellTable = cellOutline.table ?? {
         cells: createTransientView(graph, `${id}-reached-cells`, 'uint32x2', capacity),
-        counts: createTransientView(graph, `${id}-reached-counts`, 'uint32', capacity),
+        rowCount: createTransientView(graph, `${id}-reached-counts`, 'uint32', capacity),
         status: {
           count: createTransientView(graph, `${id}-reached-count`, 'uint32', 1),
           overflow: createTransientView(graph, `${id}-reached-overflow`, 'uint32', 1),
@@ -1220,11 +1220,11 @@ const ISOCHRONE_OPTION_FIELDS = {
     cellFacilities: true,
     table: {
       cells: true,
-      counts: true,
-      sums: true,
-      sumValues: true,
-      minimums: true,
-      maximums: true,
+      rowCount: true,
+      fixedPointSum: true,
+      sum: true,
+      minimum: true,
+      maximum: true,
       status: {...ISOCHRONE_COMPACT_STATUS_FIELDS, candidateOverflow: true, sumOverflow: true}
     },
     output: {

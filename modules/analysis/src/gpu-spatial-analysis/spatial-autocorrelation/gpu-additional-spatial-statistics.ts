@@ -32,20 +32,19 @@ import {
 } from '../spatial-weights/float32-values';
 import type {GPUPermutationStatisticAdapter} from '../../analysis-core/contracts/index';
 import {
-  getGPUSpatialWeightsChunkDispatches,
   getGPUSpatialWeightsOrChunksViews,
   isGPUSpatialWeightsRowStandardized,
   resolveGPUIslandPolicy,
   type GPUChunkedSpatialWeights,
   type GPUIslandPolicy,
   type GPUSpatialWeights,
-  type GPUSpatialWeightsChunkDispatch,
   validateGPUSpatialWeightsOrChunks
 } from '../spatial-weights/index';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateSpatialStatisticsBindings} from '../spatial-weights/spatial-statistics-bindings';
 import {createSpatialStatisticsCollectiveNode} from '../spatial-weights/spatial-statistics-collective-node';
 import {createSpatialStatisticsRowNode} from '../spatial-weights/spatial-statistics-row-dispatch';
+import {validateWeightsOverflowEvidence} from '../spatial-weights/spatial-weights-loss';
 import {
   getSpatialAutocorrelationInputNodes,
   getSpatialWeightsNeighborLoopWGSL,
@@ -59,6 +58,10 @@ import {
   validateSpatialAutocorrelationStatus,
   type GPUSpatialAutocorrelationStatusPort
 } from './spatial-autocorrelation-status';
+import {
+  getGPUSpatialWeightsChunkDispatches,
+  type GPUSpatialWeightsChunkDispatch
+} from '../spatial-weights/gpu-chunked-spatial-weights';
 
 /** Lanes of every workgroup that reduces a global edge-association statistic. */
 const EDGE_ASSOCIATION_WORKGROUP_SIZE = 256;
@@ -217,8 +220,9 @@ export class GPULocalGeary implements GPUCommandNodeProducer {
   readonly islands: GPUIslandPolicy;
 
   constructor(props: GPULocalGearyProps) {
-    props = snapshotSpatialAutocorrelationProps(props);
-    this.id = props.id ?? 'local-geary';
+    const defaultId = 'local-geary';
+    props = snapshotSpatialAutocorrelationProps(props, {kind: 'analytic', defaultId});
+    this.id = props.id ?? defaultId;
     this.props = props;
     this.islands = resolveGPUIslandPolicy(this.id, props.islands);
     const rows = validateSpatialAutocorrelationInputs({
@@ -492,6 +496,7 @@ export class GPUGammaStatistic implements GPUCommandNodeProducer {
 
 function validateEdgeAssociationProps(id: string, props: GPUEdgeAssociationProps): void {
   const rows = validateGPUSpatialWeightsOrChunks(id, props.weights);
+  validateWeightsOverflowEvidence(id, props.weights);
   if ('chunks' in props.weights) {
     for (const [index, chunk] of props.weights.chunks.entries()) {
       validateRequirement(

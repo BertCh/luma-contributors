@@ -17,8 +17,8 @@ export const MOB04_PAIR_MERGE_TOP_K_AUDIT_CASES: readonly KernelAuditCase[] = [
       graph.add(
         new GPUTrajectoryRestriction({
           positions: view('float32x2', 1024),
-          times: view('float32', 1024),
-          offsets: view('uint32', 129),
+          timestamps: view('float32', 1024),
+          trackOffsets: view('uint32', 129),
           parameters: view('float32', 7),
           pairs: {
             first: view('uint32', 4096),

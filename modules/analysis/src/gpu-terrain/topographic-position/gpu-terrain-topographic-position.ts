@@ -84,7 +84,7 @@ export type GPUTerrainTopographicPositionOutput = TerrainAtLeastOne<{
   /** Optional per-pixel radius in cells of the scale with the largest |DEV|; first scale on ties. */
   maximumDeviationRadius?: GraphDataView<'uint32'>;
   /** Optional per-pixel 1 where the centre elevation is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
 }>;
 
 /**
@@ -193,7 +193,7 @@ export class GPUTerrainTopographicPosition implements GPUCommandNodeProducer, GP
       !output.deviationFromMean &&
       !output.maximumDeviation &&
       !output.maximumDeviationRadius &&
-      !output.outputValidity
+      !output.validity
     ) {
       throw new Error(`${id} requires at least one output`);
     }
@@ -211,7 +211,7 @@ export class GPUTerrainTopographicPosition implements GPUCommandNodeProducer, GP
     }
     for (const [name, view] of [
       ['maximumDeviationRadius', output.maximumDeviationRadius],
-      ['outputValidity', output.outputValidity]
+      ['validity', output.validity]
     ] as const) {
       if (view) {
         validateSinglePackedView(view, ['uint32'], `${id} output.${name}`);
@@ -227,7 +227,7 @@ export class GPUTerrainTopographicPosition implements GPUCommandNodeProducer, GP
         output.deviationFromMean,
         output.maximumDeviation,
         output.maximumDeviationRadius,
-        output.outputValidity
+        output.validity
       ],
       getRasterBandViews(props.elevation)
     );
@@ -246,7 +246,7 @@ export class GPUTerrainTopographicPosition implements GPUCommandNodeProducer, GP
       output.deviationFromMean,
       output.maximumDeviation,
       output.maximumDeviationRadius,
-      output.outputValidity
+      output.validity
     ]);
     const pixelCount = width * height;
     validateMaximumCount(
@@ -281,7 +281,7 @@ export class GPUTerrainTopographicPosition implements GPUCommandNodeProducer, GP
       ['deviationValues', output.deviationFromMean, 'f32'],
       ['maximumDeviationValues', output.maximumDeviation, 'f32'],
       ['maximumRadiusValues', output.maximumDeviationRadius, 'u32'],
-      ['validityValues', output.outputValidity, 'u32']
+      ['validityValues', output.validity, 'u32']
     ];
     for (const [name, view, type] of outputs) {
       if (view) {
@@ -405,7 +405,7 @@ fn getCentredSum(box: TerrainBoxSums, magnitude: u32, isNegative: bool) -> vec2<
   }
   ${output.maximumDeviation ? 'maximumDeviationValues[maximumDeviationValuesOffset + index] = maximumDeviation;' : ''}
   ${output.maximumDeviationRadius ? 'maximumRadiusValues[maximumRadiusValuesOffset + index] = maximumRadius;' : ''}
-  ${output.outputValidity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
+  ${output.validity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
     });
     return [...source.nodes, ...summedArea.nodes, evaluate];
   }

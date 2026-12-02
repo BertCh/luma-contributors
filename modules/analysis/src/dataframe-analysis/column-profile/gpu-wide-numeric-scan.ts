@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Kernel} from '@luma.gl/graph';
-import type {GPUVector} from '@luma.gl/graph/gpu-data';
+import type {GPUVector, GPUVectorFormat, GPUVectorLike} from '@luma.gl/graph/gpu-data';
 import {
   createGPUComputeCommandNode,
   type GPUCommandGraph,
@@ -15,6 +15,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {WIDE_NUMERIC_WGSL_HELPERS} from './wide-numeric-gpu-wgsl';
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement,
@@ -46,6 +47,24 @@ export type GPUWideNumericScanProps = {
 
 /** Counter/carry exactness requires fewer than 2^32 total rows, including nulls. */
 export const WIDE_NUMERIC_MAXIMUM_ROW_COUNT = 0xffffffff;
+const WORKGROUP_SIZE = 256;
+
+function snapshotWideScanVector<Format extends GPUVectorFormat>(
+  vector: GPUVectorLike<Format>
+): GPUVectorLike<Format> {
+  const captured = captureConstructionFields(vector, [
+    'format',
+    'length',
+    'name',
+    'valueLength',
+    'stride',
+    'byteStride',
+    'rowByteLength',
+    'bufferLayout',
+    'data'
+  ]);
+  return Object.freeze({...captured, data: Object.freeze([...captured.data])});
+}
 
 /**
  * Parallel word phases for exact wide column aggregates and narrowing diagnostics. Chunked inputs
@@ -56,14 +75,38 @@ export const WIDE_NUMERIC_MAXIMUM_ROW_COUNT = 0xffffffff;
 export class GPUWideNumericScan implements GPUCommandNodeProducer {
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
-  constructor(readonly props: GPUWideNumericScanProps) {
+  readonly props: GPUWideNumericScanProps;
+  private readonly words: GPUVectorLike<'uint32x2' | 'uint32x4'>;
+  private readonly validity: GPUVectorLike<'uint32'> | undefined;
+
+  constructor(inputProps: GPUWideNumericScanProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'words',
+      'wordsPerRow',
+      'selectionExpression',
+      'helperSource',
+      'validity',
+      'resultWordCount',
+      'output',
+      'phaseBodies'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      phaseBodies: Object.freeze([...captured.phaseBodies])
+    });
+    const words = snapshotWideScanVector<'uint32x2' | 'uint32x4'>(captured.words);
+    const validity = captured.validity && snapshotWideScanVector(captured.validity);
+    this.props = props;
+    this.words = words;
+    this.validity = validity;
     this.id = props.id;
     const id = this.id;
     const wordsPerRow = props.wordsPerRow ?? 2;
     validateRequirement(id, wordsPerRow === 2 || wordsPerRow === 4, 'wordsPerRow must be 2 or 4');
     validateRequirement(
       id,
-      props.words.format === `uint32x${wordsPerRow}`,
+      words.format === `uint32x${wordsPerRow}`,
       'words format must match wordsPerRow'
     );
     validateCapacity(id, 'resultWordCount', props.resultWordCount);
@@ -75,39 +118,48 @@ export class GPUWideNumericScan implements GPUCommandNodeProducer {
         props.output.byteStride === 4,
       'output must be packed uint32 at byteOffset 0 with length at least resultWordCount'
     );
-    validateCapacity(id, 'rowCount', props.words.length, 0, WIDE_NUMERIC_MAXIMUM_ROW_COUNT);
+    validateCapacity(id, 'rowCount', words.length, 0, WIDE_NUMERIC_MAXIMUM_ROW_COUNT);
+    validateRequirement(id, !words.bufferLayout, 'words must use non-interleaved chunks');
     validateRequirement(
       id,
-      !props.validity ||
-        (props.validity.format === 'uint32' &&
-          props.validity.data.length === props.words.data.length),
-      'validity must have the same chunks as words'
+      !validity ||
+        (!validity.bufferLayout &&
+          validity.format === 'uint32' &&
+          validity.data.length === words.data.length),
+      'validity must use non-interleaved uint32 chunks matching words'
     );
-    for (const [index, chunk] of props.words.data.entries()) {
+    for (const [index, chunk] of words.data.entries()) {
       validateRequirement(
         id,
         chunk.byteStride === wordsPerRow * 4 && chunk.byteOffset % 4 === 0,
         `words chunk ${index} must be packed and word aligned`
       );
-      const validity = props.validity?.data[index];
+      const validityChunk = validity?.data[index];
       validateRequirement(
         id,
-        !validity ||
-          (validity.length === chunk.length &&
-            validity.byteStride === 4 &&
-            validity.byteOffset % 4 === 0),
+        !validityChunk ||
+          (validityChunk.length === chunk.length &&
+            validityChunk.byteStride === 4 &&
+            validityChunk.byteOffset % 4 === 0),
         `validity chunk ${index} must be packed, word aligned and match words length`
       );
     }
     this.estimatedCommandNodeCount =
-      props.phaseBodies.length * props.words.data.filter(chunk => chunk.length > 0).length;
+      props.phaseBodies.length * words.data.filter(chunk => chunk.length > 0).length;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
   getCommandNodes<Parameters>(graph: GPUCommandGraph<Parameters>): GPUCommandNode<Parameters>[] {
     const device = graph.device;
+    const {
+      output: result,
+      phaseBodies,
+      wordsPerRow = 2,
+      helperSource,
+      selectionExpression
+    } = this.props;
     // Binding-size checks belong here, before any nodes, because they require the device.
-    for (const chunk of this.props.words.data)
+    for (const chunk of this.words.data)
       validateGPUStorageBindingByteLength(
         device,
         this.id,
@@ -115,7 +167,7 @@ export class GPUWideNumericScan implements GPUCommandNodeProducer {
         chunk.buffer.byteLength,
         'Split the column into smaller chunks'
       );
-    for (const chunk of this.props.validity?.data ?? [])
+    for (const chunk of this.validity?.data ?? [])
       validateGPUStorageBindingByteLength(
         device,
         this.id,
@@ -127,17 +179,15 @@ export class GPUWideNumericScan implements GPUCommandNodeProducer {
       device,
       this.id,
       'output',
-      this.props.output.buffer.byteLength,
+      result.buffer.byteLength,
       'Reduce resultWordCount'
     );
-    const result = this.props.output;
     const nodes: GPUCommandNode<Parameters>[] = [];
-    const words = graph.importGPUVector(`${this.id}-words`, this.props.words);
-    const validity = this.props.validity
-      ? graph.importGPUVector(`${this.id}-validity`, this.props.validity)
+    const words = graph.importGPUVector(`${this.id}-words`, this.words);
+    const validity = this.validity
+      ? graph.importGPUVector(`${this.id}-validity`, this.validity)
       : undefined;
-    const wordsPerRow = this.props.wordsPerRow ?? 2;
-    for (const [phaseIndex, phaseBody] of this.props.phaseBodies.entries()) {
+    for (const [phaseIndex, phaseBody] of phaseBodies.entries()) {
       let globalRow = 0;
       for (const [chunkIndex, chunk] of words.data.entries()) {
         const chunkRowBase = globalRow;
@@ -145,47 +195,45 @@ export class GPUWideNumericScan implements GPUCommandNodeProducer {
         if (!chunk.length) continue;
         const valid = validity?.data[chunkIndex];
         const dispatch = getBoundedDispatchLayout(
-          'WideNumericScan',
+          this.id,
           chunk.length,
-          256,
+          WORKGROUP_SIZE,
           device.limits.maxComputeWorkgroupsPerDimension
         );
-        nodes.push(
-          createGPUComputeCommandNode<Parameters>({
-            id: `${this.id}-phase-${phaseIndex}-chunk-${chunkIndex}`,
-            resources: [
-              {buffer: chunk, usage: 'storage-read'},
-              ...(valid ? [{buffer: valid, usage: 'storage-read' as const}] : []),
-              {buffer: result, usage: 'storage-read-write'}
-            ],
-            compile: ({device: compileDevice}) => {
-              const kernel = new Kernel(compileDevice, {
-                source: `
+        const source = /* wgsl */ `
 ${WIDE_NUMERIC_WGSL_HELPERS}
-${this.props.helperSource ?? ''}
+${helperSource ?? ''}
 @group(0) @binding(0) var<storage,read> words: array<u32>;
 @group(0) @binding(1) var<storage,read_write> result: array<atomic<u32>>;
 ${valid ? '@group(0) @binding(2) var<storage,read> validity: array<u32>;' : ''}
-@compute @workgroup_size(256) fn main(@builtin(local_invocation_index) localInvocationIndex: u32, @builtin(workgroup_id) workgroupId: vec3<u32>) {
-  ${getBoundedInvocationIndexSource(dispatch, 256)}
+@compute @workgroup_size(${WORKGROUP_SIZE}) fn main(@builtin(local_invocation_index) localInvocationIndex: u32, @builtin(workgroup_id) workgroupId: vec3<u32>) {
+  ${getBoundedInvocationIndexSource(dispatch, WORKGROUP_SIZE)}
   if (index >= ${chunk.length}u) {return;}
   let wordOffset = ${chunk.byteOffset / 4}u + index * ${wordsPerRow}u;
   let globalRow = ${chunkRowBase}u + index;
   let present = ${valid ? `validity[${valid.byteOffset / 4}u + index] != 0u` : 'true'};
   let pair = select(vec2<u32>(0u, 0u), vec2<u32>(words[wordOffset], words[wordOffset + 1u]), present);
-  let selected = ${this.props.selectionExpression ? `present && (${this.props.selectionExpression})` : 'true'};
+  let selected = ${selectionExpression ? `present && (${selectionExpression})` : 'true'};
   ${phaseBody}
-}`,
-                shaderLayout: {
-                  bindings: [
-                    {name: 'words', location: 0, group: 0, type: 'storage'},
-                    {name: 'result', location: 1, group: 0, type: 'storage'},
-                    ...(valid
-                      ? [{name: 'validity', location: 2, group: 0, type: 'storage' as const}]
-                      : [])
-                  ]
-                }
-              });
+}`;
+        const bindings = [
+          {name: 'words', location: 0, group: 0, type: 'read-only-storage' as const},
+          {name: 'result', location: 1, group: 0, type: 'storage' as const},
+          ...(valid
+            ? [{name: 'validity', location: 2, group: 0, type: 'read-only-storage' as const}]
+            : [])
+        ];
+        nodes.push(
+          createGPUComputeCommandNode<Parameters>({
+            id: `${this.id}-phase-${phaseIndex}-chunk-${chunkIndex}`,
+            resources: [
+              {buffer: chunk, usage: 'storage-read'},
+              {buffer: result, usage: 'storage-read-write'},
+              ...(valid ? [{buffer: valid, usage: 'storage-read' as const}] : [])
+            ],
+            kernel: {entryPoint: 'main', workgroupSize: [WORKGROUP_SIZE, 1, 1], bindings, source},
+            compile: ({device: compileDevice}) => {
+              const kernel = new Kernel(compileDevice, {source, shaderLayout: {bindings}});
               return {
                 encode: ({computePass, getBuffer}) =>
                   kernel.dispatch(computePass, {

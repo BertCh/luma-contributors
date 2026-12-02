@@ -80,6 +80,7 @@ function makeVector<Format extends 'float32x2' | 'unorm8x4'>(
 ): GPUVector<Format> {
   return new GPUVector({
     type: 'data',
+    name: 'line-gradient',
     format,
     data: lengths.map(
       length =>

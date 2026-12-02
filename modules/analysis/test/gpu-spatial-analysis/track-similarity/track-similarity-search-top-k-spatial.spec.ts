@@ -215,6 +215,38 @@ it('GPUTrackSimilaritySearch segmented top-k leaves unmatched slots empty and tr
   reference.forEach(({rows}, track) => expect(rows.length).toBe(result.topKSummary[2 * track]));
 });
 
+it('uses the construction-time sphere radius for both DTW search stages', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = createOptimizationHarness(device);
+  const spatialContext = {...GREAT_CIRCLE, sphereRadius: 100};
+  const output = {
+    distance: harness.output('float32', 1),
+    lowerBound: harness.output('float32', 1),
+    matched: harness.output('uint32', 1),
+    status: harness.output('uint32', 1)
+  };
+  const contributor = new GPUTrackSimilaritySearch({
+    metric: 'dynamic-time-warping',
+    spatialContext,
+    linesA: {
+      kind: 'lines',
+      positions: harness.input('float32x2', Float32Array.of(0, 0, 1, 0)),
+      lineOffsets: harness.input('uint32', Uint32Array.of(0, 1, 2))
+    },
+    pairA: harness.input('uint32', Uint32Array.of(0)),
+    pairB: harness.input('uint32', Uint32Array.of(1)),
+    threshold: harness.input('float32', Float32Array.of(2)),
+    output
+  });
+  spatialContext.sphereRadius = 1000;
+
+  const read = await harness.run(contributor);
+  expect(read(output.status)).toEqual([0]);
+  expect(read(output.matched)).toEqual([1]);
+  expect(read(output.distance)[0]).toBeCloseTo((Math.PI * 100) / 180, 5);
+});
+
 // Independent binary64 great-circle references on the same f32-rounded vertices.
 function haversine(a: [number, number], b: [number, number]): number {
   const toRadians = Math.PI / 180;

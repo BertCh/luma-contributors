@@ -326,8 +326,15 @@ it.each([
   }
 });
 
-it('ever-occupied opt-in supplies the same rebuilt mask to both cube routes', () => {
-  for (const sorted of [false, true]) {
+it.each([
+  {name: 'omitted for a lattice', occupied: true},
+  {name: 'true for a lattice', occupied: true, occupiedCellsOnly: true},
+  {name: 'false for a lattice', occupied: false, occupiedCellsOnly: false},
+  {name: 'omitted with a caller mask', occupied: false, masked: true},
+  {name: 'true with a caller mask', occupied: true, masked: true, occupiedCellsOnly: true},
+  {name: 'omitted for caller-defined locations', occupied: false, ids: true}
+])('resolves occupiedCellsOnly when $name on both cube routes', testCase => {
+  for (const route of ['atomic', 'sorted'] as const) {
     const device = createNullWebGPUDevice();
     const graph = new GPUCommandGraph(device);
     const parameters = new GPUParameterBuffer(device, {
@@ -335,34 +342,60 @@ it('ever-occupied opt-in supplies the same rebuilt mask to both cube routes', ()
       format: 'float32',
       length: GPU_EMERGING_HOT_SPOTS_PARAMETER_LENGTH
     });
-    const callerMask = createTransientView(graph, 'caller-mask', 'uint32', 5);
+    const callerMask = testCase.masked
+      ? createTransientView(graph, 'caller-mask', 'uint32', 5)
+      : undefined;
     try {
       const recipe = addSpaceTimeHotSpotsRecipe(graph, {
         timestamps: createTransientView(graph, 'timestamps', 'uint32x2', 6),
         calendarParameters: createTransientView(graph, 'calendar', 'sint32', 2),
         slices: {step: 'month', origin: {year: 2023}, count: 3},
-        cells: {
-          kind: 'lattice',
-          positions: createTransientView(graph, 'positions', 'float32x2', 6),
-          width: 5,
-          height: 1,
-          bounds: [0, 0, 5, 1]
-        },
-        occupiedCellsOnly: true,
-        cellMask: callerMask,
+        cells: testCase.ids
+          ? {
+              kind: 'ids',
+              cellIds: createTransientView(graph, 'event-ids', 'uint32', 6),
+              cellCount: 5,
+              weights: {
+                offsets: createTransientView(graph, 'offsets', 'uint32', 6),
+                neighbors: createTransientView(graph, 'neighbors', 'uint32', 5),
+                weights: createTransientView(graph, 'weights', 'float32', 5)
+              }
+            }
+          : {
+              kind: 'lattice',
+              positions: createTransientView(graph, 'positions', 'float32x2', 6),
+              width: 5,
+              height: 1,
+              bounds: [0, 0, 5, 1]
+            },
+        ...(testCase.occupiedCellsOnly === undefined
+          ? {}
+          : {occupiedCellsOnly: testCase.occupiedCellsOnly}),
+        ...(callerMask ? {cellMask: callerMask} : {}),
         settings: {radius: 0, temporalWindow: 0},
         parameters,
-        ...(sorted ? {scratch: {keys: createTransientView(graph, 'keys', 'uint32', 6)}} : {})
+        ...(route === 'sorted'
+          ? {scratch: {keys: createTransientView(graph, 'keys', 'uint32', 6)}}
+          : {})
       });
-      expect(recipe.intermediates.cellMask).toBeDefined();
-      expect(recipe.intermediates.cellMask).not.toBe(callerMask);
+      const occupiedMask = recipe.intermediates.cellMask;
+      if (testCase.occupied) {
+        expect(occupiedMask, route).toBeDefined();
+        expect(occupiedMask, route).not.toBe(callerMask);
+      } else {
+        expect(occupiedMask, route).toBeUndefined();
+      }
       const emerging = recipe.contributors.find(
         contributor => contributor instanceof GPUEmergingHotSpots
       );
       expect(emerging).toBeInstanceOf(GPUEmergingHotSpots);
       if (emerging instanceof GPUEmergingHotSpots) {
-        if (sorted) expect(emerging.props.mask).not.toBe(recipe.intermediates.cellMask);
-        else expect(emerging.props.mask).toBe(recipe.intermediates.cellMask);
+        if (route === 'sorted') {
+          expect(emerging.props.mask).toBeDefined();
+          expect(emerging.props.mask).not.toBe(occupiedMask ?? callerMask);
+        } else {
+          expect(emerging.props.mask).toBe(occupiedMask ?? callerMask);
+        }
       }
     } finally {
       parameters.destroy();

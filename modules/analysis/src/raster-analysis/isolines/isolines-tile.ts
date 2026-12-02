@@ -26,7 +26,7 @@ export type GPUIsolinesTile = {
   columnOffset: number;
   rowOffset: number;
   /**
-   * Local marching-cell lower-left coordinates in [minColumn, minRow, maxColumn, maxRow).
+   * Local marching-cell minimum column and row in [minColumn, minRow, maxColumn, maxRow).
    * Maxima may equal grid.width - 1 / grid.height - 1. Empty rectangles emit nothing.
    * Partition domain cells exactly once; halo cells outside this rectangle are read-only.
    */

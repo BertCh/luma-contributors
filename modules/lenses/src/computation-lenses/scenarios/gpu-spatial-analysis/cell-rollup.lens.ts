@@ -74,8 +74,8 @@ defineLensScenario({
             // Draw exactly the rows the GPU wrote.
             checkDrawnPrefix(snapshots, [{capture: 'cellCount', drawn: parentCells}]);
             return {
-              sumBefore: sumCapture(snapshots, 'sourceCounts') ?? Number.NaN,
-              sumAfter: sumCapture(snapshots, 'counts') ?? Number.NaN
+              sumBefore: sumCapture(snapshots, 'sourceRowCount') ?? Number.NaN,
+              sumAfter: sumCapture(snapshots, 'rowCount') ?? Number.NaN
             };
           },
           async build(graph, uploads) {
@@ -121,8 +121,8 @@ defineLensScenario({
                 keySpace: 'sourceCell',
                 meaning: 'zoom-18 Quadbin cell key as (low, high) uint32 words'
               },
-              sourceCounts: {
-                view: source.counts,
+              sourceRowCount: {
+                view: source.rowCount,
                 role: 'intermediate',
                 keySpace: 'sourceCell',
                 meaning: 'places per zoom-18 source cell (count)'
@@ -133,8 +133,8 @@ defineLensScenario({
                 keySpace: 'cell',
                 meaning: 'zoom-16 parent Quadbin cell key as (low, high) uint32 words'
               },
-              counts: {
-                view: output.counts,
+              rowCount: {
+                view: output.rowCount,
                 role: 'intermediate',
                 keySpace: 'cell',
                 meaning: 'places per parent cell (integer sum of its child counts)'
@@ -147,7 +147,7 @@ defineLensScenario({
                 keySpace: 'boundaryVertex',
                 geometry: geographicGeometry('single-ring-polygons', {
                   offsetsCapture: 'boundaryOffsets',
-                  valuesCapture: 'counts'
+                  valuesCapture: 'rowCount'
                 }),
                 meaning:
                   'zoom-16 parent cells valued by place count; boundaries from GPUCellGeometry for display'

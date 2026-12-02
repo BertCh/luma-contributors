@@ -159,8 +159,8 @@ it('GPUTrajectoryRestriction pairs from GPU views match a binary64 all-segment-p
     const result = await harness.run(
       new GPUTrajectoryRestriction({
         positions: harness.input('float32x2', Float32Array.from(positions.flat())),
-        times: harness.input('float32', Float32Array.from(times.flat())),
-        offsets: harness.input(
+        timestamps: harness.input('float32', Float32Array.from(times.flat())),
+        trackOffsets: harness.input(
           'uint32',
           Uint32Array.from([0, rowCount, 2 * rowCount, 3 * rowCount])
         ),
@@ -239,8 +239,8 @@ it('GPUTrajectoryRestriction rejects out-of-range pair tracks and counts invalid
         'float32x2',
         Float32Array.of(0, 0, Number.NaN, 0, 2, 0, 0, 0, 2, 0, 4, 0)
       ),
-      times: harness.input('float32', Float32Array.of(0, 1, 2, 0, 2, 4)),
-      offsets: harness.input('uint32', Uint32Array.of(0, 3, 6)),
+      timestamps: harness.input('float32', Float32Array.of(0, 1, 2, 0, 2, 4)),
+      trackOffsets: harness.input('uint32', Uint32Array.of(0, 3, 6)),
       parameters: harness.input('float32', Float32Array.of(0, 10, 1, 0, 0, 0, 0)),
       pairs: {
         first: harness.input('uint32', Uint32Array.of(0, 0)),
@@ -315,14 +315,14 @@ it('GPUTrajectoryRestriction takes encounter pairs without a readback', async ()
   });
   const restriction = new GPUTrajectoryRestriction({
     positions: harness.input('float32x2', samples),
-    times: harness.input(
+    timestamps: harness.input(
       'float32',
       Float32Array.from(
         {length: trackCount * bucketCount},
         (_, row) => bucketTimes[row % bucketCount]
       )
     ),
-    offsets: harness.input(
+    trackOffsets: harness.input(
       'uint32',
       Uint32Array.from({length: trackCount + 1}, (_, track) => track * bucketCount)
     ),
@@ -393,8 +393,8 @@ it('GPUTrajectoryRestriction merges tracks of tens of thousands of rows', async 
   const result = await harness.run(
     new GPUTrajectoryRestriction({
       positions: harness.input('float32x2', positions),
-      times: harness.input('float32', Float32Array.of(...timesA, ...timesB)),
-      offsets: harness.input('uint32', Uint32Array.of(0, rowCount, 2 * rowCount)),
+      timestamps: harness.input('float32', Float32Array.of(...timesA, ...timesB)),
+      trackOffsets: harness.input('uint32', Uint32Array.of(0, rowCount, 2 * rowCount)),
       parameters: harness.input('float32', Float32Array.of(0, 1e6, 1, 0, 0, 0, 0)),
       pairs: {
         first: harness.input('uint32', Uint32Array.of(0)),
@@ -435,8 +435,8 @@ it('counts one arithmetic-unknown singleton pair independently of invalid rows',
     const result = await harness.run(
       new GPUTrajectoryRestriction({
         positions: harness.input('float32x2', Float32Array.of(0, 0, separation, 0)),
-        times: harness.input('float32', Float32Array.of(0, 0)),
-        offsets: harness.input('uint32', Uint32Array.of(0, 1, 2)),
+        timestamps: harness.input('float32', Float32Array.of(0, 0)),
+        trackOffsets: harness.input('uint32', Uint32Array.of(0, 1, 2)),
         parameters: harness.input('float32', Float32Array.of(0, 0, 1, 0, 0, 0, 0)),
         pairwiseTracks: [[0, 1]],
         intervalsPerPair: 1,

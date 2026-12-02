@@ -81,17 +81,17 @@ const ENCODED_FRAMES_AFTER_START = 2;
 /** Slots (zone-table-sized columns) per statistics column inside the zone metrics buffer. */
 const ZONE_SLOTS_PER_COLUMN = 12;
 const ZONE_SLOT = {
-  counts: 0,
-  sumValues: 1,
-  sums: 2,
-  means: 4,
-  minimums: 5,
-  maximums: 6,
-  standardDeviations: 7,
-  medians: 8,
+  validCount: 0,
+  sum: 1,
+  fixedPointSum: 2,
+  mean: 4,
+  minimum: 5,
+  maximum: 6,
+  standardDeviation: 7,
+  median: 8,
   percentiles: 9,
   modes: 10,
-  uniqueCounts: 11
+  uniqueCount: 11
 } as const;
 const ZONE_ROWS_SLOT = ZONE_SLOTS_PER_COLUMN * 2;
 const ZONE_SLOT_COUNT = ZONE_ROWS_SLOT + 1;
@@ -141,22 +141,22 @@ const ZONE_STATISTICS: Record<
   rows: {label: 'Count (rows per zone)', slot: () => ZONE_ROWS_SLOT, unsigned: true},
   sum: {
     label: 'Sum',
-    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.sumValues,
+    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.sum,
     unsigned: false
   },
   mean: {
     label: 'Mean',
-    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.means,
+    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.mean,
     unsigned: false
   },
   median: {
     label: 'Median',
-    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.medians,
+    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.median,
     unsigned: false
   },
   standardDeviation: {
     label: 'Standard deviation',
-    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.standardDeviations,
+    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.standardDeviation,
     unsigned: false
   },
   mode: {
@@ -166,7 +166,7 @@ const ZONE_STATISTICS: Record<
   },
   uniqueCount: {
     label: 'Count unique',
-    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.uniqueCounts,
+    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.uniqueCount,
     unsigned: true
   },
   percentile: {
@@ -176,12 +176,12 @@ const ZONE_STATISTICS: Record<
   },
   minimum: {
     label: 'Minimum',
-    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.minimums,
+    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.minimum,
     unsigned: false
   },
   maximum: {
     label: 'Maximum',
-    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.maximums,
+    slot: column => column * ZONE_SLOTS_PER_COLUMN + ZONE_SLOT.maximum,
     unsigned: false
   }
 };
@@ -575,17 +575,17 @@ export const groupStatisticsMode: SpatialAnalysisModeDefinition = {
           values,
           statistics: column === 0 ? [...statistics, 'zScore' as const] : statistics,
           output: {
-            counts: slices.view(base + ZONE_SLOT.counts, 'uint32'),
-            sumValues: slices.view(base + ZONE_SLOT.sumValues, 'float32'),
-            sums: slices.view(base + ZONE_SLOT.sums, 'uint32x2'),
-            means: slices.view(base + ZONE_SLOT.means, 'float32'),
-            minimums: slices.view(base + ZONE_SLOT.minimums, 'float32'),
-            maximums: slices.view(base + ZONE_SLOT.maximums, 'float32'),
-            standardDeviations: slices.view(base + ZONE_SLOT.standardDeviations, 'float32'),
-            medians: slices.view(base + ZONE_SLOT.medians, 'float32'),
+            validCount: slices.view(base + ZONE_SLOT.validCount, 'uint32'),
+            sum: slices.view(base + ZONE_SLOT.sum, 'float32'),
+            fixedPointSum: slices.view(base + ZONE_SLOT.fixedPointSum, 'uint32x2'),
+            mean: slices.view(base + ZONE_SLOT.mean, 'float32'),
+            minimum: slices.view(base + ZONE_SLOT.minimum, 'float32'),
+            maximum: slices.view(base + ZONE_SLOT.maximum, 'float32'),
+            standardDeviation: slices.view(base + ZONE_SLOT.standardDeviation, 'float32'),
+            median: slices.view(base + ZONE_SLOT.median, 'float32'),
             quantiles: slices.view(base + ZONE_SLOT.percentiles, 'float32'),
             modes: slices.view(base + ZONE_SLOT.modes, 'float32'),
-            uniqueCounts: slices.view(base + ZONE_SLOT.uniqueCounts, 'uint32'),
+            uniqueCount: slices.view(base + ZONE_SLOT.uniqueCount, 'uint32'),
             ...(column === 0
               ? {
                   zScores: importGraphBuffer(
@@ -609,7 +609,7 @@ export const groupStatisticsMode: SpatialAnalysisModeDefinition = {
           probabilities: percentileParameters.importToGraph(zoneGraph),
           output: {
             keys: importGraphBuffer(zoneGraph, 'io-zone-keys', zoneKeys, 'uint32x2', ZONE_CAPACITY),
-            counts: slices.view(ZONE_ROWS_SLOT, 'uint32'),
+            rowCount: slices.view(ZONE_ROWS_SLOT, 'uint32'),
             status: {
               count: importGraphBuffer(zoneGraph, 'io-zone-count', zoneCount, 'uint32', 1),
               overflow: importGraphBuffer(zoneGraph, 'io-zone-overflow', zoneOverflow, 'uint32', 1),
@@ -645,7 +645,7 @@ export const groupStatisticsMode: SpatialAnalysisModeDefinition = {
           'uint32x2',
           ZONE_CAPACITY
         ),
-        counts: importGraphBuffer(
+        rowCount: importGraphBuffer(
           compareGraph,
           table.counts.id,
           table.counts,
@@ -778,11 +778,11 @@ export const groupStatisticsMode: SpatialAnalysisModeDefinition = {
           compactMatchedLeftRows: false,
           gather: [
             {
-              column: zoneSlices.view(ZONE_SLOT.medians, 'float32'),
+              column: zoneSlices.view(ZONE_SLOT.median, 'float32'),
               output: slices.view(COMPARE_SLOT.zoneMedian, 'float32')
             },
             {
-              column: zoneSlices.view(ZONE_SLOT.means, 'float32'),
+              column: zoneSlices.view(ZONE_SLOT.mean, 'float32'),
               output: slices.view(COMPARE_SLOT.zoneMean, 'float32')
             },
             {

@@ -167,7 +167,7 @@ it('B5 reads guarded unaligned Buffer subviews without reading backing allocatio
     constructionSettled: true,
     improvementEnabled: true,
     improvementConverged: false,
-    iterationLimit: true
+    iterationLimitReached: true
   });
 });
 

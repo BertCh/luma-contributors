@@ -89,7 +89,7 @@ export type GPUSimpleLocalReliefOutput = TerrainAtLeastOne<{
   /** Optional relief per pixel, `verticalExaggeration * (z - mean_r(z))`, NaN where invalid. */
   relief?: GraphDataView<'float32'>;
   /** Optional per-pixel 1 where the center elevation is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
 }>;
 
 /**
@@ -174,21 +174,15 @@ export class GPUSimpleLocalRelief implements GPUCommandNodeProducer, GPURasterHa
     }
     this.requiredHalo = props.maximumRadius;
     validateReliefMeanFilter(id, props.quantum ?? GPU_RELIEF_DEFAULT_QUANTUM);
-    if (!output.relief && !output.outputValidity) {
+    if (!output.relief && !output.validity) {
       throw new Error(`${id} requires at least one output`);
     }
     validateTerrainIlluminationView(id, 'output.relief', output.relief, 'float32', pixelCount);
-    validateTerrainIlluminationView(
-      id,
-      'output.outputValidity',
-      output.outputValidity,
-      'uint32',
-      pixelCount
-    );
+    validateTerrainIlluminationView(id, 'output.validity', output.validity, 'uint32', pixelCount);
     validateRasterParameters(id, props.parameters, GPU_SIMPLE_LOCAL_RELIEF_PARAMETER_LENGTH);
     validateRasterBuffersDistinct(
       id,
-      [output.relief, output.outputValidity],
+      [output.relief, output.validity],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
   }
@@ -209,11 +203,7 @@ export class GPUSimpleLocalRelief implements GPUCommandNodeProducer, GPURasterHa
     const {output} = props;
     const {width, height} = props.grid;
     validateRasterBandBelongsToGraph(id, graph, props.elevation, []);
-    validateGraphViewsBelongToGraph(id, graph, [
-      props.parameters,
-      output.relief,
-      output.outputValidity
-    ]);
+    validateGraphViewsBelongToGraph(id, graph, [props.parameters, output.relief, output.validity]);
     const pixelCount = width * height;
     validateReliefMeanFilterRadius(id, graph.device, pixelCount, props.maximumRadius);
     const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
@@ -235,7 +225,7 @@ export class GPUSimpleLocalRelief implements GPUCommandNodeProducer, GPURasterHa
         deviation:
           output.relief ?? createTransientView(graph, `${id}-relief`, 'float32', pixelCount),
         scale: {settings: props.parameters, index: 0},
-        validityOutput: output.outputValidity
+        validityOutput: output.validity
       })
     ];
   }

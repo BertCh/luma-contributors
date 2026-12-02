@@ -62,7 +62,7 @@ for (const route of ROUTES) {
             columns: [],
             output: {
               keys: range('uint32', 0),
-              counts: range('uint32', offset),
+              rowCount: range('uint32', offset),
               status: {count: input('uint32'), overflow: input('uint32')}
             }
           });
@@ -136,11 +136,11 @@ for (const route of ROUTES) {
             cellCount: 1,
             bucketCount: 1,
             output: {
-              counts: range('uint32', 0),
+              validCount: range('uint32', 0),
               first: range('float32', offset),
               last: input('float32'),
-              minimums: input('float32'),
-              maximums: input('float32'),
+              minimum: input('float32'),
+              maximum: input('float32'),
               occupiedSlots: {
                 ids: input('uint32'),
                 status: {count: input('uint32'), overflow: input('uint32')}
@@ -192,7 +192,7 @@ it('DPC-125 group statistics preserves packed outputs beside chunked source-row 
   );
   const output = {
     keys: graph.createDataView(backing.buffer, {format: 'uint32', length: 1}),
-    counts: view('uint32', 1),
+    rowCount: view('uint32', 1),
     status: {count: view('uint32', 1), overflow: view('uint32', 1)}
   };
   const create = (meanOffset: number) =>
@@ -203,7 +203,7 @@ it('DPC-125 group statistics preserves packed outputs beside chunked source-row 
           values,
           statistics: ['mean', 'zScore'],
           output: {
-            means: graph.createDataView(backing.buffer, {
+            mean: graph.createDataView(backing.buffer, {
               format: 'float32',
               length: 1,
               byteOffset: meanOffset
@@ -221,7 +221,7 @@ it('DPC-125 group statistics preserves packed outputs beside chunked source-row 
   try {
     // Keys [0,4), mean [4,8), z-scores [8,20) share an alignment window but dispatch separately.
     expect(create(4).getCommandNodes(graph).length).toBeGreaterThan(0);
-    expect(() => create(0)).toThrow(/output.keys.*columns\[0\].output.means.*logical.*overlap/);
+    expect(() => create(0)).toThrow(/output.keys.*columns\[0\].output.mean.*logical.*overlap/);
   } finally {
     device.destroy();
   }
@@ -302,7 +302,7 @@ it('B3 tiled groups publish adjacent keys and counts in separate dispatches', ()
   const keys = createTransientView(graph, 'six-keys', 'uint32', 6);
   const output = {
     keys: graph.createDataView(backing.buffer, {format: 'uint32', length: 2}),
-    counts: graph.createDataView(backing.buffer, {format: 'uint32', length: 2, byteOffset: 8}),
+    rowCount: graph.createDataView(backing.buffer, {format: 'uint32', length: 2, byteOffset: 8}),
     status: {
       count: createTransientView(graph, 'tiled-count', 'uint32', 1),
       overflow: createTransientView(graph, 'tiled-overflow', 'uint32', 1)
@@ -325,7 +325,7 @@ it('B3 tiled groups publish adjacent keys and counts in separate dispatches', ()
           scratchTileSize: 2,
           output: {
             ...output,
-            counts: graph.createDataView(backing.buffer, {
+            rowCount: graph.createDataView(backing.buffer, {
               format: 'uint32',
               length: 2,
               byteOffset: 4

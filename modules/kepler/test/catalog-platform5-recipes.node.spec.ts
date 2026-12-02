@@ -11,6 +11,11 @@ import {
 import type {CatalogOperationBinding} from '../src/analysis/catalog-binding-types';
 import type {CatalogFeatureCollection} from '../src/analysis/catalog-geojson';
 import {PLATFORM5_RECIPE_BINDINGS as BINDINGS} from '../src/analysis/catalog-platform5-recipes';
+import {AGGREGATION_OPERATION_DESCRIPTORS} from '../src/descriptors/descriptors-aggregation';
+import {
+  describeKeplerCatalogResult,
+  formatKeplerResultReport
+} from '../src/presentation/result-report';
 
 function points(
   rows: {coordinates: number[]; properties?: Record<string, unknown>}[]
@@ -103,6 +108,38 @@ test('zonal distribution CPU oracle reports median, mode and quantiles', () => {
   expect([columns['quantile_0'][0], columns['quantile_1'][0], columns['quantile_2'][0]]).toEqual([
     1, 2, 10
   ]);
+});
+
+test('zonal distribution CPU assigns overlap to the lowest source row in either order', () => {
+  const binding = BINDINGS.find(item => item.id === 'recipe-zonal-distribution')!;
+  const descriptor = AGGREGATION_OPERATION_DESCRIPTORS.find(item => item.bindingId === binding.id)!;
+  const firstPolygon = {geometry: {type: 'Polygon' as const, coordinates: [SQUARE]}};
+  const secondRing = SQUARE.map(([horizontal, vertical]) => [horizontal + 5, vertical]);
+  const secondPolygon = {geometry: {type: 'Polygon' as const, coordinates: [secondRing]}};
+  const input = points([
+    {coordinates: [2, 5], properties: {value: 2}},
+    {coordinates: [7, 5], properties: {value: 6}},
+    {coordinates: [12, 5], properties: {value: 10}}
+  ]);
+  for (const {features, expectedMedians} of [
+    {features: [firstPolygon, secondPolygon], expectedMedians: [4, 10]},
+    {features: [secondPolygon, firstPolygon], expectedMedians: [8, 2]}
+  ]) {
+    const result = runCatalogOperation(
+      binding,
+      {valueProperty: 'value', probabilities: [0.5], coordinateSystem: 'planar'},
+      {points: input, polygons: {type: 'FeatureCollection', features}}
+    );
+    const columns = result.tables[0].columns;
+    expect(columns['feature_index']).toEqual([0, 1]);
+    expect(columns['row_count']).toEqual([2, 1]);
+    expect(columns['median']).toEqual(expectedMedians);
+    expect(result.summary['overlapRule']).toBe('lowest-row');
+    const report = describeKeplerCatalogResult(result, binding, descriptor);
+    expect(formatKeplerResultReport(report)).toContain(
+      'When a point lies in overlapping polygons, it counts once in the containing polygon with the lowest source row index.'
+    );
+  }
 });
 
 test('catchments CPU oracle allocates every cell to the nearest facility', () => {

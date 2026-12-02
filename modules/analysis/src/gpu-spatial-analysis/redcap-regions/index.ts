@@ -3,14 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 export {
-  getGPURedcapSingleLinkageParameterValues,
-  GPURedcapSingleLinkage,
-  GPU_REDCAP_SINGLE_LINKAGE_DEFAULT_COMPONENT_ITERATIONS,
-  GPU_REDCAP_SINGLE_LINKAGE_MAXIMUM_COMPONENT_ITERATIONS,
-  GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH
-} from './gpu-redcap-single-linkage';
+  getGPUConstrainedSingleLinkageRegionsParameterValues,
+  GPUConstrainedSingleLinkageRegions,
+  GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_DEFAULT_COMPONENT_ITERATIONS,
+  GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_MAXIMUM_COMPONENT_ITERATIONS,
+  GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH
+} from './gpu-constrained-single-linkage-regions';
 export type {
-  GPURedcapSingleLinkageOutput,
-  GPURedcapSingleLinkageProps,
-  GPURedcapSingleLinkageSettings
-} from './gpu-redcap-single-linkage';
+  GPUConstrainedSingleLinkageRegionsOutput,
+  GPUConstrainedSingleLinkageRegionsProps,
+  GPUConstrainedSingleLinkageRegionsSettings
+} from './gpu-constrained-single-linkage-regions';

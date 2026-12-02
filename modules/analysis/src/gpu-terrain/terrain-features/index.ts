@@ -53,7 +53,14 @@ export type {
   GPUProfilePeaksStatus
 } from './gpu-profile-peaks';
 
-export * from './gpu-terrain-peak-prominence';
+export {
+  GPUTerrainPeakProminence,
+  getGPUTerrainPeakProminenceMaximumCellCount
+} from './gpu-terrain-peak-prominence';
+export type {
+  GPUTerrainPeakProminenceOutput,
+  GPUTerrainPeakProminenceProps
+} from './gpu-terrain-peak-prominence';
 
 // GPUGraph operation forms and CPU twins (dev-docs/contributor-contract.md, section 14).
 export {computeProfilePeaksOnCPU, CPUProfilePeaksOperation} from './cpu-profile-peaks-operation';

@@ -65,15 +65,21 @@ function setup() {
   return {device, graph, props, view, predictorValues};
 }
 
-it('NAM-05 strict has the same nondefault focal policy as propagate', () => {
+it('F8 captures inherited focal options and rejects strict', () => {
   const {device, props} = setup();
   try {
-    expect(new GPURasterFocalPairs({...props, noDataPolicy: 'strict'}).props.noDataPolicy).toBe(
-      'propagate'
-    );
+    const inherited = Object.create(props) as GPURasterFocalPairsProps;
+    const contributor = new GPURasterFocalPairs(inherited);
+    inherited.noDataPolicy = 'ignore';
+    const originalStatus = props.output.status;
+    Object.assign(props.grid, {affine: [2, 0, 0, 0, 1, 0]});
+    props.output.status = props.output.pairedCount;
+    expect(contributor.props.noDataPolicy).toBe('propagate');
+    expect(contributor.props.grid.affine[0]).toBe(1);
+    expect(contributor.props.output.status).toBe(originalStatus);
     expect(
-      new GPURasterFocalPairs(Object.create({...props, noDataPolicy: 'strict'})).props.grid
-    ).toBe(props.grid);
+      () => new GPURasterFocalPairs(Object.create({...props, noDataPolicy: 'strict'}))
+    ).toThrow('raster-focal-pairs noDataPolicy must be ignore, propagate (got strict)');
   } finally {
     device.destroy();
   }

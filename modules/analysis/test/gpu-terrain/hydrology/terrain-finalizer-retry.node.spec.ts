@@ -68,7 +68,7 @@ for (const route of ['d8', 'weighted', 'stream-order'] as const) {
         width: 1,
         height: 1,
         cellSizeMode: 'uniform' as const,
-        maxIterations: 1,
+        maximumIterations: 1,
         area: false,
         accumulation,
         elevation: input('elevation', 'float32', Float32Array.of(5)),

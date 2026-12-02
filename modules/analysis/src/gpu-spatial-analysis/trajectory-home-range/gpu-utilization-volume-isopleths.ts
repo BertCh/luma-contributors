@@ -26,6 +26,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateTrajectoryWritableDispatches} from '../trajectory-analysis/trajectory-binding-validation';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createUtilizationOffsetNode,
   createUtilizationPrefixNode,
@@ -41,6 +42,11 @@ export const GPU_UTILIZATION_VOLUME_ISOPLETHS_MAXIMUM_CELLS = 0x80000000;
 
 // Eight radix digits, each with histogram/scatter and at most four two-node scan levels.
 const SORT_COMMAND_NODE_ALLOWANCE = 8 * (2 + 2 * 4);
+
+// Scaling by 2^-32 leaves headroom for up to 2^31 finite masses and prefix association.
+const MASS_SCALE_SHIFT = 32;
+const MASS_SCALE_EXPONENT_BITS = MASS_SCALE_SHIFT * 2 ** 23;
+const UNSCALABLE_MASS_BITS = 0x7f800000 - MASS_SCALE_EXPONENT_BITS;
 
 /** Number of float32 elements in a {@link GPUUtilizationVolumeIsopleths} parameter view. */
 export const GPU_UTILIZATION_VOLUME_ISOPLETHS_PARAMETER_LENGTH = 4;
@@ -79,7 +85,7 @@ export type GPUUtilizationVolumeIsoplethsProps = {
   id?: string;
   /**
    * Utilization density per cell (`GPUBrownianBridgeUtilization` output, or any non-negative
-   * surface). Negative and NaN cells count as 0. Only the cell values matter, so a constant cell
+   * surface). Nonpositive and nonfinite cells count as 0. Only the cell values matter, so a constant cell
    * area does not change the result. Per-frame contents.
    */
   density: GraphDataView<'float32'>;
@@ -89,7 +95,7 @@ export type GPUUtilizationVolumeIsoplethsProps = {
     /**
      * Cumulative share of the grid's total mass held by the cells at least as dense as this one,
      * including this cell, so the densest cell holds its own share and the least dense positive
-     * cell holds 1. A cell of zero density (also negative or NaN) holds 1: it is outside every
+     * cell holds 1. A cell of zero mass holds 1: it is outside every
      * isopleth below the full one, and `volume <= level` selects the cells of `inside` other than
      * the one whose own mass crosses the level. Cells of equal density are ordered by cell index (the sort
      * is stable), so a tie spreads across consecutive volumes. R `move::getVolumeUD` is the same
@@ -99,10 +105,10 @@ export type GPUUtilizationVolumeIsoplethsProps = {
     /**
      * 1 for the cells of the smallest set of densest cells whose mass reaches `level`: a cell is
      * in when the share of mass in the cells before it (in density order) is below `level` and its
-     * own density is positive. 0 otherwise.
+     * own density is positive and finite. At level 1, every positive finite cell is included.
      */
     inside?: GraphDataView<'uint32'>;
-    /** Optional one row: the fixed-order float32 total mass, with rounding at each tree level. */
+    /** Optional one row: the raw fixed-order float32 total mass, or positive infinity on overflow. */
     totalMass?: GraphDataView<'float32'>;
   };
 };
@@ -117,8 +123,9 @@ export type GPUUtilizationVolumeIsoplethsProps = {
  * the sorted densities by recursive levels of 256-row block sums, each level one bounded invocation
  * per block. The original three levels and lowest-to-highest offset addition order are retained
  * within the old 16,777,216-cell range. Larger surfaces add levels until the root fits one block.
- * The sums are float32 in a fixed order, so results are reproducible; the relative rounding error
- * of a volume is about 1e-6 for 1e6 cells. Per-frame: `density` and `parameters`.
+ * The sums are float32 in a fixed order. When the largest density and cell count indicate a risk
+ * of overflow, the tree sums power-of-two scaled masses for normalization and membership.
+ * Per-frame: `density` and `parameters`.
  * Compile-time: the cell count and which outputs exist.
  *
  * Reference: tests compare with a binary64 sort and cumulative sum.
@@ -134,6 +141,11 @@ export class GPUUtilizationVolumeIsopleths implements GPUCommandNodeProducer {
   readonly props: Readonly<GPUUtilizationVolumeIsoplethsProps>;
 
   constructor(props: GPUUtilizationVolumeIsoplethsProps) {
+    const captured = captureConstructionFields(props, ['id', 'density', 'parameters', 'output']);
+    props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output, ['volume', 'inside', 'totalMass'])
+    });
     const id = props.id ?? 'utilization-volume-isopleths';
     validateSinglePackedView(props.density, ['float32'], `${id} density`);
     this.cellCount = props.density.length;
@@ -249,6 +261,17 @@ export class GPUUtilizationVolumeIsopleths implements GPUCommandNodeProducer {
     // Keep the read-only scatter input private: callers may pack totalMass beside volume.
     // WebGPU forbids read-only and writable bindings of one physical buffer in a dispatch.
     const total = createTransientView(graph, `${id}-total`, 'float32', 1);
+    // Below 2^(127 - ceil(log2(cellCount))), the upper bound is at most 2^127.
+    const scaleThresholdBits = (254 - Math.ceil(Math.log2(cellCount))) * 2 ** 23;
+    const massScaling = /* wgsl */ `
+fn needsMassScaling() -> bool {
+  return sortedKeys[sortedKeysOffset] >= ${scaleThresholdBits}u;
+}
+fn getMass(key: u32) -> f32 {
+  let density = bitcast<f32>(key);
+  if (needsMassScaling()) { return density * ${2 ** -MASS_SCALE_SHIFT}; }
+  return density;
+}`;
     const prefixNodes: GPUCommandNode<Parameters>[] = [];
     let input = sortedValues;
     for (const [level, length] of layout.lengths.entries()) {
@@ -286,14 +309,14 @@ export class GPUUtilizationVolumeIsopleths implements GPUCommandNodeProducer {
         variant: 'keys',
         invocationCount: cellCount,
         bindings: [
-          {name: 'density', view: props.density, type: 'f32', access: 'read'},
+          {name: 'density', view: props.density, type: 'u32', access: 'read'},
           {name: 'keys', view: keys, type: 'u32', access: 'read_write'},
           {name: 'cells', view: cells, type: 'u32', access: 'read_write'}
         ],
         body: /* wgsl */ `
-  let value = density[densityOffset + index];
-  // Non-negative floats order like their bit patterns; negative and NaN cells count as 0.
-  keys[keysOffset + index] = select(0u, bitcast<u32>(value), value > 0.0 && value < 3.4e38);
+  let bits = density[densityOffset + index];
+  let positiveFinite = bits != 0u && bits < 0x7f800000u;
+  keys[keysOffset + index] = select(0u, bits, positiveFinite);
   cells[cellsOffset + index] = index;`
       }),
       ...new GPUSort({
@@ -314,7 +337,8 @@ export class GPUUtilizationVolumeIsopleths implements GPUCommandNodeProducer {
           {name: 'sortedKeys', view: sortedKeys, type: 'u32', access: 'read'},
           {name: 'sortedValues', view: sortedValues, type: 'f32', access: 'read_write'}
         ],
-        body: 'sortedValues[sortedValuesOffset + index] = bitcast<f32>(sortedKeys[sortedKeysOffset + index]);'
+        declarations: massScaling,
+        body: 'sortedValues[sortedValuesOffset + index] = getMass(sortedKeys[sortedKeysOffset + index]);'
       }),
       ...prefixNodes,
       createUtilizationOffsetNode(graph, {
@@ -330,7 +354,7 @@ export class GPUUtilizationVolumeIsopleths implements GPUCommandNodeProducer {
         invocationCount: cellCount,
         bindings: [
           {name: 'sortedCells', view: sortedCells, type: 'u32', access: 'read'},
-          {name: 'sortedValues', view: sortedValues, type: 'f32', access: 'read'},
+          {name: 'sortedKeys', view: sortedKeys, type: 'u32', access: 'read'},
           {name: 'before', view: localPrefix, type: 'f32', access: 'read'},
           {name: 'total', view: total, type: 'f32', access: 'read'},
           {name: 'parameters', view: props.parameters, type: 'f32', access: 'read'},
@@ -339,8 +363,10 @@ export class GPUUtilizationVolumeIsopleths implements GPUCommandNodeProducer {
             ? [{name: 'inside', view: output.inside, type: 'u32', access: 'read_write'} as const]
             : [])
         ],
+        declarations: massScaling,
         body: /* wgsl */ `
-  let value = sortedValues[sortedValuesOffset + index];
+  let key = sortedKeys[sortedKeysOffset + index];
+  let value = getMass(key);
   let preceding = before[beforeOffset + index];
   let mass = total[totalOffset];
   let cell = sortedCells[sortedCellsOffset + index];
@@ -349,7 +375,8 @@ export class GPUUtilizationVolumeIsopleths implements GPUCommandNodeProducer {
   volume[volumeOffset + cell] = select(1.0, min((preceding + value) / mass, 1.0), hasMass && value > 0.0);
 ${
   output.inside
-    ? `  inside[insideOffset + cell] = select(0u, 1u, hasMass && value > 0.0 && preceding / mass < parameters[parametersOffset]);`
+    ? `  let level = parameters[parametersOffset];
+  inside[insideOffset + cell] = select(0u, 1u, key != 0u && (level == 1.0 || (hasMass && preceding / mass < level)));`
     : '  _ = parameters[parametersOffset];'
 }`
       }),
@@ -361,10 +388,18 @@ ${
               variant: 'publish-total',
               invocationCount: 1,
               bindings: [
-                {name: 'total', view: total, type: 'f32', access: 'read'},
-                {name: 'totalMass', view: output.totalMass, type: 'f32', access: 'read_write'}
+                {name: 'total', view: total, type: 'u32', access: 'read'},
+                {name: 'sortedKeys', view: sortedKeys, type: 'u32', access: 'read'},
+                {name: 'totalMass', view: output.totalMass, type: 'u32', access: 'read_write'}
               ],
-              body: 'totalMass[totalMassOffset] = total[totalOffset];'
+              declarations: massScaling,
+              body: /* wgsl */ `
+  var bits = total[totalOffset];
+  if (needsMassScaling()) {
+    // The scaled root is normal. Restore its exponent and publish overflow as a raw bit pattern.
+    bits = select(bits + ${MASS_SCALE_EXPONENT_BITS}u, 0x7f800000u, bits >= ${UNSCALABLE_MASS_BITS}u);
+  }
+  totalMass[totalMassOffset] = bits;`
             })
           ]
         : [])

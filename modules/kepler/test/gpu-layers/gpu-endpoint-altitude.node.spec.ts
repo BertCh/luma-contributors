@@ -93,6 +93,7 @@ function makeVector<Format extends 'float32' | 'float32x2' | 'float32x3'>(
   const byteLength = length * (format === 'float32' ? 4 : format === 'float32x2' ? 8 : 12);
   return new GPUVector({
     type: 'data',
+    name: 'endpoint-altitude',
     format,
     data: [
       new GPUData({

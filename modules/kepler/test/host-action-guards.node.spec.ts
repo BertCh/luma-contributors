@@ -96,11 +96,11 @@ describe('resident native action boundary', () => {
   });
 
   it('blocks native split entry but allows returning an existing split state to one view', () => {
-    expect(getResidentActionRejection(state, toggleSplitMap(), isResidentDataset)?.reason).toMatch(
+    expect(getResidentActionRejection(state, toggleSplitMap(0), isResidentDataset)?.reason).toMatch(
       /one map view/
     );
     expect(
-      getResidentActionRejection({mapState: {isSplit: true}}, toggleSplitMap(), isResidentDataset)
+      getResidentActionRejection({mapState: {isSplit: true}}, toggleSplitMap(0), isResidentDataset)
     ).toBeUndefined();
     expect(
       getResidentActionRejection(
@@ -131,7 +131,12 @@ describe('resident native action boundary', () => {
     const config = {version: 'v1', config: {visState: {splitMaps: [{layers: {}}, {layers: {}}]}}};
     expect(() => assertSingleViewConfiguration(config)).toThrow(/one map view/);
     expect(
-      getResidentActionRejection(state, receiveMapConfig(config), isResidentDataset)
+      getResidentActionRejection(
+        state,
+        // @ts-expect-error The guard must reject a split saved-map envelope before native parsing.
+        receiveMapConfig(config, undefined),
+        isResidentDataset
+      )
     ).toBeDefined();
     expect(
       getResidentActionRejection(
@@ -177,7 +182,12 @@ describe('resident native action boundary', () => {
 
   it('blocks viewport JSON and direct map-state paths that allocate another map', () => {
     expect(
-      getResidentActionRejection(state, updateMap({isSplit: true}), isResidentDataset)
+      getResidentActionRejection(
+        state,
+        // @ts-expect-error Simulate an invalid viewport payload requesting a split.
+        updateMap({isSplit: true}),
+        isResidentDataset
+      )
     ).toBeDefined();
     expect(
       getResidentActionRejection(state, applyMapState({isSplit: true}), isResidentDataset)

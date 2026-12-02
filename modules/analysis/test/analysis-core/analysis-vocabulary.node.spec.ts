@@ -145,6 +145,9 @@ const VOCABULARY_RULES: Record<string, VocabularyRule> = {
 const STATUS_RULE_ID = 'status';
 const STATUS_CANONICAL = 'status.<word> (for example output.status.overflow)';
 
+/** Nested result shapes use validity. Flat signatures may use outputValidity. */
+const OUTPUT_VALIDITY_RULE_ID = 'outputValidity';
+
 /** Status ports themselves (`GPUCardinalityPort`, `GPUIterationStatusPort`, ...) define the words. */
 const STATUS_PORT_TYPE = /^GPU\w*(Status|StatusPort|CardinalityPort)$/;
 
@@ -190,12 +193,14 @@ type VocabularyFindings = Record<string, Record<string, string>>;
 /** `{<layer>: {"<Type>.<property path>": {rule, reason}}}`. */
 type VocabularyAllowlist = Record<string, Record<string, {rule: string; reason: string}>>;
 
-function getVocabularyFindings(sourceRoot: string = SOURCE_ROOT): VocabularyFindings {
+function getVocabularyFindings(
+  sourceRoot: string = SOURCE_ROOT,
+  fixtureSources?: ReadonlyMap<string, string>
+): VocabularyFindings {
   const findings: VocabularyFindings = Object.fromEntries(
     ANALYSIS_LAYERS.map(layer => [layer, {}])
   );
-  const program = typescript.createProgram(
-    ANALYSIS_LAYERS.map(layer => join(sourceRoot, layer, 'index.ts')),
+  const compilerOptions: typescript.CompilerOptions =
     sourceRoot === SOURCE_ROOT
       ? getRepositoryCompilerOptions()
       : {
@@ -204,7 +209,21 @@ function getVocabularyFindings(sourceRoot: string = SOURCE_ROOT): VocabularyFind
           moduleResolution: typescript.ModuleResolutionKind.Bundler,
           strict: true,
           lib: ['lib.es2022.d.ts']
-        }
+        };
+  const host = typescript.createCompilerHost(compilerOptions);
+  if (fixtureSources) {
+    const getSourceFile = host.getSourceFile.bind(host);
+    host.getSourceFile = (path, languageVersion, onError, shouldCreateNewSourceFile) => {
+      const source = fixtureSources.get(path);
+      return source === undefined
+        ? getSourceFile(path, languageVersion, onError, shouldCreateNewSourceFile)
+        : typescript.createSourceFile(path, source, languageVersion);
+    };
+  }
+  const program = typescript.createProgram(
+    ANALYSIS_LAYERS.map(layer => join(sourceRoot, layer, 'index.ts')),
+    compilerOptions,
+    host
   );
   const checker = program.getTypeChecker();
   // Alias spelling and object typeToString output are not identities. The class/interface
@@ -339,6 +358,8 @@ function getVocabularyFindings(sourceRoot: string = SOURCE_ROOT): VocabularyFind
       relative(sourceRoot, record.declaration.slice(0, originSeparator)).split(sep).join('/') +
       record.declaration.slice(originSeparator);
     const qualifiedName = `${record.entryPoint}:${typeName}@${origin}`;
+    const rootType = checker.getTypeAtLocation(declaration);
+    const rootIsOutput = outputTypes.has(rootType);
     const walk = (
       type: typescript.Type,
       path: string,
@@ -383,6 +404,11 @@ function getVocabularyFindings(sourceRoot: string = SOURCE_ROOT): VocabularyFind
         const memberType = checker.getTypeOfSymbolAtLocation(member, declaration);
         const typeText = getViewKind(memberType) ?? '';
         const key = `${qualifiedName}${memberPath}`;
+        if (
+          memberName === OUTPUT_VALIDITY_RULE_ID &&
+          (rootIsOutput || typeName.endsWith('Output') || /\.outputs?(?:[.\[]|$)/.test(path))
+        )
+          findings[layer][key] = OUTPUT_VALIDITY_RULE_ID;
         if (checksVocabulary && !memberPath.split('.').includes('output'))
           for (const [ruleId, rule] of Object.entries(VOCABULARY_RULES)) {
             // Grid descriptors carry dimensions; the rule replaces loose top-level dimensions.
@@ -408,8 +434,7 @@ function getVocabularyFindings(sourceRoot: string = SOURCE_ROOT): VocabularyFind
         );
       }
     };
-    const rootType = checker.getTypeAtLocation(declaration);
-    walk(rootType, '', new Set(), outputTypes.has(rootType) || outputDescriptors.has(rootType));
+    walk(rootType, '', new Set(), rootIsOutput || outputDescriptors.has(rootType));
   }
   return findings;
 }
@@ -427,7 +452,11 @@ function getAllowlistIssues(
     for (const [path, ruleId] of Object.entries(found)) {
       if (allowed[path]?.rule !== ruleId) {
         const canonical =
-          ruleId === STATUS_RULE_ID ? STATUS_CANONICAL : VOCABULARY_RULES[ruleId].canonical;
+          ruleId === STATUS_RULE_ID
+            ? STATUS_CANONICAL
+            : ruleId === OUTPUT_VALIDITY_RULE_ID
+              ? 'validity'
+              : VOCABULARY_RULES[ruleId].canonical;
         added.push(`${layer} ${path}: '${ruleId}' -> ${canonical}`);
       }
     }
@@ -627,6 +656,34 @@ export type GPUScalarProps = {output: GraphDataView<'float32'>; producerOverflow
   }
 });
 
+it('rejects outputValidity in nested output shapes and accepts flat signatures', () => {
+  const sourceRoot = join(SOURCE_ROOT, 'vocabulary-fixture');
+  const fixtureSources = new Map([
+    [
+      join(sourceRoot, 'raster-analysis', 'index.ts'),
+      `
+class GraphDataView<Format extends string> {declare format: Format;}
+type Validity = GraphDataView<'uint32'>;
+export type GPUFixtureOutput = {validity: Validity; outputValidity?: Validity};
+export type GPUNestedFixtureProps = {output: GPUFixtureOutput};
+export type GPUCollectionFixtureProps = {outputs: {raster: {outputValidity?: Validity}}[]};
+export type GPUFlatFixtureProps = {output: GraphDataView<'float32'>; outputValidity: Validity};
+export type GPUCanonicalFixtureProps = {output: {validity: Validity}};
+`
+    ]
+  ]);
+  const findings = getVocabularyFindings(sourceRoot, fixtureSources)['raster-analysis'];
+  expect(
+    Object.entries(findings)
+      .map(([key, rule]) => [key.split('#')[1], rule])
+      .sort()
+  ).toEqual([
+    ['GPUCollectionFixtureProps.outputs[].raster.outputValidity', OUTPUT_VALIDITY_RULE_ID],
+    ['GPUFixtureOutput.outputValidity', OUTPUT_VALIDITY_RULE_ID],
+    ['GPUNestedFixtureProps.output.outputValidity', OUTPUT_VALIDITY_RULE_ID]
+  ]);
+});
+
 it('NAM-41 shared nondefault weighting settings retain packed code and metadata', () => {
   const context = createKernelAuditContext('shared-weight-settings');
   const {view} = context;
@@ -731,12 +788,12 @@ it('NAM-41 numeric sum loss uses the canonical status views', () => {
         {
           values: view('float32', 2),
           statistics: ['sum'],
-          output: {sums: view('uint32x2', 2), status: {sumOverflow}}
+          output: {fixedPointSum: view('uint32x2', 2), status: {sumOverflow}}
         }
       ],
       output: {
         keys: view('uint32', 2),
-        counts: view('uint32', 2),
+        rowCount: view('uint32', 2),
         status: {count: view('uint32', 1), overflow: view('uint32', 1)}
       }
     });

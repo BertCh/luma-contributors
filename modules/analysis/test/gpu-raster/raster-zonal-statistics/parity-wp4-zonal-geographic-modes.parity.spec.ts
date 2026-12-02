@@ -28,6 +28,7 @@ import {ParityRasterGraph} from '../../oracles/parity-wp4-round3-graph';
 import {compareRasterParity} from '../../oracles/parity-wp4-compare';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {ZONAL_PARITY_FIXTURE_COLUMNS} from './raster-zonal-statistics-oracle';
 
 for (const scene of zonalCases) {
   for (const sumOrder of ['sorted', 'atomic'] as const) {
@@ -39,15 +40,15 @@ for (const scene of zonalCases) {
       const fixture = new ParityRasterGraph(device, scene.name);
       const {graph} = fixture;
       const outputs = {
-        cellCounts: fixture.output('cell-counts', 'uint32', scene.zoneCapacity),
-        valueCounts: fixture.output('value-counts', 'uint32', scene.zoneCapacity),
-        sums: fixture.output('sums', 'float32', scene.zoneCapacity),
-        means: fixture.output('means', 'float32', scene.zoneCapacity),
-        minimums: fixture.output('minimums', 'float32', scene.zoneCapacity),
-        maximums: fixture.output('maximums', 'float32', scene.zoneCapacity),
-        weightSums: fixture.output('weight-sums', 'float32', scene.zoneCapacity),
-        variances: fixture.output('variances', 'float32', scene.zoneCapacity),
-        standardDeviations: fixture.output('standard-deviations', 'float32', scene.zoneCapacity)
+        cellCount: fixture.output('cell-counts', 'uint32', scene.zoneCapacity),
+        validCount: fixture.output('value-counts', 'uint32', scene.zoneCapacity),
+        sum: fixture.output('sums', 'float32', scene.zoneCapacity),
+        mean: fixture.output('means', 'float32', scene.zoneCapacity),
+        minimum: fixture.output('minimums', 'float32', scene.zoneCapacity),
+        maximum: fixture.output('maximums', 'float32', scene.zoneCapacity),
+        weightSum: fixture.output('weight-sums', 'float32', scene.zoneCapacity),
+        sampleVariance: fixture.output('variances', 'float32', scene.zoneCapacity),
+        standardDeviation: fixture.output('standard-deviations', 'float32', scene.zoneCapacity)
       };
       const overflow = fixture.output('overflow', 'uint32', 1);
       graph.add(
@@ -76,15 +77,15 @@ for (const scene of zonalCases) {
           zoneCapacity: scene.zoneCapacity,
           sumOrder,
           output: {
-            cellCounts: outputs.cellCounts.view,
-            valueCounts: outputs.valueCounts.view,
-            sums: outputs.sums.view,
-            means: outputs.means.view,
-            minimums: outputs.minimums.view,
-            maximums: outputs.maximums.view,
-            weightSums: outputs.weightSums.view,
-            variances: outputs.variances.view,
-            standardDeviations: outputs.standardDeviations.view,
+            cellCount: outputs.cellCount.view,
+            validCount: outputs.validCount.view,
+            sum: outputs.sum.view,
+            mean: outputs.mean.view,
+            minimum: outputs.minimum.view,
+            maximum: outputs.maximum.view,
+            weightSum: outputs.weightSum.view,
+            sampleVariance: outputs.sampleVariance.view,
+            standardDeviation: outputs.standardDeviation.view,
             status: {overflow: overflow.view}
           }
         })
@@ -107,28 +108,28 @@ for (const scene of zonalCases) {
         );
       try {
         submitGraph(device, compiled, undefined);
-        for (const name of ['cellCounts', 'valueCounts'] as const) {
+        for (const name of ['cellCount', 'validCount'] as const) {
           compare(
             name,
             await readUint32(outputs[name].buffer, scene.zoneCapacity),
-            scene.expected[name],
+            scene.expected[ZONAL_PARITY_FIXTURE_COLUMNS[name]],
             'E'
           );
         }
         for (const name of [
-          'sums',
-          'means',
-          'minimums',
-          'maximums',
-          'weightSums',
-          'variances',
-          'standardDeviations'
+          'sum',
+          'mean',
+          'minimum',
+          'maximum',
+          'weightSum',
+          'sampleVariance',
+          'standardDeviation'
         ] as const) {
           compare(
             name,
             await readFloat32(outputs[name].buffer, scene.zoneCapacity),
             // JSON null and string values were decoded at the fixture boundary.
-            scene.expected[name],
+            scene.expected[ZONAL_PARITY_FIXTURE_COLUMNS[name]],
             'S'
           );
         }

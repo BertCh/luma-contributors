@@ -2,7 +2,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-export * from './gpu-analysis-contiguity-statistics';
+export {
+  GPUAnalysisContiguityStatistics,
+  GPU_ANALYSIS_CONTIGUITY_STATISTICS_COUNTS,
+  GPU_ANALYSIS_CONTIGUITY_STATISTICS_MAXIMUM_FEATURE_COUNT,
+  decodeGPUAnalysisContiguityStatistics
+} from './gpu-analysis-contiguity-statistics';
+export type {
+  GPUAnalysisContiguityStatisticsOutput,
+  GPUAnalysisContiguityStatisticsProps,
+  GPUAnalysisContiguityStatisticsResult
+} from './gpu-analysis-contiguity-statistics';
 
 export {
   GPUIslandAttachment,
@@ -114,19 +124,16 @@ export type {
 export {GPUFuzzyContiguity} from './gpu-fuzzy-contiguity';
 export type {GPUFuzzyContiguityProps} from './gpu-fuzzy-contiguity';
 export {
-  getGPUSpatialWeightsChunkDispatches,
   getGPUSpatialWeightsChunks,
   getGPUSpatialWeightsOrChunksViews,
   isGPUChunkedSpatialWeights,
   planGPUSpatialWeightsChunks,
   validateGPUChunkedSpatialWeights,
-  validateGPUSpatialWeightsOrChunks,
-  wrapGPUSpatialWeightsChunkBody
+  validateGPUSpatialWeightsOrChunks
 } from './gpu-chunked-spatial-weights';
 export type {
   GPUChunkedSpatialWeights,
-  GPUSpatialWeightsChunk,
-  GPUSpatialWeightsChunkDispatch
+  GPUSpatialWeightsChunk
 } from './gpu-chunked-spatial-weights';
 export {GPUChunkedSpatialWeightsValidation} from './gpu-chunked-spatial-weights-validation';
 export type {GPUChunkedSpatialWeightsValidationProps} from './gpu-chunked-spatial-weights-validation';
@@ -185,7 +192,18 @@ export type {
   GPUSpatialWeightsTransformSettings,
   GPULatticeWeightsSettings
 } from './spatial-weights-parameters';
-export * from './prepare-polygon-contiguity-topology';
+export {
+  POLYGON_CONTIGUITY_MAXIMUM_ROWS,
+  POLYGON_CONTIGUITY_MAXIMUM_VERTICES,
+  POLYGON_CONTIGUITY_PREPARATION_BYTES,
+  computePolygonContiguityOnCPU,
+  preparePolygonContiguityTopology
+} from './prepare-polygon-contiguity-topology';
+export type {
+  PolygonContiguityDiagnostic,
+  PreparedPolygonContiguityTopology,
+  PreparedPolygonTopologySource
+} from './prepare-polygon-contiguity-topology';
 
 export {
   getGPUSpatialWeightsTransposeParameterValues,

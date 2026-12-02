@@ -44,8 +44,8 @@ export default defineOperationRun({
     builder.graph.add(
       new GPUTrajectoryKalman({
         positions: noisy.view,
-        times: builder.upload('times', 'float32', fleet.timestamps).view,
-        offsets: builder.upload('offsets', 'uint32', fleet.trackOffsets).view,
+        timestamps: builder.upload('times', 'float32', fleet.timestamps).view,
+        trackOffsets: builder.upload('offsets', 'uint32', fleet.trackOffsets).view,
         parameters: parameterBuffer.view,
         output: {
           filteredState: filteredState.view,

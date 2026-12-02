@@ -64,12 +64,12 @@ export async function runExample(
   const allocation = output('allocation', 'uint32', width * height);
   const distances = output('distances', 'float32', width * height);
   const statistics = {
-    cellCounts: output('cellCounts', 'uint32', zoneCount),
-    valueCounts: output('valueCounts', 'uint32', zoneCount),
-    sums: output('sums', 'float32', zoneCount),
-    means: output('means', 'float32', zoneCount),
-    minimums: output('minimums', 'float32', zoneCount),
-    maximums: output('maximums', 'float32', zoneCount)
+    cellCount: output('cellCounts', 'uint32', zoneCount),
+    validCount: output('valueCounts', 'uint32', zoneCount),
+    sum: output('sums', 'float32', zoneCount),
+    mean: output('means', 'float32', zoneCount),
+    minimum: output('minimums', 'float32', zoneCount),
+    maximum: output('maximums', 'float32', zoneCount)
   };
   // #region example
   const catchments = addStraightLineCatchmentsRecipe(graph, {
@@ -80,7 +80,7 @@ export async function runExample(
     values: observationCounts,
     output: {allocation, distances, statistics}
   });
-  // allocation colours each cell by its nearest facility; sums totals observations per catchment
+  // allocation colours each cell by its nearest facility; sum totals observations per catchment
   // #endregion example
   return {catchments, allocation, distances, statistics, grid, parameters};
 }

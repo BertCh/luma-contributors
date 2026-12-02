@@ -55,6 +55,7 @@ import {
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   createGraphChunkGroupKernelNode,
+  GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET,
   validateGraphChunkGroupKernelSupport
 } from '../../analysis-core/kernels/graph-chunk-groups';
 import {getEquilibratedSolveWGSL} from './equilibrated-solve-wgsl';
@@ -112,7 +113,7 @@ export type GPULocalRBFProps<
   neighborhoodWeights?: InterpolationNeighborhoodWeights;
   /** Producer loss for legacy fixed-width or CSR candidate ports. */
   neighborhoodStatus?: InterpolationNeighborhoodWeights['status'];
-  /** Optional CSR offsets from GPUNeighborSearch; replaces fixed candidate row widths. */
+  /** Optional CSR offsets. Decreasing or out-of-view offsets make the query invalid (status 1). */
   neighborhoodOffsets?: GraphDataView<'uint32'>;
   /** Fixed candidate slots per query. Each row must contain distinct sample indices. */
   neighborhoodCapacity?: number;
@@ -121,7 +122,7 @@ export type GPULocalRBFProps<
   output: {
     /** [prediction, pivot ratio, neighbor count, 0]. */
     values: ValueRows;
-    /** 0 success; 1 no usable neighborhood; 2 deficient polynomial/kernel rank; 3 incomplete candidate input (overflow or candidateOverflow). */
+    /** 0 success; 1 invalid offsets or no usable neighborhood; 2 deficient polynomial/kernel rank; 3 incomplete candidate input (overflow or candidateOverflow). */
     status: StatusRows;
   };
 };
@@ -369,7 +370,8 @@ export class GPULocalRBF<
               status: chunk.views['statuses'] as GraphDataView<'uint32'>
             }
           },
-          'queryIndex'
+          'queryIndex',
+          `getChunkParameter(${GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET}u)`
         );
         return createGraphChunkGroupKernelNode(graph, {
           ...kernelProps,
@@ -377,6 +379,7 @@ export class GPULocalRBF<
           pipelineId: `${id}-chunk`,
           rowBase: chunk.rowBase,
           totalLength: chunkPlan.totalLength,
+          parameterValues: props.neighborhoodOffsets ? [props.neighborhoods!.length] : undefined,
           body: `let queryIndex = getChunkParameter(0u) + index;\n${kernelProps.body}`
         });
       });
@@ -399,7 +402,8 @@ export class GPULocalRBF<
 
   private getKernelProps<Parameters>(
     props: PackedLocalRBFProps,
-    queryRow: string = 'index'
+    queryRow: string = 'index',
+    neighborLength = `${props.neighborhoods?.length ?? 0}u`
   ): WGSLKernelProps<Parameters> {
     const {id, neighborCount, degree, kernel} = this;
 
@@ -504,7 +508,7 @@ if (!isFiniteValue(query.x) || !isFiniteValue(query.y)) { return; }
 var neighbors: array<u32, ${neighborCount}>;
 var distances: array<f32, ${neighborCount}>;
 var retained = 0u;
-${props.neighborhoodOffsets ? `let candidateBegin = neighborhoodOffsets[neighborhoodOffsetsOffset + ${queryRow}]; let candidateEnd = neighborhoodOffsets[neighborhoodOffsetsOffset + ${queryRow} + 1u]; if (candidateBegin > candidateEnd || candidateEnd > arrayLength(&neighborhoods) - neighborhoodsOffset) { return; }` : ''}
+${props.neighborhoodOffsets ? `let candidateBegin = neighborhoodOffsets[neighborhoodOffsetsOffset + ${queryRow}]; let candidateEnd = neighborhoodOffsets[neighborhoodOffsetsOffset + ${queryRow} + 1u]; if (candidateBegin > candidateEnd || candidateEnd > ${neighborLength}) { return; }` : ''}
 for (var candidate = ${props.neighborhoodOffsets ? 'candidateBegin' : '0u'}; candidate < ${props.neighborhoodOffsets ? 'candidateEnd' : props.neighborhoods ? `${props.neighborhoodCapacity ?? neighborCount}u` : `${props.positions.length}u`}; candidate++) {
   let sample = ${props.neighborhoods ? `neighborhoods[neighborhoodsOffset + ${props.neighborhoodOffsets ? '' : `${queryRow} * ${props.neighborhoodCapacity ?? neighborCount}u + `}candidate]` : 'candidate'};
   if (sample >= ${props.positions.length}u) { continue; }

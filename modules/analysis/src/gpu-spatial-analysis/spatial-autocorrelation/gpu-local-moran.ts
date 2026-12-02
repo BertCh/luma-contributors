@@ -50,7 +50,6 @@ import {
   validateSpatialAutocorrelationBindings
 } from './spatial-autocorrelation-kernels';
 import {
-  getGPUSpatialWeightsChunkDispatches,
   getGPUSpatialWeightsOrChunksViews,
   isGPUSpatialWeightsRowStandardized,
   resolveGPUIslandPolicy,
@@ -70,6 +69,7 @@ import {
   validateSpatialAutocorrelationStatus,
   type GPUSpatialAutocorrelationStatusPort
 } from './spatial-autocorrelation-status';
+import {getGPUSpatialWeightsChunkDispatches} from '../spatial-weights/gpu-chunked-spatial-weights';
 
 const OPERATION = 'GPULocalMoran';
 
@@ -270,8 +270,9 @@ export class GPULocalMoran implements GPUCommandNodeProducer {
   readonly minimumNeighbors: number;
 
   constructor(props: GPULocalMoranProps) {
-    props = snapshotSpatialAutocorrelationProps(props);
-    this.id = props.id ?? 'local-moran';
+    const defaultId = 'local-moran';
+    props = snapshotSpatialAutocorrelationProps(props, {kind: 'analytic', defaultId});
+    this.id = props.id ?? defaultId;
     this.props = props;
     const id = this.id;
     validateRequirement(
@@ -287,12 +288,15 @@ export class GPULocalMoran implements GPUCommandNodeProducer {
       props.minimumNeighbors
     );
     this.multipleTesting = resolveGPUMultipleTestingMethod(id, props.multipleTesting);
-    const rows = validateSpatialAutocorrelationInputs({
-      ...props,
-      id,
-      globalCounts: props.output.globalCounts,
-      globalStatistics: props.output.globalStatistics
-    });
+    const rows = validateSpatialAutocorrelationInputs(
+      {
+        ...props,
+        id,
+        globalCounts: props.output.globalCounts,
+        globalStatistics: props.output.globalStatistics
+      },
+      true
+    );
     for (const view of getRegressionCompletenessViews(props.weights)) {
       validatePackedUint32View(view, `${id} weights.status`);
       validateCapacity(id, 'weights.status length', view.length, 1);

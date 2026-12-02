@@ -477,7 +477,7 @@ declare const dateMajorQA: NonNullable<TemporalProps['mask']>;
 declare const cellMajorNDVI: TemporalProps['values'];
 declare const cellMajorQA: NonNullable<TemporalProps['mask']>;
 declare const meanNDVI: TemporalProps['output']['values'];
-declare const counts: TemporalProps['output']['counts'];
+declare const validCount: TemporalProps['output']['validCount'];
 declare const chosenSlice: TemporalProps['output']['chosenSlice'];
 declare const status: TemporalProps['output']['status'];
 
@@ -495,7 +495,7 @@ graph.add(new GPUCubeLayoutTranspose({
 }));
 graph.add(new GPURasterTemporal({
   cellCount, sliceCount, values: cellMajorNDVI, mask: cellMajorQA, operation: 'mean',
-  output: {values: meanNDVI, counts, chosenSlice, status}
+  output: {values: meanNDVI, validCount, chosenSlice, status}
 }));
 // Date planes [0,.2] and [.6,1] become [0,.6,.2,1], yielding means [.3,.6].
 ```
@@ -537,8 +537,11 @@ Updates accumulate weighted displacements from the current estimate to avoid rou
 weighted coordinate. With at least two valid observations it runs Weiszfeld's recursion from the mean
 for exactly `iterationCount` iterations (at most 64), on at most 256 slices and 16 bands per cell,
 with each distance floored at
-`distanceEpsilon`. `output.lastStep` is the length of the last step, the convergence indicator to read when the
-observations are few or skewed. The fixture cells agree with binary64 to within `2e-5` and sit within `1e-5`
+`distanceEpsilon`. The GPU accumulates the initial mean in power-of-two units for bands with
+extreme magnitudes. It scales extreme distances and step displacements before computing their
+Euclidean lengths and rescales the weights together if their sum risks overflowing. `output.lastStep`
+is the length of the last step, the convergence indicator to read when the observations are few or
+skewed. The fixture cells agree with binary64 to within `2e-5` and sit within `1e-5`
 relative of the SciPy minimum after 32 iterations.
 
 Call `getGPURasterGeometricMedianCompositeOutputLayout({cellCount, bandCount, lastStep})` before
@@ -708,7 +711,7 @@ float32 limits and what the code does about them:
 - **Tails are computed directly.** The gamma CDF and quantile near 1 cannot be represented as `1 - p` in
   float32, so whichever tail is small is computed directly (series below, continued fraction above) and the
   quantile is taken of that tail. Bounded gamma evaluation must converge: exhausting its evaluation
-  budget produces NaN with status 3 (`iterationLimit`), never an unfinished approximation marked usable.
+  budget produces NaN with status 3 (`iterationLimitReached`), never an unfinished approximation marked usable.
 - **Clipped to `+-8.21`**, xclim's bound. Tails flush to zero near `1e-38` in float32, well beyond that.
 - **The fit needs at least two positive values per slot**; a slot without a usable fit marks each active, finite, unmasked observation NaN
   with status 2 (`calibrationUnavailable`), distinct from evaluation exhaustion. Invalid or masked
@@ -723,7 +726,7 @@ import {decodeGPURasterStandardizedIndexStatus} from '@luma-contributors/analysi
 const allocation = Uint32Array.of(99, 3, 88);
 const oneStatus = new Uint8Array(allocation.buffer, 4, 4);
 const status = decodeGPURasterStandardizedIndexStatus(oneStatus);
-// {complete: false, invalidInput: false, calibrationUnavailable: false, iterationLimit: true}
+// {complete: false, invalidInput: false, calibrationUnavailable: false, iterationLimitReached: true}
 ```
 
 The decoder accepts `Uint32Array`, bounded `Uint8Array` or `ArrayBuffer` readbacks. Byte offset and
@@ -833,7 +836,8 @@ accumulator's `parameters` view for `accumulatorParameters` and pass the same ca
 as `state: retainedState`. To detect observation-count overflow, allocate `state.status` on the
 accumulator with one `uint32` word per cell and slot and pass that view in the retained state.
 The status is sticky until reset, and a nonzero word makes the corresponding slot's mean, sample
-standard deviation, and anomalies NaN.
+standard deviation, and anomalies NaN. The status view is optional: a caller that omits it cannot
+detect count saturation, and saturated slots then publish statistics over the retained prefix.
 
 An anomaly is the query value minus its slot mean. When the query fits the fixed-point arithmetic,
 the reader subtracts the retained sum from `count × encodedQuery` in integer units, then divides

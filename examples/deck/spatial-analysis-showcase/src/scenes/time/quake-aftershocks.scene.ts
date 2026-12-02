@@ -558,7 +558,7 @@ graph.add(new GPUKnoxTest({
 // Events by (grid cell, 30.44-day month): count, min, max, first and last magnitude.
 monthlyGraph.add(new GPUTemporalReduction({
   cellIds, timestamps: days, values: magnitude, parameters: reductionParameters,
-  cellCount: 48 * 48, bucketCount: 60, output: {counts, minimums, maximums, first, last, occupiedSlots}
+  cellCount: 48 * 48, bucketCount: 60, output: {validCount: counts, minimum: minimums, maximum: maximums, first, last, occupiedSlots}
 }));
 
 // Per change (parameter writes, no recompile):

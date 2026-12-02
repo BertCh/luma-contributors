@@ -32,13 +32,18 @@ function expectClose(actual: number[], expected: number[], label: string, relati
 
 async function runLof(
   device: Device,
-  fixture: LocalOutlierFactorFixture,
+  fixture: Pick<LocalOutlierFactorFixture, 'k' | 'points' | 'offsets' | 'neighbors' | 'distances'>,
   threshold: number | undefined,
-  useNeighborSearch: boolean
+  useNeighborSearch: boolean,
+  densityFloor?: number
 ) {
   const rows = fixture.points.length / 2;
   const rig = new WeightsRig(device);
-  const parameters = rig.input(getGPULocalOutlierFactorParameterValues({threshold}), 'float32', 4);
+  const parameters = rig.input(
+    getGPULocalOutlierFactorParameterValues({threshold, densityFloor}),
+    'float32',
+    4
+  );
   const kDistance = rig.output('float32', rows);
   const density = rig.output('float32', rows);
   const lof = rig.output('float32', rows);
@@ -88,6 +93,7 @@ async function runLof(
   rig.run(...producers);
   const result = {
     kDistance: await readFloat32(kDistance.buffer, rows),
+    density: await readFloat32(density.buffer, rows),
     lof: await readFloat32(lof.buffer, rows),
     outlier: await readUint32(outlier.buffer, rows),
     count: (await readUint32(outlierCount.buffer, 1))[0]
@@ -122,6 +128,33 @@ it('GPULocalOutlierFactor keeps coincident points finite through the density flo
     expect(result.lof[row]).toBeCloseTo(1, 5);
   }
   expect(result.lof.every(Number.isFinite)).toBe(true);
+});
+
+it('keeps the density and LOF finite when the corresponding row sums overflow', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const [extent, densityFloor, expectedDensity] of [
+    [0, 2 ** -126, 2 ** 126],
+    [2 ** 126, 1, 2 ** -126]
+  ]) {
+    const positions = [0, 0, 0, 0, extent];
+    const fixture = {
+      k: 4,
+      points: positions.flatMap(position => [position, 0]),
+      offsets: [0, 4, 8, 12, 16, 20],
+      neighbors: positions.flatMap((_, row) => [0, 1, 2, 3, 4].filter(id => id !== row)),
+      distances: positions.flatMap((position, row) =>
+        positions
+          .filter((_, neighbor) => neighbor !== row)
+          .map(neighborPosition => Math.abs(position - neighborPosition))
+      )
+    };
+    const result = await runLof(device, fixture, 2, false, densityFloor);
+    expect(result.density).toEqual(Array(5).fill(expectedDensity));
+    expect(result.lof).toEqual([1, 1, 1, 1, 1]);
+    expect(result.outlier).toEqual([0, 0, 0, 0, 0]);
+    expect(result.count).toBe(0);
+  }
 });
 
 it('GPULocalOutlierFactor flags nothing without a threshold (there is no default cut)', async () => {

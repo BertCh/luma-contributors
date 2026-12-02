@@ -30,7 +30,8 @@ import {getFieldSamplingWGSL} from '../vector-field-common/vector-field-sampling
 import {
   GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH,
   GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH,
-  LINE_INTEGRAL_CONVOLUTION_NOISE_PURPOSE
+  LINE_INTEGRAL_CONVOLUTION_NOISE_PURPOSE,
+  packLineIntegralConvolutionGrid
 } from './line-integral-convolution-parameters';
 import {PHILOX_WGSL} from '../../analysis-core/kernels/philox-random';
 import {validateRasterGrid} from '../raster-band-utils';
@@ -42,22 +43,22 @@ const MAXIMUM_STEP_COUNT = 256;
 /** Caller-owned outputs of {@link GPULineIntegralConvolution}. */
 export type GPULineIntegralConvolutionOutput = {
   /**
-   * Row-major LIC values in `[0, 1]`, `width * height` rows, row 0 with the smallest y. NaN where
+   * Row-major LIC values in `[0, 1]`, `width * height` rows, in grid index order. NaN where
    * the pixel centre has no field data.
    */
   values: GraphDataView<'float32'>;
   /** Optional field speed at each pixel centre (NaN without data), for colour modulation. */
   speeds?: GraphDataView<'float32'>;
-  /** Optional `r32float` storage texture of `width x height` receiving `values`. */
+  /** Optional `r32float` storage texture of `width x height` receiving `values` at the same (column, row) indices. */
   texture?: GraphTextureView<'r32float'>;
 };
 
 /**
  * Properties for {@link GPULineIntegralConvolution}.
  *
- * Per-frame (no recompile): the contents of `parameters` (extents, step length, minimum speed,
- * phase, period), `uint32Parameters` (seed) and `velocities`. Topology: field and output sizes,
- * `stepCount`, which optional outputs are present.
+ * Per-frame: the contents of `parameters` (field placement, output grid affine, step length,
+ * minimum speed, phase, period), `uint32Parameters` (seed) and `velocities`. Field and output
+ * sizes, output pixel interpretation, `stepCount` and optional output bindings are compile-time.
  */
 export type GPULineIntegralConvolutionProps = {
   /** Prefix for generated node and transient IDs. Defaults to `'line-integral-convolution'`. */
@@ -68,7 +69,7 @@ export type GPULineIntegralConvolutionProps = {
   fieldWidth: number;
   /** Field height in cells. Compile-time. */
   fieldHeight: number;
-  /** Output raster grid: its width and height size the kernels. Compile-time. */
+  /** Output raster grid. Pack its affine with getGPULineIntegralConvolutionParameterValues. */
   grid: GPURasterMetadata;
   /** Streamline steps in each direction (`L`), at most 256. Compile-time. Defaults to 20. */
   stepCount?: number;
@@ -89,9 +90,8 @@ export type GPULineIntegralConvolutionProps = {
  * midpoint steps forward and `L` backward along the normalised field, stopping at the field or
  * output edge, at NaN data, or where the speed is zero or below `minimumSpeed`. Every landing
  * must have usable velocity support before its noise sample is accumulated. One step is the
- * unit world direction `d` times the scalar `stepLength / |(d.x / cellWidth, d.y / cellHeight)|`:
- * it is tangent to the field in world space and `stepLength` output pixels long, also when the
- * output cells are not square. The value is the weighted mean of the noise at the visited pixels with a
+ * world flow direction mapped through the inverse of the grid's linear affine and normalized
+ * to `stepLength` in output pixel units. The value is the weighted mean of the noise at the visited pixels with a
  * Hann window `0.5 * (1 + cos(pi * s / (L + 1)))` over the signed step `s`. When `period > 0` the
  * window is multiplied by the ripple `0.5 * (1 + cos(2 * pi * (s / period - phase)))`; advancing
  * `phase` each frame makes the texture flow along the field without recomputing anything else
@@ -102,16 +102,16 @@ export type GPULineIntegralConvolutionProps = {
  * adapter. Across adapters, `cos` and `normalize` rounding can move a sample into a neighbouring
  * pixel near a pixel edge.
  *
- * Integration stays in output-cell coordinates. The packer optionally subtracts localOrigin
- * in binary64 (use the output origin) before narrowing placement origins. A landing contributes only
- * after it has usable field support, nonzero speed and an in-bounds output pixel.
+ * Integration and noise lookup stay in output pixel space. The grid affine maps area pixel
+ * centres at (column + 0.5, row + 0.5) and point pixel centres at (column, row) to world space.
+ * The packer can subtract a common localOrigin in binary64 before narrowing the origins.
+ * The constructor and packer require the packed grid affine's normalized determinant
+ * `|a*e - b*d| / (|a*e| + |b*d|)` to be at least
+ * `GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT` (2^-12).
  *
- * Row direction: with positive cellHeight, the field and output row-zero centers lie half a cell above originY and
- * rows advance toward larger y; `v` is the velocity toward larger y. Each lattice uses its own
- * signed cell sizes, which explicitly set index direction; the origin is an outer corner. No grid affine is read and
- * nothing is checked at construction. A north-up field (row 0 at the top) can be uploaded as is
- * with a top-edge origin and negative cellHeight. Callers choosing positive cellHeight must
- * reverse those rows and use a bottom-edge origin. Following a grid affine is deferred (roadmap 12.4).
+ * Source field samples have signed cell sizes and an outer-corner origin. A north-up field can be
+ * uploaded with a top-edge origin and negative cellHeight. Velocity components are in world units;
+ * `v` points toward increasing world y.
  */
 export class GPULineIntegralConvolution implements GPUCommandNodeProducer {
   /** Prefix for graph node and transient IDs. */
@@ -170,6 +170,7 @@ export class GPULineIntegralConvolution implements GPUCommandNodeProducer {
       );
     }
     const pixelCount = validateRasterGrid(id, props.grid);
+    packLineIntegralConvolutionGrid(id, props.grid, [props.grid.affine[2], props.grid.affine[5]]);
     const {output} = props;
     validatePackedView(output.values, ['float32'], `${id} output.values`);
     if (output.values.length !== pixelCount) {
@@ -308,11 +309,17 @@ fn getWeight(signedStep: f32, phase: f32, period: f32) -> f32 {
   }
   return window * ripple;
 }
-// Unit flow direction times sign, or (0, 0, 0) where the trace must stop.
-fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32, minimumSpeed: f32) -> vec3<f32> {
-  let cell = vec2<f32>(readParameter(6u), readParameter(7u));
+fn sampleOutputPixel(position: vec2<f32>, fieldExtent: vec4<f32>) -> vec3<f32> {
+  let pixel = ${props.grid.pixelInterpretation === 'point' ? 'position - vec2<f32>(0.5)' : 'position'};
+  let diagonal = vec2<f32>(readParameter(6u), readParameter(7u));
+  let offDiagonal = vec2<f32>(readParameter(12u), readParameter(13u));
   let origin = vec2<f32>(readParameter(4u), readParameter(5u));
-  let sample = sampleField(position * cell, vec4<f32>(fieldExtent.xy - origin, fieldExtent.zw));
+  let worldOffset = pixel * diagonal + pixel.yx * offDiagonal;
+  return sampleField(worldOffset, vec4<f32>(fieldExtent.xy - origin, fieldExtent.zw));
+}
+// Signed flow, or (0, 0, 0) where the trace must stop.
+fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32, minimumSpeed: f32) -> vec3<f32> {
+  let sample = sampleOutputPixel(position, fieldExtent);
   if (sample.z == 0.0) {
     return vec3<f32>(0.0);
   }
@@ -320,27 +327,90 @@ fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32,
   if (!(speed > 0.0) || speed < minimumSpeed) {
     return vec3<f32>(0.0);
   }
+  if (readParameter(15u) != 0.0) {
+    return vec3<f32>(directionSign * sample.xy, 1.0);
+  }
   return vec3<f32>(directionSign * sample.xy / speed, 1.0);
 }
-// Output-cell displacement of a world direction, normalized in pixel space. Mapping back by
-// the signed cell size preserves the world direction even for non-square or north-up cells.
-fn getStepVector(direction: vec2<f32>, cell: vec2<f32>, stepLength: f32) -> vec2<f32> {
-  let pixelDirection = direction / cell;
+struct DirectionComponent {
+  fraction: f32,
+  exponent: i32,
+}
+fn getDirectionComponent(value: f32, exponent: i32) -> DirectionComponent {
+  let bits = bitcast<u32>(value);
+  let magnitude = bits & 0x7fffffffu;
+  // Zero must rank below any nonzero product or quotient of float32 components.
+  if (magnitude == 0u) { return DirectionComponent(0.0, -512i); }
+  if (magnitude < 0x00800000u) {
+    // Decode the subnormal before floating-point arithmetic can flush it.
+    let parts = frexp(f32(magnitude));
+    let fraction = bitcast<f32>(bitcast<u32>(parts.fract) | (bits & 0x80000000u));
+    return DirectionComponent(fraction, exponent + parts.exp - 149i);
+  }
+  let parts = frexp(value);
+  return DirectionComponent(parts.fract, exponent + parts.exp);
+}
+fn divideDirectionComponent(flow: DirectionComponent, axis: DirectionComponent) -> DirectionComponent {
+  return getDirectionComponent(flow.fraction / axis.fraction, flow.exponent - axis.exponent);
+}
+fn getAdjugateComponent(
+  firstFlow: DirectionComponent, firstAxis: DirectionComponent,
+  secondFlow: DirectionComponent, secondAxis: DirectionComponent
+) -> DirectionComponent {
+  let first = getDirectionComponent(firstFlow.fraction * firstAxis.fraction, firstFlow.exponent + firstAxis.exponent);
+  let second = getDirectionComponent(secondFlow.fraction * secondAxis.fraction, secondFlow.exponent + secondAxis.exponent);
+  let exponent = max(first.exponent, second.exponent);
+  // Align the contributing products, then measure the exponent left after cancellation.
+  let difference = ldexp(first.fraction, first.exponent - exponent) - ldexp(second.fraction, second.exponent - exponent);
+  return getDirectionComponent(difference, exponent);
+}
+// Apply the inverse linear affine, then normalize in the output pixel axes.
+fn getStepVector(direction: vec2<f32>, stepLength: f32) -> vec2<f32> {
+  let diagonal = vec2<f32>(readParameter(6u), readParameter(7u));
+  let offDiagonal = vec2<f32>(readParameter(12u), readParameter(13u));
+  var pixelDirection: vec2<f32>;
+  if (readParameter(15u) != 0.0) {
+    let flowX = getDirectionComponent(direction.x, 0i);
+    let flowY = getDirectionComponent(direction.y, 0i);
+    let columnX = getDirectionComponent(diagonal.x, 0i);
+    let rowY = getDirectionComponent(diagonal.y, 0i);
+    var column: DirectionComponent;
+    var row: DirectionComponent;
+    var determinantSign = 1.0;
+    let offDiagonalBits = bitcast<u32>(offDiagonal.x) | bitcast<u32>(offDiagonal.y);
+    if ((offDiagonalBits & 0x7fffffffu) == 0u) {
+      column = divideDirectionComponent(flowX, columnX);
+      row = divideDirectionComponent(flowY, rowY);
+    } else {
+      column = getAdjugateComponent(flowX, rowY, flowY, getDirectionComponent(offDiagonal.x, 0i));
+      row = getAdjugateComponent(flowY, columnX, flowX, getDirectionComponent(offDiagonal.y, 0i));
+      determinantSign = readParameter(14u);
+    }
+    if (column.fraction == 0.0 && row.fraction == 0.0) { return vec2<f32>(0.0); }
+    // Reconstruct both components in a common scale so the largest is in [0.5, 1).
+    let exponent = max(column.exponent, row.exponent);
+    pixelDirection = determinantSign * vec2<f32>(
+      ldexp(column.fraction, column.exponent - exponent),
+      ldexp(row.fraction, row.exponent - exponent)
+    );
+  } else if (offDiagonal.x == 0.0 && offDiagonal.y == 0.0) {
+    pixelDirection = direction / diagonal;
+  } else {
+    pixelDirection = (direction * diagonal.yx - direction.yx * offDiagonal) / readParameter(14u);
+  }
   return pixelDirection * (stepLength / length(pixelDirection));
 }`,
         body: /* wgsl */ `
   let fieldExtent = vec4<f32>(readParameter(0u), readParameter(1u), readParameter(2u), readParameter(3u));
-  let origin = vec2<f32>(readParameter(4u), readParameter(5u));
-  let cell = vec2<f32>(readParameter(6u), readParameter(7u));
   let stepLength = readParameter(8u);
   let minimumSpeed = readParameter(9u);
   let phase = readParameter(10u);
   let period = readParameter(11u);
   let column = index % WIDTH;
   let row = index / WIDTH;
-  // Integration state is in output-cell coordinates, including on the legacy packed route.
+  // Pixel boundaries are integers for noise lookup in both pixel interpretations.
   let centre = vec2<f32>(f32(column), f32(row)) + vec2<f32>(0.5);
-  let centreSample = sampleField(centre * cell, vec4<f32>(fieldExtent.xy - origin, fieldExtent.zw));
+  let centreSample = sampleOutputPixel(centre, fieldExtent);
   if (centreSample.z == 0.0) {
     var nanBits = 0x7fc00000u;
     values[valuesOffset + index] = bitcast<f32>(nanBits);
@@ -358,11 +428,11 @@ fn getStepVector(direction: vec2<f32>, cell: vec2<f32>, stepLength: f32) -> vec2
       if (first.z == 0.0) {
         break;
       }
-      let middle = getDirection(position + 0.5 * getStepVector(first.xy, cell, stepLength), fieldExtent, directionSign, minimumSpeed);
+      let middle = getDirection(position + 0.5 * getStepVector(first.xy, stepLength), fieldExtent, directionSign, minimumSpeed);
       if (middle.z == 0.0) {
         break;
       }
-      position = position + getStepVector(middle.xy, cell, stepLength);
+      position = position + getStepVector(middle.xy, stepLength);
       if (getDirection(position, fieldExtent, directionSign, minimumSpeed).z == 0.0) {
         break;
       }

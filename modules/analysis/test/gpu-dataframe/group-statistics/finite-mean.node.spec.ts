@@ -25,12 +25,12 @@ it('DPC-109 group published and moment means use exact integer division', () => 
         {
           values: view('float32', 14),
           statistics: ['mean', 'variance'],
-          output: {means: view('float32', 3), variances: view('float32', 3)}
+          output: {mean: view('float32', 3), variance: view('float32', 3)}
         }
       ],
       output: {
         keys: view('uint32', 3),
-        counts: view('uint32', 3),
+        rowCount: view('uint32', 3),
         status: {count: view('uint32', 1), overflow: view('uint32', 1)}
       }
     }).getCommandNodes(graph);

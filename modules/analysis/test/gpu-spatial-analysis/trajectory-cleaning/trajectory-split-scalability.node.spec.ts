@@ -53,7 +53,7 @@ it.each([
     {
       written: await readTransferredRows(segmentOverflow ? [99, 99] : [0, 1, 99, 99]),
       prefixes: await readTransferredRows([0, 0xffffffff]),
-      count: await readTransferredRows([2]),
+      count: await readTransferredRows(segmentOverflow ? [0] : [1]),
       required: await readTransferredRows([0xffffffff]),
       overflow: await readTransferredRows([1])
     },
@@ -265,14 +265,11 @@ it('executes split consumers with seeded prefixes and prevents uint32 wrap into 
       status.bindings.find(binding => binding.name === 'totalSegments')!.view,
       new Uint32Array([0xffffffff])
     );
-    memory.write(
-      status.bindings.find(binding => binding.name === 'totalRows')!.view,
-      new Uint32Array([0xffffffff])
-    );
-    executeCommandNodesOnCPU([writeNode, statusNode], memory);
+    const fillOffsets = nodes.find(node => node.id === 'split-offsets-sentinel')!;
+    executeCommandNodesOnCPU([fillOffsets, writeNode, statusNode], memory);
     expect(Array.from(memory.readUint32(props.output.rowIds))).toEqual([0, 1, 99, 99]);
-    expect(Array.from(memory.readUint32(props.output.segmentOffsets))).toEqual([0, 0, 4]);
-    expect(memory.readUint32(props.output.status.count)[0]).toBe(2);
+    expect(Array.from(memory.readUint32(props.output.segmentOffsets))).toEqual([0, 2, 0xffffffff]);
+    expect(memory.readUint32(props.output.status.count)[0]).toBe(1);
     expect(memory.readUint32(props.output.status.overflow)[0]).toBe(1);
     // Also cover segment-base addition within a track: the second overlapping segment must
     // saturate rather than wrap to output segment zero.

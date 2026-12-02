@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {
   GPULineIntegralConvolutionSettings,
   GPUStreamlinesSettings
@@ -9,10 +10,7 @@ import type {GPUParticleAdvectionSettings} from '../../../src/raster-analysis/pa
 
 type SavedPlacement = readonly [number, number, number, number];
 
-export type SavedLICSettings = Omit<
-  GPULineIntegralConvolutionSettings,
-  'fieldPlacement' | 'outputPlacement'
-> & {
+export type SavedLICSettings = Omit<GPULineIntegralConvolutionSettings, 'fieldPlacement'> & {
   fieldExtent: SavedPlacement;
   outputExtent: SavedPlacement;
 };
@@ -37,15 +35,20 @@ function decodePlacement([originX, originY, cellWidth, cellHeight]: SavedPlaceme
   return {origin: [originX, originY], cellSize: [cellWidth, cellHeight]} as const;
 }
 
-export function decodeSavedLICSettings({
-  fieldExtent,
-  outputExtent,
-  ...settings
-}: SavedLICSettings): GPULineIntegralConvolutionSettings {
+export function decodeSavedLICSettings(
+  {fieldExtent, outputExtent, ...settings}: SavedLICSettings,
+  width: number,
+  height: number
+): {settings: GPULineIntegralConvolutionSettings; grid: GPURasterMetadata} {
+  const [originX, originY, columnX, rowY] = outputExtent;
   return {
-    ...settings,
-    fieldPlacement: decodePlacement(fieldExtent),
-    outputPlacement: decodePlacement(outputExtent)
+    settings: {...settings, fieldPlacement: decodePlacement(fieldExtent)},
+    grid: {
+      width,
+      height,
+      affine: [columnX, 0, originX, 0, rowY, originY],
+      pixelInterpretation: 'area'
+    }
   };
 }
 

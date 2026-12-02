@@ -154,7 +154,7 @@ labels stop changing, Euclidean centres and an optional `[iterations, changedLab
 Normalize the vectors first to cluster by direction. This is a different contract from the planar
 `GPUSpatialKMeans` of `gpu-spatial-analysis`. The check compares a converged run on separated blobs with NumPy's
 blob means; it does not reproduce scikit-learn's seeding.
-The optional status is `[executedIterations, changedLabels, converged]`, with `converged = 1` only
+The optional status is `[iterationCount, changedLabels, converged]`, with `converged = 1` only
 when labels stopped changing. Reaching the iteration budget with `converged = 0` leaves a provisional
 clustering. Kepler requests this status for its fixed 32-round budget and refuses to publish the
 label column if convergence was not reached; the error reports executed rounds and changed labels.

@@ -73,7 +73,7 @@ export type GPUCellRollupProps = {
   resolution: number;
   /**
    * A table written by {@link GPUCellAggregation} or another {@link GPUCellRollup} at
-   * `sourceResolution`: ascending keys in rows `[0, count)`. Output sums need `source.sums`, and
+   * `sourceResolution`: ascending keys in rows `[0, count)`. Output sums need `source.fixedPointSum`, and
    * output extremes need the matching source extremes.
    */
   source: GPUCellTable;
@@ -110,7 +110,7 @@ export class GPUCellRollup implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: Readonly<Pick<GPUCellRollupProps, (typeof CONSTRUCTION_FIELDS)[number]>>;
   /** Key layout of the output resolution. */
-  readonly layout: CellKeyLayout;
+  readonly #layout: CellKeyLayout;
   /** Fixed-point scale of the sums. */
   readonly sumScale: number;
   /** Resolved `discrete-grid` spatial context. */
@@ -136,7 +136,12 @@ export class GPUCellRollup implements GPUCommandNodeProducer {
     this.id = props.id ?? 'cell-rollup';
     this.props = props;
     const id = this.id;
-    this.layout = getCellKeyLayout(props.family, props.resolution);
+    validateRequirement(
+      id,
+      props.family === 'quadbin' || props.family === 'h3',
+      "family must be 'quadbin' or 'h3'"
+    );
+    this.#layout = getCellKeyLayout(props.family, props.resolution);
     getCellKeyLayout(props.family, props.sourceResolution);
     this.spatialContext = resolveCellSpatialContext(
       id,
@@ -158,10 +163,10 @@ export class GPUCellRollup implements GPUCommandNodeProducer {
       'output.status.candidateOverflow is required to report source loss'
     );
     const {source, output} = props;
-    if ((output.sums || output.sumValues) && !source.sums) {
-      throw new Error(`${id} source.sums is required to roll up sums`);
+    if ((output.fixedPointSum || output.sum) && !source.fixedPointSum) {
+      throw new Error(`${id} source.fixedPointSum is required to roll up sums`);
     }
-    if ((output.minimums && !source.minimums) || (output.maximums && !source.maximums)) {
+    if ((output.minimum && !source.minimum) || (output.maximum && !source.maximum)) {
       throw new Error(`${id} source extremes are required to roll up extremes`);
     }
     for (const [index, view] of this.extraCounts.entries()) {
@@ -180,7 +185,8 @@ export class GPUCellRollup implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, props, layout} = this;
+    const {id, props} = this;
+    const layout = this.#layout;
     validateCellPublishBindingCount(
       graph.device,
       id,

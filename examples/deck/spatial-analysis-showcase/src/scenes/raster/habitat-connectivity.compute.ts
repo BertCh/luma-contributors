@@ -27,7 +27,6 @@ import {
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {SpatialAnalysisResources} from '../../engine/resources';
 import {GraphSwap} from '../../engine/graph-swap';
-import {addGraphCopy} from '../../engine/graph-buffers';
 import {SummaryReader} from '../../engine/summary-reader';
 import type {SceneContext, SceneInstance} from '../scene';
 import {createGraphViewer, createUtmFrame, loadClassRaster, UtmRasterLayer} from './b16-common';
@@ -314,7 +313,7 @@ async function createHabitatConnectivityInstance(
     })
   );
   const patchClassesView = word('patch-classes', buffers.patchClasses, PATCH_CAPACITY);
-  const landscape = addLandscapeMetricsRecipe(graph, {
+  addLandscapeMetricsRecipe(graph, {
     id: 'landscape-metrics',
     patches: analysisLabelsView,
     patchClasses: patchClassesView,
@@ -324,7 +323,11 @@ async function createHabitatConnectivityInstance(
     cellSize: [cellSize, cellSize],
     connectivity: 8,
     countBoundary: true,
-    countBackground: true
+    countBackground: true,
+    output: {
+      landscape: view('landscape-summary-output', buffers.landscape, 'float32x4', 1),
+      landscapeCohesion: float('landscape-cohesion-output', buffers.landscapeCohesion, 1)
+    }
   });
   const proximity = addPatchProximityRecipe(graph, {
     id: 'patch-proximity',
@@ -337,35 +340,19 @@ async function createHabitatConnectivityInstance(
     searchRadius: 2000,
     distanceModel: 'cell-boundary',
     coreModel: 'raster-erosion',
-    coreBoundary: 'edge'
-  });
-  addGraphCopy(
-    graph,
-    proximity.outputs.core,
-    word('proximity-core-output', buffers.proximityCore),
-    {id: 'publish-proximity-core', afterNode: 'patch-proximity-core-distance'}
-  );
-  addGraphCopy(
-    graph,
-    landscape.outputs.landscape,
-    view('landscape-summary-output', buffers.landscape, 'float32x4', 1),
-    {id: 'publish-landscape-summary', afterNode: 'landscape-metrics-landscape-summary'}
-  );
-  addGraphCopy(
-    graph,
-    landscape.outputs.landscapeCohesion,
-    float('landscape-cohesion-output', buffers.landscapeCohesion, 1),
-    {
-      id: 'publish-landscape-cohesion',
-      afterNode: 'landscape-metrics-landscape-aggregation-cohesion'
+    coreBoundary: 'edge',
+    // Caller-owned destinations: the scene reads these buffers back, and recipe-allocated
+    // transient views are storage-only, so they cannot be copied out.
+    output: {
+      core: word('proximity-core-output', buffers.proximityCore),
+      metrics: view(
+        'proximity-metrics-output',
+        buffers.proximityMetrics,
+        'float32x4',
+        PATCH_CAPACITY
+      )
     }
-  );
-  addGraphCopy(
-    graph,
-    proximity.outputs.metrics,
-    view('proximity-metrics-output', buffers.proximityMetrics, 'float32x4', PATCH_CAPACITY),
-    {id: 'publish-proximity-metrics', afterNode: 'patch-proximity-patch-summary'}
-  );
+  });
   const walkingModel = {
     kind: 'grass' as const,
     coefficients: [1, 0.05, 0.05, 0.05] as const,

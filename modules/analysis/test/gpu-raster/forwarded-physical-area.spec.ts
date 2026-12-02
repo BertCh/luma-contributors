@@ -76,7 +76,7 @@ for (const packed of [false, true])
           },
           output: {
             totals: scalar['totals'].view,
-            means: scalar['means'].view,
+            mean: scalar['means'].view,
             coveredArea: scalar['coveredArea'].view,
             validArea: scalar['validArea'].view,
             validity: rig.output('scalar-validity', 1, 'uint32').view

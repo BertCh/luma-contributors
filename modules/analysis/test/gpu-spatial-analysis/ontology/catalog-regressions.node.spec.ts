@@ -742,7 +742,7 @@ it('retains inherited-loss-only certification in the documented exact join (CMP-
     expect(source).toContain(
       'upstreamOverflow[upstreamOverflowOffset] != 0u || upstreamCandidateOverflow[upstreamCandidateOverflowOffset] != 0u'
     );
-    expect(source).toContain('complete[completeOffset] = select(1u, 0u, loss)');
+    expect(source).toContain('complete[completeOffset] = select(1u, 0u, incomplete)');
     const page = readFileSync('docs/api/gpu-dataframe-analysis.md', 'utf8');
     expect(page).toContain(
       'Inherited-loss-only control: overflow 0, candidateOverflow 1 also gives complete 0'

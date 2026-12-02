@@ -6,6 +6,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {isRootObjectPrototype} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement,
@@ -72,7 +73,7 @@ export function validatePermutationStatusKeys(
     : GLOBAL_PERMUTATION_STATUS_FIELDS;
   for (
     let port: object | null = status;
-    port && port !== Object.prototype;
+    port && !isRootObjectPrototype(port);
     port = Object.getPrototypeOf(port)
   ) {
     for (const name of Reflect.ownKeys(port)) {

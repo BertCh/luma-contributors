@@ -37,10 +37,30 @@ const {RowDataContainer} = await vi.importActual<{
 );
 
 const fields: DatasetOpsTable['fields'] = [
-  {name: 'amount_sum', type: 'string', analyzerType: 'STRING', fieldIdx: 0, id: 'key', format: ''},
-  {name: 'amount', type: 'real', analyzerType: 'FLOAT', fieldIdx: 1, id: 'amount', format: ''},
+  {
+    name: 'amount_sum',
+    displayName: 'amount_sum',
+    type: 'string',
+    analyzerType: 'STRING',
+    fieldIdx: 0,
+    id: 'key',
+    format: '',
+    valueAccessor: ({index}) => rows[index][0]
+  },
+  {
+    name: 'amount',
+    displayName: 'amount',
+    type: 'real',
+    analyzerType: 'FLOAT',
+    fieldIdx: 1,
+    id: 'amount',
+    format: '',
+    valueAccessor: ({index}) => rows[index][1]
+  },
   {
     name: 'nullable',
+    displayName: 'nullable',
+    valueAccessor: ({index}) => rows[index][2],
     type: 'string',
     analyzerType: 'STRING',
     fieldIdx: 2,

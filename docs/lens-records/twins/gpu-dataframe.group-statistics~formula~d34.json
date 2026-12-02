@@ -8,13 +8,13 @@
   "viewId": "formula-card",
   "caption": "Formula mean0 is the adaptive 96-bit total divided by the exact integer count; the caller-scale sum is independent and uses sumScale. d=x-mean0; M2=max(sum(d*d)-sum(d)^2/n,0), snapped to 0 if <=2^-19*sum(d*d); variance=M2/(n-(variance==sample)). var…",
   "description": "Formula mean0 is the adaptive 96-bit total divided by the exact integer count; the caller-scale sum is independent and uses sumScale. d=x-mean0; M2=max(sum(d*d)-sum(d)^2/n,0), snapped to 0 if <=2^-19*sum(d*d); variance=M2/(n-(variance==sample)). var…",
-  "llms": "Formula mean0 is the adaptive 96-bit total divided by the exact integer count; the caller-scale sum is independent and uses sumScale. d=x-mean0; M2=max(sum(d*d)-sum(d)^2/n,0), snapped to 0 if <=2^-19*sum(d*d); variance=M2/(n-(variance==sample)).\n\n- variances: 357.6\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
+  "llms": "Formula mean0 is the adaptive 96-bit total divided by the exact integer count; the caller-scale sum is independent and uses sumScale. d=x-mean0; M2=max(sum(d*d)-sum(d)^2/n,0), snapped to 0 if <=2^-19*sum(d*d); variance=M2/(n-(variance==sample)).\n\n- variance: 357.6\n\nProvenance: values read back from the GPU run.\nAdapter: apple (unknown).",
   "keyNumber": {
-    "label": "variances",
+    "label": "variance",
     "value": "357.6"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-dataframe:GPUGroupStatistics</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{m2}{M_2}=\\max\\left(\\term{momentSums}{S_2-S_1^2/n},0\\right),\\quad \\term{m2}{M_2}\\leftarrow0\\ \\text{if }\\term{m2}{M_2}\\leq2^{-19}\\term{momentSums}{S_2},\\quad \\term{variances}{v}=\\frac{\\term{m2}{M_2}}{\\term{counts}{n}-\\mathbf{1}[\\term{sampleVariance}{\\mathrm{sample}}]}</pre><p class=\"lens-ascii\">mean0 is the adaptive 96-bit total divided by the exact integer count; the caller-scale sum is independent and uses sumScale. d=x-mean0; M2=max(sum(d*d)-sum(d)^2/n,0), snapped to 0 if &lt;=2^-19*sum(d*d); variance=M2/(n-(variance==sample)).</p></div><div class=\"lens-worked-example\"><h4>Entity 34</h4><div><pre class=\"lens-tex\">\\term{m2}{M_2}=\\max\\left(\\term{momentSums}{S_2-S_1^2/n},0\\right),\\quad \\term{m2}{M_2}\\leftarrow0\\ \\text{if }\\term{m2}{M_2}\\leq2^{-19}\\term{momentSums}{S_2},\\quad \\term{variances}{357.647}=\\frac{\\term{m2}{M_2}}{\\term{counts}{10}-\\mathbf{1}[\\term{sampleVariance}{\\mathrm{sample}}]}</pre><p class=\"lens-ascii\">mean0 is the adaptive 96-bit total divided by the exact integer count; the caller-scale sum is independent and uses sumScale. d=x-mean0; M2=max(sum(d*d)-sum(d)^2/n,0), snapped to 0 if &lt;=2^-19*sum(d*d); variance=M2/(n-(variance==sample)).</p></div></div><div class=\"lens-symbols\"><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"m2\">m2 · intermediate · unknown — wgsl m2 not found in this record</span><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"momentSums\">momentSums · intermediate · unknown — wgsl momentSums not found in this record</span><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"variances\">variances · output · unknown — wgsl variancesOut not found in this record<span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></span><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"counts\">counts · output · unknown — wgsl countsOut not found in this record<span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></span><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"sampleVariance\">sampleVariance · constant · unknown — wgsl SAMPLE_VARIANCE not found in this record</span></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-dataframe:GPUGroupStatistics</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{m2}{M_2}=\\max\\left(\\term{momentSums}{S_2-S_1^2/n},0\\right),\\quad \\term{m2}{M_2}\\leftarrow0\\ \\text{if }\\term{m2}{M_2}\\leq2^{-19}\\term{momentSums}{S_2},\\quad \\term{variance}{v}=\\frac{\\term{m2}{M_2}}{\\term{validCount}{n}-\\mathbf{1}[\\term{sampleVariance}{\\mathrm{sample}}]}</pre><p class=\"lens-ascii\">mean0 is the adaptive 96-bit total divided by the exact integer count; the caller-scale sum is independent and uses sumScale. d=x-mean0; M2=max(sum(d*d)-sum(d)^2/n,0), snapped to 0 if &lt;=2^-19*sum(d*d); variance=M2/(n-(variance==sample)).</p></div><div class=\"lens-worked-example\"><h4>Entity 34</h4><div><pre class=\"lens-tex\">\\term{m2}{M_2}=\\max\\left(\\term{momentSums}{S_2-S_1^2/n},0\\right),\\quad \\term{m2}{M_2}\\leftarrow0\\ \\text{if }\\term{m2}{M_2}\\leq2^{-19}\\term{momentSums}{S_2},\\quad \\term{variance}{357.647}=\\frac{\\term{m2}{M_2}}{\\term{validCount}{10}-\\mathbf{1}[\\term{sampleVariance}{\\mathrm{sample}}]}</pre><p class=\"lens-ascii\">mean0 is the adaptive 96-bit total divided by the exact integer count; the caller-scale sum is independent and uses sumScale. d=x-mean0; M2=max(sum(d*d)-sum(d)^2/n,0), snapped to 0 if &lt;=2^-19*sum(d*d); variance=M2/(n-(variance==sample)).</p></div></div><div class=\"lens-symbols\"><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"m2\">m2 · intermediate · unknown — wgsl m2 not found in this record</span><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"momentSums\">momentSums · intermediate · unknown — wgsl momentSums not found in this record</span><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"variance\">variance · output · unknown — wgsl variancesOut not found in this record<span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></span><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-dataframe.group-statistics-compiled:group-statistics-c0-finish-sums\" data-value=\"gpu-dataframe.group-statistics-compiled:group-statistics-c0-finish-sums\" data-symbol-id=\"validCount\">validCount · output · counts<span class=\"lens-provenance lens-provenance--readback\" title=\"Values read back from GPU execution.\">GPU readback</span></button><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"sampleVariance\">sampleVariance · constant · unknown — wgsl SAMPLE_VARIANCE not found in this record</span></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -42,16 +42,16 @@
         "metadata"
       ],
       [
-        "variances",
+        "variance",
         "output",
         "unknown",
         "357.6466369628906",
         "readback"
       ],
       [
-        "counts",
+        "validCount",
         "output",
-        "unknown",
+        "counts",
         "10",
         "readback"
       ],
@@ -72,18 +72,18 @@
     ]
   },
   "formula": {
-    "tex": "\\term{m2}{M_2}=\\max\\left(\\term{momentSums}{S_2-S_1^2/n},0\\right),\\quad \\term{m2}{M_2}\\leftarrow0\\ \\text{if }\\term{m2}{M_2}\\leq2^{-19}\\term{momentSums}{S_2},\\quad \\term{variances}{v}=\\frac{\\term{m2}{M_2}}{\\term{counts}{n}-\\mathbf{1}[\\term{sampleVariance}{\\mathrm{sample}}]}",
+    "tex": "\\term{m2}{M_2}=\\max\\left(\\term{momentSums}{S_2-S_1^2/n},0\\right),\\quad \\term{m2}{M_2}\\leftarrow0\\ \\text{if }\\term{m2}{M_2}\\leq2^{-19}\\term{momentSums}{S_2},\\quad \\term{variance}{v}=\\frac{\\term{m2}{M_2}}{\\term{validCount}{n}-\\mathbf{1}[\\term{sampleVariance}{\\mathrm{sample}}]}",
     "ascii": "mean0 is the adaptive 96-bit total divided by the exact integer count; the caller-scale sum is independent and uses sumScale. d=x-mean0; M2=max(sum(d*d)-sum(d)^2/n,0), snapped to 0 if <=2^-19*sum(d*d); variance=M2/(n-(variance==sample)).",
     "derivation": "curated"
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:16.313Z",
-    "runId": "run-8042884c",
+    "date": "2026-12-02T09:39:35.050Z",
+    "runId": "run-71fdb5f2",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-8042884c",
+    "runId": "run-71fdb5f2",
     "rung": "formula",
     "bindings": {
       "entity": 34

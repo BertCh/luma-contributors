@@ -70,7 +70,15 @@ export function getLinearOrderStatistic(sorted: readonly number[], p: number): n
   if (count === 0 || !isOrderStatisticProbability(p)) {
     return NaN;
   }
-  const height = fround(fround(count - 1) * fround(p));
+  // The kernels read the endpoints by integer index: fround(count - 1) rounds past 2^24 rows.
+  const probability = fround(p);
+  if (probability === 0) {
+    return sorted[0];
+  }
+  if (probability === 1) {
+    return sorted[count - 1];
+  }
+  const height = fround(fround(count - 1) * probability);
   const lowIndex = Math.min(Math.floor(height), count - 1);
   const low = sorted[lowIndex];
   if (lowIndex + 1 >= count) {

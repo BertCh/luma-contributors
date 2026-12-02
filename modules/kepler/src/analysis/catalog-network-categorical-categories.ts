@@ -8,12 +8,12 @@ import {
   GPUSpatialEntropy,
   GPUCategoryPairCounts,
   GPUGeographicalDetector,
-  GPURedcapSingleLinkage,
+  GPUConstrainedSingleLinkageRegions,
   GPU_LOCAL_CATEGORY_DEPENDENCE_COLUMNS,
   GPU_SPATIAL_ENTROPY_LAYOUT,
   GPU_GEOGRAPHICAL_DETECTOR_LAYOUT,
   readGeographicalDetectorPValue,
-  getGPURedcapSingleLinkageParameterValues
+  getGPUConstrainedSingleLinkageRegionsParameterValues
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {COORDINATE_SYSTEM_PARAMETER, type CatalogOperationBinding} from './catalog-binding-types';
 import {withCatalogGpuSession} from './catalog-gpu-session';
@@ -49,7 +49,7 @@ const OPERATIONS = [
   ['spatial-entropy', 'Spatial entropy', 'GPUSpatialEntropy'],
   ['category-pair-counts', 'Category pair counts', 'GPUCategoryPairCounts'],
   ['geographical-detector', 'Geographical factor detector', 'GPUGeographicalDetector'],
-  ['redcap-single-linkage', 'Constrained single linkage', 'GPURedcapSingleLinkage']
+  ['redcap-single-linkage', 'Constrained single linkage', 'GPUConstrainedSingleLinkageRegions']
 ] as const;
 
 /** Bounded CPU topology preparation reuses the catalog distance-band builder; no statistics run here. */
@@ -162,7 +162,7 @@ export const CATEGORY_BINDINGS: readonly CatalogOperationBinding[] = OPERATIONS.
             ]
           : []),
         'Distance bands use the shared catalog local frame (meters for EPSG:4326, native planar units otherwise), with symmetric positive weights 1/(1+distance/radius). Self links are excluded.',
-        'Single linkage cuts the heaviest spanning-tree edges; this is not the SSD partition of REDCAP. Disconnected components can exceed the requested region count. Convergence and exhausted iteration status are reported.'
+        'Single linkage cuts the heaviest spanning-tree edges. The SSD-based REDCAP partition uses MST followed by SKATER. Disconnected components can exceed the requested region count. Convergence and exhausted iteration status are reported.'
       ],
       limitation: regionalization
         ? 'One finite attribute, standardized by the contributor. No minimum region size or SSD partition.'
@@ -255,12 +255,12 @@ export const CATEGORY_BINDINGS: readonly CatalogOperationBinding[] = OPERATIONS.
             );
           else
             session.graph.add(
-              new GPURedcapSingleLinkage({
+              new GPUConstrainedSingleLinkageRegions({
                 weights: weights!,
                 values: session.input('values', numericValues!, 'float32'),
                 parameters: session.input(
                   'parameters',
-                  getGPURedcapSingleLinkageParameterValues({
+                  getGPUConstrainedSingleLinkageRegionsParameterValues({
                     regionCount: getNumber(values, 'regionCount')
                   }),
                   'uint32'

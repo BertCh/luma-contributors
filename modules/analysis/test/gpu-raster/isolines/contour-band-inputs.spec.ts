@@ -16,6 +16,7 @@ import {
 } from '../../../src/raster-analysis/isolines/index';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {makeContourTestGrid} from './isolines-oracle';
 
 const SAMPLE_COUNT = 15;
 const RAW = [0, 1, 2, 3, 99, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4];
@@ -162,8 +163,10 @@ it.each([
       mask: maskView,
       noDataValue: 10,
       levels,
-      parameters: input('float32', getGPUIsolinesParameterValues({levelCount: 2, extent}, grid))
-        .view,
+      parameters: input(
+        'float32',
+        getGPUIsolinesParameterValues({levelCount: 2}, makeContourTestGrid(grid, extent))
+      ).view,
       output: {
         segments: segments.view,
         segmentLevels: segmentLevels.view,
@@ -204,8 +207,10 @@ it.each([
       mask: maskView,
       noDataValue: 10,
       breaks: levels,
-      parameters: input('float32', getGPUIsobandsParameterValues({breakCount: 2, extent}, grid))
-        .view,
+      parameters: input(
+        'float32',
+        getGPUIsobandsParameterValues({breakCount: 2}, makeContourTestGrid(grid, extent))
+      ).view,
       output: {
         bandClasses: classes.view,
         triangles: triangles.view,

@@ -1125,7 +1125,9 @@ export type PublishNodeProps = {
   /** Final-stage accepted count before output truncation; a lower bound after candidate loss or saturation. */
   requiredCount: GraphDataView<'uint32'>;
   /**
-   * Full-size compacted IDs to copy into `output.ids`. Omit when the compaction already wrote
+   * Full-size scratch of compacted IDs to copy into `output.ids`. In copy mode the producer
+   * must ensure `totalIn <= compactIds.length`, where `totalIn` is the value in `requiredCount`.
+   * Rows beyond the producer's written prefix are unchecked. Omit when compaction wrote
    * `output.ids` directly.
    */
   compactIds?: GraphDataView<'uint32'>;
@@ -1153,7 +1155,10 @@ export type PublishNodeProps = {
  * Writes `count = min(total, capacity)`, `overflow = total > capacity || any final overflow source`,
  * and optional `candidateOverflow = any candidate overflow source` (zero with no sources),
  * optional `requiredCount` and extra count words, and copies the bounded prefix when compaction used
- * a full-size scratch buffer. Every word is rewritten on every encoding.
+ * a full-size scratch buffer. In copy mode, the producer must ensure
+ * `totalIn <= compactIds.length`, where `totalIn` is the value in `requiredCount`.
+ * Rows beyond the producer's written prefix are unchecked. Status words are rewritten on every
+ * encoding.
  */
 export function createPublishNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,

@@ -72,12 +72,12 @@ function setup() {
       coverage,
       probabilities: view('float32', 1),
       output: {
-        means: view('float32', 1),
-        populationVariances: view('float32', 1),
-        sampleVariances: view('float32', 1),
+        mean: view('float32', 1),
+        populationVariance: view('float32', 1),
+        sampleVariance: view('float32', 1),
         effectiveSampleSizes: view('float32', 1),
-        weightSums: view('float32', 1),
-        squaredWeightSums: view('float32', 1),
+        weightSum: view('float32', 1),
+        squaredWeightSum: view('float32', 1),
         coveredArea: view('float32', 1),
         validArea: view('float32', 1),
         quantiles: view('float32', 1),
@@ -100,7 +100,7 @@ function setup() {
       },
       output: {
         totals: view('float32', 1),
-        means: view('float32', 1),
+        mean: view('float32', 1),
         coveredArea: view('float32', 1),
         validArea: view('float32', 1),
         validity: view('uint32', 1)

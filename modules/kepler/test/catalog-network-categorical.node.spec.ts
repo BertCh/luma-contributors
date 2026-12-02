@@ -45,7 +45,7 @@ const EXPECTED_CONTRIBUTORS = [
   'GPUSpatialEntropy',
   'GPUCategoryPairCounts',
   'GPUGeographicalDetector',
-  'GPURedcapSingleLinkage',
+  'GPUConstrainedSingleLinkageRegions',
   'GPUHealpixPointToCell',
   'GPUHealpixCellAggregation',
   'GPUDatumGridTransform',

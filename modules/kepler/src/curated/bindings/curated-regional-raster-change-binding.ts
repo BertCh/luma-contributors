@@ -221,7 +221,7 @@ export function validateRegionalRasterChangeStatus(status: {
           'candidateOverflow',
           'invalidInput',
           'invalidCount',
-          'iterationLimit',
+          'iterationLimitReached',
           'unresolvedCount',
           'incomplete',
           'uncertainCount'

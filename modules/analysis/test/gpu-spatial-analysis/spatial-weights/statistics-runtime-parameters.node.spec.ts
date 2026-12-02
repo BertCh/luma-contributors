@@ -22,22 +22,104 @@ import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
+import {executeWeightsAuditKernel} from './weights-audit-executor';
 
-function setup() {
+function setup(rows = 4, capacity = 8) {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   let serial = 0;
   const view = <Format extends 'uint32' | 'float32'>(format: Format, length: number) =>
     createTransientView(graph, `view-${serial++}`, format, length);
   const weights = {
-    offsets: view('uint32', 5),
-    neighbors: view('uint32', 8),
-    weights: view('float32', 8),
-    distances: view('float32', 8)
+    offsets: view('uint32', rows + 1),
+    neighbors: view('uint32', capacity),
+    weights: view('float32', capacity),
+    distances: view('float32', capacity)
   };
   const output = {...weights, status: {overflow: view('uint32', 1)}};
   return {device, graph, view, weights, output};
 }
+
+it.each([
+  2 ** -80,
+  2,
+  2 ** 80
+])('emits both rook edge distances from a runtime cell width of %s', width => {
+  const {device, graph, view, output} = setup(2, 2);
+  try {
+    const lattice = new GPULatticeWeights({
+      width: 2,
+      height: 1,
+      criterion: 'rook',
+      cellSize: view('float32', 2),
+      output
+    });
+    const [emit] = getGPUCommandNodeKernelSources(
+      lattice.getCommandNodes(graph).filter(node => node.id.endsWith('-emit'))
+    );
+    const neighbors = new Uint32Array(2);
+    const distances = new Float32Array(2);
+    executeWeightsAuditKernel(emit, {
+      parameters: getGPULatticeWeightsParameterValues({cellSize: [width, 1]}),
+      offsets: Uint32Array.of(0, 1, 2),
+      neighbors,
+      weights: new Float32Array(2),
+      distances
+    });
+    expect([...neighbors]).toEqual([1, 0]);
+    expect([...distances]).toEqual([width, width]);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('scales extreme diagonals and retains the original float32 words at ordinary cell sizes', () => {
+  const {device, graph, view, output} = setup(4, 12);
+  try {
+    const lattice = new GPULatticeWeights({
+      width: 2,
+      height: 2,
+      criterion: 'queen',
+      cellSize: view('float32', 2),
+      output
+    });
+    const [emit] = getGPUCommandNodeKernelSources(
+      lattice.getCommandNodes(graph).filter(node => node.id.endsWith('-emit'))
+    );
+    const neighbors = new Uint32Array(12);
+    const distances = new Float32Array(12);
+    const buffers = {
+      parameters: getGPULatticeWeightsParameterValues({cellSize: [0.1, 1.3]}),
+      offsets: Uint32Array.of(0, 3, 6, 9, 12),
+      neighbors,
+      weights: new Float32Array(12),
+      distances
+    };
+    executeWeightsAuditKernel(emit, buffers);
+    const [cellWidth, cellHeight] = buffers.parameters;
+    const round = Math.fround;
+    // The two-axis distance for this cell size rounds differently with an always-scaled norm.
+    const original = Float32Array.from(neighbors, (neighbor, edge) => {
+      const row = Math.floor(edge / 3);
+      const columnDelta = (neighbor % 2) - (row % 2);
+      const rowDelta = Math.floor(neighbor / 2) - Math.floor(row / 2);
+      const horizontal = round(round(columnDelta ** 2 * cellWidth) * cellWidth);
+      const vertical = round(round(rowDelta ** 2 * cellHeight) * cellHeight);
+      return Math.sqrt(round(horizontal + vertical));
+    });
+    expect(new Uint32Array(distances.buffer)).toEqual(new Uint32Array(original.buffer));
+
+    for (const scale of [2 ** -80, 2 ** 80]) {
+      buffers.parameters.set([3 * scale, 4 * scale]);
+      executeWeightsAuditKernel(emit, buffers);
+      expect([...distances]).toEqual(
+        [3, 4, 5, 3, 5, 4, 4, 5, 3, 5, 4, 3].map(value => value * scale)
+      );
+    }
+  } finally {
+    device.destroy();
+  }
+});
 
 it('packs runtime scales with float32-aware bounds and preserves target padding', () => {
   expect([...getGPULatticeWeightsParameterValues()]).toEqual([1, 1]);

@@ -40,7 +40,7 @@ function fixture(rows: number, dense = false) {
     keyCount: dense ? 4 : undefined,
     output: {
       keys: createTransientView(graph, 'keys-out', 'uint32', 4),
-      counts: createTransientView(graph, 'counts-out', 'uint32', 4),
+      rowCount: createTransientView(graph, 'rowCount-out', 'uint32', 4),
       status: {
         count: createTransientView(graph, 'count', 'uint32', 1),
         overflow: createTransientView(graph, 'overflow', 'uint32', 1),
@@ -62,14 +62,14 @@ function fixture(rows: number, dense = false) {
           'kurtosis'
         ] as const,
         output: {
-          counts: createTransientView(graph, 'finite-counts', 'uint32', 4),
-          sums: createTransientView(graph, 'sums', 'uint32x2', 4),
-          sumValues: createTransientView(graph, 'sum-values', 'float32', 4),
-          means: createTransientView(graph, 'means', 'float32', 4),
-          minimums: createTransientView(graph, 'minimums', 'float32', 4),
-          maximums: createTransientView(graph, 'maximums', 'float32', 4),
-          variances: createTransientView(graph, 'variances', 'float32', 4),
-          standardDeviations: createTransientView(graph, 'deviations', 'float32', 4),
+          validCount: createTransientView(graph, 'finite-counts', 'uint32', 4),
+          fixedPointSum: createTransientView(graph, 'sums', 'uint32x2', 4),
+          sum: createTransientView(graph, 'sum-values', 'float32', 4),
+          mean: createTransientView(graph, 'means', 'float32', 4),
+          minimum: createTransientView(graph, 'minimums', 'float32', 4),
+          maximum: createTransientView(graph, 'maximums', 'float32', 4),
+          variance: createTransientView(graph, 'variances', 'float32', 4),
+          standardDeviation: createTransientView(graph, 'deviations', 'float32', 4),
           skewness: createTransientView(graph, 'skewness', 'float32', 4),
           kurtosis: createTransientView(graph, 'kurtosis', 'float32', 4)
         }
@@ -154,7 +154,7 @@ it('group tile preflight rejects missing STORAGE usage and nested scratch buffer
         failure === 'storage'
           ? {
               ...props.output,
-              counts: graph.createDataView(
+              rowCount: graph.createDataView(
                 graph.createTransientBuffer({id: 'non-storage', usage: 8, byteLength: 16}),
                 {format: 'uint32', length: 4}
               )
@@ -183,7 +183,7 @@ it('exact order statistics retain a clear packed limit and fail before graph mut
         {
           values: props.columns[0].values,
           statistics: ['median'],
-          output: {medians: createTransientView(graph, 'medians', 'float32', 4)}
+          output: {median: createTransientView(graph, 'medians', 'float32', 4)}
         }
       ]
     });

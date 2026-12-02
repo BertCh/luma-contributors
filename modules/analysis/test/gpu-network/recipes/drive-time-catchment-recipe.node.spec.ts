@@ -22,14 +22,12 @@ import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgs
 
 let serial = 0;
 
-function buildRecipe(spatialContext: GPUSpatialContext | undefined, candidateCapacity?: number) {
-  const graph = new GPUCommandGraph(createNullWebGPUDevice(), {id: `drive-time-${serial++}`});
+function createRecipeProps(graph: GPUCommandGraph) {
   const view = <Format extends 'uint32' | 'float32' | 'float32x2'>(
     format: Format,
     length: number
   ) => createTransientView(graph, `drive-time-view-${serial++}`, format, length);
-  const recipe = addDriveTimeCatchmentRecipe(graph, {
-    spatialContext,
+  return {
     topology: {
       offsets: view('uint32', 5),
       neighbors: view('uint32', 8),
@@ -39,14 +37,140 @@ function buildRecipe(spatialContext: GPUSpatialContext | undefined, candidateCap
     facilities: view('float32x2', 2),
     demand: view('float32x2', 6),
     maximumSnapDistance: view('float32', 1),
-    candidateCapacity,
     costBreaks: view('float32', 3)
+  };
+}
+
+function buildRecipe(spatialContext: GPUSpatialContext | undefined, candidateCapacity?: number) {
+  const graph = new GPUCommandGraph(createNullWebGPUDevice(), {id: `drive-time-${serial++}`});
+  const recipe = addDriveTimeCatchmentRecipe(graph, {
+    ...createRecipeProps(graph),
+    spatialContext,
+    candidateCapacity
   });
   const snappings = recipe.contributors.filter(
     (contributor): contributor is GPUNetworkSnapping => contributor instanceof GPUNetworkSnapping
   );
   return {recipe, snappings};
 }
+
+it('rejects retired drive-time columns and unwritten status before committing graph changes', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = {...createRecipeProps(graph), id: 'drive-time-contract'};
+    const complete = createTransientView(graph, 'complete', 'uint32', 1);
+    const count = createTransientView(graph, 'count', 'uint32', 1);
+    const converged = createTransientView(graph, 'converged', 'uint32', 1);
+    const rowCount = createTransientView(graph, 'row-count', 'uint32', props.costBreaks.length);
+    const status = {serviceAreaConverged: converged, label: 'trial'};
+    const bands = {rowCount, status: {count, label: 'trial'}};
+    const add = vi.spyOn(graph, 'add');
+    for (const [legacy, current] of [
+      ['counts', 'rowCount'],
+      ['sumValues', 'sum'],
+      ['means', 'mean']
+    ]) {
+      const read = vi.fn();
+      const prototype = Object.defineProperty({}, legacy, {get: read});
+      for (const invalid of [
+        {...bands, [legacy]: rowCount},
+        {...bands, [legacy]: undefined},
+        Object.assign(Object.create(prototype), bands)
+      ]) {
+        expect(() =>
+          addDriveTimeCatchmentRecipe(graph, {...props, output: {bands: invalid}})
+        ).toThrow(
+          `drive-time-contract output.bands.${legacy} was renamed to output.bands.${current}`
+        );
+      }
+      expect(read).not.toHaveBeenCalled();
+    }
+    // Lead rule of 2026-12-02 (round 5): an unsupported accessor is ignored without being read, as at
+    // bed78b077 (roadmap row "Accessor-mutating callers").
+    const invalidBandStatus = {...bands.status, complete};
+    expect(() =>
+      addDriveTimeCatchmentRecipe(graph, {
+        ...props,
+        output: {bands: {...bands, status: invalidBandStatus}}
+      })
+    ).toThrow('drive-time-contract output.bands.status.complete has no writer');
+    const invalidStatus = {...status, complete};
+    expect(() =>
+      addDriveTimeCatchmentRecipe(graph, {...props, output: {status: invalidStatus}})
+    ).toThrow('drive-time-contract output.status.complete has no writer');
+    expect(add).not.toHaveBeenCalled();
+    const result = addDriveTimeCatchmentRecipe(graph, {...props, output: {bands, status}});
+    expect(result.bands.rowCount).toBe(rowCount);
+    expect(result.bands.status.count).toBe(count);
+    expect(result.status.serviceAreaConverged).toBe(converged);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('validates snapping status destinations and accepts plain metadata', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = {
+      ...createRecipeProps(graph),
+      id: 'drive-time-snapping-status',
+      candidateCapacity: 16
+    };
+    const facilitiesOverflow = createTransientView(graph, 'facility-overflow', 'uint32', 1);
+    const demandOverflow = createTransientView(graph, 'demand-overflow', 'uint32', 1);
+    const complete = createTransientView(graph, 'unwritten-completion', 'uint32', 1);
+    const add = vi.spyOn(graph, 'add');
+    for (const field of ['complete', 'otherDestination']) {
+      expect(() =>
+        addDriveTimeCatchmentRecipe(graph, {
+          ...props,
+          output: {snapping: {status: {facilitiesOverflow, demandOverflow, [field]: complete}}}
+        })
+      ).toThrow(
+        `drive-time-snapping-status output.snapping.status.${field} has no writer; supported fields: facilitiesOverflow, demandOverflow`
+      );
+    }
+    expect(add).not.toHaveBeenCalled();
+    const snappingStatus = {facilitiesOverflow, demandOverflow, complete: 'draft'};
+    const result = addDriveTimeCatchmentRecipe(graph, {
+      ...props,
+      output: {snapping: {status: snappingStatus}}
+    });
+    expect(result.snapping?.status).toEqual({facilitiesOverflow, demandOverflow});
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  [
+    'an ArrayBuffer-backed attachment',
+    () => ({format: 'png', byteOffset: 0, buffer: new ArrayBuffer(32)})
+  ],
+  [
+    'a CPU manifest with empty data and chunks',
+    () => ({id: 'images', name: 'photos', format: 'png', data: [], chunks: []})
+  ]
+])('accepts %s as snapping status metadata', (_name, createAttachment) => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = {...createRecipeProps(graph), id: 'drive-time-attachment', candidateCapacity: 16};
+    const facilitiesOverflow = createTransientView(graph, 'facility-overflow', 'uint32', 1);
+    const result = addDriveTimeCatchmentRecipe(graph, {
+      ...props,
+      // Metadata beside the supported field; the status type lists only the written fields.
+      output: {
+        snapping: {status: {facilitiesOverflow, attachment: createAttachment()} as never}
+      }
+    });
+    expect(result.snapping?.status.facilitiesOverflow).toBe(facilitiesOverflow);
+  } finally {
+    device.destroy();
+  }
+});
 
 it('drive-time recipe snaps longitude/latitude positions great-circle, in meters', () => {
   // The explorer reported raw-degree snapping: Euclidean on lon/lat, about a 24% east-west bias at

@@ -35,6 +35,15 @@ function write(directory: string, file: string, source: string) {
   writeFileSync(join(directory, file), source);
 }
 
+function copyRunner(directory: string) {
+  for (const script of [
+    'typecheck-tests.mjs',
+    'verification-policy.mjs',
+    'test-selection/graph.mjs'
+  ])
+    write(directory, `scripts/${script}`, readFileSync(join(ROOT, 'scripts', script), 'utf8'));
+}
+
 afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, {recursive: true, force: true});
 });
@@ -49,22 +58,15 @@ it('typechecks every ordinary test root once in sequential package and family pr
     join(directory, 'node_modules/typescript'),
     'dir'
   );
-  copyFileSync(
-    join(ROOT, 'scripts/typecheck-tests.mjs'),
-    join(directory, 'scripts/typecheck-tests.mjs')
-  );
+  copyRunner(directory);
   copyFileSync(join(ROOT, 'tsconfig.json'), join(directory, 'tsconfig.json'));
-  copyFileSync(
-    join(ROOT, 'scripts/verification-policy.mjs'),
-    join(directory, 'scripts/verification-policy.mjs')
-  );
   // Every stage config must parse: the runner refuses to report a stage it cannot inspect.
   write(
     directory,
     'examples/deck/kepler-compute/tsconfig.json',
     '{"extends": "../../../tsconfig.json"}'
   );
-  write(directory, 'website/tsconfig.json', '{}');
+  write(directory, 'website/tsconfig.json', '{"compilerOptions": {"resolveJsonModule": true}}');
   const files = [
     'modules/analysis/test/analysis-core/core.node.spec.ts',
     'modules/analysis/test/gpu-network/network-analysis/routes.spec.ts',
@@ -72,22 +74,43 @@ it('typechecks every ordinary test root once in sequential package and family pr
     'modules/analysis/test/oracles/shared.ts',
     'modules/lenses/test/computation-lenses/lens.node.spec.ts',
     'modules/kepler/test/workflows/workflow.node.spec.ts',
-    'test/shared.node.spec.ts'
+    'test/shared.node.spec.ts',
+    'modules/analysis/test/unrelated.spec.ts'
   ];
   for (const file of files) write(directory, file, 'export {};');
+  write(
+    directory,
+    'modules/analysis/test/unrelated.spec.ts',
+    "// Mentions website/src/helper without importing it.\nimport '../src/unrelated-cycle';"
+  );
+  write(directory, 'modules/analysis/src/unrelated-cycle.ts', "import '../test/unrelated.spec';");
   const runtimeOnly = 'modules/kepler/test/interpolation-geotiff.node.spec.ts';
   write(directory, runtimeOnly, 'export {};');
   write(
     directory,
     'modules/analysis/test/example.spec.ts',
-    "import '../../../examples/deck/kepler-compute/helper';"
+    "import '../../../examples/deck/kepler-compute/helper';\nimport '../src/website-barrel';"
   );
   write(directory, 'modules/analysis/test/excluded.spec.ts', "import './example';");
+  write(directory, 'website/src/helper.ts', 'export const helper = 1;');
+  write(directory, 'modules/analysis/src/website-barrel.ts', "export * from './website-cycle';");
   write(
     directory,
-    'modules/analysis/test/website.spec.ts',
-    "import '../../../website/src/helper';"
+    'modules/analysis/src/website-cycle.ts',
+    "export * from './website-barrel';\nexport {helper} from '../../../website/src/helper.js';"
   );
+  const directWebsiteSpec = 'modules/analysis/test/website.spec.ts';
+  write(directory, directWebsiteSpec, "import '../../../website/src/helper';");
+  const websiteJsonSpec = 'modules/analysis/test/inventory.spec.ts';
+  write(directory, 'website/src/catalog/generated/inventory.json', '{}');
+  write(
+    directory,
+    websiteJsonSpec,
+    "import inventory from '../../../website/src/catalog/generated/inventory.json';\nexport {inventory};"
+  );
+  write(directory, 'modules/analysis/test/transitive.spec.ts', "import './website-helper';");
+  write(directory, 'modules/analysis/test/website-helper.ts', "import '../src/website-barrel';");
+  write(directory, 'modules/analysis/test/cyclic.spec.ts', "import '../src/website-cycle';");
   write(
     directory,
     'test/kepler-compute-example-specs.json',
@@ -115,7 +138,7 @@ it('typechecks every ordinary test root once in sequential package and family pr
     .map(line => JSON.parse(line));
   // A broad test/source program cannot distinguish family roots and fails this fixture.
   const ordinary = runs.filter(run => run.configuration.includes('/test-families/'));
-  expect(ordinary).toHaveLength(7);
+  expect(ordinary).toHaveLength(8);
   for (const run of ordinary)
     expect(run.contents.compilerOptions.types).toEqual(
       expect.arrayContaining(['@webgpu/types', 'node', 'vite/client'])
@@ -124,8 +147,8 @@ it('typechecks every ordinary test root once in sequential package and family pr
     run.contents.files.map((file: string) => resolve(directory, dirname(run.configuration), file))
   );
   expect(roots.sort()).toEqual(files.map(file => join(directory, file)).sort());
-  expect(new Set(ordinary.map(run => run.contents.compilerOptions.tsBuildInfoFile)).size).toBe(7);
-  expect(ordinary.map(run => run.contents.include)).toEqual(Array.from({length: 7}, () => []));
+  expect(new Set(ordinary.map(run => run.contents.compilerOptions.tsBuildInfoFile)).size).toBe(8);
+  expect(ordinary.map(run => run.contents.include)).toEqual(Array.from({length: 8}, () => []));
   const configurations = ordinary.map(run => run.configuration);
   expect(configurations[0]).toContain('analysis-analysis-core');
   expect(configurations.findIndex(file => file.includes('lenses-'))).toBeGreaterThan(
@@ -138,16 +161,45 @@ it('typechecks every ordinary test root once in sequential package and family pr
   expect(example.contents.include).toContain(`../${runtimeOnly}`);
   expect(example.contents.include).toContain('../modules/analysis/test/example.spec.ts');
   expect(example.contents.include).not.toContain('../modules/analysis/test/excluded.spec.ts');
-  const website = runs.find(run => run.configuration.endsWith('tsconfig.website-specs.json'));
-  expect(website.contents.include).toContain('../modules/analysis/test/website.spec.ts');
+  const website = JSON.parse(
+    readFileSync(join(directory, '.typecheck/tsconfig.website-specs.json'), 'utf8')
+  );
+  expect(website.include).toEqual([
+    '../website/src/env.d.ts',
+    '../modules/analysis/test/cyclic.spec.ts',
+    `../${websiteJsonSpec}`,
+    '../modules/analysis/test/transitive.spec.ts',
+    '../modules/analysis/test/website-helper.ts',
+    '../modules/analysis/test/website.spec.ts'
+  ]);
+
+  const directPath = join(directory, directWebsiteSpec);
+  const originalTimes = statSync(directPath);
+  write(directory, directWebsiteSpec, "import '../../../website/src/absent';");
+  utimesSync(directPath, originalTimes.atime, originalTimes.mtime);
+  const regenerated = spawnSync(
+    process.execPath,
+    ['scripts/typecheck-tests.mjs', '--generate-only'],
+    {cwd: directory, encoding: 'utf8', timeout: 10000}
+  );
+  expect(regenerated.status, `${regenerated.stdout}${regenerated.stderr}`).toBe(0);
+  const refreshedWebsite = JSON.parse(
+    readFileSync(join(directory, '.typecheck/tsconfig.website-specs.json'), 'utf8')
+  );
+  expect(refreshedWebsite.include).toEqual(website.include.slice(0, -1));
+  const familyStages = JSON.parse(
+    readFileSync(join(directory, '.typecheck/test-family-stages.json'), 'utf8')
+  ) as {files: string[]}[];
+  expect(familyStages.flatMap(stage => stage.files)).toEqual(
+    expect.arrayContaining([...files, directWebsiteSpec])
+  );
 });
 
 it('generates configs without launching compilers and typechecks Vite glob, env and raw imports in a family project', () => {
   const directory = mkdtempSync(join(tmpdir(), 'typecheck-vite-'));
   directories.push(directory);
   mkdirSync(join(directory, 'scripts'));
-  for (const script of ['typecheck-tests.mjs', 'verification-policy.mjs'])
-    copyFileSync(join(ROOT, 'scripts', script), join(directory, 'scripts', script));
+  copyRunner(directory);
   copyFileSync(join(ROOT, 'tsconfig.json'), join(directory, 'tsconfig.json'));
   write(
     directory,
@@ -200,8 +252,7 @@ it.each([
 ])('final3 H6 resolves inherited ambient types from a root config with comments=%s', comments => {
   const directory = mkdtempSync(join(tmpdir(), 'typecheck-config-'));
   directories.push(directory);
-  for (const script of ['typecheck-tests.mjs', 'verification-policy.mjs'])
-    write(directory, `scripts/${script}`, readFileSync(join(ROOT, 'scripts', script), 'utf8'));
+  copyRunner(directory);
   copyFileSync(join(ROOT, 'tsconfig.json'), join(directory, 'tsconfig.base.json'));
   write(
     directory,
@@ -290,8 +341,7 @@ function writeFixtureRootConfig(
 function createRunnerFixture(realCompiler = false) {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'typecheck-runner-')));
   directories.push(directory);
-  for (const script of ['typecheck-tests.mjs', 'verification-policy.mjs'])
-    write(directory, `scripts/${script}`, readFileSync(join(ROOT, 'scripts', script), 'utf8'));
+  copyRunner(directory);
   writeFixtureRootConfig(directory);
   writeJson(directory, 'tsconfig.check-src.json', {extends: './tsconfig.json'});
   writeJson(directory, 'test/kepler-compute-example-specs.json', {
@@ -307,7 +357,7 @@ function createRunnerFixture(realCompiler = false) {
   });
   write(directory, WEBSITE_SHIM, 'export {};');
   write(directory, EXAMPLE_ROOT, '// examples/deck/kepler-compute\nexport {};');
-  write(directory, WEBSITE_ROOT, '// website/src/\nexport {};');
+  write(directory, WEBSITE_ROOT, "import '../../../website/src/env';");
   write(directory, EXCLUDED_ROOT, 'export {};');
   write(directory, FIRST_ROOT, "export {first} from '../../src/first';");
   write(directory, SECOND_ROOT, "export {second} from 'fixture/second';");

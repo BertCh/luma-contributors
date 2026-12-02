@@ -198,7 +198,7 @@ export type KeplerComputeTableState = {
   updateFilterPlot<Filter extends KeplerComputeFilter>(
     filter: Filter,
     options?: KeplerComputeFilterPlotOptions
-  ): Filter;
+  ): Filter & {lumaComputePlot?: ResidentPlotStatus};
 };
 
 export type KeplerComputeFilterPlotOptions = {
@@ -413,7 +413,7 @@ export function installKeplerComputeTableBridge<Table extends KeplerComputeTable
     updateFilterPlot<Filter extends KeplerComputeFilter>(
       filter: Filter,
       options?: KeplerComputeFilterPlotOptions
-    ): Filter {
+    ): Filter & {lumaComputePlot?: ResidentPlotStatus} {
       const datasetIds = typeof filter.dataId === 'string' ? [filter.dataId] : filter.dataId;
       const datasetIndex = datasetIds.indexOf(table.id);
       if (datasetIndex < 0) return filter;

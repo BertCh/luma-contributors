@@ -9,7 +9,6 @@ export type {
 } from './dataset-profile-types';
 export {
   KEPLER_PROFILE_MAXIMUM_CATEGORY_DISTINCT_COUNT,
-  KEPLER_PROFILE_MAXIMUM_EXACT_DISTINCT_COUNT,
   applyKeplerDatasetProfileDeclarations,
   describeKeplerDatasetProfile,
   profileKeplerColumnTable,
@@ -37,14 +36,34 @@ export {
 } from './dataset-profile-cache';
 export type {KeplerDatasetProfileCache} from './dataset-profile-cache';
 
-export * from './distinct-count-statistics';
+export {
+  KEPLER_PROFILE_MAXIMUM_EXACT_DISTINCT_COUNT,
+  KEPLER_PROFILE_MAXIMUM_REFINED_DISTINCT_COUNT,
+  KeplerDistinctCounter,
+  getKeplerDistinctCountExactLimit
+} from './distinct-count-statistics';
+export type {KeplerDistinctCountStatistics} from './distinct-count-statistics';
 
-export * from './dataset-network-profile';
+export {
+  getKeplerDatasetNetworkProfile,
+  getKeplerDatasetNetworkTopologyKey,
+  profileKeplerDatasetNetwork
+} from './dataset-network-profile';
 
-export * from './native-dataset-profile';
+export {profileKeplerNativeDataset} from './native-dataset-profile';
+export type {KeplerNativeDatasetShape} from './native-dataset-profile';
 
-export * from './dataset-profile-stages';
-export * from './dataset-profile-gpu';
+export {createKeplerDatasetProfileStages} from './dataset-profile-stages';
+export type {
+  KeplerDatasetProfileJob,
+  KeplerDatasetProfileStageContext,
+  KeplerDatasetProfileStageRunner
+} from './dataset-profile-stages';
+export {createKeplerDatasetProfileGpuRunner} from './dataset-profile-gpu';
+export type {
+  KeplerDatasetProfileGpuOptions,
+  KeplerDatasetProfileResidentSlice
+} from './dataset-profile-gpu';
 export type {
   KeplerDatasetProfileProgress,
   KeplerDatasetProfileSpacing

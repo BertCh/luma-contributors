@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateTrajectoryBindings,
   validateTrajectoryWritableDispatches,
@@ -53,10 +54,11 @@ export function getGPUTrajectoryHampelParameterValues(
   settings: GPUTrajectoryHampelSettings,
   target: Float32Array = new Float32Array(GPU_TRAJECTORY_HAMPEL_PARAMETER_LENGTH)
 ): Float32Array {
-  if (!Number.isFinite(Math.fround(settings.numberOfSigmas)) || settings.numberOfSigmas < 0) {
+  const {numberOfSigmas} = settings;
+  if (!Number.isFinite(Math.fround(numberOfSigmas)) || numberOfSigmas < 0) {
     throw new Error('Hampel numberOfSigmas must be finite and non-negative');
   }
-  target.set([settings.numberOfSigmas, 0, 0, 0]);
+  target.set([numberOfSigmas, 0, 0, 0]);
   return target;
 }
 
@@ -93,7 +95,19 @@ export class GPUTrajectoryHampel implements GPUCommandNodeProducer {
   readonly props: GPUTrajectoryHampelProps;
   private readonly halfWindow: number;
 
-  constructor(props: GPUTrajectoryHampelProps) {
+  constructor(input: GPUTrajectoryHampelProps) {
+    const fields = captureConstructionFields(input, [
+      'id',
+      'values',
+      'trackOffsets',
+      'windowSize',
+      'parameters',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...fields,
+      output: captureConstructionFields(fields.output, ['filtered', 'flags', 'outlierCount'])
+    });
     this.id = props.id ?? 'trajectory-hampel';
     this.props = props;
     const id = this.id;

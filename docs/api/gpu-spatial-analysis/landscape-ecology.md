@@ -219,7 +219,8 @@ patch exterior, including background and the outer raster boundary. The exact ce
 boundary distance is used, not the distance between cell centers. `core` retains the per-cell mask.
 
 `distances` contains pairwise nearest rectangle-boundary distances; diagonal entries are infinity.
-`metrics` contains `[patchArea, coreArea, nearestSameClassPatchDistance, proximity]`. Self hits are
+`metrics` contains `[patchArea, coreArea, nearestSameClassPatchDistance, proximity]`.
+Use `output.metrics` to supply a destination for these per-patch rows. Self hits are
 excluded; proximity sums other same-class patch area divided by squared edge-to-edge separation for
 patches within `searchRadius`. No eligible neighbor gives infinite nearest distance and zero proximity.
 Distinct same-class labels touching at an edge/corner yield zero distance and infinite proximity;
@@ -451,10 +452,17 @@ two-factor Shapley average of both replacement orders. Its components sum to obs
 floating-point error. This compares supplied counterfactuals. Optional `randomization` adds a paired within-support label
 exchange test: each spatial unit independently swaps baseline/final labels, and each replicate
 recomputes both dissimilarities. The null requires exchangeability of those two labels within each
-unit; it is not a spatial-independence or random-location assumption. Philox seed/replicate/unit
-identity is replayable, or supply a `swaps` mask with one 0/1 value per replicate/unit. The distribution
-and inference `[observedChange, twoSidedPlusOneP, validReplicates, extremeReplicates]` are separate
-outputs. Any invalid replicate withholds the p-value instead of silently dropping it. A replicate
+unit and allows spatial dependence and fixed locations.
+
+Set `randomization.replicates` and supply a `seed` to generate swaps with `Philox4x32-10`.
+`provenance.randomization` then records `source: 'generated'`, `generator` and `seed`.
+For caller-supplied swaps, pass a `swaps` mask with one `uint32` 0/1 value per replicate and unit,
+in replicate-major order. This route ignores any seed and records `source: 'supplied'` and the live
+`swaps` view in provenance. For replay, preserve the exact mask contents used for the submission.
+
+The recipe returns separate distribution and inference outputs. Inference contains
+`[observedChange, twoSidedPlusOneP, validReplicates, extremeReplicates]`. Any invalid replicate
+withholds the p-value instead of silently dropping it. A replicate
 is extreme when its absolute change is at least that of the observed change recomputed in the
 replicates' own serial summation order, so an exchange that leaves both tables unchanged (no swap,
 every swap, or swaps of units whose baseline and final rows are equal) ties it exactly; the

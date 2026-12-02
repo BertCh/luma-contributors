@@ -27,11 +27,11 @@ export type GPUTemporalReductionCPUInput = {
 /** Dense result of {@link reduceTemporalBucketsOnCPU}, indexed by `cell * bucketCount + bucket`. */
 export type GPUTemporalReductionCPUResult = {
   /** Rows per slot. */
-  count: Uint32Array;
+  validCount: Uint32Array;
   /** Minimum value, NaN for an empty slot. */
-  minimums: Float32Array;
+  minimum: Float32Array;
   /** Maximum value, NaN for an empty slot. */
-  maximums: Float32Array;
+  maximum: Float32Array;
   /** Value at the earliest time, lowest row on ties; NaN for an empty slot. */
   first: Float32Array;
   /** Value at the latest time, lowest row on ties; NaN for an empty slot. */
@@ -147,7 +147,7 @@ export function reduceTemporalBucketsOnCPU(
     first[slot] = values[firstRows[slot]];
     last[slot] = values[lastRows[slot]];
   }
-  return {count, minimums, maximums, first, last, occupiedSlots};
+  return {validCount: count, minimum: minimums, maximum: maximums, first, last, occupiedSlots};
 }
 
 function decodeOrderedFloatKey(key: number): number {

@@ -28,6 +28,7 @@ import {
   getRasterRowAreaScale,
   isRasterEffectiveAxisAligned
 } from '../raster-grid/raster-cell-area-scale';
+import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 
 export type CPURasterFractionalZonalDistributionOptions = Pick<
   RasterFractionalZonalDistributionOperationProps,
@@ -51,12 +52,14 @@ export type CPURasterFractionalZonalDistributionInput = {
   parameters?: Float32Array;
 };
 export type CPURasterFractionalZonalDistributionResult = {
-  means: Float32Array;
-  populationVariances: Float32Array;
-  sampleVariances: Float32Array;
+  mean: Float32Array;
+  /** Weighted population variance, M2 / W, where W is the sum of valid weights. */
+  populationVariance: Float32Array;
+  /** Reliability-weighted sample variance, M2 / (W - W2 / W). */
+  sampleVariance: Float32Array;
   effectiveSampleSizes: Float32Array;
-  weightSums: Float32Array;
-  squaredWeightSums: Float32Array;
+  weightSum: Float32Array;
+  squaredWeightSum: Float32Array;
   coveredArea: Float32Array;
   validArea: Float32Array;
   quantiles: Float32Array;
@@ -186,12 +189,12 @@ export function computeRasterFractionalZonalDistributionOnCPU(
     zones[zone].push({cell, value: value === 0 ? 0 : value, fraction, weight, area, flags});
   }
   const result: CPURasterFractionalZonalDistributionResult = {
-    means: new Float32Array(options.zoneCount).fill(NaN),
-    populationVariances: new Float32Array(options.zoneCount).fill(NaN),
-    sampleVariances: new Float32Array(options.zoneCount).fill(NaN),
+    mean: new Float32Array(options.zoneCount).fill(NaN),
+    populationVariance: new Float32Array(options.zoneCount).fill(NaN),
+    sampleVariance: new Float32Array(options.zoneCount).fill(NaN),
     effectiveSampleSizes: new Float32Array(options.zoneCount).fill(NaN),
-    weightSums: new Float32Array(options.zoneCount).fill(NaN),
-    squaredWeightSums: new Float32Array(options.zoneCount).fill(NaN),
+    weightSum: new Float32Array(options.zoneCount).fill(NaN),
+    squaredWeightSum: new Float32Array(options.zoneCount).fill(NaN),
     coveredArea: new Float32Array(options.zoneCount).fill(NaN),
     validArea: new Float32Array(options.zoneCount).fill(NaN),
     quantiles: new Float32Array(options.zoneCount * probabilities.length).fill(NaN),
@@ -237,6 +240,8 @@ export function computeRasterFractionalZonalDistributionOnCPU(
         observations.reduce((sum, record) => sum + record.weight * (record.value - anchor), 0) /
         weight;
       mean = anchor + centeredMean;
+      // Binary64 keeps the weighted products for float32 inputs in range, even when the GPU
+      // must incorporate the divisor before rounding the individual terms to binary32.
       const secondMoment = observations.reduce(
         (sum, record) => sum + record.weight * (record.value - anchor - centeredMean) ** 2,
         0
@@ -244,6 +249,18 @@ export function computeRasterFractionalZonalDistributionOnCPU(
       populationVariance = secondMoment / weight;
       effectiveSupport = weight ** 2 / squaredWeight;
       denominator = weight - squaredWeight / weight;
+      // Switch when subtraction can lose half the binary64 significand.
+      if (observations.length >= 2 && denominator <= weight * 2 ** -26) {
+        let priorWeight = 0;
+        let scaledPairs = 0;
+        for (const observation of observations) {
+          scaledPairs +=
+            (Math.max(priorWeight, observation.weight) / weight) *
+            Math.min(priorWeight, observation.weight);
+          priorWeight += observation.weight;
+        }
+        denominator = 2 * scaledPairs;
+      }
       if (observations.length >= 2 && denominator > 0) sampleVariance = secondMoment / denominator;
       if (
         ![
@@ -269,15 +286,15 @@ export function computeRasterFractionalZonalDistributionOnCPU(
           STATUS.NON_FINITE_RESULT)) ===
       0;
     if (valid) {
-      result.means[zone] = mean;
-      result.populationVariances[zone] = populationVariance;
-      result.sampleVariances[zone] = sampleVariance;
+      result.mean[zone] = mean;
+      result.populationVariance[zone] = populationVariance;
+      result.sampleVariance[zone] = sampleVariance;
     }
     if (complete && (status & STATUS.NON_FINITE_RESULT) === 0)
       result.effectiveSampleSizes[zone] = effectiveSupport;
     if (complete) {
-      result.weightSums[zone] = weight;
-      result.squaredWeightSums[zone] = squaredWeight;
+      result.weightSum[zone] = weight;
+      result.squaredWeightSum[zone] = squaredWeight;
       result.coveredArea[zone] = covered;
       result.validArea[zone] = validArea;
     }
@@ -291,6 +308,13 @@ export function computeRasterFractionalZonalDistributionOnCPU(
     }
     probabilities.forEach((probability, probabilityIndex) => {
       if (!valid || !Number.isFinite(probability) || probability < 0 || probability > 1) return;
+      const outputIndex = zone * probabilities.length + probabilityIndex;
+      if (options.quantileMethod === 'inverse-cdf' && probability === 1) {
+        const maximum = groups[groups.length - 1].value;
+        result.quantiles[outputIndex] = maximum;
+        result.quantileValidity[outputIndex] = Number(Number.isFinite(Math.fround(maximum)));
+        return;
+      }
       let cumulativeWeight = 0;
       let previousPosition = 0;
       let previousValue = 0;
@@ -322,7 +346,6 @@ export function computeRasterFractionalZonalDistributionOnCPU(
         previousPosition = position;
         cumulativeWeight += group.weight;
       }
-      const outputIndex = zone * probabilities.length + probabilityIndex;
       result.quantiles[outputIndex] = quantile;
       result.quantileValidity[outputIndex] = Number(Number.isFinite(Math.fround(quantile)));
     });
@@ -358,6 +381,7 @@ export class CPURasterFractionalZonalDistributionOperation extends GPUCPUOperati
     ]);
     const props = Object.freeze({
       ...captured,
+      grid: snapshotRasterGrid(captured.grid),
       input: snapshotRasterOperationBand(captured.input),
       coverage: Object.freeze({
         ...coverage,

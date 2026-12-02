@@ -70,10 +70,10 @@ export type NetworkReachabilityGraphViews = {
 };
 
 /** Returns the WGSL expression for the per-frame round limit. */
-function getRoundLimitSource(maxIterations: number, hasActiveIterations: boolean): string {
+function getRoundLimitSource(maximumIterations: number, hasActiveIterations: boolean): string {
   return hasActiveIterations
-    ? `min(activeIterations[activeIterationsOffset], ${maxIterations}u)`
-    : `${maxIterations}u`;
+    ? `min(activeIterations[activeIterationsOffset], ${maximumIterations}u)`
+    : `${maximumIterations}u`;
 }
 
 /**
@@ -155,7 +155,7 @@ export function createReachabilityInitializeNode<Parameters>(
     declarations: `${REACHABILITY_WGSL_CONSTANTS}
 const NODE_COUNT: u32 = ${props.nodeCount}u;`,
     body: `${getFrontierResetSource(phase, {
-      limit: getRoundLimitSource(phase.maxRounds, Boolean(props.activeIterations)),
+      limit: getRoundLimitSource(phase.maximumIterations, Boolean(props.activeIterations)),
       parameter0: props.costLimit ? 'bitcast<u32>(costLimit[costLimitOffset])' : undefined
     })}
   ${
@@ -723,7 +723,7 @@ export function createReachabilityTieInitializeNode<Parameters>(
     ),
     declarations: `${REACHABILITY_WGSL_CONSTANTS}
 const NODE_COUNT: u32 = ${costs.length}u;`,
-    body: `${getFrontierResetSource(tiePhase, {limit: `${tiePhase.maxRounds}u`})}
+    body: `${getFrontierResetSource(tiePhase, {limit: `${tiePhase.maximumIterations}u`})}
   if (index < NODE_COUNT) {
     levels[levelsOffset + index] = NONE;
     levels[levelsOffset + NODE_COUNT + index] = bitcast<u32>(costs[costsOffset + index]);

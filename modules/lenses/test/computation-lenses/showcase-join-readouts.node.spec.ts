@@ -236,7 +236,7 @@ it('footprint provenance shows an edge only for complete, nonempty components', 
   expect(decode(words.buffer).detail).toContain('first selected source-edge ID 77');
   words.set([0, 0, 1, 2, 0, 0, 1, 0], 8);
   const withheld = decode(words.buffer);
-  expect(withheld.status).toMatch(/Withheld.*iterationLimit 1/);
+  expect(withheld.status).toMatch(/Withheld.*iterationLimitReached 1/);
   expect(withheld.detail).not.toContain('source-edge ID');
   words.fill(0, 8, 16);
   const empty = decode(words.buffer);

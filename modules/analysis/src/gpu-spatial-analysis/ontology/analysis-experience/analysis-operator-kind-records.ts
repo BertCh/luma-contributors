@@ -969,7 +969,7 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
     inputs: ['points', 'lines', 'polygons'],
     outputs: ['attributes', 'pairs']
   },
-  // gpu-spatial-analysis/spatial-join/gpu-buffer-selection.ts: points, features, distance; outputMask, distances
+  // gpu-spatial-analysis/spatial-join/gpu-buffer-selection.ts: points, features, radius; outputMask, distances
   GPUBufferSelection: {
     inputs: ['points', 'lines', 'polygons', 'attributes'],
     outputs: ['attributes']

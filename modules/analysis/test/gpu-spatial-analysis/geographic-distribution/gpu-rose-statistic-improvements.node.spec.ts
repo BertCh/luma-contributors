@@ -5,12 +5,123 @@
 import {Buffer} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {GPURoseStatistic} from '../../../src/gpu-spatial-analysis/geographic-distribution/gpu-rose-statistic';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
 import {expectSpatialAnalysisWGSL} from './spatial-analysis-wgsl-test-utils';
+
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
+
+it('preserves the previous normalized direction words on ordinary segments', () => {
+  const rowCount = 126;
+  const points = new Float32Array(rowCount * 4);
+  for (let row = 0; row < rowCount; row++) {
+    const scale = 2 ** (row - 63);
+    points.set([0.017 * scale, -1.31 * scale, Math.sin(row) * scale, 0.297 * scale], 4 * row);
+  }
+  const {previousWords, currentWords} = executeRoseDirections(points);
+  expect(previousWords.some(word => word !== 0)).toBe(true);
+  expect(currentWords).toEqual(previousWords);
+});
+
+it('normalizes directions when the subtraction or squared length is outside float32 range', () => {
+  const huge = 2 ** 127;
+  const segments = [
+    [0, 0, 2 ** 70, 0],
+    [0, 0, 2 ** -80, 0],
+    [0, 0, 2 ** -149, 0],
+    [-huge, 0, huge, 0],
+    [-huge, 0, huge, huge]
+  ];
+  const {currentDirections} = executeRoseDirections(Float32Array.from(segments.flat()));
+  expect(Array.from(currentDirections.slice(0, 8))).toEqual([1, 0, 1, 0, 1, 0, 1, 0]);
+  expect(currentDirections[8]).toBeCloseTo(2 / Math.sqrt(5), 6);
+  expect(currentDirections[9]).toBeCloseTo(1 / Math.sqrt(5), 6);
+});
+
+it('keeps adjacent normal northbound endpoints distinct when subtraction flushes subnormals', () => {
+  const minimumNormal = 2 ** -126;
+  const nextNormal = minimumNormal + 2 ** -149;
+  const {currentDirections} = executeRoseDirections(
+    Float32Array.of(0, minimumNormal, 0, nextNormal, 3, minimumNormal, 3, nextNormal),
+    true
+  );
+  expect(Array.from(currentDirections)).toEqual([0, 1, 0, 1]);
+});
+
+function executeRoseDirections(points: Float32Array, flushSubnormalDifferences = false) {
+  const {device, graph, props} = createContext();
+  try {
+    const [kernel] = getGPUCommandNodeKernelSources(
+      new GPURoseStatistic(props).getCommandNodes(graph)
+    );
+    let declarations = kernel.source.slice(
+      kernel.source.indexOf('struct RoseDisplacement'),
+      kernel.source.indexOf('var<workgroup> tileBin:')
+    );
+    if (flushSubnormalDifferences) {
+      declarations =
+        `fn flushSubnormal(value: f32) -> f32 {
+  return select(value, bitcast<f32>(bitcast<u32>(value) & 0x80000000u),
+    (bitcast<u32>(value) & 0x7f800000u) == 0u);
+}
+` +
+        declarations
+          .replace(
+            'delta = end - start;',
+            'delta = vec2f(flushSubnormal(end.x - start.x), flushSubnormal(end.y - start.y));'
+          )
+          .replace(
+            'return scaleRoseComponent(end, 96i) - scaleRoseComponent(start, 96i);',
+            'return flushSubnormal(scaleRoseComponent(end, 96i) - scaleRoseComponent(start, 96i));'
+          );
+    }
+    const rowCount = points.length / 4;
+    const segments = createTransientView(graph, 'word-segments', 'float32x4', rowCount);
+    const previous = createTransientView(graph, 'previous', 'float32x2', rowCount);
+    const current = createTransientView(graph, 'current', 'float32x2', rowCount);
+    // Run the production displacement helper and the previous expression in one kernel.
+    const node = createWGSLKernelNode(graph, {
+      id: 'rose-word-comparison',
+      operation: 'GPURoseStatistic',
+      variant: 'word-comparison',
+      bindings: [
+        {name: 'segments', view: segments, type: 'f32', access: 'read'},
+        {name: 'previous', view: previous, type: 'f32', access: 'read_write'},
+        {name: 'current', view: current, type: 'f32', access: 'read_write'}
+      ],
+      invocationCount: rowCount,
+      declarations,
+      body: `let offset = segmentsOffset + 4u * index;
+  let start = vec2f(segments[offset], segments[offset + 1u]);
+  let end = vec2f(segments[offset + 2u], segments[offset + 3u]);
+  let oldDelta = end - start;
+  let newDelta = getRoseDelta(start, end).delta;
+  let oldDirection = oldDelta / sqrt(dot(oldDelta, oldDelta));
+  let newDirection = newDelta / sqrt(dot(newDelta, newDelta));
+  previous[previousOffset + 2u * index] = oldDirection.x;
+  previous[previousOffset + 2u * index + 1u] = oldDirection.y;
+  current[currentOffset + 2u * index] = newDirection.x;
+  current[currentOffset + 2u * index + 1u] = newDirection.y;`
+    });
+    const memory = createCPUGraphMemory();
+    memory.write(segments, points);
+    executeCommandNodesOnCPU([node], memory);
+    return {
+      previousWords: memory.readUint32(previous),
+      currentWords: memory.readUint32(current),
+      currentDirections: memory.readFloat32(current)
+    };
+  } finally {
+    device.destroy();
+  }
+}
 
 function createContext() {
   const device = createNullWebGPUDevice();

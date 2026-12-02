@@ -111,7 +111,7 @@ it('RT-101 default props decode the default packer output with the signed row st
     zoneCapacity: 1,
     cellSizeMode: 'geographic' as const,
     parameters: createTransientView(graph, 'parameters', 'float32', settings.length),
-    output: {weightSums: createTransientView(graph, 'weights', 'float32', 1)}
+    output: {weightSum: createTransientView(graph, 'weights', 'float32', 1)}
   };
   const sources = getGPUCommandNodeKernelSources(
     new GPURasterZonalStatistics(props).getCommandNodes(graph)
@@ -137,7 +137,7 @@ it('RT-101 default props decode the default packer output with the signed row st
             }
           },
           parameters: createTransientView(shortGraph, 'parameters', 'float32', length),
-          output: {weightSums: createTransientView(shortGraph, 'weights', 'float32', 1)}
+          output: {weightSum: createTransientView(shortGraph, 'weights', 'float32', 1)}
         })
     ).toThrow(/parameterLayoutVersion/);
     expect(() => getRasterZonalCellArea(new Array(length).fill(1), 0, 1)).toThrow(
@@ -169,7 +169,7 @@ it('selects the signed-step shader layout and rejects non-axis-aligned geographi
       cellSizeMode: 'geographic' as const,
       parameterLayoutVersion: length === 7 ? (2 as const) : (1 as const),
       parameters: createTransientView(graph, 'parameters', 'float32', length),
-      output: {weightSums: createTransientView(graph, 'weights', 'float32', 1)}
+      output: {weightSum: createTransientView(graph, 'weights', 'float32', 1)}
     };
     const sources = getGPUCommandNodeKernelSources(
       new GPURasterZonalStatistics(props).getCommandNodes(graph)

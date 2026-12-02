@@ -24,8 +24,10 @@ import {
   isGraphVectorView,
   validateCapacity,
   validateCommandNodeBudget,
+  validateGraphPorts,
   validateRequirement,
-  validateViewLength
+  validateViewLength,
+  type GPUGraphPortDescriptor
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 
 import {
@@ -44,6 +46,73 @@ import {
 const POINT_CLOUD_VOXEL_MAXIMUM_DISPATCH_WORD_COUNT = 12;
 
 type AttributeFormat = 'float32' | 'float32x2' | 'float32x3' | 'float32x4';
+const VOXEL_COUNT_PORT = {
+  required: true,
+  viewType: 'either',
+  formats: ['uint32']
+} as const satisfies GPUGraphPortDescriptor;
+const VOXEL_CENTROID_PORT = {
+  ...VOXEL_COUNT_PORT,
+  formats: ['float32x3']
+} as const satisfies GPUGraphPortDescriptor;
+const VOXEL_ATTRIBUTE_MEAN_PORT = {
+  ...VOXEL_COUNT_PORT,
+  formats: ['float32', 'float32x2', 'float32x3', 'float32x4']
+} as const satisfies GPUGraphPortDescriptor;
+
+const VOXEL_WEIGHTED_MEAN_WGSL = /* wgsl */ `
+fn needsScaledVoxelMean(firstMean: f32, secondMean: f32) -> bool {
+  let firstExponent = bitcast<u32>(firstMean) & 0x7f800000u;
+  let secondExponent = bitcast<u32>(secondMean) & 0x7f800000u;
+  // In the top finite binade, rounding the population weights up can make the sum overflow.
+  return max(firstExponent, secondExponent) == 0x7f000000u;
+}
+
+fn getScaledVoxelMean(firstMean: f32, secondMean: f32, firstWeight: f32, secondWeight: f32) -> f32 {
+  let firstHalf = 0.5 * firstMean;
+  let secondHalf = 0.5 * secondMean;
+  let meanHalf = firstHalf * firstWeight + secondHalf * secondWeight;
+  return 2.0 * clamp(meanHalf, min(firstHalf, secondHalf), max(firstHalf, secondHalf));
+}
+`;
+
+/** Keep the original expression for ordinary components, including lanes beside an extreme mean. */
+function getVoxelWeightedMeanSource(
+  components: number,
+  firstCount: string,
+  secondCount: string,
+  readSecondMean: string
+): string {
+  const firstWeight = `(${firstCount}/(${firstCount}+${secondCount}))`;
+  const secondWeight = `(${secondCount}/(${firstCount}+${secondCount}))`;
+  const scaledMean = (suffix: string) =>
+    `getScaledVoxelMean(mean${suffix}, secondMean${suffix}, ${firstWeight}, ${secondWeight})`;
+  const ordinaryMean = `mean*${firstWeight}+${readSecondMean}*${secondWeight}`;
+  if (components === 1)
+    return `let secondMean = ${readSecondMean};
+if (needsScaledVoxelMean(mean, secondMean)) { mean = ${scaledMean('')}; }
+else { mean = ${ordinaryMean}; }`;
+
+  const lanes = 'xyzw'.slice(0, components).split('');
+  const needsScaling = lanes.map(
+    lane => `let scale_${lane} = needsScaledVoxelMean(mean.${lane}, secondMean.${lane});`
+  );
+  const maskExtremeLanes = (value: string) =>
+    `vec${components}f(${lanes.map(lane => `select(${value}.${lane}, 0.0, scale_${lane})`).join(', ')})`;
+  const replaceScaled = lanes.map(
+    lane => `if (scale_${lane}) { result.${lane} = ${scaledMean(`.${lane}`)}; }`
+  );
+  return `let secondMean = ${readSecondMean};
+${needsScaling.join('\n')}
+if (${lanes.map(lane => `scale_${lane}`).join(' || ')}) {
+  var result = ${maskExtremeLanes('mean')}*${firstWeight}+${maskExtremeLanes('secondMean')}*${secondWeight};
+  ${replaceScaled.join('\n  ')}
+  mean = result;
+} else {
+  mean = ${ordinaryMean};
+}`;
+}
+
 type GPUPointCloudVoxelMergePackedOutput = {
   counts: GraphDataView<'uint32'>;
   centroids: GraphDataView<'float32x3'>;
@@ -152,6 +221,20 @@ type GPUPointCloudVoxelMergeSnapshot = Readonly<
   }
 >;
 
+function getVoxelFieldDescriptors(path: string, hasAttribute: boolean) {
+  return {
+    [`${path}.counts`]: VOXEL_COUNT_PORT,
+    [`${path}.centroids`]: VOXEL_CENTROID_PORT,
+    [`${path}.representatives`]: VOXEL_COUNT_PORT,
+    ...(hasAttribute
+      ? {
+          [`${path}.attribute.means`]: VOXEL_ATTRIBUTE_MEAN_PORT,
+          [`${path}.attribute.counts`]: VOXEL_COUNT_PORT
+        }
+      : {})
+  };
+}
+
 /** Explicit associative sufficient-statistic merge; no concatenation or halo deduplication is inferred. */
 export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
   readonly props: GPUPointCloudVoxelMergeSnapshot;
@@ -160,7 +243,6 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
   private readonly chunkContributors?: readonly GPUPointCloudVoxelMerge[];
   private readonly chunkViews?: GraphChunkDispatchViews;
   constructor(inputProps: GPUPointCloudVoxelMergeProps) {
-    this.props = inputProps;
     const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     this.id = captured.id ?? 'gpu-pointcloud-voxel-merge';
     validateRequirement(
@@ -168,11 +250,17 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
       captured.output !== undefined && captured.output !== null,
       'output must be given'
     );
+    validateRequirement(this.id, Array.isArray(captured.parts), 'parts must be an array');
     const output = captureConstructionFields(captured.output, OUTPUT_FIELDS);
     const props = Object.freeze({
       ...captured,
       parts: Object.freeze(
-        captured.parts.map(part => {
+        Array.from(captured.parts, (part, index) => {
+          validateRequirement(
+            this.id,
+            part !== null && typeof part === 'object',
+            `parts[${index}] must be given as a part descriptor`
+          );
           const captured = captureConstructionFields(part, PART_FIELDS);
           return Object.freeze({
             ...captured,
@@ -195,56 +283,62 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
       props.partitionPolicy === 'disjoint-owned-rows',
       "partitionPolicy must be 'disjoint-owned-rows'"
     );
-    const views = {
-      counts: props.output.counts,
-      centroids: props.output.centroids,
-      representatives: props.output.representatives,
-      status: props.output.status,
-      attributeMeans: props.output.attribute?.means,
-      attributeCounts: props.output.attribute?.counts,
+    validateCapacity(this.id, 'parts.length', props.parts.length);
+    const outputViews = {
+      'output.counts': props.output.counts,
+      'output.centroids': props.output.centroids,
+      'output.representatives': props.output.representatives,
+      'output.status': props.output.status,
+      'output.attribute.means': props.output.attribute?.means,
+      'output.attribute.counts': props.output.attribute?.counts
+    };
+    const inputViews = Object.fromEntries(
+      props.parts.flatMap((part, index) => [
+        [`parts[${index}].counts`, part.counts],
+        [`parts[${index}].centroids`, part.centroids],
+        [`parts[${index}].representatives`, part.representatives],
+        [`parts[${index}].attribute.means`, part.attribute?.means],
+        [`parts[${index}].attribute.counts`, part.attribute?.counts]
+      ])
+    );
+    const views = {...outputViews, ...inputViews};
+    const descriptors = {
+      ...getVoxelFieldDescriptors('output', Boolean(props.output.attribute)),
+      'output.status': VOXEL_COUNT_PORT,
       ...Object.fromEntries(
-        props.parts.flatMap((part, index) => [
-          [`part-${index}-counts`, part.counts],
-          [`part-${index}-centroids`, part.centroids],
-          [`part-${index}-representatives`, part.representatives],
-          [`part-${index}-attributeMeans`, part.attribute?.means],
-          [`part-${index}-attributeCounts`, part.attribute?.counts]
-        ])
+        props.parts.flatMap((part, index) =>
+          Object.entries(getVoxelFieldDescriptors(`parts[${index}]`, Boolean(part.attribute)))
+        )
       )
     };
+    validateGraphPorts(this.id, views, descriptors);
+    for (const [partIndex, part] of props.parts.entries()) {
+      const name = `parts[${partIndex}]`;
+      validateCapacity(this.id, `${name}.sourceRowOffset`, part.sourceRowOffset, 0, 0xfffffffe);
+      validateRequirement(
+        this.id,
+        Boolean(part.attribute) === Boolean(props.output.attribute),
+        `${name}.attribute must be present exactly when output.attribute is`
+      );
+      if (part.attribute && props.output.attribute) {
+        validateRequirement(
+          this.id,
+          part.attribute.means.format === props.output.attribute.means.format,
+          `${name}.attribute.means must have the format of output.attribute.means`
+        );
+      }
+    }
     if (Object.values(views).some(view => isGraphVectorView(view))) {
-      validateCapacity(this.id, 'parts.length', props.parts.length);
       const plan = planGraphChunkDispatch(this.id, views);
-      const last = props.parts.length - 1;
-      const metadataNames = props.parts.flatMap((_, index) => [
-        `part-${index}-counts`,
-        `part-${index}-representatives`
-      ]);
+      // Each packed child validates its dispatch groups with the exact formats. Check logical
+      // overlap across all chunks here, including views bound by different children.
       validatePointCloudChunkViews(
         this.id,
         plan,
-        Object.keys(views).filter(name => name.startsWith('part-')),
-        ['counts', 'centroids', 'representatives', 'status', 'attributeMeans', 'attributeCounts'],
+        Object.keys(inputViews),
+        Object.keys(outputViews),
         {},
-        [
-          {
-            inputNames: [`part-${last}-counts`, `part-${last}-representatives`],
-            outputNames: ['counts', 'representatives', 'status']
-          },
-          {inputNames: metadataNames, outputNames: ['status']},
-          {
-            inputNames: [`part-${last}-counts`, `part-${last}-centroids`],
-            outputNames: ['centroids']
-          },
-          ...(props.output.attribute
-            ? [
-                {
-                  inputNames: [`part-${last}-attributeMeans`, `part-${last}-attributeCounts`],
-                  outputNames: ['attributeMeans', 'attributeCounts']
-                }
-              ]
-            : [])
-        ]
+        []
       );
       this.chunkViews = views;
       this.chunkContributors = plan.chunks.map(
@@ -253,29 +347,29 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
             id: `${this.id}-chunk-${chunk.chunkIndex}`,
             partitionPolicy: props.partitionPolicy,
             output: {
-              counts: chunk.views['counts'],
-              centroids: chunk.views['centroids'],
-              representatives: chunk.views['representatives'],
-              status: chunk.views['status'],
+              counts: chunk.views['output.counts'],
+              centroids: chunk.views['output.centroids'],
+              representatives: chunk.views['output.representatives'],
+              status: chunk.views['output.status'],
               ...(props.output.attribute
                 ? {
                     attribute: {
-                      means: chunk.views['attributeMeans'],
-                      counts: chunk.views['attributeCounts']
+                      means: chunk.views['output.attribute.means'],
+                      counts: chunk.views['output.attribute.counts']
                     }
                   }
                 : {})
             },
             parts: props.parts.map((part, index) => ({
               sourceRowOffset: part.sourceRowOffset,
-              counts: chunk.views[`part-${index}-counts`],
-              centroids: chunk.views[`part-${index}-centroids`],
-              representatives: chunk.views[`part-${index}-representatives`],
+              counts: chunk.views[`parts[${index}].counts`],
+              centroids: chunk.views[`parts[${index}].centroids`],
+              representatives: chunk.views[`parts[${index}].representatives`],
               ...(part.attribute
                 ? {
                     attribute: {
-                      means: chunk.views[`part-${index}-attributeMeans`],
-                      counts: chunk.views[`part-${index}-attributeCounts`]
+                      means: chunk.views[`parts[${index}].attribute.means`],
+                      counts: chunk.views[`parts[${index}].attribute.counts`]
                     }
                   }
                 : {})
@@ -292,36 +386,12 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
       return;
     }
     const packedProps = props as GPUPointCloudVoxelMergePackedProps;
-    validateCapacity(this.id, 'parts.length', packedProps.parts.length);
     this.estimatedCommandNodeCount = packedProps.output.counts.length
       ? 2 +
         (packedProps.output.attribute ? 2 : 0) +
         packedProps.parts.length * (packedProps.output.attribute ? 6 : 4)
       : 0;
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
-    validateRequirement(
-      this.id,
-      packedProps.partitionPolicy === 'disjoint-owned-rows',
-      "partitionPolicy must be 'disjoint-owned-rows'"
-    );
-    const outputs = [
-      packedProps.output.counts,
-      packedProps.output.centroids,
-      packedProps.output.representatives,
-      packedProps.output.status,
-      ...(packedProps.output.attribute
-        ? [packedProps.output.attribute.means, packedProps.output.attribute.counts]
-        : [])
-    ];
-    const inputs = Object.fromEntries(
-      packedProps.parts.flatMap((part, partIndex) => [
-        [`parts[${partIndex}].counts`, part.counts],
-        [`parts[${partIndex}].centroids`, part.centroids],
-        [`parts[${partIndex}].representatives`, part.representatives],
-        [`parts[${partIndex}].attribute.means`, part.attribute?.means],
-        [`parts[${partIndex}].attribute.counts`, part.attribute?.counts]
-      ])
-    );
     const lastPart = packedProps.parts.at(-1)!;
     const metadataInputs = Object.fromEntries(
       packedProps.parts.flatMap((part, index) => [
@@ -331,8 +401,8 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
     );
     validatePointCloudPackedViews(
       this.id,
-      inputs,
-      Object.fromEntries(outputs.map((view, index) => [`output ${index}`, view])),
+      inputViews as Record<string, GraphDataView | undefined>,
+      outputViews as Record<string, GraphDataView | undefined>,
       [
         {
           inputs: {counts: lastPart.counts, representatives: lastPart.representatives},
@@ -362,65 +432,39 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
             ]
           : [])
       ],
-      Object.fromEntries([
-        ...packedProps.parts.flatMap((part, index) =>
-          part.attribute
-            ? [
-                [
-                  `parts[${index}].attribute.means`,
-                  {
-                    required: true,
-                    viewType: 'data' as const,
-                    formats: ['float32', 'float32x2', 'float32x3', 'float32x4'] as const
-                  }
-                ]
-              ]
-            : []
-        ),
-        ...(packedProps.output.attribute
-          ? [
-              [
-                'output 4',
-                {
-                  required: true,
-                  viewType: 'data' as const,
-                  formats: ['float32', 'float32x2', 'float32x3', 'float32x4'] as const
-                }
-              ]
-            ]
-          : [])
-      ])
+      descriptors
     );
     const length = packedProps.output.counts.length;
-    validateViewLength(this.id, 'centroids', packedProps.output.centroids, length);
-    validateViewLength(this.id, 'representatives', packedProps.output.representatives, length);
-    validateViewLength(this.id, 'status', packedProps.output.status, length);
+    validateViewLength(this.id, 'output.centroids', packedProps.output.centroids, length);
+    validateViewLength(
+      this.id,
+      'output.representatives',
+      packedProps.output.representatives,
+      length
+    );
+    validateViewLength(this.id, 'output.status', packedProps.output.status, length);
+    if (packedProps.output.attribute) {
+      validateViewLength(
+        this.id,
+        'output.attribute.means',
+        packedProps.output.attribute.means,
+        length
+      );
+      validateViewLength(
+        this.id,
+        'output.attribute.counts',
+        packedProps.output.attribute.counts,
+        length
+      );
+    }
     for (const [partIndex, part] of packedProps.parts.entries()) {
       const name = `parts[${partIndex}]`;
       validateViewLength(this.id, `${name}.counts`, part.counts, length);
       validateViewLength(this.id, `${name}.centroids`, part.centroids, length);
       validateViewLength(this.id, `${name}.representatives`, part.representatives, length);
-      validateCapacity(this.id, `${name}.sourceRowOffset`, part.sourceRowOffset, 0, 0xfffffffe);
-      validateRequirement(
-        this.id,
-        Boolean(part.attribute) === Boolean(packedProps.output.attribute),
-        `${name}.attribute must be present exactly when attribute is`
-      );
-      if (part.attribute && packedProps.output.attribute) {
-        validateRequirement(
-          this.id,
-          part.attribute.means.format === packedProps.output.attribute.means.format,
-          `${name}.attribute.means must have the format of attribute.means`
-        );
+      if (part.attribute) {
         validateViewLength(this.id, `${name}.attribute.means`, part.attribute.means, length);
         validateViewLength(this.id, `${name}.attribute.counts`, part.attribute.counts, length);
-        validateViewLength(this.id, 'attribute.means', packedProps.output.attribute.means, length);
-        validateViewLength(
-          this.id,
-          'attribute.counts',
-          packedProps.output.attribute.counts,
-          length
-        );
       }
     }
   }
@@ -578,7 +622,8 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
             secondMeans: part.centroids
           },
           outputs: {nextMeans},
-          body: 'let first=f32(readFirstCounts(index));let second=f32(readSecondCounts(index));var mean=readFirstMeans(index);if(second>0.0){mean=mean*(first/(first+second))+readSecondMeans(index)*(second/(first+second));}writeNextMeans(index,mean);'
+          declarations: VOXEL_WEIGHTED_MEAN_WGSL,
+          body: `let first=f32(readFirstCounts(index));let second=f32(readSecondCounts(index));var mean=readFirstMeans(index);if(second>0.0){${getVoxelWeightedMeanSource(3, 'first', 'second', 'readSecondMeans(index)')}}writeNextMeans(index,mean);`
         })
       );
       if (attribute && part.attribute && previousAttributeCount && previousAttributeMean) {
@@ -609,7 +654,8 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
               secondMeans: flattenPointCloudAttribute(graph, part.attribute.means, this.id)
             },
             outputs: {nextAttributeCount, nextAttributeMean},
-            body: `let first=readFirstCounts(index);let second=readSecondCounts(index);var mean=${readPointCloudAttribute('FirstMeans', 'index', components)};if(second>0u){mean=mean*(f32(first)/(f32(first)+f32(second)))+${readPointCloudAttribute('SecondMeans', 'index', components)}*(f32(second)/(f32(first)+f32(second)));}writeNextAttributeCount(index,first+second);${writePointCloudAttribute('NextAttributeMean', 'index', 'mean', components)}`
+            declarations: VOXEL_WEIGHTED_MEAN_WGSL,
+            body: `let first=readFirstCounts(index);let second=readSecondCounts(index);var mean=${readPointCloudAttribute('FirstMeans', 'index', components)};if(second>0u){${getVoxelWeightedMeanSource(components, 'f32(first)', 'f32(second)', readPointCloudAttribute('SecondMeans', 'index', components))}}writeNextAttributeCount(index,first+second);${writePointCloudAttribute('NextAttributeMean', 'index', 'mean', components)}`
           })
         );
         previousAttributeCount = nextAttributeCount;

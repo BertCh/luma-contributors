@@ -56,7 +56,7 @@ it('exposes the same auto crossover as construction without allocating the workl
         output: {
           levels: [8, 4].map((capacity, index) => ({
             cells: createTransientView(graph, `level-${index}-cells`, 'uint32x2', capacity),
-            counts: createTransientView(graph, `level-${index}-counts`, 'uint32', capacity),
+            rowCount: createTransientView(graph, `level-${index}-counts`, 'uint32', capacity),
             status: {count: scalar(), overflow: scalar(), candidateOverflow: scalar()}
           }))
         }
@@ -155,13 +155,13 @@ it.each([
       levels: [
         {
           cells: createTransientView(graph, 'peak-output', 'uint32x2', 8),
-          counts: createTransientView(graph, 'peak-counts', 'uint32', 8),
-          sums: createTransientView(graph, 'peak-sums', 'uint32x2', 8),
+          rowCount: createTransientView(graph, 'peak-counts', 'uint32', 8),
+          fixedPointSum: createTransientView(graph, 'peak-sums', 'uint32x2', 8),
           ...(allColumns
             ? {
-                sumValues: createTransientView(graph, 'peak-sum-values', 'float32', 8),
-                minimums: createTransientView(graph, 'peak-minimums', 'float32', 8),
-                maximums: createTransientView(graph, 'peak-maximums', 'float32', 8)
+                sum: createTransientView(graph, 'peak-sum-values', 'float32', 8),
+                minimum: createTransientView(graph, 'peak-minimums', 'float32', 8),
+                maximum: createTransientView(graph, 'peak-maximums', 'float32', 8)
               }
             : {}),
           status: {count: scalar(), overflow: scalar()}
@@ -181,7 +181,7 @@ it.each([
       levelCapacities: [8],
       hasValues: true,
       levelColumns: [
-        {sums: true, sumValues: allColumns, minimums: allColumns, maximums: allColumns}
+        {fixedPointSum: true, sum: allColumns, minimum: allColumns, maximum: allColumns}
       ]
     };
     const matchingPlan = GPUCellPyramid.getExecutionPlan(shape, {
@@ -260,7 +260,7 @@ it('B5 finds a device-derived tile width independently of the rejected width', (
         levels: [
           {
             cells: createTransientView(graph, 'alternative-cells', 'uint32x2', 8),
-            counts: createTransientView(graph, 'alternative-counts', 'uint32', 8),
+            rowCount: createTransientView(graph, 'alternative-counts', 'uint32', 8),
             status: {
               count: createTransientView(graph, 'alternative-count', 'uint32', 1),
               overflow: createTransientView(graph, 'alternative-overflow', 'uint32', 1)

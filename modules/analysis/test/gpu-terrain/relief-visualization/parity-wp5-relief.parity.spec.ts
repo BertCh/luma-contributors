@@ -75,7 +75,7 @@ for (const fixture of RELIEF_CASES) {
           parameters: dominanceParameters.importToGraph(graph),
           output: {
             dominance: importGraphBuffer(graph, 'dominance', outputs.dominance, 'float32', count),
-            outputValidity: importGraphBuffer(
+            validity: importGraphBuffer(
               graph,
               'dominance-validity',
               outputs.dominanceValidity,
@@ -93,7 +93,7 @@ for (const fixture of RELIEF_CASES) {
           parameters: reliefParameters.importToGraph(graph),
           output: {
             relief: importGraphBuffer(graph, 'relief', outputs.relief, 'float32', count),
-            outputValidity: importGraphBuffer(
+            validity: importGraphBuffer(
               graph,
               'relief-validity',
               outputs.reliefValidity,

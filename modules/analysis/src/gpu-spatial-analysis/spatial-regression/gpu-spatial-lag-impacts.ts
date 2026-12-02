@@ -26,6 +26,7 @@ import {
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   GPU_SPATIAL_WEIGHTS_TRACES_MAXIMUM_POWER,
+  SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE,
   getSpatialMultiplierTotalWGSL,
   getSpatialMultiplierTraceWGSL
 } from './spatial-weights-traces-parameters';
@@ -33,8 +34,12 @@ import {
 const NORM = 'infinityNorm[infinityNormOffset]';
 const OPERATION = 'GPUSpatialLagImpacts';
 
-/** Largest finite WGSL f32, for the compile-time series parameter bound. */
+/** Largest finite WGSL f32, for the series parameter bound and intermediate product guard. */
 const IMPACTS_MAXIMUM_SHADER_FLOAT = 3.4028234663852886e38;
+const IMPACTS_SHADER_FLOAT_EPSILON = 2 ** -23;
+const IMPACTS_MINIMUM_NORMAL_SHADER_FLOAT = 2 ** -126;
+// Leave room for rounding in the division that checks the intermediate product.
+const IMPACTS_PRODUCT_LIMIT = IMPACTS_MAXIMUM_SHADER_FLOAT * (1 - 4 * IMPACTS_SHADER_FLOAT_EPSILON);
 /** Smallest positive WGSL f32, so a positive bound cannot round to zero. */
 const IMPACTS_MINIMUM_POSITIVE_SHADER_FLOAT = 2 ** -149;
 /** Coefficient address arithmetic is uint32 in WGSL. */
@@ -251,18 +256,95 @@ const RHO_ROW: u32 = ${rhoIndex}u;
 const FIRST_ROW: u32 = ${firstPredictorIndex}u;
 const RHO_BOUND: f32 = ${getWGSLFloatLiteral(rhoBound)};
 ${getSpatialMultiplierTraceWGSL(maximumPower, 'powerTraces', rowCount, NORM)}
-${getSpatialMultiplierTotalWGSL(maximumPower, 'powerSums', rowCount, NORM)}`,
+${getSpatialMultiplierTotalWGSL(maximumPower, 'powerSums', rowCount, NORM)}
+fn averageImpact(beta: f32, multiplier: f32) -> f32 {
+  let magnitude = abs(multiplier);
+  if (magnitude > 1.0 && abs(beta) >= ${getWGSLFloatLiteral(IMPACTS_PRODUCT_LIMIT)} / magnitude) {
+    return beta * (multiplier / ROWS);
+  }
+  return beta * multiplier / ROWS;
+}
+
+fn recoverIndirectImpact(rho: f32, beta: f32, indirect: f32) -> f32 {
+  let norm = ${NORM};
+  let scaledRho = rho * norm;
+  let ratio = max(abs(scaledRho), ${getWGSLFloatLiteral(IMPACTS_MINIMUM_NORMAL_SHADER_FLOAT)});
+  var accumulator = 0.0;
+  var propagatedMagnitude = 0.0;
+  var magnitude = 0.0;
+  var roundingMagnitude = 0.0;
+  for (var power = ${maximumPower}u; power > 0u; power--) {
+    let difference = powerSums[powerSumsOffset + power - 1u] - powerTraces[powerTracesOffset + power - 1u];
+    accumulator = accumulator * scaledRho + difference;
+    propagatedMagnitude = magnitude * ratio;
+    magnitude = propagatedMagnitude + abs(difference);
+    roundingMagnitude = roundingMagnitude * ratio + magnitude;
+  }
+  // Weight the roundoff of each Horner step by its remaining powers of |rho * norm|.
+  // Also allow flush-to-zero in the Horner steps and the leading product used in them.
+  let rhoUnderflowBound = select(0.0, propagatedMagnitude,
+    abs(scaledRho) < ${getWGSLFloatLiteral(IMPACTS_MINIMUM_NORMAL_SHADER_FLOAT)});
+  let errorBound = ${getWGSLFloatLiteral(IMPACTS_SHADER_FLOAT_EPSILON)} *
+    (2.0 * roundingMagnitude + 4.0 * magnitude) + rhoUnderflowBound +
+    ${getWGSLFloatLiteral(4 * maximumPower * IMPACTS_MINIMUM_NORMAL_SHADER_FLOAT)};
+  // Leave half the tolerance for each side of the comparison with total - direct.
+  if (!isFiniteValue(errorBound) || !isFiniteValue(accumulator) || accumulator == 0.0 ||
+      errorBound > ${getWGSLFloatLiteral(SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE / 2)} * abs(accumulator)) {
+    return indirect;
+  }
+  let recovered = evaluateIndirectImpact(rho, norm, beta, scaledRho, accumulator);
+  if (isFiniteValue(recovered) && abs(recovered) >= ${getWGSLFloatLiteral(IMPACTS_MINIMUM_NORMAL_SHADER_FLOAT)} &&
+      (!isFiniteValue(indirect) ||
+      abs(indirect - recovered) > ${getWGSLFloatLiteral(SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE)} * abs(recovered))) {
+    return recovered;
+  }
+  return indirect;
+}
+
+fn evaluateIndirectImpact(rho: f32, norm: f32, beta: f32, scaledRho: f32, accumulator: f32) -> f32 {
+  let multiplier = scaledRho * accumulator;
+  if (min(abs(scaledRho), abs(multiplier)) >= ${getWGSLFloatLiteral(IMPACTS_MINIMUM_NORMAL_SHADER_FLOAT)}) {
+    return averageImpact(beta, multiplier);
+  }
+  // Keep the leading rho * norm exponent until beta and the row average are included.
+  let rhoParts = frexp(rho);
+  let normParts = frexp(norm);
+  let betaParts = frexp(beta);
+  let accumulatorParts = frexp(accumulator);
+  let resultParts = frexp(rhoParts.fract * normParts.fract * betaParts.fract * accumulatorParts.fract / ROWS);
+  let exponent = rhoParts.exp + normParts.exp + betaParts.exp + accumulatorParts.exp + resultParts.exp;
+  if (exponent > 128) {
+    return bitcast<f32>((bitcast<u32>(resultParts.fract) & 0x80000000u) | 0x7f800000u);
+  }
+  return ldexp(resultParts.fract, exponent);
+}`,
         body: `let rho = coefficients[coefficientsOffset + RHO_ROW * STRIDE];
   let beta = coefficients[coefficientsOffset + (FIRST_ROW + index) * STRIDE];
   var usable = isFiniteValue(rho) && abs(rho) * infinityNorm[infinityNormOffset] < RHO_BOUND;
 ${props.status ? '  usable = usable && status[statusOffset] == 0u;\n' : ''}  var direct = getNaN();
+  var indirect = getNaN();
   var total = getNaN();
   if (usable) {
-    direct = beta * getSpatialMultiplierTrace(rho) / ROWS;
-    total = beta * getSpatialMultiplierTotal(rho) / ROWS;
+    let trace = getSpatialMultiplierTrace(rho);
+    let sum = getSpatialMultiplierTotal(rho);
+    direct = averageImpact(beta, trace);
+    total = averageImpact(beta, sum);
+    // The indirect series can be finite even if a full impact overflows at publication.
+    let fullImpactsOverflow = (bitcast<u32>(direct) & 0x7fffffffu) == 0x7f800000u ||
+      (bitcast<u32>(total) & 0x7fffffffu) == 0x7f800000u;
+    let canRecover = rho != 0.0 && ${NORM} != 0.0 && beta != 0.0 && isFiniteValue(beta) &&
+      isFiniteValue(trace) && isFiniteValue(sum);
+    indirect = total - direct;
+    // Compare rounding in the full impacts with the accuracy needed by their difference.
+    let subtractiveCancellation = isFiniteValue(indirect) &&
+      abs(indirect) * ${getWGSLFloatLiteral(SPATIAL_LAG_INDIRECT_RELATIVE_TOLERANCE)} <=
+        ${getWGSLFloatLiteral(2 * IMPACTS_SHADER_FLOAT_EPSILON)} * max(abs(total), abs(direct));
+    if (canRecover && (fullImpactsOverflow || subtractiveCancellation)) {
+      indirect = recoverIndirectImpact(rho, beta, indirect);
+    }
   }
   impacts[impactsOffset + index * 3u] = direct;
-  impacts[impactsOffset + index * 3u + 1u] = total - direct;
+  impacts[impactsOffset + index * 3u + 1u] = indirect;
   impacts[impactsOffset + index * 3u + 2u] = total;`
       })
     ];

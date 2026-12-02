@@ -259,8 +259,8 @@ export async function createQuakePlateBoundaries(
             values: s('depth', depth, 'float32', count),
             statistics: ['mean', 'standardDeviation', 'percentiles'],
             output: {
-              means: s('depth-means', depthMeans, 'float32', BIN_COUNT),
-              standardDeviations: s('depth-deviations', depthDeviations, 'float32', BIN_COUNT),
+              mean: s('depth-means', depthMeans, 'float32', BIN_COUNT),
+              standardDeviation: s('depth-deviations', depthDeviations, 'float32', BIN_COUNT),
               quantiles: s(
                 'depth-percentiles',
                 depthPercentiles,
@@ -272,7 +272,7 @@ export async function createQuakePlateBoundaries(
         ],
         output: {
           ...createLegacyOutput('distance', BIN_COUNT),
-          counts: s('distance-counts', distanceCounts, 'uint32', BIN_COUNT)
+          rowCount: s('distance-counts', distanceCounts, 'uint32', BIN_COUNT)
         }
       })
     );

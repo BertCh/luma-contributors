@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.terrain-cumulative-viewshed.count</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{count}{N(p)}=\\sum_{o\\in\\term{observers}{O}}\\mathbf{1}\\!\\left[\\term{result}{v(o,p)}=\\term{visible}{1}\\right]</pre><p class=\"lens-ascii\">Start counts at zero; atomically add 1 per (observer,cell) whose shared curvature-aware sight-line code is VISIBLE (1). Marginal, hidden, invalid observers/targets and out-of-range pairs add zero; coincident valid observer cells count as visible. Target ground is the raw pixel elevation.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-batch-0\" data-value=\"count\">visible observers · output · visibleCount</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-observer-records\" data-value=\"observers\">observers · input · observers</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-batch-0\" data-value=\"result\">sight-line result · intermediate · result</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-batch-0\" data-value=\"visible\">VISIBLE · constant · VISIBLE</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.terrain-cumulative-viewshed.count</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{count}{N(p)}=\\sum_{o\\in\\term{observers}{O}}\\mathbf{1}\\!\\left[\\term{result}{v(o,p)}=\\term{visible}{1}\\right]</pre><p class=\"lens-ascii\">Start counts at zero; atomically add 1 per (observer,cell) whose shared curvature-aware sight-line code is VISIBLE (1). Marginal, hidden, invalid observers/targets and out-of-range pairs add zero; coincident valid observer cells count as visible. Target ground is the raw pixel elevation.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-batch-0\" data-value=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-batch-0\" data-symbol-id=\"count\">visible observers · output · visibleCount</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-observer-records\" data-value=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-observer-records\" data-symbol-id=\"observers\">observers · input · observers</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-batch-0\" data-value=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-batch-0\" data-symbol-id=\"result\">sight-line result · intermediate · result</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-batch-0\" data-value=\"gpu-terrain-terrain-cumulative-viewshed-compiled:terrain-cumulative-viewshed-batch-0\" data-symbol-id=\"visible\">VISIBLE · constant · VISIBLE</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -81,8 +81,8 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:34.438Z",
-    "runId": "run-17095ac9",
+    "date": "2026-12-02T09:41:03.983Z",
+    "runId": "run-205dd8bf",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -90,7 +90,7 @@
     ]
   },
   "state": {
-    "runId": "run-17095ac9",
+    "runId": "run-205dd8bf",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

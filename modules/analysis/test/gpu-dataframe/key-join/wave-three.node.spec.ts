@@ -5,9 +5,139 @@ import {expect, it} from 'vitest';
 import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {GPUValueCube} from '../../../src/dataframe-analysis/value-cube/gpu-value-cube';
 import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
+import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
+
+it('GPUKeyLookup binds the captured upstream certificate and validates it as an input', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const view = (name: string, length = 1) => createTransientView(graph, name, 'uint32', length);
+    const rightKeys = view('right');
+    const upstreamComplete = view('upstream-complete');
+    const upstreamStatus = {
+      overflow: view('upstream-overflow'),
+      candidateOverflow: view('upstream-candidate-overflow'),
+      complete: upstreamComplete
+    };
+    const output = {status: {complete: view('complete'), candidateOverflow: view('candidate')}};
+    const props = {
+      leftKeys: view('left'),
+      rightKeys,
+      rightTable: {keys: rightKeys, status: upstreamStatus},
+      output
+    };
+    const lookup = new GPUKeyLookup(props);
+    upstreamStatus.complete = output.status.complete;
+    expect(() => new GPUKeyLookup(props)).toThrow(
+      /key-join outputs must not share buffers with inputs/
+    );
+    upstreamStatus.complete = view('two-word-certificate', 2);
+    expect(() => new GPUKeyLookup(props)).toThrow(
+      /key-join rightTable\.status\.complete must hold one row/
+    );
+
+    upstreamStatus.complete = createTransientView(
+      new GPUCommandGraph(device),
+      'foreign',
+      'uint32',
+      1
+    );
+    expect(() => new GPUKeyLookup(props).getCommandNodes(graph)).toThrow(/target graph/);
+
+    const node = lookup.getCommandNodes(graph).find(node => node.id === 'key-join-certify');
+    if (node?.type !== 'compute') throw new Error('Expected the certification compute node');
+    expect(node.kernel?.bindings.map(binding => binding.name)).toEqual([
+      'upstreamOverflow',
+      'upstreamCandidateOverflow',
+      'upstreamComplete',
+      'complete',
+      'candidateOverflow'
+    ]);
+    expect(node.resources?.[2]).toEqual({buffer: upstreamComplete, usage: 'storage-read'});
+    expect(node.kernel?.source).toContain(
+      'capacityLoss || upstreamComplete[upstreamCompleteOffset] != 1u'
+    );
+    expect(node.kernel?.source).toContain('select(0u, 1u, capacityLoss)');
+
+    const memory = createCPUGraphMemory();
+    for (const [certificate, capacityFlag, expectedComplete] of [
+      [0, 0, 0],
+      [1, 0, 1],
+      [1, 1, 0]
+    ]) {
+      memory.write(upstreamComplete, Uint32Array.of(certificate));
+      memory.write(upstreamStatus.candidateOverflow, Uint32Array.of(capacityFlag));
+      executeCommandNodesOnCPU([node], memory);
+      expect(memory.readUint32(output.status.complete)).toEqual(Uint32Array.of(expectedComplete));
+      expect(memory.readUint32(output.status.candidateOverflow)).toEqual(
+        Uint32Array.of(capacityFlag)
+      );
+    }
+
+    const certificateStorage = view('certificate-storage', 9);
+    upstreamStatus.complete = graph.createDataView(certificateStorage.buffer, {
+      format: 'uint32',
+      length: 1,
+      byteOffset: 32
+    });
+    Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {value: 32});
+    expect(() => new GPUKeyLookup(props).getCommandNodes(graph)).toThrow(
+      /key-join rightTable\.status\.complete chunk 0 needs 36 bytes in one binding \(limit 32\)/
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('GPUKeyLookup rejects unsupported destinations on all writable status maps', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const view = (name: string) => createTransientView(graph, name, 'uint32', 1);
+    const props = {leftKeys: view('left'), rightKeys: view('right')};
+    const overflow = view('overflow');
+    const status = {complete: view('complete'), overflow};
+    expect(() => new GPUKeyLookup({...props, output: {status}})).toThrow(
+      'key-join output.status.overflow is unsupported; accepted fields are complete, candidateOverflow'
+    );
+
+    const compactStatus = {count: view('count'), overflow, complete: status.complete};
+    expect(
+      () =>
+        new GPUKeyLookup({
+          ...props,
+          compactMatchedLeftRows: true,
+          output: {rows: {ids: view('ids'), status: compactStatus}}
+        })
+    ).toThrow('key-join output.rows.status.complete is unsupported');
+
+    const aggregateStatus = {sumOverflow: view('sum-overflow'), overflow};
+    expect(
+      () =>
+        new GPUKeyLookup({
+          ...props,
+          output: {},
+          aggregates: [
+            {
+              operation: 'sum',
+              column: createTransientView(graph, 'value', 'float32', 1),
+              output: createTransientView(graph, 'sum', 'float32', 1),
+              sums: createTransientView(graph, 'sum-words', 'uint32x2', 1),
+              status: aggregateStatus
+            }
+          ]
+        })
+    ).toThrow('key-join aggregates[0].status.overflow is unsupported');
+  } finally {
+    device.destroy();
+  }
+});
 
 it('CMP-03 validates unsigned unmatched fills', () => {
   const device = createNullWebGPUDevice();
@@ -43,7 +173,7 @@ it('W2-03 cube means publish exact words without a rounded sum dependency', () =
         cells: view('uint32', 7),
         periods: view('uint32', 7),
         values: view('float32', 7),
-        output: {means: view('float32', 2)}
+        output: {mean: view('float32', 2)}
       }).getCommandNodes(graph)
     );
     const source = kernels.find(kernel => kernel.id === 'value-cube-means')!.source;
@@ -110,12 +240,12 @@ it('wave three independently audits generated shared and independent-scale kerne
             {
               values: view('float32', 3),
               statistics: ['sum', 'mean'],
-              output: {sumValues: view('float32', 2), means: view('float32', 2)}
+              output: {sum: view('float32', 2), mean: view('float32', 2)}
             }
           ],
           output: {
             keys: view('uint32', 2),
-            counts: view('uint32', 2),
+            rowCount: view('uint32', 2),
             status: {count: view('uint32', 1), overflow: view('uint32', 1)}
           }
         }),
@@ -127,7 +257,7 @@ it('wave three independently audits generated shared and independent-scale kerne
           cells: view('uint32', 3),
           periods: view('uint32', 3),
           values: view('float32', 3),
-          output: {means: view('float32', 2)}
+          output: {mean: view('float32', 2)}
         })
       ];
       for (const producer of producers) {

@@ -478,7 +478,7 @@ export async function createH3Aggregation(
           cells: rawCellsView,
           output: {
             cells: tableCellsView,
-            counts: importCellBuffer(
+            rowCount: importCellBuffer(
               indexGraph,
               'table-counts',
               tableCounts,

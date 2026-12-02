@@ -6,6 +6,7 @@
 
 import {
   getGPUIsobandsParameterValues,
+  GPU_ISOBANDS_PARAMETER_LENGTH,
   GPUIsobandRings
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
@@ -58,10 +59,13 @@ export default defineOperationRun({
     const ringCount = builder.allocate('count', 'uint32', 1);
     const overflow = builder.allocate('overflow', 'uint32', 1);
     const edgeOverflow = builder.allocate('edge-overflow', 'uint32', 1);
-    const values = builder.upload('values', 'float32', inputs.valuesBottomUp);
-    const display = builder.upload('display', 'float32', inputs.valuesTopDown);
+    const values = builder.upload('values', 'float32', inputs.values);
     const breaks = builder.allocate('breaks', 'float32', LEVEL_CAPACITY);
-    const parameterBuffer = builder.allocate('parameters', 'float32', 12);
+    const parameterBuffer = builder.allocate(
+      'parameters',
+      'float32',
+      GPU_ISOBANDS_PARAMETER_LENGTH
+    );
     const positions = builder.allocate('positions', 'float32x2', VERTEX_CAPACITY);
     builder.graph.add(
       new GPUIsobandRings({
@@ -86,7 +90,7 @@ export default defineOperationRun({
     );
     return {
       outputs: {
-        display,
+        display: values,
         positions,
         ringOffsets,
         ringIsHole,
@@ -99,10 +103,7 @@ export default defineOperationRun({
       update: next => {
         breaks.write(getLevels(next['interval'], next['interval']));
         parameterBuffer.write(
-          getGPUIsobandsParameterValues(
-            {breakCount: Math.round(next['breakCount']), extent: inputs.extent},
-            inputs.grid
-          )
+          getGPUIsobandsParameterValues({breakCount: Math.round(next['breakCount'])}, inputs.grid)
         );
         // Vertices past the written ones stay out of the picture.
         positions.write(new Float32Array(VERTEX_CAPACITY * 2).fill(Number.NaN));

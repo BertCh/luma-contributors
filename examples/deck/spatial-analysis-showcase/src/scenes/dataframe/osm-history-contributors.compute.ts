@@ -137,12 +137,12 @@ export async function createOsmContributors(
             'zScore'
           ],
           output: {
-            counts: s('finite-day-counts', dayCounts, 'uint32', keyCount),
-            minimums: s('minimums', minimums, 'float32', keyCount),
-            maximums: s('maximums', maximums, 'float32', keyCount),
-            means: s('means', means, 'float32', keyCount),
-            medians: s('medians', medians, 'float32', keyCount),
-            standardDeviations: s('standard-deviations', standardDeviations, 'float32', keyCount),
+            validCount: s('finite-day-counts', dayCounts, 'uint32', keyCount),
+            minimum: s('minimums', minimums, 'float32', keyCount),
+            maximum: s('maximums', maximums, 'float32', keyCount),
+            mean: s('means', means, 'float32', keyCount),
+            median: s('medians', medians, 'float32', keyCount),
+            standardDeviation: s('standard-deviations', standardDeviations, 'float32', keyCount),
             skewness: s('skewness', skewness, 'float32', keyCount),
             kurtosis: s('kurtosis', kurtosis, 'float32', keyCount),
             zScores: s('z-scores', zScoresBuffer, 'float32', count)
@@ -152,7 +152,7 @@ export async function createOsmContributors(
       variance: 'sample',
       output: {
         keys: s('group-keys', groupKeys, 'uint32', keyCount),
-        counts: s('group-counts', groupCounts, 'uint32', keyCount),
+        rowCount: s('group-counts', groupCounts, 'uint32', keyCount),
         status: {
           count: s('group-count', groupCount, 'uint32', 1),
           overflow: s('group-overflow', groupOverflow, 'uint32', 1)

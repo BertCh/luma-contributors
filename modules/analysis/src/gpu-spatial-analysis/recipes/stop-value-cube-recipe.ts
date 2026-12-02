@@ -33,8 +33,8 @@ import {RecipeBuilder, addRecipeCountNodes, resolveRecipeDestinations} from './r
 import {getRegressionWeightsLossNodes} from '../spatial-regression/regression-weights-completeness';
 
 export type GPUStopValueCubeRecipeOutput = {
-  /** Cell-major exact counts, cell * periods.count + period; suppressed to zero on loss. */
-  counts: GraphDataView<'uint32'>;
+  /** Binned live stops in cell-major order, cell * periods.count + period. Zero on loss. */
+  validCount: GraphDataView<'uint32'>;
 };
 
 /** Loss evidence for one stop or slice input. */
@@ -260,9 +260,14 @@ times[timesOffset + 2u * index] = time.x; times[timesOffset + 2u * index + 1u] =
     })
   );
   const counts =
-    output?.counts ?? view('counts', 'uint32', props.dictionary.length * props.periods.count);
-  validateSinglePackedView(counts, ['uint32'], `${id} output.counts`);
-  validateViewLength(id, 'output.counts', counts, props.dictionary.length * props.periods.count);
+    output?.validCount ?? view('counts', 'uint32', props.dictionary.length * props.periods.count);
+  validateSinglePackedView(counts, ['uint32'], `${id} output.validCount`);
+  validateViewLength(
+    id,
+    'output.validCount',
+    counts,
+    props.dictionary.length * props.periods.count
+  );
   validateSinglePackedView(stopStatus.count, ['uint32'], `${id} stops.status.count`);
   validateRequirement(
     id,
@@ -294,7 +299,7 @@ times[timesOffset + 2u * index] = time.x; times[timesOffset + 2u * index + 1u] =
       mask: live,
       cellCount: props.dictionary.length,
       periodCount: props.periods.count,
-      output: {counts}
+      output: {validCount: counts}
     })
   );
   const losses = getWeightsLossSources(lossInputs);
@@ -343,7 +348,7 @@ times[timesOffset + 2u * index] = time.x; times[timesOffset + 2u * index + 1u] =
   );
   return {
     contributors: builder.contributors,
-    outputs: {counts},
+    outputs: {validCount: counts},
     intermediates: {periods, cellRows, live, times},
     weights: snapshotWeightsPort(props.weights),
     status: {

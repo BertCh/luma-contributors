@@ -13,6 +13,88 @@ import {
   getGPULocalOutlierFactorParameterValues,
   GPU_LOCAL_OUTLIER_FACTOR_PARAMETER_LENGTH
 } from '../../../src/gpu-spatial-analysis/outlier-detection/index';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
+
+function executeLocalOutlierFactor(positions: number[], densityFloor: number, threshold = 2) {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const rows = positions.length;
+    const slots = rows * (rows - 1);
+    const offsets = createTransientView(graph, 'offsets', 'uint32', rows + 1);
+    const neighbors = createTransientView(graph, 'neighbors', 'uint32', slots);
+    const weights = createTransientView(graph, 'weights', 'float32', slots);
+    const distances = createTransientView(graph, 'distances', 'float32', slots);
+    const parameters = createTransientView(graph, 'parameters', 'float32', 4);
+    const localReachabilityDensity = createTransientView(graph, 'density', 'float32', rows);
+    const kDistance = createTransientView(graph, 'k-distance', 'float32', rows);
+    const lof = createTransientView(graph, 'lof', 'float32', rows);
+    const outlier = createTransientView(graph, 'outlier', 'uint32', rows);
+    const outlierCount = createTransientView(graph, 'outlier-count', 'uint32', 1);
+    const nodes = new GPULocalOutlierFactor({
+      neighbors: {offsets, neighbors, weights, distances},
+      parameters,
+      output: {kDistance, localReachabilityDensity, lof, outlier, outlierCount}
+    }).getCommandNodes(graph);
+    const neighborRows: number[] = [];
+    const neighborDistances: number[] = [];
+    for (let row = 0; row < rows; row++) {
+      for (let neighbor = 0; neighbor < rows; neighbor++) {
+        if (neighbor === row) continue;
+        neighborRows.push(neighbor);
+        neighborDistances.push(Math.abs(positions[row] - positions[neighbor]));
+      }
+    }
+    const memory = createCPUGraphMemory();
+    memory.write(
+      offsets,
+      Uint32Array.from({length: rows + 1}, (_, row) => row * (rows - 1))
+    );
+    memory.write(neighbors, Uint32Array.from(neighborRows));
+    memory.write(distances, Float32Array.from(neighborDistances));
+    memory.write(parameters, getGPULocalOutlierFactorParameterValues({densityFloor, threshold}));
+    executeCommandNodesOnCPU(nodes, memory);
+    return {
+      density: memory.readFloat32(localReachabilityDensity),
+      lof: memory.readFloat32(lof),
+      outlier: memory.readUint32(outlier),
+      outlierCount: memory.readUint32(outlierCount)[0],
+      words: [kDistance, localReachabilityDensity, lof, outlier].map(view =>
+        Array.from(memory.readUint32(view))
+      )
+    };
+  } finally {
+    device.destroy();
+  }
+}
+
+it('F6 keeps coincident points at LOF one with zero outlier flags', () => {
+  const result = executeLocalOutlierFactor([0, 0, 0, 0, 0], 2 ** -126);
+  expect(Array.from(result.density)).toEqual(Array(5).fill(2 ** 126));
+  expect(Array.from(result.lof)).toEqual([1, 1, 1, 1, 1]);
+  expect(Array.from(result.outlier)).toEqual([0, 0, 0, 0, 0]);
+  expect(result.outlierCount).toBe(0);
+});
+
+it('M4 retains the reciprocal of large mean reachability distances', () => {
+  const result = executeLocalOutlierFactor([0, 0, 0, 0, 2 ** 126], 1);
+  expect(Array.from(result.density)).toEqual(Array(5).fill(2 ** -126));
+});
+
+it('preserves the ordinary float32 k-distance, density, score and classification words', () => {
+  const result = executeLocalOutlierFactor([0, 0.7, 1.8, 2.1, 7.3], 0.37, 1.05);
+  // Captured from the original kernels using the same inputs.
+  expect(result.words).toEqual([
+    [0x40e9999a, 0x40d33333, 0x40b00000, 0x40a66666, 0x40e9999a],
+    [0x3e1d0e23, 0x3e18f331, 0x3e12ea55, 0x3e1159f0, 0x3e1d0e23],
+    [0x3f756cff, 0x3f7dbb1e, 0x3f856414, 0x3f872bac, 0x3f756cff],
+    [0, 0, 0, 1, 0]
+  ]);
+  expect(result.outlierCount).toBe(1);
+});
 
 it('W5-09 checks distance units of densityFloor against neighbor metric results', () => {
   const device = createNullWebGPUDevice();

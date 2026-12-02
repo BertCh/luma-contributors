@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
+import {Kernel} from '@luma.gl/graph';
 import {describe, expect, it, vi} from 'vitest';
 import {MOB07_HOME_RANGE_RECURSION_AUDIT_CASES} from '../../analysis-core/kernel-audit/cases-mob07-home-range-recursion';
 import {
@@ -56,6 +57,104 @@ describe('recursive utilization prefixes', () => {
     ).toEqual([2 ** 31, 2 ** 23, 32768, 128]);
   });
 
+  it.each([
+    'level-0',
+    'offsets'
+  ])('releases the %s uniform when kernel creation or teardown throws', suffix => {
+    const context = createKernelAuditContext('isopleth-uniform-release');
+    const {device, graph} = context;
+    Object.defineProperty(device, 'props', {
+      value: {...device.props, _cacheShaders: false, _cachePipelines: false}
+    });
+    const allocateBuffer = device.createBuffer.bind(device);
+    const releases = vi.fn();
+    const createBuffer = vi.spyOn(device, 'createBuffer').mockImplementation(props => {
+      const buffer = allocateBuffer(props);
+      const destroy = buffer.destroy.bind(buffer);
+      vi.spyOn(buffer, 'destroy').mockImplementation(() => {
+        releases();
+        destroy();
+      });
+      return buffer;
+    });
+    const failure = new Error('injected kernel failure');
+    try {
+      const nodes = new GPUUtilizationVolumeIsopleths({
+        id: 'surface',
+        ...createProps(context, 4)
+      }).getCommandNodes(graph);
+      const node = nodes.find(node => node.id === `surface-${suffix}`)!;
+      if (node.type !== 'compute') throw new Error('Expected a compute node');
+      const createShader = vi.spyOn(device, 'createShader').mockImplementationOnce(() => {
+        throw failure;
+      });
+      expect(() => node.compile({device})).toThrow(failure);
+      expect(createBuffer).toHaveBeenCalledTimes(1);
+      expect(releases).toHaveBeenCalledTimes(1);
+      createShader.mockRestore();
+
+      vi.spyOn(device, 'createComputePipeline').mockImplementationOnce(
+        props =>
+          ({id: props.id, hash: '', destroy: vi.fn()}) as unknown as ReturnType<
+            typeof device.createComputePipeline
+          >
+      );
+      const compiled = node.compile({device});
+      expect(createBuffer).toHaveBeenCalledTimes(2);
+      const destroyKernel = Kernel.prototype.destroy;
+      const destroy = vi.spyOn(Kernel.prototype, 'destroy').mockImplementationOnce(function (
+        this: Kernel
+      ) {
+        destroyKernel.call(this);
+        throw failure;
+      });
+      try {
+        expect(() => compiled.destroy?.()).toThrow(failure);
+        expect(releases).toHaveBeenCalledTimes(2);
+        compiled.destroy?.();
+        expect(releases).toHaveBeenCalledTimes(2);
+      } finally {
+        destroy.mockRestore();
+      }
+    } finally {
+      createBuffer.mockRestore();
+      device.destroy();
+    }
+  });
+
+  it('captures the output map once and lowers the validated views after caller edits', () => {
+    const context = createKernelAuditContext('isopleth-snapshot');
+    try {
+      const {density, parameters, output} = createProps(context, 4);
+      const readOutput = vi.fn(() => output);
+      const props = {
+        id: 'captured',
+        density,
+        parameters,
+        get output() {
+          return readOutput();
+        }
+      };
+      const contributor = new GPUUtilizationVolumeIsopleths(props);
+      const originalVolume = output.volume;
+      props.id = 'edited';
+      props.density = context.view('float32', 2);
+      output.volume = context.view('float32', 2);
+      const nodes = contributor.getCommandNodes(context.graph);
+      expect(readOutput).toHaveBeenCalledTimes(1);
+      expect(nodes.find(node => node.id === 'captured-keys')?.resources).toContainEqual({
+        buffer: density,
+        usage: 'storage-read'
+      });
+      expect(nodes.find(node => node.id === 'captured-volume')?.resources).toContainEqual({
+        buffer: originalVolume,
+        usage: 'storage-read-write'
+      });
+    } finally {
+      context.device.destroy();
+    }
+  });
+
   it('keeps shader and pipeline counts constant as prefix levels grow and bounds all nodes', () => {
     const context = createKernelAuditContext('isopleth-recursion');
     try {
@@ -80,6 +179,16 @@ describe('recursive utilization prefixes', () => {
         expect(treeNodes).toHaveLength(getUtilizationPrefixLayout(length).lengths.length + 1);
         const keys = getGPUCommandNodePipelineKeys(treeNodes, {includeShaderLayout: true});
         expect(keys.size).toBe(2);
+        const treeSources = getGPUCommandNodeKernelSources(treeNodes);
+        for (const [index, node] of treeNodes.entries()) {
+          if (node.type !== 'compute') throw new Error('Expected a compute node');
+          expect(node.kernel).toEqual({
+            entryPoint: 'main',
+            source: treeSources[index].source,
+            workgroupSize: [256, 1, 1],
+            bindings: (treeSources[index].shaderLayout as {bindings: unknown}).bindings
+          });
+        }
         if (expectedKeys) expect(keys).toEqual(expectedKeys);
         expectedKeys = keys;
         for (const kernel of getGPUCommandNodeKernelSources(nodes)) {

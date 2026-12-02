@@ -16,6 +16,10 @@ import {
   type GPUNetworkTopology
 } from '../../analysis-core/contracts/network-topology';
 import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   validateCapacity,
   validateRequirement,
   validateCommandNodeBudget,
@@ -94,6 +98,53 @@ export type GPUKShortestPathsProps = {
   output: GPUKShortestPathsOutput;
 };
 
+const K_SHORTEST_PATHS_STATUS_FIELDS = [
+  'converged',
+  'iterationLimitReached',
+  'candidateOverflow',
+  'iterationCount'
+] as const;
+
+function snapshotKShortestPathsProps(originalProps: GPUKShortestPathsProps) {
+  const props = captureConstructionFields(originalProps, [
+    'id',
+    'topology',
+    'sources',
+    'targets',
+    'routeCount',
+    'maximumPathLength',
+    'candidateCapacity',
+    'maximumIterations',
+    'output'
+  ]);
+  const topology =
+    props.topology &&
+    captureConstructionFields(props.topology, ['offsets', 'neighbors', 'weights', 'nodePositions']);
+  const output = captureConstructionFields(props.output, [
+    'vertices',
+    'edges',
+    'lengths',
+    'costs',
+    'counts',
+    'status'
+  ]);
+  const id = props.id ?? 'k-shortest-paths';
+  const {status} = output;
+  validateRequirement(
+    id,
+    status !== null && typeof status === 'object',
+    'output.status must contain the required status views'
+  );
+  return Object.freeze({
+    ...props,
+    topology,
+    output: Object.freeze({
+      ...output,
+      status: captureWritableStatusFields(id, status, K_SHORTEST_PATHS_STATUS_FIELDS)
+    })
+  });
+}
+
 /**
  * Yen's k-shortest simple edge paths, driven entirely by GPU CSR shortest paths.
  * Each Yen round searches all deviations of the last accepted path concurrently with
@@ -117,6 +168,7 @@ export type GPUKShortestPathsProps = {
  */
 export class GPUKShortestPaths implements GPUCommandNodeProducer {
   readonly id: string;
+  readonly props: ReturnType<typeof snapshotKShortestPathsProps>;
   readonly nodeCount: number;
   readonly maximumPathLength: number;
   readonly candidateCapacity: number;
@@ -125,7 +177,9 @@ export class GPUKShortestPaths implements GPUCommandNodeProducer {
   /** Upper bound including one batch update and a predicate node per frontier round. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(readonly props: GPUKShortestPathsProps) {
+  constructor(originalProps: GPUKShortestPathsProps) {
+    const props = snapshotKShortestPathsProps(originalProps);
+    this.props = props;
     this.id = props.id ?? 'k-shortest-paths';
     const {id} = this;
     this.nodeCount = validateGPUNetworkTopology(id, props.topology, {weights: true}).nodeCount;
@@ -180,11 +234,6 @@ export class GPUKShortestPaths implements GPUCommandNodeProducer {
       routeCount: props.routeCount,
       maximumPathLength: this.maximumPathLength
     });
-    validateRequirement(
-      id,
-      props.output.status !== null && typeof props.output.status === 'object',
-      'output.status must contain the required status views'
-    );
     const outputByName = {...props.output, ...props.output.status};
     for (const [name, descriptor] of Object.entries({...columnLayout, ...statusLayout})) {
       const scalar = outputByName[name as keyof typeof outputByName] as GraphDataView;
@@ -226,9 +275,7 @@ export class GPUKShortestPaths implements GPUCommandNodeProducer {
     const {id, props, nodeCount, maximumPathLength, candidateCapacity, spurCount} = this;
     const queryCount = props.sources.length;
     if (queryCount === 0) {
-      return (
-        ['converged', 'iterationLimitReached', 'candidateOverflow', 'iterationCount'] as const
-      ).map(name =>
+      return K_SHORTEST_PATHS_STATUS_FIELDS.map(name =>
         createWGSLKernelNode(graph, {
           id: `${id}-empty-${name}`,
           operation: 'GPUKShortestPaths',

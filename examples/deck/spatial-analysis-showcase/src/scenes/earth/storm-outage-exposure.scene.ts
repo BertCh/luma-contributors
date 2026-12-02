@@ -304,7 +304,7 @@ staticGraph.add(new GPUZonalStatistics({
   spatialContext: STORM_FRAME.spatialContext,
   features: {kind: 'polygons', positions: countyPositions, featureOffsets, polygonOffsets, ringOffsets, candidateCapacity},
   positions: flashMeters,
-  output: {counts: flashTotals, pointFeatureRows: staticPointFeatureRows, status: {overflow: staticOverflow, uncertainCount: staticUncertainCount}}
+  output: {pointCount: flashTotals, pointFeatureRows: staticPointFeatureRows, status: {overflow: staticOverflow, uncertainCount: staticUncertainCount}}
 }));
 // Once: the peak customers out per county, dense keys = county rows.
 const staticSnapshotCounty = importGraphBuffer(staticGraph, 'snapshot-county', snapshotCountyBuffer, 'uint32', snapshotCount);
@@ -313,8 +313,8 @@ const liveSnapshotCounty = importGraphBuffer(graph, 'snapshot-county', snapshotC
 const liveCustomersOut = importGraphBuffer(graph, 'customers-out', customersOutBuffer, 'float32', snapshotCount);
 staticGraph.add(new GPUGroupStatistics({
   keys: staticSnapshotCounty, keyCount: countyCount,
-  columns: [{values: staticCustomersOut, statistics: ['maximum'], output: {maximums: peakOutage}}],
-  output: {keys: peakKeys, counts: peakCounts, status: {count: peakCount, overflow: peakOverflow}}
+  columns: [{values: staticCustomersOut, statistics: ['maximum'], output: {maximum: peakOutage}}],
+  output: {keys: peakKeys, rowCount: peakCounts, status: {count: peakCount, overflow: peakOverflow}}
 }));
 
 // Static membership diagnostics accompany every reused flash total, independently of line/outage loss.
@@ -338,7 +338,7 @@ graph.add(new GPUZonalStatistics({
   spatialContext: STORM_FRAME.spatialContext,
   features: {kind: 'feature-rows', pointFeatureRows: livePointFeatureRows, featureCount: countyCount},
   values: ones, weights: flashWeights, sumOrder: '${state.sumOrder}',  // compile-time
-  output: {sums: flashSums, status: {overflow: flashOverflow}} // static membership diagnostic still accompanies these totals
+  output: {sum: flashSums, status: {overflow: flashOverflow}} // static membership diagnostic still accompanies these totals
 }));
 graph.add(new GPULineLengthPerPolygon({
   positions: tracksClippedAtPlayhead, lineOffsets: pathOffsets, lineWeights: peakDbz,
@@ -347,8 +347,8 @@ graph.add(new GPULineLengthPerPolygon({
 }));
 graph.add(new GPUGroupStatistics({
   keys: liveSnapshotCounty, mask: snapshotInWindow, keyCount: countyCount,
-  columns: [{values: liveCustomersOut, statistics: ['sum'], output: {sumValues: outageNow}}],
-  output: {keys: outageKeys, counts: outageCounts, status: {count: outageCount, overflow: outageOverflow}}
+  columns: [{values: liveCustomersOut, statistics: ['sum'], output: {sum: outageNow}}],
+  output: {keys: outageKeys, rowCount: outageCounts, status: {count: outageCount, overflow: outageOverflow}}
 }));
 flashWindow.write(getGPUTimeWindowFilterParameterValues({start: 0, end: ${state.exposureWindow === 'so-far' ? 'playhead' : 'eventEnd'}}));
 // Submit the static membership and peak graph before live totals consume its rows.

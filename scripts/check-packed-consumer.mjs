@@ -659,7 +659,7 @@ async function checkCrossFormatContracts(manifest) {
         id: `zonal-${label}`,
         features: {kind: 'feature-rows', pointFeatureRows: featureRows, featureCount: 1},
         values: vector,
-        output: {sums}
+        output: {sum: sums}
       });
       assert.equal(zonal.sumOrder, 'atomic', `${label}: chunked zonal sumOrder`);
       let aggregationNodes;

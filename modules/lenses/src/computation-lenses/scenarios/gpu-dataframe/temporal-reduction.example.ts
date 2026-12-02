@@ -63,9 +63,9 @@ export async function runExample(
     values: getGPUTemporalReductionParameterValues(0, 7 * 86_400) // origin, width in seconds
   });
   const output = {
-    counts: createOutput('counts', 'uint32', slotCount), // slot = category * 53 + week
-    minimums: createOutput('minimums', 'float32', slotCount),
-    maximums: createOutput('maximums', 'float32', slotCount),
+    validCount: createOutput('counts', 'uint32', slotCount), // slot = category * 53 + week
+    minimum: createOutput('minimums', 'float32', slotCount),
+    maximum: createOutput('maximums', 'float32', slotCount),
     first: createOutput('first', 'float32', slotCount),
     last: createOutput('last', 'float32', slotCount),
     occupiedSlots: {
@@ -74,16 +74,16 @@ export async function runExample(
     }
   };
   graph.add(new GPUTemporalReduction({cellIds, timestamps, values, parameters: parameters.importToGraph(graph), cellCount, bucketCount, output}));
-  const {counts, first, last} = output;
+  const {validCount, first, last} = output;
   // #endregion example
   return {
     timestamps,
     cellIds,
     values,
     slotCount,
-    counts,
-    minimums: output.minimums,
-    maximums: output.maximums,
+    validCount,
+    minimum: output.minimum,
+    maximum: output.maximum,
     first,
     last,
     occupiedIds: output.occupiedSlots.ids,

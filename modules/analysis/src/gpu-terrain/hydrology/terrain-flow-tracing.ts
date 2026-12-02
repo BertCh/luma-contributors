@@ -183,7 +183,7 @@ function getStopRuleSource(stops: TerrainFlowStopRule): {
 
 // No upstream list-ranking or tree-accumulation primitive exists (gpu-graph has none), so pointer jumping stays local.
 /**
- * Returns the pointer-jumping nodes: initialization, loop reset, `maxIterations` gated doubling
+ * Returns the pointer-jumping nodes: initialization, loop reset, `maximumIterations` gated doubling
  * rounds, and the optional converged-flag publication.
  *
  * `pointer[c]` starts as `c` for stop cells and cells without a receiver, otherwise as the D8
@@ -206,7 +206,7 @@ export function createTerrainFlowPointerNodes<Parameters>(
     operation: string;
     width: number;
     height: number;
-    maxIterations: number;
+    maximumIterations: number;
     /** Each round reads a separate snapshot, for deterministic explicit-budget watersheds. */
     stableRounds?: boolean;
     flowDirections: GraphDataView<'uint32'>;
@@ -294,7 +294,7 @@ export function createTerrainFlowPointerNodes<Parameters>(
     gateId: `${props.id}-pointer-gate`,
     operation: props.operation,
     state,
-    maxIterations: props.maxIterations,
+    maximumIterations: props.maximumIterations,
     createRound: ({nodeId, slotBinding, markChangedWGSL, condition, extraResources}) => {
       if (previousPointer)
         snapshots.set(

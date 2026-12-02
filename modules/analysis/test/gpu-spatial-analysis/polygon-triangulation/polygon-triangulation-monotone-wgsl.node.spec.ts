@@ -64,12 +64,27 @@ const cases = createMonotoneCases().filter(
 
 describe('monotone kernels in the WGSL interpreter', () => {
   it('matches the CPU model on every small adversarial polygon, one run each, with edge slabs', () => {
+    const ordinaryIndices = new Map([
+      ['square', [2, 3, 0, 2, 0, 1]],
+      [
+        'clockwise-shell-with-hole',
+        [2, 5, 6, 2, 6, 7, 2, 7, 3, 7, 0, 3, 5, 2, 1, 4, 5, 1, 4, 1, 0, 7, 4, 0]
+      ]
+    ]);
+    const pinned = new Set<string>();
     let slabbed = 0;
     for (const entry of cases) {
       const result = runMonotoneKernels([entry.rings]);
       slabbed += result.slabbedPolygonCount;
       expectMatchesModel(result, 0, entry);
+      const expected = ordinaryIndices.get(entry.name);
+      if (expected) {
+        expect(result.indices, entry.name).toEqual(expected);
+        pinned.add(entry.name);
+      }
     }
+    // Every pinned ordinary fixture must have run; a renamed or filtered fixture fails here.
+    expect([...pinned].sort()).toEqual([...ordinaryIndices.keys()].sort());
     // The ray shooting ran through slab queries, not only through full walks.
     expect(slabbed).toBeGreaterThan(8);
   }, 600_000);

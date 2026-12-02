@@ -34,7 +34,7 @@ it('different legal halo visibility gives different counts with the same exact c
       values,
       participates: () => true,
       getEdgeCost: () => 1,
-      maxIterations: 8,
+      maximumIterations: 8,
       activateAllTiles: false,
       plainReadVisibility: 'live',
       reversePlainWorkgroups,
@@ -63,7 +63,7 @@ it('the cumulative sweep fixture distinguishes a right sweep from disabled or re
         values,
         participates: () => true,
         getEdgeCost: () => 1,
-        maxIterations: 1,
+        maximumIterations: 1,
         activateAllTiles: false,
         sweepAfterIteration,
         state

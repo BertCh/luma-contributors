@@ -259,7 +259,7 @@ export type GPUCellTablePort = {
   /** 64-bit cell identifiers stored as two uint32 words. */
   cells: GraphDataView<'uint32x2'>;
   /** Optional source-row occupancy per cell. */
-  counts?: GraphDataView<'uint32'>;
+  rowCount?: GraphDataView<'uint32'>;
   /** Occupied rows, retained-input requirement, final overflow and optional inherited source loss. */
   status: GPUCardinalityPort & Partial<GPUOverflowStatusPort> & GPUCandidateStatusPort;
 };

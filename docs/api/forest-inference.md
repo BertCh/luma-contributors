@@ -48,6 +48,10 @@ when choosing offsets. `features` is row-major unless
 sigmoid, features or mask replays the compiled graph without recompilation.
 Changing shape, task, link, layouts or optional views requires a new graph.
 
+`getGPUForestInferenceParameterValues(settings, target?)` validates the sigmoid and every
+indexed base score before writing a supplied target. It rejects sparse score arrays and
+preserves any unused trailing words.
+
 For classification, predictions are indices into the imported model's CPU
 `classes` array; scores are row-major class probabilities. Ties choose the first
 class. For regression, predictions and the single score are the fitted value.

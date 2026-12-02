@@ -525,9 +525,18 @@ function getFloatBody(
     if (domainCount < 2u) {
       return;
     }
-    let lowEdge = domain[domainOffset];
-    let span = domain[domainOffset + domainCount - 1u] - lowEdge;
-    var t = select(0.5, (value - lowEdge) / span, span != 0.0);
+    var lowEdge = domain[domainOffset];
+    var highEdge = domain[domainOffset + domainCount - 1u];
+    var coordinate = value;
+    let edgeExponent = bitcast<u32>(max(abs(lowEdge), abs(highEdge))) & 0x7f800000u;
+    // Shift large endpoints before subtracting, with headroom for a normal reciprocal.
+    if (edgeExponent >= 0x7e000000u && edgeExponent < 0x7f800000u) {
+      lowEdge = scaleDownFloat32(lowEdge, 3u);
+      highEdge = scaleDownFloat32(highEdge, 3u);
+      coordinate = scaleDownFloat32(coordinate, 3u);
+    }
+    let span = highEdge - lowEdge;
+    var t = select(0.5, (coordinate - lowEdge) / span, span != 0.0);
     if (isNanBits(t) || (!isClamped && (t < 0.0 || t > 1.0))) {
       return;
     }

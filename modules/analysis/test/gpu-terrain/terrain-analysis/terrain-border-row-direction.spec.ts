@@ -85,7 +85,7 @@ async function runDerivatives(
       output: {
         slope: importGraphBuffer(graph, 'slope', slopeBuffer, 'float32', PIXEL_COUNT),
         aspect: importGraphBuffer(graph, 'aspect', aspectBuffer, 'float32', PIXEL_COUNT),
-        outputValidity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
+        validity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
       },
       ...overrides
     })

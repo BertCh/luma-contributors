@@ -71,8 +71,10 @@ status alongside the reconstructed coordinates. Failed rows remain NaN.
 
 Provide normalized xyz directions and counterclockwise minor great-circle edges. Every polygon
 must contain 3–32 distinct vertices, exclude a repeated closing vertex, and lie strictly inside an
-open hemisphere. The vertex-mean direction must lie strictly inside every oriented edge halfspace.
-Degenerate, antipodal-edge, clockwise or unsupported nonconvex inputs report invalidity. Input xyz
+open hemisphere. Both contributors use the vertex-mean direction to check the orientation of
+every edge. They check separately for a hemisphere pole whose dot product with every vertex exceeds
+the predicate tolerance. Repeated vertices, degenerate or antipodal edges, clockwise winding and
+unsupported nonconvex inputs report invalidity. Input xyz
 squared lengths must differ from one by no more than `1e-4`. Default predicate tolerance is `1e-6`.
 The tolerance is an f32 angular band, not exact arithmetic.
 
@@ -87,6 +89,9 @@ Closed-boundary contacts may have one or two vertices. Outputs have a caller-sel
 1–64 and `(written, required)` counts. Status 1 means invalid input, 2 capacity exhaustion, and 4
 numerical uncertainty; status bits may combine. Uncertain/invalid rows write zero vertices.
 Capacity-limited output is incomplete and must not be consumed as a polygon.
+
+Both contributors capture their settings and bindings at construction, including containment's
+chunked query and output views. The contents of the original buffers remain live between submissions.
 
 Optional `output.measures` supplies `(intersection steradians, source fraction, target fraction,
 union steradians)`. These fractions are geometric overlap weights for **already prepared** convex
@@ -146,6 +151,14 @@ contained subtrees without storing all descendants.
 
 
 
+## CPU geodesic pairs
+
+`computeGeodesicPairsOnCPU` reduces each longitude by full turns before subtracting the endpoints.
+This preserves even a sub-ulp equatorial displacement from a wrapped origin. A separation that
+rounds to a half turn in the GPU's float32 subtraction uses the same round-to-even turn parity on
+the CPU. See [Geodesic precision](geodesic-precision.md#gpugeodesicpairs) for its output and status
+conventions.
+
 ## Safeguarded ellipsoidal measurements
 
 Set `ellipsoidalInverse: 'safeguarded'` on the existing `GPUGeometryMeasures`. Ordinary converged
@@ -184,6 +197,9 @@ squared-length bound evaluated in f32 on the GPU. The CPU arc-overlay and S2-cov
 use that squared-length bound in binary64. The exported constants
 `GPU_SPHERICAL_UNIT_VECTOR_LENGTH_TOLERANCE` and
 `GPU_SPHERICAL_UNIT_VECTOR_SQUARED_LENGTH_TOLERANCE` name those different measures.
+
+Both convex contributors report invalid input for repeated vertex directions within the angular
+tolerance, including when the vectors have different lengths within the squared-length bound.
 
 `GPUSphericalConvexIntersection.capacity` is 1–64 output vertices **per paired polygon row**,
 with that fixed row stride; each input polygon has 3–32 vertices. Intrinsic arc overlay accepts

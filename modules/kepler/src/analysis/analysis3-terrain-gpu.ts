@@ -112,7 +112,7 @@ export function addTerrainGraph(
         method: 'zevenbergen-thorne',
         cellSizeMode,
         borderMode: 'nodata',
-        output: {curvatures: {laplacian: values.view}, outputValidity: outputValidity.view}
+        output: {curvatures: {laplacian: values.view}, validity: outputValidity.view}
       })
     );
     contributor = 'GPUTerrainCurvature';
@@ -136,7 +136,7 @@ export function addTerrainGraph(
         parameters,
         cellSizeMode,
         borderMode: 'nodata',
-        output: {[input.operation]: values.view, outputValidity: outputValidity.view}
+        output: {[input.operation]: values.view, validity: outputValidity.view}
       })
     );
     contributor = 'GPUTerrainDerivatives';

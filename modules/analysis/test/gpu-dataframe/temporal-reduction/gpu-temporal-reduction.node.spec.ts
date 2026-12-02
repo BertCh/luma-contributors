@@ -30,9 +30,9 @@ function createProps(
     cellCount: 3,
     bucketCount: 4,
     output: {
-      counts: view('uint32', 12),
-      minimums: view('float32', 12),
-      maximums: view('float32', 12),
+      validCount: view('uint32', 12),
+      minimum: view('float32', 12),
+      maximum: view('float32', 12),
       first: view('float32', 12),
       last: view('float32', 12),
       occupiedSlots: {
@@ -125,17 +125,17 @@ it('reduceTemporalBucketsOnCPU reduces, breaks ties by row, and drops invalid ro
     width: 4
   });
   // cell 0 bucket 0: rows 0..3 -> first is time 0 with lowest row (1), last is time 3 (row 3).
-  expect(result.count[0]).toBe(4);
-  expect([result.minimums[0], result.maximums[0], result.first[0], result.last[0]]).toEqual([
+  expect(result.validCount[0]).toBe(4);
+  expect([result.minimum[0], result.maximum[0], result.first[0], result.last[0]]).toEqual([
     10, 40, 20, 40
   ]);
   // cell 1 bucket 1: rows 4 and 5 tie on time 5, both first and last are the lower row (50).
-  expect(result.count[3]).toBe(2);
-  expect([result.minimums[3], result.maximums[3], result.first[3], result.last[3]]).toEqual([
+  expect(result.validCount[3]).toBe(2);
+  expect([result.minimum[3], result.maximum[3], result.first[3], result.last[3]]).toEqual([
     50, 60, 50, 50
   ]);
   expect(result.occupiedSlots).toEqual([0, 3]);
-  expect(result.minimums[1]).toBeNaN();
+  expect(result.minimum[1]).toBeNaN();
 });
 
 it('reduceTemporalBucketsOnCPU word mode is exact beyond f32', () => {
@@ -154,7 +154,7 @@ it('reduceTemporalBucketsOnCPU word mode is exact beyond f32', () => {
     origin,
     width: 3_600_000
   });
-  expect(Array.from(result.count)).toEqual([2, 1]);
+  expect(Array.from(result.validCount)).toEqual([2, 1]);
   expect([result.first[0], result.last[0]]).toEqual([1, 2]);
 });
 
@@ -194,14 +194,14 @@ it('GPUTemporalReduction rejects invalid properties', () => {
     return {
       output: {
         ...base.output,
-        minimums: createTransientView(graph, 'short-min', 'float32', 11)
+        minimum: createTransientView(graph, 'short-min', 'float32', 11)
       }
     };
-  }, /output.minimums/);
+  }, /output.minimum/);
   expectThrows(graph => {
     const base = createProps(graph);
-    return {output: {...base.output, counts: base.cellIds as never}};
-  }, /output.counts/);
+    return {output: {...base.output, validCount: base.cellIds as never}};
+  }, /output.validCount/);
 });
 
 it('GPUTemporalReduction creates deterministic node IDs', () => {
@@ -230,9 +230,12 @@ it('reduceTemporalBucketsOnCPU puts fround(k * width) exactly in bucket k', () =
     const result = reduceTemporalBucketsOnCPU({...scene, origin: 0, width});
     for (const [row, edge] of scene.edgeBuckets.entries()) {
       if (edge !== undefined) {
-        expect(result.count[row * scene.bucketCount + edge], `width ${width} edge ${edge}`).toBe(1);
+        expect(
+          result.validCount[row * scene.bucketCount + edge],
+          `width ${width} edge ${edge}`
+        ).toBe(1);
         // The f32 neighbor just below belongs to the previous bucket.
-        expect(result.count[(row - 1) * scene.bucketCount + edge - 1]).toBe(1);
+        expect(result.validCount[(row - 1) * scene.bucketCount + edge - 1]).toBe(1);
       }
     }
   }
@@ -262,9 +265,9 @@ it('ROAD-103 word slot declarations isolate the eight-byte storage binding bound
         cellCount: 8,
         bucketCount: 64,
         output: {
-          counts: view('uint32', slotCount),
-          minimums: view('float32', slotCount),
-          maximums: view('float32', slotCount),
+          validCount: view('uint32', slotCount),
+          minimum: view('float32', slotCount),
+          maximum: view('float32', slotCount),
           first: view('float32', slotCount),
           last: view('float32', slotCount),
           occupiedSlots: {

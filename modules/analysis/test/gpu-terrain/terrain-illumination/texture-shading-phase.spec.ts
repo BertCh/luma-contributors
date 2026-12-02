@@ -67,7 +67,7 @@ it('RT-136 aligned decimated and off-phase undecimated tiles match independent c
         parameters: importGraphBuffer(graph, 'parameters', parameters, 'float32', 12),
         output: {
           textureShade: importGraphBuffer(graph, 'shade', shade, 'float32', elevation.length),
-          outputValidity: importGraphBuffer(graph, 'validity', validity, 'uint32', elevation.length)
+          validity: importGraphBuffer(graph, 'validity', validity, 'uint32', elevation.length)
         }
       });
       if (downsampleLevels) {

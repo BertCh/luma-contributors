@@ -49,12 +49,12 @@ it('UCT-10 retains output destinations in the service-area writer', () => {
     const converged = harness.output('converged', 'uint32', 1);
     const nodeCosts = harness.output('nodeCosts', 'float32', 2);
     const keys = harness.output('keys', 'uint32', 16);
-    const counts = harness.output('counts', 'uint32', 16);
+    const rowCount = harness.output('counts', 'uint32', 16);
     props.output = {
       assignments,
       nodeCosts,
       status: {serviceAreaConverged: converged},
-      bands: {keys, counts}
+      bands: {keys, rowCount}
     };
     const recipe = addDriveTimeCatchmentRecipe(harness.graph, props);
     expect(recipe.assignments === assignments).toBe(true);
@@ -80,7 +80,7 @@ it('UCT-10 retains output destinations in the service-area writer', () => {
     expect(writer.props.output.status?.converged === converged).toBe(true);
     expect(recipe.bands.keys === keys).toBe(true);
     expect(writer.props.output.costs === nodeCosts).toBe(true);
-    expect(recipe.bands.counts === counts).toBe(true);
+    expect(recipe.bands.rowCount === rowCount).toBe(true);
   } finally {
     serviceNodes.mockRestore();
     harness.destroy();
@@ -115,7 +115,7 @@ it('STA-08 rejects unsupported prefilled join diagnostics', () => {
         }
       };
       expect(() => addDriveTimeCatchmentRecipe(harness.graph, props)).toThrow(
-        new RegExp(`final-wave-drive-time.*isochroneDemand.status.${diagnostic}.*not supported`)
+        new RegExp(`final-wave-drive-time.*isochroneDemand.status.${diagnostic} has no writer`)
       );
       expect(add).not.toHaveBeenCalled();
     } finally {
@@ -123,6 +123,42 @@ it('STA-08 rejects unsupported prefilled join diagnostics', () => {
       harness.destroy();
       device.destroy();
     }
+  }
+});
+
+it('accepts plain join and nested isochrone status metadata', () => {
+  const device = createNullWebGPUDevice();
+  const harness = createIsochroneOracleHarness(device);
+  try {
+    const props = createRecipeCellReviewProps(harness);
+    const isochrones = props.isochrones!;
+    isochrones.joinDemand = {candidateCapacity: 8};
+    const cellOutline = isochrones.cellOutline!;
+    const rings = cellOutline.rings!;
+    const overflow = harness.output('join-overflow', 'uint32', 1);
+    const status = {overflow, complete: 'draft'};
+    const unwritten = harness.output('unwritten-status', 'uint32', 1);
+    const add = vi.spyOn(harness.graph, 'add');
+    const ringStatus = rings.output.status;
+    const invalidRingStatus = {...ringStatus, unwritten};
+    rings.output.status = invalidRingStatus;
+    expect(() => addDriveTimeCatchmentRecipe(harness.graph, props)).toThrow(
+      'review-cell-recipe isochrones.cellOutline.rings.output.status.unwritten has no writer'
+    );
+    expect(add).not.toHaveBeenCalled();
+    const ringMetadata = {...ringStatus, label: 'draft'};
+    rings.output.status = ringMetadata;
+    const result = addDriveTimeCatchmentRecipe(harness.graph, {
+      ...props,
+      output: {isochroneDemand: {status}}
+    });
+    expect(result.isochroneDemand?.status.overflow).toBe(overflow);
+    expect(
+      result.status.stages.find(stage => stage.stage === 'isochrone-rings')?.status.complete
+    ).toBe(ringStatus.complete);
+  } finally {
+    harness.destroy();
+    device.destroy();
   }
 });
 
@@ -285,8 +321,8 @@ it('B2 rejects destinations for disabled stages', () => {
     'matches',
     'overflow',
     'uncertainCount',
-    'sumValues',
-    'means',
+    'sum',
+    'mean',
     'facilitiesOverflow',
     'demandOverflow'
   ] as const) {
@@ -300,7 +336,7 @@ it('B2 rejects destinations for disabled stages', () => {
           ? {isochroneDemand: {pointFeatureIds: integer}}
           : leaf === 'overflow' || leaf === 'uncertainCount'
             ? {isochroneDemand: {status: {overflow: integer, [leaf]: integer}}}
-            : leaf === 'sumValues' || leaf === 'means'
+            : leaf === 'sum' || leaf === 'mean'
               ? {bands: {[leaf]: real}}
               : {snapping: {status: {[leaf]: integer}}};
       expect(() => addDriveTimeCatchmentRecipe(harness.graph, props), leaf).toThrow(/requires/);

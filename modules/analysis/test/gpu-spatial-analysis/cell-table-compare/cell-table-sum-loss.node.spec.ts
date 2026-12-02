@@ -20,8 +20,8 @@ for (const period of ['before', 'after'] as const) {
         createTransientView(graph, `sum-loss-${serial++}`, format, 1);
       const table = (name: 'before' | 'after') => ({
         cells: view('uint32x2'),
-        counts: view('uint32'),
-        sums: view('uint32x2'),
+        rowCount: view('uint32'),
+        fixedPointSum: view('uint32x2'),
         status: {
           count: view('uint32'),
           overflow: view('uint32'),

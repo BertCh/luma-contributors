@@ -161,7 +161,7 @@ async function runKriging(model: ModelName, range: number) {
         variance: importGraphBuffer(graph, 'variance-out', varianceOut, 'float32', cellCount),
         status: {
           invalidCount: importGraphBuffer(graph, 'invalid-out', invalidOut, 'uint32', 1),
-          uncertainCount: importGraphBuffer(graph, 'uncertain-out', uncertainOut, 'uint32', 1)
+          unresolvedCount: importGraphBuffer(graph, 'uncertain-out', uncertainOut, 'uint32', 1)
         }
       }
     })
@@ -171,7 +171,7 @@ async function runKriging(model: ModelName, range: number) {
   const result = {
     values: await readFloat32(valuesOut, cellCount),
     invalidCount: (await readUint32(invalidOut, 1))[0],
-    uncertainCount: (await readUint32(uncertainOut, 1))[0]
+    unresolvedCount: (await readUint32(uncertainOut, 1))[0]
   };
   compiled.destroy();
   parameterBuffer.destroy();
@@ -193,9 +193,9 @@ async function runKriging(model: ModelName, range: number) {
 // series alike. Their shapes are checked directly in `variogram-model-shape.spec.ts`.
 for (const range of [300, 1000, 1500]) {
   it(`GPUKriging keeps float32 accuracy for lags near ${(1 / range).toExponential(0)} of the exponential range`, async () => {
-    const {values, invalidCount, uncertainCount} = await runKriging('exponential', range);
+    const {values, invalidCount, unresolvedCount} = await runKriging('exponential', range);
     expect(invalidCount).toBe(0);
-    expect(uncertainCount).toBe(0);
+    expect(unresolvedCount).toBe(0);
     let worst = 0;
     for (let row = 0; row < ROWS; row++) {
       for (let column = 0; column < COLUMNS; column++) {

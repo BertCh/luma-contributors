@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {Buffer} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {addNetworkCatchmentAdapter} from '../../../src/gpu-network/network-accessibility/gpu-network-accessibility';
 import {
   GPUNetworkAccessibility,
@@ -204,6 +206,49 @@ it('catchment adapter preserves trip direction and only transposes storage axes'
   expect(() =>
     addNetworkCatchmentAdapter(graph, {...common, id: 'wrong-trip', trips: 'facility-to-demand'})
   ).toThrow(/transposing storage does not reverse trips/);
+});
+
+it.each([
+  {destination: 'matrix.targetNodes', separateView: false},
+  {destination: 'a separate import of the matrix.targetNodes buffer', separateView: true}
+])('rejects $destination as the catchment certificate', ({separateView}) => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const buffer = device.createBuffer({data: Uint32Array.of(0), usage: Buffer.STORAGE});
+  try {
+    const targetNodes = importGraphBuffer(graph, 'target-nodes', buffer, 'uint32');
+    const matrix = new GPUNetworkCostMatrix(
+      createMatrixProps(
+        graph,
+        {targetNodes, startsPerRow: 2},
+        {},
+        {
+          costs: createView(graph, 'float32', 5),
+          status: {converged: createView(graph, 'uint32', 1)}
+        }
+      )
+    ).result;
+    const complete = separateView
+      ? importGraphBuffer(graph, 'complete', buffer, 'uint32')
+      : matrix.targetNodes!;
+    expect(() =>
+      addNetworkCatchmentAdapter(graph, {
+        matrix,
+        facilityAxis: 'columns',
+        trips: 'demand-to-facility',
+        supply: createView(graph, 'float32', 1),
+        demand: createView(graph, 'float32', 5),
+        parameters: createView(graph, 'float32', 4),
+        output: createView(graph, 'float32', 5),
+        complete
+      })
+    ).toThrow(
+      'network-catchment-adapter outputs must not share buffers with inputs: outputs[2] conflicts with inputs[6]'
+    );
+  } finally {
+    buffer.destroy();
+    device.destroy();
+  }
 });
 
 it.each([

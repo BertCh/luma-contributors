@@ -500,9 +500,14 @@ particleGraph.add(new GPUParticleAdvection({
   state: {positions, ages, generations},
   output: {speeds, trails: {positions: trailRing, length: ${state.trailLength}}}  // ${state.particleCount} particles (compile-time)
 }));
+const [west, south, east, north] = viewportBounds;
+const outputGrid = makeGPURasterMetadata({
+  width: 896, height: 704, origin: [west, south],
+  cellSize: [(east - west) / 896, (north - south) / 704], rowDirection: 'north'
+});
 const lic = new GPUCommandGraph(device, {id: 'lic'});
 lic.add(new GPULineIntegralConvolution({velocities, fieldWidth: 181, fieldHeight: 153,
-  grid: makeGPURasterMetadata({width: 896, height: 704}), stepCount: ${state.licSteps},
+  grid: outputGrid, stepCount: ${state.licSteps},
   parameters: licParameters, uint32Parameters: licWords,
   output: {values: licValues}}));
 const streamlines = new GPUCommandGraph(device, {id: 'streamlines'});
@@ -514,10 +519,6 @@ streamlines.add(new GPUStreamlines({velocities, fieldWidth: 181, fieldHeight: 15
     status: {iterationLimitReached: unconverged}}}));
 
 // per frame: camera is the current longitude, latitude and zoom; bounds are degrees.
-const [west, south, east, north] = viewportBounds;
-const viewportPlacement = {
-  origin: [west, south], cellSize: [(east - west) / 896, (north - south) / 704]
-} as const;
 const degreesPerPixel = 360 / (512 * 2 ** camera.zoom);
 const cellX = ${state.spacing} * degreesPerPixel;
 const cellY = cellX * Math.cos(camera.latitude * Math.PI / 180);
@@ -531,7 +532,7 @@ particleParameters.write(getGPUParticleAdvectionParameterValues({
 particleWords.write(getGPUParticleAdvectionUint32ParameterValues({
   seed: ${state.seed}, frame, maximumAge: ${state.maximumAge}, reset: false}));
 licParameters.write(getGPULineIntegralConvolutionParameterValues({
-  fieldPlacement, outputPlacement: viewportPlacement, stepLength: ${state.licStep}, phase, period: ${state.licPeriod}}));
+  fieldPlacement, stepLength: ${state.licStep}, phase, period: ${state.licPeriod}}, outputGrid));
 streamParameters.write(getGPUStreamlinesParameterValues({
   fieldPlacement, gridPlacement, stepLength: 0.4 * cellX}));
 (await particleGraph.compileAsync()).encode(commandEncoder, {parameters: undefined});`,

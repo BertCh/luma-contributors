@@ -75,6 +75,9 @@ test('native Group By adopts all-source aggregates with original dictionary code
     resultId: 'group-result',
     resultLabel: 'Grouped values'
   };
+  const nullCounts: Record<string, readonly number[]> = Object.create(null);
+  for (const [name, counts] of Object.entries(source.value.analytics.nullCounts))
+    if (counts) nullCounts[name] = counts;
   const plan = createResidentGroupByPlan(operation, {
     datasetId: source.id,
     revision: source.revision,
@@ -82,7 +85,7 @@ test('native Group By adopts all-source aggregates with original dictionary code
     fields,
     columns: source.value.columns,
     dictionaries: source.value.prepared.dictionaries,
-    nullCounts: source.value.analytics.nullCounts
+    nullCounts
   });
   // These expectations match the pinned upstream oracle in resident-group-by-plan.node.spec.ts.
   // Keep native rendering barrels out of this GPU runtime/adoption fixture.
@@ -131,7 +134,7 @@ test('native Group By adopts all-source aggregates with original dictionary code
   const createDeviceBuffer = device.createBuffer.bind(device);
   const createBuffer = vi.spyOn(device, 'createBuffer').mockImplementation(props => {
     const buffer = createDeviceBuffer(props);
-    if (props.id?.startsWith('group-by-')) {
+    if ('id' in props && props.id?.startsWith('group-by-')) {
       expect(stagingReservations.at(-1)?.isActive).toBe(true);
       const read = buffer.readAsync.bind(buffer);
       stagingReadSpies.push(

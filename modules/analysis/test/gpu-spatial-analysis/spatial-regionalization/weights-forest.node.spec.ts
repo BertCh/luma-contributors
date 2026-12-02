@@ -21,7 +21,7 @@ import {
   type SkaterRegionsOperationProps
 } from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-skater-regions-operation';
 import {GPUSkaterRegions} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-skater-regions';
-import {GPURedcapSingleLinkage} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+import {GPUConstrainedSingleLinkageRegions} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {
   getWGSLKernelNodeRecord,
   recordWGSLKernelNodes
@@ -288,7 +288,7 @@ it('REDCAP forwards guarded offsets, original neighbors and both status words in
         candidateOverflow: createTransientView(graph, 'candidate', 'uint32', 1)
       }
     };
-    const contributor = new GPURedcapSingleLinkage({
+    const contributor = new GPUConstrainedSingleLinkageRegions({
       weights,
       componentIterations: 3,
       standardize: false,

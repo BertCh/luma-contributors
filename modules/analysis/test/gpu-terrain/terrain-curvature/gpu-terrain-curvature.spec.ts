@@ -149,7 +149,7 @@ function createFixture(
           ])
         ),
         ringCurvature: importGraphBuffer(graph, 'ring-output', ring, 'float32', PIXEL_COUNT),
-        outputValidity: importGraphBuffer(graph, 'validity', validity, 'uint32', PIXEL_COUNT)
+        validity: importGraphBuffer(graph, 'validity', validity, 'uint32', PIXEL_COUNT)
       },
       // The TypeScript oracle of this file models the 'clamp' and 'nodata' borders, so the
       // fixture names 'clamp'. The default 'one-sided' border is pinned by closed forms in

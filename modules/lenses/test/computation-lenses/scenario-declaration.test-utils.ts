@@ -31,6 +31,11 @@ export async function declareLensScenario(
   storageBufferLimit = 8
 ): Promise<ScenarioDeclaration> {
   const device = createNullWebGPUDevice();
+  // The null device reports no alignment. Use the WebGPU core alignment used by the captures so
+  // declaration allocates the same aligned scratch views as the captured GPU graph. This is set
+  // here, not by a per-file module mock: the node project runs with `isolate: false`, so a mock in
+  // one spec file does not reach this module once another spec file has loaded it.
+  Object.defineProperty(device.limits, 'minStorageBufferOffsetAlignment', {value: 256});
   Object.defineProperty(device, 'props', {
     value: {...device.props, _cacheShaders: false, _cachePipelines: false}
   });

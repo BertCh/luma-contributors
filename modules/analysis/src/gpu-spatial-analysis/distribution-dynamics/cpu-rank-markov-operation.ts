@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateMaximumCount,
@@ -162,9 +163,22 @@ export function computeRankMarkovOnCPU(
 /** CPU twin, retaining uint32 layout limits and dropping GPU-only size caps. */
 export class CPURankMarkovOperation extends GPUCPUOperation {
   constructor(props: RankMarkovOperationProps) {
+    // Read every output field once by name (own or inherited, enumerable or not); a spread copy
+    // would drop an inherited or non-enumerable `status`. The caller's status object itself is
+    // passed through, so the GPU operation validates its destinations once.
     props = {
       ...props,
-      output: {...props.output, status: props.output.status ? {...props.output.status} : undefined}
+      output: captureConstructionFields(props.output, [
+        'ranks',
+        'counts',
+        'probabilities',
+        'rowTotals',
+        'ignored',
+        'mobility',
+        'steadyStates',
+        'stateSparsity',
+        'status'
+      ])
     };
     const operation = new GPURankMarkovOperation(props);
     const {id} = operation;

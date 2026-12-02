@@ -37,6 +37,168 @@ export const GPU_GTWR_MAXIMUM_SEARCH_ITERATIONS = 32;
 /** Search bounds and stopping tolerances occupy six float32 words. */
 export const GPU_GTWR_SEARCH_PARAMETER_LENGTH = 6;
 
+/** Two operands up to this magnitude can be subtracted or added without overflowing. @internal */
+export const GPU_GTWR_SAFE_COORDINATE_MAGNITUDE = 2 ** 126;
+
+/** Scale before an extreme coordinate subtraction, with headroom for a bin reciprocal. @internal */
+export const GTWR_EXTREME_COORDINATE_WGSL = /* wgsl */ `
+// The maximum scaled span is below 2^125, so its reciprocal stays normal.
+const GTWR_EXTREME_COORDINATE_SHIFT: i32 = 4i;
+
+fn scaleGTWRExtremeCoordinate(value: f32) -> f32 {
+  // Adjust the exponent in integer space so relaxed math cannot move scaling after subtraction.
+  let bits = bitcast<u32>(value);
+  let shift = u32(GTWR_EXTREME_COORDINATE_SHIFT) << 23u;
+  // A value that would become subnormal is negligible compared with the extreme axis magnitude.
+  if ((bits & 0x7f800000u) <= shift) { return 0.0; }
+  return bitcast<f32>(bits - shift);
+}
+`;
+
+/** Shared metric and kernel for dense, indexed, and multiscale GTWR. @internal */
+export function getGTWRWeightWGSL(gaussianCutoff: number | null = null): string {
+  return /* wgsl */ `
+${getLocalKernelWeightWGSL(gaussianCutoff)}
+${GTWR_EXTREME_COORDINATE_WGSL}
+// Distances at or above 2^126 use units of 2^67, so even the largest possible weighted
+// time difference (less than 2^193) fits. Other normal distances retain their original units.
+const GTWR_SAFE_COORDINATE_MAGNITUDE: f32 = ${GPU_GTWR_SAFE_COORDINATE_MAGNITUDE};
+const GTWR_EXTENDED_DISTANCE_EXPONENT: i32 = 67;
+// Subnormal distances use units of 2^-128 so weighted time deltas stay normal.
+const GTWR_TINY_DISTANCE_EXPONENT: i32 = -128;
+// Smaller than any nonzero component exponent, even after applying sqrt(timeScale).
+const GTWR_ZERO_DELTA_EXPONENT: i32 = -512;
+struct GTWRDistance {
+  value: f32,
+  exponent: i32,
+}
+
+fn scaleGTWRTinyCoordinate(value: f32) -> f32 {
+  let bits = bitcast<u32>(value);
+  let magnitude = bits & 0x7fffffffu;
+  if (magnitude >= 0x00800000u) {
+    return bitcast<f32>(bits + (64u << 23u));
+  }
+  let scaled = f32(magnitude) * 2.5849394142282115e-26; // 2^(64 - 149)
+  return select(scaled, -scaled, (bits & 0x80000000u) != 0u);
+}
+
+fn getGTWRDelta(first: f32, second: f32) -> GTWRDistance {
+  var shift = 0i;
+  var delta: f32;
+  if ((first < 0.0) != (second < 0.0) && max(abs(first), abs(second)) > GTWR_SAFE_COORDINATE_MAGNITUDE) {
+    delta = scaleGTWRExtremeCoordinate(first) - scaleGTWRExtremeCoordinate(second);
+    shift = GTWR_EXTREME_COORDINATE_SHIFT;
+  } else if (max(bitcast<u32>(first) & 0x7fffffffu,
+    bitcast<u32>(second) & 0x7fffffffu) < 0x0c800000u) {
+    // Same-sign operands below 2^-102 can differ by a subnormal.
+    delta = scaleGTWRTinyCoordinate(first) - scaleGTWRTinyCoordinate(second);
+    shift = -64i;
+  } else {
+    delta = first - second;
+  }
+  if (delta == 0.0) { return GTWRDistance(0.0, GTWR_ZERO_DELTA_EXPONENT); }
+  let parts = frexp(abs(delta));
+  return GTWRDistance(parts.fract, parts.exp + shift);
+}
+
+fn getGTWRDistance(first: vec3f, second: vec3f, timeScale: f32) -> GTWRDistance {
+  // Keep the original operation order when the sum of squares has headroom.
+  let coordinateMagnitude = max(max(max(abs(first.x), abs(second.x)),
+    max(abs(first.y), abs(second.y))), max(abs(first.z), abs(second.z)));
+  let timeScaleBits = bitcast<u32>(timeScale) & 0x7fffffffu;
+  if (coordinateMagnitude <= GTWR_SAFE_COORDINATE_MAGNITUDE &&
+    (timeScaleBits == 0u || timeScaleBits >= 0x00800000u)) {
+    let delta = first - second;
+    let timeMagnitude = bitcast<u32>(delta.z) & 0x7fffffffu;
+    let spatialMagnitude = max(bitcast<u32>(delta.x) & 0x7fffffffu, bitcast<u32>(delta.y) & 0x7fffffffu);
+    if (spatialMagnitude <= 0x5e800000u &&
+        ((timeMagnitude <= 0x5e800000u && timeScaleBits <= 0x3f800000u)
+          || (timeMagnitude <= 0x53800000u && timeScaleBits <= 0x53800000u))) {
+      let square = delta.x * delta.x + delta.y * delta.y + timeScale * delta.z * delta.z;
+      // The upper guards (2^62, 2^40) protect squaring. Exponent bits also detect
+      // a subnormal or flushed square from a distance whose length can still be normal.
+      if (bitcast<u32>(square) >= 0x00800000u) {
+        return GTWRDistance(sqrt(square), 0i);
+      }
+      if (bitcast<u32>(first.x) == bitcast<u32>(second.x) &&
+          bitcast<u32>(first.y) == bitcast<u32>(second.y) &&
+          (timeScaleBits == 0u || bitcast<u32>(first.z) == bitcast<u32>(second.z))) {
+        return GTWRDistance(0.0, 0i);
+      }
+    }
+  }
+  let spatialX = getGTWRDelta(first.x, second.x);
+  let spatialY = getGTWRDelta(first.y, second.y);
+  var temporal = GTWRDistance(0.0, GTWR_ZERO_DELTA_EXPONENT);
+  if (timeScaleBits != 0u) {
+    temporal = getGTWRDelta(first.z, second.z);
+    var scaleOperand = timeScale;
+    var rootShift = 0i;
+    if (timeScaleBits < 0x00800000u) {
+      scaleOperand = scaleGTWRTinyCoordinate(timeScale);
+      rootShift = -32i;
+    }
+    let scale = frexp(sqrt(scaleOperand));
+    temporal.value *= scale.fract;
+    temporal.exponent += scale.exp + rootShift;
+  }
+  if (max(max(spatialX.value, spatialY.value), temporal.value) == 0.0) {
+    return GTWRDistance(0.0, 0i);
+  }
+  // Bring each weighted component into the largest component's units before squaring.
+  let commonExponent = max(max(spatialX.exponent, spatialY.exponent), temporal.exponent);
+  let scaledX = ldexp(spatialX.value, spatialX.exponent - commonExponent);
+  let scaledY = ldexp(spatialY.value, spatialY.exponent - commonExponent);
+  let scaledTime = ldexp(temporal.value, temporal.exponent - commonExponent);
+  let lengthParts = frexp(sqrt(scaledX * scaledX + scaledY * scaledY + scaledTime * scaledTime));
+  let distanceExponent = commonExponent + lengthParts.exp;
+  if (distanceExponent < -125i) {
+    return GTWRDistance(ldexp(lengthParts.fract, distanceExponent - GTWR_TINY_DISTANCE_EXPONENT), GTWR_TINY_DISTANCE_EXPONENT);
+  }
+  if (distanceExponent <= 126i) {
+    return GTWRDistance(ldexp(lengthParts.fract, distanceExponent), 0i);
+  }
+  return GTWRDistance(ldexp(lengthParts.fract, distanceExponent - GTWR_EXTENDED_DISTANCE_EXPONENT), GTWR_EXTENDED_DISTANCE_EXPONENT);
+}
+
+fn gtwrDistanceLess(first: GTWRDistance, second: GTWRDistance) -> bool {
+  if (first.value == 0.0 || second.value == 0.0) { return first.value < second.value; }
+  return first.exponent < second.exponent || (first.exponent == second.exponent && first.value < second.value);
+}
+
+fn isValidGTWRBandwidth(bandwidth: GTWRDistance) -> bool {
+  return bandwidth.value > 0.0 && isFiniteBits(bandwidth.value);
+}
+
+fn getGTWRFixedBandwidth(value: f32) -> GTWRDistance {
+  let bits = bitcast<u32>(value);
+  if (bits > 0u && bits < 0x00800000u) {
+    // Convert the subnormal's integer units of 2^-149 to units of 2^-128.
+    return GTWRDistance(f32(bits) * 4.76837158203125e-7, GTWR_TINY_DISTANCE_EXPONENT);
+  }
+  if (isFiniteBits(value) && value >= GTWR_SAFE_COORDINATE_MAGNITUDE) {
+    return GTWRDistance(ldexp(value, -GTWR_EXTENDED_DISTANCE_EXPONENT), GTWR_EXTENDED_DISTANCE_EXPONENT);
+  }
+  return GTWRDistance(value, 0i);
+}
+
+fn getGTWRKernelWeight(distance: GTWRDistance, bandwidth: GTWRDistance, isBisquare: bool) -> f32 {
+  if (distance.exponent == 0i && bandwidth.exponent == 0i${gaussianCutoff === null ? '' : ' && (isBisquare || bandwidth.value <= GTWR_SAFE_COORDINATE_MAGNITUDE / max(1.0, GAUSSIAN_CUTOFF))'}) {
+    return getLocalKernelWeight(distance.value, bandwidth.value, isBisquare);
+  }
+  if (distance.value == 0.0) { return 1.0; }
+  let distanceParts = frexp(distance.value);
+  let bandwidthParts = frexp(bandwidth.value);
+  let power = distanceParts.exp - bandwidthParts.exp + distance.exponent - bandwidth.exponent;
+  // At this exponent either kernel has zero weight in float32. Avoid overflowing the ratio.
+  if (power > 8i) { return 0.0; }
+  let ratio = ldexp(distanceParts.fract / bandwidthParts.fract, power);
+  return getLocalKernelWeight(ratio, 1.0, isBisquare);
+}
+`;
+}
+
 /** Compile-time search budget with per-frame bounds and tolerances. */
 export type GPUGTWRBandwidthSearch = {
   parameters: GraphDataView<'float32'>;
@@ -87,35 +249,40 @@ export function getGTWRBandwidthSearchNodeCount(iterations: number, fitNodes: nu
 /** Adaptive bandwidth selection on usable space-time points, including the focal row. @internal */
 export function getGTWRAdaptiveBandwidthWGSL(rows: number): string {
   return `
-fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> f32 {
+fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> GTWRDistance {
   if (!isFiniteBits(requested) || requested < 1.0 || requested != round(requested)
-      || requested > ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}.0) { return getNaN(); }
+      || requested > ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}.0 || !isFiniteBits(timeScale) || timeScale < 0.0) { return GTWRDistance(getNaN(), 0i); }
   let count = u32(requested);
-  var distances: array<f32, ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}>;
-  for (var neighbor = 0u; neighbor < count; neighbor++) { distances[neighbor] = 3.402823466e+38; }
+  var distances: array<GTWRDistance, ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}>;
+  for (var neighbor = 0u; neighbor < count; neighbor++) {
+    distances[neighbor] = GTWRDistance(3.402823466e+38, GTWR_EXTENDED_DISTANCE_EXPONENT);
+  }
   let origin = pointsOffset + focal * 3u;
+  if (!isFiniteBits(points[origin])) { return GTWRDistance(getNaN(), 0i); }
   var included = 0u;
   for (var row = 0u; row < ${rows}u; row++) {
     let base = pointsOffset + row * 3u;
     if (!isFiniteBits(points[base])) { continue; }
     included++;
-    let deltaX = points[base] - points[origin];
-    let deltaY = points[base + 1u] - points[origin + 1u];
-    let deltaTime = points[base + 2u] - points[origin + 2u];
-    let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
+    let distance = getGTWRDistance(
+      vec3f(points[base], points[base + 1u], points[base + 2u]),
+      vec3f(points[origin], points[origin + 1u], points[origin + 2u]), timeScale);
     var position = count;
     for (var neighbor = 0u; neighbor < count; neighbor++) {
-      if (distance < distances[neighbor]) { position = neighbor; break; }
+      if (gtwrDistanceLess(distance, distances[neighbor])) { position = neighbor; break; }
     }
     if (position < count) {
-      for (var neighbor = count - 1u; neighbor > position; neighbor--) { distances[neighbor] = distances[neighbor - 1u]; }
+      for (var neighbor = count - 1u; neighbor > position; neighbor--) {
+        distances[neighbor] = GTWRDistance(distances[neighbor - 1u].value, distances[neighbor - 1u].exponent);
+      }
       distances[position] = distance;
     }
   }
-  if (included < count) { return getNaN(); }
+  if (included < count) { return GTWRDistance(getNaN(), 0i); }
   // The mgtwr/mgwr inflation keeps the kth distance inside the bisquare support. All-coincident
   // neighbourhoods have zero bandwidth and are singular, consistently with fixed bandwidth zero.
-  return distances[count - 1u] * 1.0000001;
+  let kth = distances[count - 1u];
+  return GTWRDistance(kth.value * 1.0000001, kth.exponent);
 }`;
 }
 
@@ -329,7 +496,7 @@ export function createMGTWRComponentEvaluationNodes<Parameters>(
           {name: 'parameters', view: props.parameters, type: 'f32', access: 'read'},
           {name: 'scratch', view: scratch, type: 'f32', access: 'read_write'}
         ],
-        declarations: `${GET_NAN_WGSL}\n${IS_FINITE_BITS_WGSL}\n${getLocalKernelWeightWGSL()}\n${LOCAL_REGRESSION_PAIRS_WGSL}\n${props.adaptive ? getGTWRAdaptiveBandwidthWGSL(rows) : ''}
+        declarations: `${GET_NAN_WGSL}\n${IS_FINITE_BITS_WGSL}\n${getGTWRWeightWGSL()}\n${LOCAL_REGRESSION_PAIRS_WGSL}\n${props.adaptive ? getGTWRAdaptiveBandwidthWGSL(rows) : ''}
 fn readPartialValue(row: u32) -> vec2f {
   return vec2f(partial[partialOffset + row], ${props.partialCorrections ? 'partialCorrections[partialCorrectionsOffset + row]' : '0.0'});
 }`,
@@ -340,8 +507,8 @@ fn readPartialValue(row: u32) -> vec2f {
   scratch[base + 3u] = getNaN();
   if (scratch[base + 2u] == 0.0) { return; }
   let timeScale = parameters[parametersOffset + 1u];
-  let bandwidth = ${props.adaptive ? 'getAdaptiveBandwidth(index, parameters[parametersOffset], timeScale)' : 'parameters[parametersOffset]'};
-  if (!(bandwidth > 0.0 && isFiniteBits(bandwidth) && timeScale >= 0.0 && isFiniteBits(timeScale))) { return; }
+  let bandwidth = ${props.adaptive ? 'getAdaptiveBandwidth(index, parameters[parametersOffset], timeScale)' : 'getGTWRFixedBandwidth(parameters[parametersOffset])'};
+  if (!(isValidGTWRBandwidth(bandwidth) && timeScale >= 0.0 && isFiniteBits(timeScale))) { return; }
   var numeratorPair = vec2f(0.0);
   var denominatorPair = vec2f(0.0);
   ${
@@ -351,11 +518,10 @@ fn readPartialValue(row: u32) -> vec2f {
   for (var row = 0u; row < ${rows}u; row++) {
     if (!isFiniteBits(points[pointsOffset + row * 3u])) { continue; }
     let origin = pointsOffset + index * 3u;
-    let deltaX = points[pointsOffset + row * 3u] - points[origin];
-    let deltaY = points[pointsOffset + row * 3u + 1u] - points[origin + 1u];
-    let deltaTime = points[pointsOffset + row * 3u + 2u] - points[origin + 2u];
-    let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-    if (!(getLocalKernelWeight(distance, bandwidth, ${props.bisquare ? 'true' : 'false'}) > 0.0)) { continue; }
+    let distance = getGTWRDistance(
+      vec3f(points[pointsOffset + row * 3u], points[pointsOffset + row * 3u + 1u], points[pointsOffset + row * 3u + 2u]),
+      vec3f(points[origin], points[origin + 1u], points[origin + 2u]), timeScale);
+    if (!(getGTWRKernelWeight(distance, bandwidth, ${props.bisquare ? 'true' : 'false'}) > 0.0)) { continue; }
     minimum = min(minimum, partial[partialOffset + row]);
     maximum = max(maximum, partial[partialOffset + row]);
   }
@@ -366,11 +532,10 @@ fn readPartialValue(row: u32) -> vec2f {
     let point = pointsOffset + row * 3u;
     let origin = pointsOffset + index * 3u;
     if (!isFiniteBits(points[point])) { continue; }
-    let deltaX = points[point] - points[origin];
-    let deltaY = points[point + 1u] - points[origin + 1u];
-    let deltaTime = points[point + 2u] - points[origin + 2u];
-    let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-    let weight = getLocalKernelWeight(distance, bandwidth, ${props.bisquare ? 'true' : 'false'});
+    let distance = getGTWRDistance(
+      vec3f(points[point], points[point + 1u], points[point + 2u]),
+      vec3f(points[origin], points[origin + 1u], points[origin + 2u]), timeScale);
+    let weight = getGTWRKernelWeight(distance, bandwidth, ${props.bisquare ? 'true' : 'false'});
     let design = ${design('row')};
     if (!(weight > 0.0)) { continue; }
     let centered = addRegressionPairs(readPartialValue(row), vec2f(-partialAnchor, 0.0));

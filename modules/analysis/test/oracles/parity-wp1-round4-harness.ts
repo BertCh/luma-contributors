@@ -13,7 +13,10 @@ import {
   submitGraph
 } from '../utils/gpu-contributor-test-utils';
 
-export function createRound4Harness(device: Device) {
+export function createRound4Harness(
+  device: Device,
+  outputResourceNames: Readonly<Record<string, string>> = {}
+) {
   const graph = new GPUCommandGraph(device);
   const buffers: Buffer[] = [];
   const outputs = new Map<string, {buffer: Buffer; length: number; integer: boolean}>();
@@ -48,7 +51,7 @@ export function createRound4Harness(device: Device) {
       outputs.set(name, {buffer, length, integer: format === 'uint32'});
       return importGraphBuffer(
         graph,
-        name,
+        outputResourceNames[name] ?? name,
         buffer,
         format,
         length / (format === 'float32x2' ? 2 : 1)

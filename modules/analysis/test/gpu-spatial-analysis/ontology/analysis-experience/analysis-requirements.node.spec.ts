@@ -9,6 +9,7 @@ import {
   evaluateGPUAnalysisRequirements,
   summarizeGPUAnalysisRequirementResults
 } from '../../../../src/gpu-spatial-analysis/ontology/analysis-experience/analysis-requirements';
+import {computeGPUAnalysisSpacingStatistics} from '../../../../src/gpu-spatial-analysis/ontology/analysis-experience/analysis-spacing-statistics';
 import {
   GPU_ANALYSIS_REQUIREMENT_IDS,
   type GPUAnalysisColumnProfile,
@@ -504,6 +505,46 @@ describe('evaluateGPUAnalysisRequirement: value requirements', () => {
     ).toMatchObject({state: 'unknown', evidence: 'not-checkable'});
   });
 
+  it('attributes a varying-values failure to the full-profile column that fails', () => {
+    const profile = makeProfile({
+      columns: [
+        makeColumn('sampledVarying', {sampleSize: 500, minimum: 1, maximum: 3}),
+        makeColumn('constant', {minimum: 2, maximum: 2})
+      ]
+    });
+    const result = evaluateGPUAnalysisRequirement(
+      spec('varying-values', {role: 'predictors'}),
+      profile,
+      {
+        predictors: ['sampledVarying', 'constant']
+      }
+    );
+    expect(result).toMatchObject({state: 'failed', evidence: 'profile'});
+    expect(result.message).toBe('constant ranges from 2 to 2; the values must differ');
+  });
+
+  it('prefers a full-profile failing column over a sampled failing column', () => {
+    const profile = makeProfile({
+      columns: [
+        makeColumn('sampledMissing', {rowCount: 3, sampleSize: 2, nullCount: 2, distinctCount: 0}),
+        makeColumn('constant', {minimum: 2, maximum: 2})
+      ]
+    });
+    const result = evaluateGPUAnalysisRequirement(
+      spec('varying-values', {role: 'predictors'}),
+      profile,
+      {
+        predictors: ['sampledMissing', 'constant']
+      }
+    );
+    expect(result).toMatchObject({
+      state: 'failed',
+      evidence: 'profile',
+      message:
+        'constant ranges from 2 to 2; the values must differ; 1 other bound column also fails'
+    });
+  });
+
   it('minimum-distinct-values compares at the limit and says about for an estimate', () => {
     const requirement = spec('minimum-distinct-values', {role: 'value', limit: 5});
     expect(
@@ -658,16 +699,6 @@ describe('evaluateGPUAnalysisRequirement: value requirements', () => {
       );
       expect(result).toMatchObject({state: 'failed', evidence: 'sampled-profile'});
     });
-
-    it('no-duplicate-locations: sampled zero duplicates is unknown, sampled duplicates fail', () => {
-      const zero = evaluateGPUAnalysisRequirement(
-        spec('no-duplicate-locations'),
-        makeProfile({spacing: makeSpacing({sampled: true, sampleSize: 500, pointCount: 50000})}),
-        {}
-      );
-      expect(zero).toMatchObject({state: 'unknown', evidence: 'sampled-profile'});
-      expect(zero.message).toContain('in a sample of 500 of 50,000 points');
-    });
   });
 
   it('evaluates every column of a multiple role and summarises', () => {
@@ -703,22 +734,128 @@ describe('evaluateGPUAnalysisRequirement: value requirements', () => {
 describe('evaluateGPUAnalysisRequirement: neighbors and duplicates', () => {
   const requirement = spec('every-row-has-a-neighbor');
 
-  it('points always have a nearest neighbor from two rows on', () => {
-    const two = evaluateGPUAnalysisRequirement(
-      requirement,
-      makeProfile({kind: 'points', rowCount: 2}),
-      {}
-    );
-    expect(two).toMatchObject({state: 'passed', evidence: 'profile'});
-    expect(two.message).toContain('nearest neighbor');
+  const twoPoints = makeProfile({
+    rowCount: 2,
+    spacing: computeGPUAnalysisSpacingStatistics([0, 0, 10, 0], {coordinateModel: 'planar'})
+  });
+
+  it('leaves the two-point intersection unknown until weights for the retained rows are available', () => {
+    const warning = {
+      ...requirement,
+      severity: 'warn',
+      remedy: 'Use the union, or raise the distance band'
+    } as const;
+    const parameters = {
+      neighborCount: 1,
+      distanceBand: 1,
+      operation: 'intersection',
+      coordinateSystem: 'planar'
+    };
+    expect(evaluateGPUAnalysisRequirement(warning, twoPoints, {}, parameters)).toMatchObject({
+      state: 'unknown',
+      evidence: 'not-checkable',
+      severity: 'warn',
+      remedy: warning.remedy
+    });
+    // Each point is the other's nearest neighbor, but neither is within the band of 1.
+    const profile = {...twoPoints, weights: {rowOffsets: Uint32Array.of(0, 0, 0)}};
+    expect(evaluateGPUAnalysisRequirement(warning, profile, {}, parameters)).toMatchObject({
+      state: 'failed',
+      evidence: 'profile',
+      severity: 'warn',
+      remedy: warning.remedy,
+      message: '2 rows have no neighbor under the selected weights; none may be without one'
+    });
+  });
+
+  it('leaves geometry-backed points unknown: spacing counts locations, not retained rows', () => {
+    // A MultiPoint row [[0, 0], [10, 0]] and an empty MultiPoint row: two locations over two rows,
+    // but the weights binding keeps one location for the first row and drops the empty one.
+    const multiPoint = {...twoPoints, vertexCount: 2};
+    for (const parameters of [
+      {neighborhood: 'knn', neighborCount: 1},
+      {neighborCount: 1, distanceBand: 1, operation: 'union'}
+    ]) {
+      expect(evaluateGPUAnalysisRequirement(requirement, multiPoint, {}, parameters)).toMatchObject(
+        {
+          state: 'unknown'
+        }
+      );
+    }
+    // The selected weights' island count still decides it.
+    const withWeights = {...multiPoint, weights: {islandCount: 1}};
     expect(
-      evaluateGPUAnalysisRequirement(requirement, makeProfile({kind: 'points', rowCount: 1}), {})
-        .state
-    ).toBe('failed');
+      evaluateGPUAnalysisRequirement(
+        requirement,
+        withWeights,
+        {},
+        {neighborhood: 'knn', neighborCount: 1}
+      )
+    ).toMatchObject({state: 'failed', evidence: 'profile'});
+  });
+
+  it('establishes a neighbor only when the weights rule preserves nearest-neighbor edges', () => {
+    const nearest = {neighborhood: 'knn', neighborCount: 1};
+    const algebra = {neighborCount: 1, distanceBand: 1};
+    for (const parameters of [nearest, {...algebra, operation: 'union'}]) {
+      expect(evaluateGPUAnalysisRequirement(requirement, twoPoints, {}, parameters)).toMatchObject({
+        state: 'passed',
+        evidence: 'profile'
+      });
+    }
+    for (const parameters of [
+      {},
+      {...algebra, operation: 'difference'},
+      {...algebra, operation: 'symmetric-difference'},
+      {...nearest, neighborhood: 'distance-band'},
+      {...nearest, coordinateSystem: 'EPSG:4326'}
+    ]) {
+      expect(evaluateGPUAnalysisRequirement(requirement, twoPoints, {}, parameters)).toMatchObject({
+        state: 'unknown',
+        evidence: 'not-checkable'
+      });
+    }
     expect(
-      evaluateGPUAnalysisRequirement(requirement, makeProfile({kind: 'points', rowCount: 0}), {})
+      evaluateGPUAnalysisRequirement(requirement, twoPoints, {}, {...nearest, neighborCount: 0})
         .state
-    ).toBe('failed');
+    ).toBe('unknown');
+    expect(
+      evaluateGPUAnalysisRequirement(requirement, makeProfile({rowCount: 2}), {}, nearest).state
+    ).toBe('unknown');
+    const oneValidPoint = makeProfile({
+      rowCount: 2,
+      spacing: computeGPUAnalysisSpacingStatistics([0, 0, NaN, 0], {coordinateModel: 'planar'})
+    });
+    expect(evaluateGPUAnalysisRequirement(requirement, oneValidPoint, {}, nearest)).toMatchObject({
+      state: 'failed',
+      evidence: 'profile'
+    });
+  });
+
+  it('uses the selected weights island count for the retained rows', () => {
+    const nearest = {neighborhood: 'knn', neighborCount: 1};
+    expect(evaluateGPUAnalysisRequirement(requirement, twoPoints, bound, nearest)).toMatchObject({
+      state: 'unknown',
+      evidence: 'not-checkable'
+    });
+    const profile = {...twoPoints, weights: {islandCount: 1}};
+    expect(evaluateGPUAnalysisRequirement(requirement, profile, bound, nearest)).toMatchObject({
+      state: 'failed',
+      evidence: 'profile',
+      message: '1 row has no neighbor under the selected weights; none may be without one'
+    });
+    expect(
+      evaluateGPUAnalysisRequirement(
+        requirement,
+        {...twoPoints, weights: {islandCount: 0}},
+        bound,
+        {
+          neighborCount: 1,
+          distanceBand: 10,
+          operation: 'intersection'
+        }
+      )
+    ).toMatchObject({state: 'passed', evidence: 'profile'});
   });
 
   it('areas use the island count and are unknown without contiguity', () => {
@@ -752,6 +889,14 @@ describe('evaluateGPUAnalysisRequirement: neighbors and duplicates', () => {
         {}
       ).message
     ).toContain('12 areas have no neighbor');
+    expect(
+      evaluateGPUAnalysisRequirement(
+        requirement,
+        makeProfile({kind: 'polygons', contiguity: {...contiguity, islandCount: 0}}),
+        {},
+        {neighborhood: 'distance-band'}
+      ).state
+    ).toBe('unknown');
   });
 
   it('other kinds are unknown', () => {
@@ -760,7 +905,7 @@ describe('evaluateGPUAnalysisRequirement: neighbors and duplicates', () => {
     ).toMatchObject({state: 'unknown', evidence: 'not-checkable'});
   });
 
-  it('no-duplicate-locations uses the duplicate count and notes sampling', () => {
+  it('no-duplicate-locations uses the duplicate count', () => {
     const duplicates = spec('no-duplicate-locations');
     expect(evaluateGPUAnalysisRequirement(duplicates, makeProfile(), {})).toMatchObject({
       state: 'unknown',
@@ -778,20 +923,31 @@ describe('evaluateGPUAnalysisRequirement: neighbors and duplicates', () => {
       state: 'failed',
       message: '1 point shares a location with an earlier point; none may'
     });
-    const sampled = evaluateGPUAnalysisRequirement(
-      duplicates,
-      makeProfile({
-        spacing: makeSpacing({
-          sampled: true,
-          sampleSize: 500,
-          pointCount: 50000,
-          duplicateLocationCount: 2
-        })
-      }),
+  });
+
+  it.each([
+    {coordinates: [0, 0, 1, 0, 2, 0, 3, 0], count: 0, state: 'passed'},
+    {coordinates: new Float64Array(12), count: 5, state: 'failed'}
+  ])('uses all accepted locations with $count duplicates when distances are sampled', ({
+    coordinates,
+    count,
+    state
+  }) => {
+    const spacing = computeGPUAnalysisSpacingStatistics(coordinates, {
+      coordinateModel: 'planar',
+      maximumSampleSize: 2
+    });
+    expect(spacing).toMatchObject({sampled: true, sampleSize: 2, duplicateLocationCount: count});
+    const result = evaluateGPUAnalysisRequirement(
+      spec('no-duplicate-locations'),
+      makeProfile({rowCount: coordinates.length / 2, spacing}),
       {}
     );
-    expect(sampled).toMatchObject({state: 'failed', evidence: 'sampled-profile'});
-    expect(sampled.message).toContain('in a sample of 500 of 50,000 points');
+    expect(result).toMatchObject({
+      state,
+      evidence: 'profile',
+      message: `${count} points share a location with an earlier point; none may`
+    });
   });
 });
 
@@ -906,13 +1062,16 @@ describe('numeric-range requirements', () => {
 });
 
 describe('every requirement id', () => {
-  const profile = makeProfile({
-    network: {nodeCount: 4, edgeCount: 3, arcCount: 6},
-    coordinates: {model: 'planar', source: 'declared'},
-    rowSemantics: {value: 'events', source: 'declared'},
-    spacing: makeSpacing(),
-    columns: [makeColumn('value', {minimum: 1, maximum: 9, distinctCount: 8})]
-  });
+  const profile = {
+    ...makeProfile({
+      network: {nodeCount: 4, edgeCount: 3, arcCount: 6},
+      coordinates: {model: 'planar', source: 'declared'},
+      rowSemantics: {value: 'events', source: 'declared'},
+      spacing: makeSpacing(),
+      columns: [makeColumn('value', {minimum: 1, maximum: 9, distinctCount: 8})]
+    }),
+    weights: {islandCount: 0}
+  };
   const specs: Readonly<Record<GPUAnalysisRequirementId, GPUAnalysisRequirementSpec>> = {
     'minimum-rows': spec('minimum-rows', {limit: 10}),
     'maximum-rows': spec('maximum-rows', {limit: 10000}),

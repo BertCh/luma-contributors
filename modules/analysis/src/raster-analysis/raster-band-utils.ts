@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Texture} from '@luma.gl/core';
+import {Buffer, Texture} from '@luma.gl/core';
 import {
   createTransientView,
   validatePackedView,
   type GPUCommandGraph,
   type GPUCommandNode,
+  type GraphBufferHandle,
   type GraphDataView,
   type GraphTextureView
 } from '@luma.gl/graph/gpu-core';
@@ -69,7 +70,8 @@ export function getRasterLabelBandNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
   band: GPURasterBand,
-  grid: GPURasterMetadata
+  grid: GPURasterMetadata,
+  transientBuffers?: Map<string, GraphBufferHandle>
 ): RasterBufferBandSource<Parameters> {
   const format = band.format === 'uint32' ? 'uint32' : 'sint32';
   const type: 'u32' | 'i32' = format === 'uint32' ? 'u32' : 'i32';
@@ -78,8 +80,20 @@ export function getRasterLabelBandNodes<Parameters>(
     band.noDataValue === -2147483648 && format === 'sint32'
       ? 'bitcast<i32>(0x80000000u)'
       : `${band.noDataValue}${format === 'uint32' ? 'u' : 'i'}`;
-  const values = createTransientView(graph, `${id}-label-values`, format, count);
-  const validity = createTransientView(graph, `${id}-label-validity`, 'uint32', count);
+  const values = createRasterBandTransientView(
+    graph,
+    `${id}-label-values`,
+    format,
+    count,
+    transientBuffers
+  );
+  const validity = createRasterBandTransientView(
+    graph,
+    `${id}-label-validity`,
+    'uint32',
+    count,
+    transientBuffers
+  );
   const nodes =
     band.storage.kind === 'texture'
       ? captureGraphCommandNodes(graph, () =>
@@ -437,6 +451,28 @@ export type RasterBufferBandSource<Parameters> = {
   nodes: GPUCommandNode<Parameters>[];
 };
 
+function createRasterBandTransientView<Format extends 'float32' | 'sint32' | 'uint32', Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  format: Format,
+  length: number,
+  transientBuffers?: Map<string, GraphBufferHandle>
+): GraphDataView<Format> {
+  if (!transientBuffers) return createTransientView(graph, id, format, length);
+
+  let buffer = transientBuffers.get(id);
+  if (!buffer) {
+    buffer = graph.createTransientBuffer({
+      id,
+      byteLength: Math.max(length, 1) * Uint32Array.BYTES_PER_ELEMENT,
+      usage: Buffer.STORAGE
+    });
+    // The graph owns the handle as soon as it is created, even if view creation throws.
+    transientBuffers.set(id, buffer);
+  }
+  return graph.createDataView(buffer, {format, length});
+}
+
 /**
  * Produces a buffer-backed band (typically elevation) for downstream raster operators.
  *
@@ -455,7 +491,8 @@ export function getRasterBufferBandNodes<Parameters>(
   id: string,
   band: GPURasterBand,
   grid: GPURasterMetadata,
-  canonicalize: boolean | 'reuse-canonical'
+  canonicalize: boolean | 'reuse-canonical',
+  transientBuffers?: Map<string, GraphBufferHandle>
 ): RasterBufferBandSource<Parameters> {
   const {width, height} = grid;
   if (band.storage.kind === 'buffer' && !canonicalize) {
@@ -473,8 +510,20 @@ export function getRasterBufferBandNodes<Parameters>(
     return {band: band as GPURasterBufferBand, nodes: []};
   }
   const pixelCount = width * height;
-  const values = createTransientView(graph, `${id}-elevation-values`, 'float32', pixelCount);
-  const validity = createTransientView(graph, `${id}-elevation-validity`, 'uint32', pixelCount);
+  const values = createRasterBandTransientView(
+    graph,
+    `${id}-elevation-values`,
+    'float32',
+    pixelCount,
+    transientBuffers
+  );
+  const validity = createRasterBandTransientView(
+    graph,
+    `${id}-elevation-validity`,
+    'uint32',
+    pixelCount,
+    transientBuffers
+  );
   const nodes =
     band.storage.kind === 'texture'
       ? captureGraphCommandNodes(graph, () =>

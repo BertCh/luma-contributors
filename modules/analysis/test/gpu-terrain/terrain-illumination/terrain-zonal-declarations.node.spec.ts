@@ -128,13 +128,14 @@ function getDigest(nodes: readonly GPUCommandNode[], legacySampleVariancePin = f
 // The geographic WGSL intentionally changes for the B3 opposite-pole precision fix.
 // The URT-03 population-variance extension is checked explicitly above.
 // The zonal-atomic pin includes luma.gl 10.0.0's grouped partial and finalize passes.
+// Wave 1 emits the uniform variance divisor directly and shares the geographic sort.
 const EXPECTED: Record<string, string> = {
   'march-float32': '20102b846c855d7f3f924252fb55ae649c00ac2586004ec50af0a6344125b0c8',
   'sweep-unorm16': '40a55a00fcf98f068b8f7e1cb45eac4443adc4fc7194746b1c5ac59f3e4267c2',
-  'zonal-sorted': '922b24e558c9569bc3a4d4d64ac9ea6ac6335c5bc9b90bb3fc231341e608cda4',
-  'zonal-atomic': '7e5b3027830c38ce6557ba5814edda15b8df5de0edc406cee740333efd351c23',
-  'zonal-geographic': 'c498c73bcf57616be68723e3504bfe58f13981b0453d07b512b1b6accfd9053a',
-  'zonal-dictionary': 'd91a560d708b36caa0a2fcd79410e70e94f7941df8503b8489798fc509b16e6e'
+  'zonal-sorted': '12bd00c4daa9a22d06f0fc1bac33ef681bbb2ec124cff480a3b4206f19291dc4',
+  'zonal-atomic': '29726ad428c5905a62206b29901a903f4e98f0c412be5a37e894e168e9b41645',
+  'zonal-geographic': '1afcf4c8fce7d89271df04857860b86a0d020b4a7abbbbd5ab9207b5064c6a36',
+  'zonal-dictionary': 'a40a5070cfdd00ccf40f83a4ae890c740c27e8eb6e5fd04a519f298993bcc5fc'
 };
 for (const route of [
   'march-float32',
@@ -170,10 +171,10 @@ for (const route of [
             ? {zoneDictionary: view('dictionary', 'uint32', 2)}
             : {}),
           output: {
-            cellCounts: view('counts', 'uint32', 2),
-            sums: view('sums', 'float32', 2),
-            means: view('means', 'float32', 2),
-            variances: view('variances', 'float32', 2),
+            cellCount: view('counts', 'uint32', 2),
+            sum: view('sums', 'float32', 2),
+            mean: view('means', 'float32', 2),
+            sampleVariance: view('variances', 'float32', 2),
             ...(route === 'zonal-dictionary'
               ? {
                   sourceZoneIds: view('source-ids', 'uint32', 2),

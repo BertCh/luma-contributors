@@ -33,10 +33,10 @@ export const CELL_PYRAMID_LEVEL_COUNT_SLOT_STRIDE = 64;
 
 /** Requested level columns; finer-level intermediates are inferred as construction does. */
 export type GPUCellPyramidLevelColumns = {
-  sums?: boolean;
-  sumValues?: boolean;
-  minimums?: boolean;
-  maximums?: boolean;
+  fixedPointSum?: boolean;
+  sum?: boolean;
+  minimum?: boolean;
+  maximum?: boolean;
   requiredCount?: boolean;
 };
 
@@ -232,10 +232,10 @@ export function getCellPyramidExecutionPlan(
   const columns = shape.levelCapacities.map(
     (_, index) =>
       shape.levelColumns?.[index] ?? {
-        sums: Boolean(shape.hasValues),
-        sumValues: Boolean(shape.hasValues),
-        minimums: Boolean(shape.hasValues),
-        maximums: Boolean(shape.hasValues),
+        fixedPointSum: Boolean(shape.hasValues),
+        sum: Boolean(shape.hasValues),
+        minimum: Boolean(shape.hasValues),
+        maximum: Boolean(shape.hasValues),
         requiredCount: true
       }
   );
@@ -243,22 +243,22 @@ export function getCellPyramidExecutionPlan(
     id,
     Boolean(shape.hasValues) ||
       !columns.some(
-        column => column.sums || column.sumValues || column.minimums || column.maximums
+        column => column.fixedPointSum || column.sum || column.minimum || column.maximum
       ),
     'hasValues must be true when levelColumns request sums or extremes'
   );
   const effectiveColumns = columns.map(column => ({...column}));
-  let needsSums = false;
-  let needsMinimums = false;
-  let needsMaximums = false;
+  let needsFixedPointSum = false;
+  let needsMinimum = false;
+  let needsMaximum = false;
   for (let index = effectiveColumns.length - 1; index >= 0; index--) {
     const column = effectiveColumns[index];
-    column.sums ||= needsSums;
-    column.minimums ||= needsMinimums;
-    column.maximums ||= needsMaximums;
-    needsSums ||= Boolean(column.sums || column.sumValues);
-    needsMinimums ||= Boolean(column.minimums);
-    needsMaximums ||= Boolean(column.maximums);
+    column.fixedPointSum ||= needsFixedPointSum;
+    column.minimum ||= needsMinimum;
+    column.maximum ||= needsMaximum;
+    needsFixedPointSum ||= Boolean(column.fixedPointSum || column.sum);
+    needsMinimum ||= Boolean(column.minimum);
+    needsMaximum ||= Boolean(column.maximum);
   }
   const chunkCount = chunks.filter(length => length > 0).length;
   const build = (
@@ -396,9 +396,9 @@ export function getCellPyramidExecutionPlan(
     ];
     effectiveColumns.forEach((column, index) => {
       const floatCount =
-        Number(Boolean(column.sumValues && !(index === 0 && scratch.usesTiledScratch))) +
-        Number(Boolean(column.minimums)) +
-        Number(Boolean(column.maximums));
+        Number(Boolean(column.sum && !(index === 0 && scratch.usesTiledScratch))) +
+        Number(Boolean(column.minimum)) +
+        Number(Boolean(column.maximum));
       if (floatCount > 0)
         stageRequirements.push({
           name: `level ${index} float finish`,

@@ -4,10 +4,11 @@
 
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {GPUCPUOperation} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, GPUCPUOperation} from '@luma.gl/graph/gpu-core';
 import typescript from 'typescript';
 import {expect, it} from 'vitest';
 import {getRepositoryCompilerOptions} from '../../analysis-core/doc-program';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import * as analysis from '../../../src/index';
 import * as analysisCore from '../../../src/analysis-core/index';
 import * as computationRecord from '../../../src/computation-record/index';
@@ -38,6 +39,66 @@ import {
   describeOutputs,
   searchGPUAnalysisTasks
 } from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog';
+
+it.each([
+  ['planar', {coordinateSpace: 'planar', metric: 'native'}, true],
+  ['spherical', {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}, true],
+  ['ellipsoidal', {coordinateSpace: 'longitude-latitude', metric: 'ellipsoidal'}, false]
+] as const)('matches GPUPointBuffer constructor admission for %s coordinates', (model, spatialContext, accepted) => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = {
+      points: createTransientView(graph, 'points', 'float32x2', 1),
+      offsets: createTransientView(graph, 'offsets', 'float32x2', 3),
+      parameters: createTransientView(graph, 'parameters', 'float32', 2),
+      verticesPerRing: 3,
+      spatialContext
+    };
+    if (accepted) {
+      expect(() => new geospatialAnalysis.GPUPointBuffer(props)).not.toThrow();
+    } else {
+      expect(() => new geospatialAnalysis.GPUPointBuffer(props)).toThrow(/great-circle metric/);
+    }
+    const matches = queryGPUAnalysisOperators({
+      primaryCapability: 'geospatial-transformation',
+      coordinateModel: model
+    });
+    expect(matches.some(operator => operator.exportName === 'GPUPointBuffer')).toBe(accepted);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('browses all geospatial transformation models without widening the datum transform record', () => {
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(
+      capability => capability.id === 'geospatial-transformation'
+    )?.coordinateModels
+  ).toEqual(['ellipsoidal', 'planar', 'spherical']);
+  expect(
+    getGPUAnalysisOperator({
+      package: '@luma-contributors/analysis/geospatial-analysis',
+      exportName: 'GPUDatumGridTransform'
+    })?.coordinateModels
+  ).toEqual(['ellipsoidal', 'planar']);
+});
+
+it('links the advanced spatial models opportunity to shipped SUR and probit operators', () => {
+  const opportunity = getGPUAnalysisCapabilityCatalog().find(
+    capability => capability.id === 'advanced-spatial-models'
+  );
+  const shipped = ['GPUSeeminglyUnrelatedRegression', 'GPUProbitRegression'];
+  for (const exportName of shipped) {
+    expect(getGPUAnalysisOperator(exportName)?.primaryCapability).toBe(
+      'spatial-inference-and-validation'
+    );
+  }
+  expect(opportunity?.relatedCapabilities).toContain('spatial-inference-and-validation');
+  expect(opportunity?.operators).toEqual([]);
+  expect(opportunity?.summary).toContain('small-sample SUR inference');
+  expect(opportunity?.summary).toContain('constrained spatial maximum-likelihood probit');
+});
 
 it('DST-11 ranks task aliases and keeps upstream tasks outside the analysis census', () => {
   expect(searchGPUAnalysisTasks('find similar pixels')[0]?.identity.exportName).toBe(

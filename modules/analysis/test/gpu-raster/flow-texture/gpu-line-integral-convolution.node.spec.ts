@@ -8,6 +8,7 @@ import {
   getGPULineIntegralConvolutionParameterValues,
   getGPULineIntegralConvolutionUint32ParameterValues,
   GPULineIntegralConvolution,
+  GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH,
   type GPULineIntegralConvolutionProps
 } from '../../../src/raster-analysis/flow-texture/index';
 import {convolveLineIntegralOnCPU} from '../../oracles/line-integral-convolution-cpu';
@@ -31,7 +32,7 @@ function createProps(
     fieldHeight: 4,
     grid: makeGPURasterMetadata({width: 8, height: 6}),
     stepCount: 5,
-    parameters: view('float32', 12),
+    parameters: view('float32', GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH),
     uint32Parameters: view('uint32', 4),
     output: {values: view('float32', 48), speeds: view('float32', 48)},
     ...overrides
@@ -66,21 +67,23 @@ it('GPULineIntegralConvolution validates props and builds deterministic nodes', 
         ...props,
         parameters: createTransientView(graph, 'short', 'float32', 4)
       })
-  ).toThrow(/parameters must contain 12/);
+  ).toThrow(/parameters must contain 16/);
 });
 
 it('LIC parameter helpers pack the documented layout', () => {
   expect(
     Array.from(
-      getGPULineIntegralConvolutionParameterValues({
-        fieldPlacement: {origin: [1, 2], cellSize: [3, 4]},
-        outputPlacement: {origin: [5, 6], cellSize: [7, 8]},
-        stepLength: 0.25,
-        phase: 0.5,
-        period: 8
-      })
+      getGPULineIntegralConvolutionParameterValues(
+        {
+          fieldPlacement: {origin: [1, 2], cellSize: [3, 4]},
+          stepLength: 0.25,
+          phase: 0.5,
+          period: 8
+        },
+        {width: 8, height: 6, affine: [7, 0, 5, 0, 8, 6], pixelInterpretation: 'area'}
+      )
     )
-  ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 0.25, 0, 0.5, 8]);
+  ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 0.25, 0, 0.5, 8, 0, 0, 56, 0]);
   expect(Array.from(getGPULineIntegralConvolutionUint32ParameterValues({seed: 9}))).toEqual([
     9, 0, 0, 0
   ]);
@@ -90,11 +93,10 @@ it('LIC parameter helpers pack the documented layout', () => {
 it('convolveLineIntegralOnCPU smooths along the flow and not across it', () => {
   // Horizontal flow: values along a row are strongly correlated, values down a column are not.
   const field = createUniformField(16, 16, 1, 0);
-  const parameters = getGPULineIntegralConvolutionParameterValues({
-    fieldPlacement: {origin: [0, 0], cellSize: [1, 1]},
-    outputPlacement: {origin: [0, 0], cellSize: [0.25, 0.25]},
-    stepLength: 1
-  });
+  const parameters = getGPULineIntegralConvolutionParameterValues(
+    {fieldPlacement: {origin: [0, 0], cellSize: [1, 1]}, stepLength: 1},
+    makeGPURasterMetadata({width: 64, height: 64, cellSize: 0.25, rowDirection: 'north'})
+  );
   const {values, noise} = convolveLineIntegralOnCPU(field, 64, 64, 10, parameters, 4);
   let alongFlow = 0;
   let acrossFlow = 0;

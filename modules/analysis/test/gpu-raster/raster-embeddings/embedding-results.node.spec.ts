@@ -75,12 +75,12 @@ it('STA-11 status decoder accepts offset byte reads and rejects missing words', 
   );
   const words = new Uint32Array([77, 1, 5, 0, 88]);
   expect(decode(words.subarray(1, 4))).toEqual({
-    executedIterations: 1,
+    iterationCount: 1,
     changedLabels: 5,
     converged: false
   });
   expect(decode(new Uint8Array(words.buffer, 4, 12))).toEqual({
-    executedIterations: 1,
+    iterationCount: 1,
     changedLabels: 5,
     converged: false
   });

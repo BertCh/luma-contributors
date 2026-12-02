@@ -14,6 +14,7 @@ import {
   validateGraphChunkBindingRanges,
   type GraphChunkDispatchViews
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {isPlainRecordPrototype} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Collects trajectory-family view metadata; never visits rows or graph/resource objects. */
 export function getTrajectoryBindingViews(value: object): GraphChunkDispatchViews {
@@ -24,7 +25,7 @@ export function getTrajectoryBindingViews(value: object): GraphChunkDispatchView
     } else if (
       item &&
       typeof item === 'object' &&
-      (Array.isArray(item) || Object.getPrototypeOf(item) === Object.prototype)
+      (Array.isArray(item) || isPlainRecordPrototype(Object.getPrototypeOf(item)))
     ) {
       for (const [name, child] of Object.entries(item))
         visit(child, path ? `${path}.${name}` : name);

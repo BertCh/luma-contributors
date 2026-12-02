@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getVecchiaNuggetFloor, type GPUVecchiaCovariance} from './vecchia-parameters';
 
 /** One evaluation of the Vecchia likelihood and its derivatives at a covariance. */
@@ -338,7 +339,7 @@ export type VecchiaNelderMeadOptions = {
   step?: number;
   /** Log-likelihood to maximize; a non-finite value is treated as very poor. */
   evaluate: (values: readonly number[]) => Promise<number> | number;
-  /** Most evaluations. Default 200. */
+  /** Maximum callback count, a positive safe integer. Defaults to 200. */
   maximumEvaluations?: number;
   /** Stops when the simplex spread in value falls below this. Default 1e-2. */
   tolerance?: number;
@@ -355,6 +356,8 @@ export type VecchiaNelderMeadResult = {
   iterationLimitReached: boolean;
 };
 
+type NelderMeadVertex = {point: number[]; value: number};
+
 /**
  * CPU-driven Nelder-Mead over free per-frame parameters (often log-transformed), for models without
  * a Fisher kernel, such as the space-time likelihood. Each evaluation is one GPU run.
@@ -364,29 +367,43 @@ export async function maximizeVecchiaLogLikelihood(
 ): Promise<VecchiaNelderMeadResult> {
   const {initial, evaluate} = options;
   const maximumEvaluations = options.maximumEvaluations ?? 200;
+  validateCapacity(
+    'maximizeVecchiaLogLikelihood',
+    'maximumEvaluations',
+    maximumEvaluations,
+    1,
+    Number.MAX_SAFE_INTEGER
+  );
   const tolerance = options.tolerance ?? 1e-2;
   const step = options.step ?? 0.5;
   const dimension = initial.length;
   let evaluationCount = 0;
-  const score = async (point: readonly number[]): Promise<number> => {
+  let best: NelderMeadVertex | undefined;
+  const score = async (point: number[]): Promise<NelderMeadVertex | undefined> => {
+    if (evaluationCount >= maximumEvaluations) return undefined;
     evaluationCount++;
     const value = await evaluate(point);
-    return Number.isFinite(value) ? value : -Infinity;
+    const vertex = {point, value: Number.isFinite(value) ? value : -Infinity};
+    if (!best || vertex.value > best.value) best = vertex;
+    return vertex;
   };
-  const simplex: {point: number[]; value: number}[] = [];
-  simplex.push({point: initial.slice(), value: await score(initial)});
+  // Entry validation guarantees room for the initial point.
+  const simplex = [(await score(initial.slice()))!];
   for (let coordinate = 0; coordinate < dimension; coordinate++) {
     const point = initial.slice();
     point[coordinate] += step;
-    simplex.push({point, value: await score(point)});
+    const vertex = await score(point);
+    if (!vertex) break;
+    simplex.push(vertex);
   }
   let converged = false;
-  while (evaluationCount < maximumEvaluations) {
+  search: while (simplex.length === dimension + 1) {
     simplex.sort((first, second) => second.value - first.value);
     if (Math.abs(simplex[0].value - simplex[dimension].value) < tolerance) {
       converged = true;
       break;
     }
+    if (evaluationCount >= maximumEvaluations) break;
     const centroid = new Array<number>(dimension).fill(0);
     for (let vertex = 0; vertex < dimension; vertex++) {
       for (let coordinate = 0; coordinate < dimension; coordinate++) {
@@ -396,36 +413,34 @@ export async function maximizeVecchiaLogLikelihood(
     const worst = simplex[dimension];
     const along = (factor: number): number[] =>
       centroid.map((value, coordinate) => value + factor * (value - worst.point[coordinate]));
-    const reflected = along(1);
-    const reflectedValue = await score(reflected);
-    if (reflectedValue >= simplex[0].value) {
-      const expanded = along(2);
-      const expandedValue = await score(expanded);
-      simplex[dimension] =
-        expandedValue > reflectedValue
-          ? {point: expanded, value: expandedValue}
-          : {point: reflected, value: reflectedValue};
-    } else if (reflectedValue >= simplex[dimension - 1].value) {
-      simplex[dimension] = {point: reflected, value: reflectedValue};
+    const reflected = await score(along(1));
+    if (!reflected) break;
+    if (reflected.value >= simplex[0].value) {
+      const expanded = await score(along(2));
+      if (!expanded) break;
+      simplex[dimension] = expanded.value > reflected.value ? expanded : reflected;
+    } else if (reflected.value >= simplex[dimension - 1].value) {
+      simplex[dimension] = reflected;
     } else {
-      const contracted = along(reflectedValue >= worst.value ? 0.5 : -0.5);
-      const contractedValue = await score(contracted);
-      if (contractedValue > Math.max(reflectedValue, worst.value)) {
-        simplex[dimension] = {point: contracted, value: contractedValue};
+      const contracted = await score(along(reflected.value >= worst.value ? 0.5 : -0.5));
+      if (!contracted) break;
+      if (contracted.value > Math.max(reflected.value, worst.value)) {
+        simplex[dimension] = contracted;
       } else {
         for (let vertex = 1; vertex <= dimension; vertex++) {
           const point = simplex[vertex].point.map(
             (value, coordinate) => (value + simplex[0].point[coordinate]) / 2
           );
-          simplex[vertex] = {point, value: await score(point)};
+          const shrunk = await score(point);
+          if (!shrunk) break search;
+          simplex[vertex] = shrunk;
         }
       }
     }
   }
-  simplex.sort((first, second) => second.value - first.value);
   return {
-    values: simplex[0].point,
-    logLikelihood: simplex[0].value,
+    values: best!.point,
+    logLikelihood: best!.value,
     evaluationCount,
     converged,
     iterationLimitReached: !converged

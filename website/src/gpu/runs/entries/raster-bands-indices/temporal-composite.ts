@@ -37,7 +37,7 @@ export default defineOperationRun({
         operation: OPERATIONS[Math.round(values.operation)],
         output: {
           values: composite.view,
-          counts: counts.view,
+          validCount: counts.view,
           chosenSlice: chosenSlice.view,
           status: status.view
         }

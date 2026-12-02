@@ -109,7 +109,7 @@ it('GPURasterCellStatistics matches the CPU oracle for 64 layers under both noda
           'uint32',
           cellCount
         ),
-        counts: importGraphBuffer(graph, 'out-count', outputBuffers.count, 'uint32', cellCount)
+        validCount: importGraphBuffer(graph, 'out-count', outputBuffers.count, 'uint32', cellCount)
       }
     })
   );

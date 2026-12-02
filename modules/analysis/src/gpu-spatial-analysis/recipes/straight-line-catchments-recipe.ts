@@ -42,7 +42,7 @@ const ID = 'GPUStraightLineCatchmentsRecipe';
 // This recipe wires exactly these six columns, independently of additions to the reducer.
 type CatchmentStatisticsOutput = Pick<
   GPURasterZonalStatisticsOutput,
-  'cellCounts' | 'valueCounts' | 'sums' | 'means' | 'minimums' | 'maximums' | 'status'
+  'cellCount' | 'validCount' | 'sum' | 'mean' | 'minimum' | 'maximum' | 'status'
 >;
 
 /** Native planar distances for the recipe's radius-based stages. */
@@ -178,12 +178,12 @@ function declareStraightLineCatchmentsRecipe<Parameters>(
   const outputs = destinations ?? {};
   const provided = outputs.statistics ?? {};
   const supportedColumns = new Set([
-    'cellCounts',
-    'valueCounts',
-    'sums',
-    'means',
-    'minimums',
-    'maximums',
+    'cellCount',
+    'validCount',
+    'sum',
+    'mean',
+    'minimum',
+    'maximum',
     'status'
   ]);
   for (const name of new Set([
@@ -260,24 +260,24 @@ function declareStraightLineCatchmentsRecipe<Parameters>(
     outputs.status?.overflow ?? provided.status?.overflow
   );
   const statistics = {
-    cellCounts: getOrCreateView(
+    cellCount: getOrCreateView(
       graph,
       `${id}-cell-counts`,
       'uint32',
       zoneCapacity,
-      provided.cellCounts
+      provided.cellCount
     ),
-    valueCounts: getOrCreateView(
+    validCount: getOrCreateView(
       graph,
       `${id}-value-counts`,
       'uint32',
       zoneCapacity,
-      provided.valueCounts
+      provided.validCount
     ),
-    sums: getOrCreateView(graph, `${id}-sums`, 'float32', zoneCapacity, provided.sums),
-    means: getOrCreateView(graph, `${id}-means`, 'float32', zoneCapacity, provided.means),
-    minimums: getOrCreateView(graph, `${id}-minimums`, 'float32', zoneCapacity, provided.minimums),
-    maximums: getOrCreateView(graph, `${id}-maximums`, 'float32', zoneCapacity, provided.maximums),
+    sum: getOrCreateView(graph, `${id}-sums`, 'float32', zoneCapacity, provided.sum),
+    mean: getOrCreateView(graph, `${id}-means`, 'float32', zoneCapacity, provided.mean),
+    minimum: getOrCreateView(graph, `${id}-minimums`, 'float32', zoneCapacity, provided.minimum),
+    maximum: getOrCreateView(graph, `${id}-maximums`, 'float32', zoneCapacity, provided.maximum),
     status: {overflow}
   };
   const band: GPURasterBand =

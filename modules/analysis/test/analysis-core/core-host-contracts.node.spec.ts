@@ -9,6 +9,7 @@ import type {Device} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph, type GraphVectorView} from '@luma.gl/graph/gpu-core';
 import {describe, expect, expectTypeOf, test} from 'vitest';
 import {createGPULocalFrame} from '../../src/analysis-core/contracts/local-frame';
+import {validateGPURecipeStatusPort} from '../../src/analysis-core/contracts/status';
 import {
   defineGPUSpatialParameterSchema,
   packGPUSpatialParameterValues
@@ -692,6 +693,56 @@ describe('VAL-09: compact status preflight', () => {
       device.destroy();
     }
   });
+});
+
+test('recipe status checks declared prototype getters and additional enumerable fields', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const scalar = createTransientView(graph, 'scalar', 'uint32', 1);
+    const multiRow = createTransientView(graph, 'multi-row', 'uint32', 3);
+    let reads = 0;
+    class Status {
+      readonly #row: typeof scalar;
+
+      constructor(row: typeof scalar) {
+        this.#row = row;
+      }
+
+      get count() {
+        reads++;
+        return this.#row;
+      }
+    }
+    const valid = new Status(scalar);
+    expect(() =>
+      validateGPURecipeStatusPort('recipe', {stages: [{stage: 'filter', status: valid}]})
+    ).not.toThrow();
+    expect(reads).toBe(1);
+    expect(() =>
+      validateGPURecipeStatusPort('recipe', {
+        stages: [{stage: 'filter', status: new Status(multiRow)}]
+      })
+    ).toThrow('recipe stage filter count must contain one uint32 row');
+    expect(reads).toBe(2);
+    class GeometryStatus extends Status {
+      get vertexCount() {
+        return multiRow;
+      }
+    }
+    expect(() =>
+      validateGPURecipeStatusPort('recipe', {
+        stages: [{stage: 'geometry', status: new GeometryStatus(scalar)}]
+      })
+    ).toThrow('recipe stage geometry vertexCount must contain one uint32 row');
+    expect(() =>
+      validateGPURecipeStatusPort('recipe', {
+        stages: [{stage: 'filter', status: Object.assign(valid, {extraStatus: multiRow})}]
+      })
+    ).toThrow('recipe stage filter extraStatus must contain one uint32 row');
+  } finally {
+    device.destroy();
+  }
 });
 
 describe('VAL-14: numeric validation does not coerce', () => {

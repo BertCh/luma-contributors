@@ -9,8 +9,10 @@ import {getGeneralGProductMomentNodes} from './general-g-product-moments';
 import {getGearyPairDeviationNodes} from './geary-pair-deviations';
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {snapshotWeightsDescription} from '../spatial-weights/weights-construction-snapshot';
-import {snapshotSpatialAutocorrelationProps} from '../spatial-autocorrelation/spatial-autocorrelation-construction';
+import {
+  getWeightsPortKeys,
+  snapshotWeightsDescription
+} from '../spatial-weights/weights-construction-snapshot';
 
 import {
   createTransientView,
@@ -277,12 +279,34 @@ function snapshotGlobalSpatialStatisticsProps(inputProps: GPUGlobalSpatialStatis
     'analyticAlternative',
     'output'
   ]);
-  const analyticAlternative = props.analyticAlternative;
-  const weights = snapshotWeightsDescription(props.weights);
+  const output = captureConstructionFields(props.output, [
+    'summary',
+    'joinCounts',
+    'counts',
+    'status'
+  ]);
+  const statusFields = ['overflow', 'candidateOverflow', 'invalidCount'] as const;
+  const {status} = output;
+  if (status) {
+    const supported: readonly PropertyKey[] = statusFields;
+    for (const field of getWeightsPortKeys(status)) {
+      if (supported.includes(field)) continue;
+      validateRequirement(
+        props.id ?? 'global-spatial-statistics',
+        Reflect.get(status, field) === undefined,
+        `output.status.${String(field)} has no writer`
+      );
+    }
+  }
   return Object.freeze({
-    ...snapshotSpatialAutocorrelationProps(props),
-    weights,
-    analyticAlternative
+    ...props,
+    weights: snapshotWeightsDescription(props.weights),
+    analyticAlternative: props.analyticAlternative,
+    ...(props.statistics ? {statistics: Object.freeze([...props.statistics])} : {}),
+    output: Object.freeze({
+      ...output,
+      ...(status ? {status: captureConstructionFields(status, statusFields)} : {})
+    })
   });
 }
 

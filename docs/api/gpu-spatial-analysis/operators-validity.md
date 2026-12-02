@@ -91,10 +91,8 @@ graph.add(new GPUSegmentIntersection({
 
 ### `GPUGeometryValidity`
 
-Point and line inputs are single-part feature ports. Multipart point/line `featureOffsets` are
-rejected before output row validation; use feature-aware joins or measures when grouping is needed.
-
-Computes per-feature diagnostic issue codes and optional nonzero-usable validity for polygons, lines or points.
+Computes diagnostic issue codes and optional nonzero-usable validity for polygons, lines or points.
+Multipart point and line inputs produce one row per logical feature, with issue bits combined across its parts.
 
 ::lens{scenario=gpu-spatial-analysis.geometry-validity rung=result caption="102 park polygons shaded by their issue codes; the orientation convention is ignored."}
 
@@ -258,8 +256,9 @@ for booleans), all in the `output` bag: `isSimple`, `isRing`, `isClosed`, `isCcw
   intersects, contains, within, covers, coveredBy, touches, crosses, overlaps and containsProperly;
   uncertain results are suppressed. Valid empty operands retain their exterior cells: two empty
   features give `FFFFFFFF2` (packed `196608`) and topological equality 1; empty/open-line pairs
-  give `FFFFFF102` (`221184`), and the reverse gives `FF1FF0FF2` (`197664`). Invalid pairs remain
-  suppressed to zero. These outputs add work only when requested. Writable columns, including
+  give `FFFFFF102` (`221184`), and the reverse gives `FF1FF0FF2` (`197664`). Reversed or
+  out-of-bounds offset windows invalidate the pair and suppress both matrix and named predicates to
+  zero. Equal adjacent offsets represent valid empty windows. These outputs add work only when requested. Writable columns, including
   diagnostics and named predicates, must have disjoint logical byte ranges. Columns written in
   separate passes may share adjacent words (for example `topological.equals` at byte 0 and
   `topological.touches` at byte 4). Co-bound writable columns must also have disjoint aligned
@@ -314,6 +313,8 @@ choose the lowest original partner row, so spatial sorting cannot change the wit
 collapsed parts at x=`0,1,-1`, the winning row is 0 and the line is `[0,0,1,0]` with either sort mode.
 The diagonal tie at `(0,0)`, `(1,1)`, `(-1,-1)` likewise selects `[0,0,1,1]` with distance
 `sqrt(2)` under either sort mode; conservative squared BVH bounds retain equal-distance candidates.
+For extreme magnitudes, the segment probe forms the perpendicular determinant directly from the
+stored coordinates so rounded endpoint differences cannot erase a representable separation.
 
 Measures the smallest distance a single vertex could move before each feature becomes invalid, and which vertex sets it.
 
@@ -321,11 +322,13 @@ Measures the smallest distance a single vertex could move before each feature be
 
 Maximum: `geometry.positions` has at most `getGPUSegmentIntersectionMaximumVertexCount(device)` (4,194,304 on a default device) rows, because the 32-byte segment table per vertex must fit one 128 MiB binding.
 
-`leafCapacity` (optional, a power of two) sets the BVH leaf slots over the segments and defaults to the next
-power of two of the vertex count, which never overflows. A smaller value drops the trailing segments from the BVH
-(in Morton order when `spatialSort` is on), so clearances may come out too large. To detect this, pass
-`output.status.candidateOverflow`, a one-row `uint32` view that receives `1` when segments were dropped and `0`
-otherwise. Without that view an undersized `leafCapacity` is silent.
+`leafCapacity` (optional, a power of two) sets the BVH leaf slots and defaults to the next power of
+two of the vertex count. Construction requires `output.status.candidateOverflow` when
+`leafCapacity < geometry.positions.length`. The view is optional at full capacity. This one-row
+`uint32` view receives `1` when a BVH drops trailing candidates (in Morton order when
+`spatialSort` is on), so the reported clearance may be too large. Otherwise it receives `0`.
+Writable output views must have disjoint logical byte ranges. Feature columns written together
+must also have disjoint aligned binding ranges.
 
 Planar only: a longitude/latitude `spatialContext` throws at construction; project first with
 `createGPULocalFrame` and `GPULocalFrameProjection`. It measures distance, so `local-lambert-equal-area` frames throw.
@@ -412,6 +415,6 @@ Parameter-buffer settings packed by `getGPUCoverageValidityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `gapWidth` | `number` | Largest gap, in position units, that counts as an error: Shapely `gap_width`. Two segments of different polygons that run nearly parallel within this distance are reported. `0` disables gap detection. Must be finite and non-negative. |
+| `gapWidth` | `number` | Largest gap, in position units, that counts as an error: Shapely `gap_width`. Two segments of different polygons that run nearly parallel within this distance are reported. `0` disables gap detection. Must be non-negative and encode as a finite float32 value. |
 
 {/* /parameters */}

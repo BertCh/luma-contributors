@@ -54,7 +54,14 @@ export type GPUSegregationDecompositionProps = {
   supportId: string;
   counterfactualMethod: string;
   /** Paired within-support baseline/final label exchange, assuming exchangeability of the two labels. */
-  randomization?: {replicates: number; seed: number; swaps?: GraphDataView<'uint32'>};
+  randomization?: {replicates: number} & (
+    | {seed: number; swaps?: undefined}
+    | {
+        swaps: GraphDataView<'uint32'>;
+        /** Ignored when a swap mask is supplied. */
+        seed?: number;
+      }
+  );
   /**
    * Caller-owned result views. Any view that is absent is a graph-owned transient view, as before.
    * Formats and lengths are those of {@link GPUSegregationDecompositionOutput}.
@@ -62,53 +69,87 @@ export type GPUSegregationDecompositionProps = {
   output?: Partial<GPUSegregationDecompositionOutput>;
 };
 
-/** Two-factor Shapley decomposition of the dissimilarity-index change, without randomization inference. */
+type SegregationRandomizationProvenance = {
+  replicates: number;
+  nullModel: 'paired-support-label-exchange';
+  pValue: 'two-sided-plus-one';
+} & (
+  | {source: 'generated'; generator: 'Philox4x32-10'; seed: number}
+  | {
+      source: 'supplied';
+      /** Live graph view. Replay requires the swap mask contents used for that submission. */
+      swaps: GraphDataView<'uint32'>;
+    }
+);
+
+/** Two-factor Shapley decomposition of the dissimilarity-index change with optional randomization inference. */
 export function addSegregationDecompositionRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUSegregationDecompositionProps
 ) {
-  const id = props.id ?? 'segregation-decomposition';
+  const {
+    id: recipeId,
+    populations: inputPopulations,
+    supportId,
+    counterfactualMethod,
+    randomization: randomizationOptions,
+    output: outputDestinations
+  } = props;
+  const id = recipeId ?? 'segregation-decomposition';
   // Every rejection happens here, before the first graph.add (RCP-101).
   validateRequirement(
     id,
-    Array.isArray(props.populations) && props.populations.length === 4,
+    Array.isArray(inputPopulations) && inputPopulations.length === 4,
     'populations must have 4 entries'
   );
-  const count = props.populations[0].length;
+  const populations = [...inputPopulations] as const;
+  const count = populations[0].length;
   validateRequirement(id, count > 0, 'populations must have at least 1 row');
-  for (const population of props.populations) {
+  for (const population of populations) {
     validateSinglePackedView(population, ['float32x2'], `${id} populations entry`);
     validateViewLength(id, 'populations entry', population, count);
   }
-  validateRequirement(id, props.supportId.length > 0, 'supportId must not be empty');
+  validateRequirement(id, supportId.length > 0, 'supportId must not be empty');
   validateRequirement(
     id,
-    props.counterfactualMethod.length > 0,
+    counterfactualMethod.length > 0,
     'counterfactualMethod must not be empty'
   );
-  const options = props.randomization;
-  if (options) {
+  let randomizationProvenance: SegregationRandomizationProvenance | undefined;
+  if (randomizationOptions) {
+    // `seed` is read only on the generated-swaps route; a supplied mask fixes every exchange.
+    const {replicates, swaps} = randomizationOptions;
     validateCapacity(
       id,
       'randomization.replicates',
-      options.replicates,
+      replicates,
       1,
       SEGREGATION_DECOMPOSITION_MAXIMUM_REPLICATES
     );
-    validateCapacity(
-      id,
-      'randomization.seed',
-      options.seed,
-      0,
-      SEGREGATION_DECOMPOSITION_MAXIMUM_SEED
-    );
-    if (options.swaps) {
-      validateSinglePackedView(options.swaps, ['uint32'], `${id} randomization.swaps`);
-      validateViewLength(id, 'randomization.swaps', options.swaps, count * options.replicates);
+    const inferenceMetadata = {
+      replicates,
+      nullModel: 'paired-support-label-exchange',
+      pValue: 'two-sided-plus-one'
+    } as const;
+    if (swaps === undefined) {
+      const {seed} = randomizationOptions;
+      validateCapacity(id, 'randomization.seed', seed, 0, SEGREGATION_DECOMPOSITION_MAXIMUM_SEED);
+      randomizationProvenance = {
+        ...inferenceMetadata,
+        source: 'generated',
+        generator: 'Philox4x32-10',
+        seed
+      };
+    } else {
+      validateSinglePackedView(swaps, ['uint32'], `${id} randomization.swaps`);
+      validateViewLength(id, 'randomization.swaps', swaps, count * replicates);
+      randomizationProvenance = {...inferenceMetadata, source: 'supplied', swaps};
     }
   }
-  validateGraphViewsBelongToGraph(id, graph, [...props.populations, options?.swaps]);
-  const output = captureUrbanLandscapeDestinations(id, {output: props.output}, [
+  const swaps =
+    randomizationProvenance?.source === 'supplied' ? randomizationProvenance.swaps : undefined;
+  validateGraphViewsBelongToGraph(id, graph, [...populations, swaps]);
+  const output = captureUrbanLandscapeDestinations(id, {output: outputDestinations}, [
     'indices',
     'validity',
     'decomposition',
@@ -116,11 +157,11 @@ export function addSegregationDecompositionRecipe<Parameters>(
     'inference'
   ]);
   const inputs = {
-    baseline: props.populations[0],
-    compositionOnly: props.populations[1],
-    spatialOnly: props.populations[2],
-    final: props.populations[3],
-    swaps: options?.swaps
+    baseline: populations[0],
+    compositionOnly: populations[1],
+    spatialOnly: populations[2],
+    final: populations[3],
+    swaps
   };
   validateUrbanLandscapeRecipeViews(
     graph,
@@ -130,12 +171,12 @@ export function addSegregationDecompositionRecipe<Parameters>(
       indices: {view: output?.indices, format: 'float32', length: 4},
       validity: {view: output?.validity, format: 'uint32', length: 4},
       decomposition: {view: output?.decomposition, format: 'float32x4', length: 1},
-      ...(options
+      ...(randomizationProvenance
         ? ({
             distribution: {
               view: output?.distribution,
               format: 'float32',
-              length: options.replicates
+              length: randomizationProvenance.replicates
             },
             inference: {view: output?.inference, format: 'float32x4', length: 1}
           } as const)
@@ -144,7 +185,7 @@ export function addSegregationDecompositionRecipe<Parameters>(
     [
       {reads: {}, writes: {indices: output?.indices, validity: output?.validity}},
       {reads: {indices: output?.indices}, writes: {decomposition: output?.decomposition}},
-      ...(options
+      ...(randomizationProvenance
         ? [
             {
               reads: {baseline: inputs.baseline, final: inputs.final, swaps: inputs.swaps},
@@ -182,7 +223,7 @@ export function addSegregationDecompositionRecipe<Parameters>(
         invocationCount: count,
         declarations: IS_FINITE_VALUE_WGSL,
         bindings: [
-          {name: 'population', view: props.populations[scenario], type: 'f32', access: 'read'},
+          {name: 'population', view: populations[scenario], type: 'f32', access: 'read'},
           {name: 'focal', view: focal, type: 'f32', access: 'read_write'},
           {name: 'complement', view: complement, type: 'f32', access: 'read_write'},
           {name: 'invalidUnits', view: invalidUnits, type: 'u32', access: 'read_write'}
@@ -280,12 +321,17 @@ writeOutput(0u,vec4<f32>(change,composition,spatial,change-composition-spatial))
   let randomization:
     | {distribution: GraphDataView<'float32'>; inference: GraphDataView<'float32x4'>}
     | undefined;
-  if (options) {
+  if (randomizationProvenance) {
+    const {replicates} = randomizationProvenance;
+    const swapExpression =
+      randomizationProvenance.source === 'generated'
+        ? `philox4x32(vec4<u32>(unit,replicate,0u,0u),vec2<u32>(${randomizationProvenance.seed}u,${PHILOX_PURPOSES.segregationPairedExchange.id}u)).x & 1u`
+        : `swaps[swapsOffset+replicate*${count}u+unit]`;
     const distribution = getRecipeView(
       graph,
       `${id}-randomization`,
       'float32',
-      options.replicates,
+      replicates,
       output?.distribution
     );
     const inference = getRecipeView(graph, `${id}-inference`, 'float32x4', 1, output?.inference);
@@ -294,18 +340,18 @@ writeOutput(0u,vec4<f32>(change,composition,spatial,change-composition-spatial))
       createRecipeKernelNode(graph, {
         id: `${id}-paired-randomization`,
         operation: id,
-        invocationCount: options.replicates + 1,
+        invocationCount: replicates + 1,
         declarations:
           IS_FINITE_VALUE_WGSL +
           PHILOX_WGSL +
           `
-fn swapAt(unit:u32,replicate:u32)->u32{return ${options.swaps ? 'swaps[swapsOffset+replicate*' + count + 'u+unit]' : 'philox4x32(vec4<u32>(unit,replicate,0u,0u),vec2<u32>(' + options.seed + 'u,' + PHILOX_PURPOSES.segregationPairedExchange.id + 'u)).x & 1u'};}
+fn swapAt(unit:u32,replicate:u32)->u32{return ${swapExpression};}
 fn populationAt(unit:u32,scenario:u32,swap:u32)->vec2<f32>{let first=vec2<f32>(baseline[baselineOffset+2u*unit],baseline[baselineOffset+2u*unit+1u]);let second=vec2<f32>(finalPopulation[finalPopulationOffset+2u*unit],finalPopulation[finalPopulationOffset+2u*unit+1u]);return select(first,second,(swap!=0u)!=(scenario!=0u));}`,
         bindings: [
-          {name: 'baseline', view: props.populations[0], type: 'f32', access: 'read'},
-          {name: 'finalPopulation', view: props.populations[3], type: 'f32', access: 'read'},
-          ...(options.swaps
-            ? [{name: 'swaps', view: options.swaps, type: 'u32' as const, access: 'read' as const}]
+          {name: 'baseline', view: inputs.baseline, type: 'f32', access: 'read'},
+          {name: 'finalPopulation', view: inputs.final, type: 'f32', access: 'read'},
+          ...(swaps
+            ? [{name: 'swaps', view: swaps, type: 'u32' as const, access: 'read' as const}]
             : []),
           {name: 'output', view: distribution, type: 'f32', access: 'read_write'},
           {name: 'serialObserved', view: serialObserved, type: 'f32', access: 'read_write'}
@@ -317,7 +363,7 @@ fn populationAt(unit:u32,scenario:u32,swap:u32)->vec2<f32>{let first=vec2<f32>(b
         // swap, or swaps of units whose baseline and final rows are equal) ties it bit for bit
         // (URB-101). The tree-reduced indices differ from serial sums by a few float32 ulps.
         body: `var values=vec2<f32>(0.0);var valid=true;var totals0=vec2<f32>(0.0);var totals1=vec2<f32>(0.0);
-let exchange=index<${options.replicates}u;let replicate=min(index,${options.replicates - 1}u);
+let exchange=index<${replicates}u;let replicate=min(index,${replicates - 1}u);
 for(var unit=0u;unit<${count}u;unit++){let swap=select(0u,swapAt(unit,replicate),exchange);valid=valid&&swap<=1u;let population0=populationAt(unit,0u,swap);let population1=populationAt(unit,1u,swap);valid=valid&&all(population0>=vec2<f32>(0.0))&&isFiniteValue(population0.x)&&isFiniteValue(population0.y)&&all(population1>=vec2<f32>(0.0))&&isFiniteValue(population1.x)&&isFiniteValue(population1.y);totals0+=population0;totals1+=population1;}
 valid=valid&&all(totals0>vec2<f32>(0.0))&&isFiniteValue(totals0.x)&&isFiniteValue(totals0.y)&&all(totals1>vec2<f32>(0.0))&&isFiniteValue(totals1.x)&&isFiniteValue(totals1.y);
 for(var unit=0u;unit<${count}u;unit++){let swap=select(0u,swapAt(unit,replicate),exchange);let shares0=populationAt(unit,0u,swap)/totals0;let shares1=populationAt(unit,1u,swap)/totals1;values.x+=0.5*abs(shares0.x-shares0.y);values.y+=0.5*abs(shares1.x-shares1.y);}
@@ -326,17 +372,12 @@ if(exchange){output[outputOffset+index]=value;}else{serialObserved[serialObserve
       })
     );
     // Valid and extreme replicates are counted by reductions over per-replicate flags.
-    const validReplicates = createTransientView(
-      graph,
-      `${id}-valid-flags`,
-      'uint32',
-      options.replicates
-    );
+    const validReplicates = createTransientView(graph, `${id}-valid-flags`, 'uint32', replicates);
     const extremeReplicates = createTransientView(
       graph,
       `${id}-extreme-flags`,
       'uint32',
-      options.replicates
+      replicates
     );
     const validTotal = createTransientView(graph, `${id}-valid-total`, 'uint32', 1);
     const extremeTotal = createTransientView(graph, `${id}-extreme-total`, 'uint32', 1);
@@ -344,7 +385,7 @@ if(exchange){output[outputOffset+index]=value;}else{serialObserved[serialObserve
       createRecipeKernelNode(graph, {
         id: `${id}-randomization-flags`,
         operation: id,
-        invocationCount: options.replicates,
+        invocationCount: replicates,
         declarations: IS_FINITE_VALUE_WGSL,
         bindings: [
           {name: 'serialObserved', view: serialObserved, type: 'f32', access: 'read'},
@@ -390,7 +431,7 @@ extremeFlags[extremeFlagsOffset+index]=u32(valid&&abs(value)>=abs(observed));`
         body: `let observed=indices[indicesOffset+3u]-indices[indicesOffset];
 let valid=validTotal[validTotalOffset];
 let extreme=extremeTotal[extremeTotalOffset];
-let complete=valid==${options.replicates}u&&isFiniteValue(observed);
+let complete=valid==${replicates}u&&isFiniteValue(observed);
 let missing=bitcast<f32>(0x7fc00000u | (index & 0u));
 output[outputOffset]=observed;
 output[outputOffset+1u]=select(missing,f32(extreme+1u)/f32(valid+1u),complete);
@@ -404,20 +445,12 @@ output[outputOffset+3u]=f32(extreme);`
     outputs: {indices, validity, decomposition},
     randomization,
     provenance: {
-      supportId: props.supportId,
-      counterfactualMethod: props.counterfactualMethod,
-      populations: props.populations,
+      supportId,
+      counterfactualMethod,
+      populations,
       statistic: 'dissimilarity' as const,
       decomposition: 'two-factor-shapley' as const,
-      randomization: props.randomization
-        ? {
-            seed: props.randomization.seed,
-            replicates: props.randomization.replicates,
-            nullModel: 'paired-support-label-exchange',
-            pValue: 'two-sided-plus-one',
-            generator: 'Philox4x32-10'
-          }
-        : undefined
+      randomization: randomizationProvenance
     }
   };
 }

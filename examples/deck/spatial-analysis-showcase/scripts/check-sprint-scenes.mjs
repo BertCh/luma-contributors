@@ -11,6 +11,7 @@ import {PNG} from 'pngjs';
 
 import {collectPageDiagnostics, probeWebGPU} from '../../../../scripts/playwright/collect-page-diagnostics.mjs';
 import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-playwright-launch-options.mjs';
+import {resolveExampleUrl} from '../../../../scripts/playwright/resolve-example-url.mjs';
 
 const DEFAULT_URL = 'http://127.0.0.1:5312/';
 const DEFAULT_OUTPUT = '/tmp/spatial-analysis-showcase-check';
@@ -35,10 +36,12 @@ if (options.help) {
   printHelp();
   process.exit(0);
 }
+options.url = resolveExampleUrl(options.url, options.base).toString();
 
 const outputDirectory = path.resolve(options.output);
 await mkdir(outputDirectory, {recursive: true});
-const buildEvidenceResponse = await fetch(new URL('build-evidence.json', options.url));
+const buildEvidenceUrl = new URL('build-evidence.json', options.url);
+const buildEvidenceResponse = await fetch(buildEvidenceUrl);
 const buildEvidence = buildEvidenceResponse.ok && buildEvidenceResponse.headers.get('content-type')?.includes('json')
   ? await buildEvidenceResponse.json()
   : null;
@@ -87,7 +90,7 @@ try {
 
 let bundleUnchanged = null;
 if (buildEvidence) {
-  const finalBuildEvidence = await (await fetch(new URL('build-evidence.json', options.url))).json();
+  const finalBuildEvidence = await (await fetch(buildEvidenceUrl)).json();
   bundleUnchanged = finalBuildEvidence.bundleSha256 === buildEvidence.bundleSha256;
   failed ||= !bundleUnchanged;
   if (!bundleUnchanged) console.error('The served bundle changed during verification; rerun against one build.');
@@ -630,6 +633,7 @@ function getCanvasPixelEvidence(screenshotBuffer, canvasBounds) {
 function parseArguments(argumentsList) {
   const parsed = {
     url: DEFAULT_URL,
+    base: undefined,
     scenes: DEFAULT_SCENES,
     output: DEFAULT_OUTPUT,
     expectedLidarVoxels: DEFAULT_LIDAR_EXPECTED_VOXELS,
@@ -644,6 +648,10 @@ function parseArguments(argumentsList) {
     else if (argument === '--mobile') parsed.mobile = true;
     else if (argument === '--url') parsed.url = argumentsList[++index];
     else if (argument.startsWith('--url=')) parsed.url = argument.slice('--url='.length);
+    else if (argument === '--base') {
+      parsed.base = argumentsList[++index];
+      if (parsed.base === undefined) throw new Error('--base requires a path.');
+    } else if (argument.startsWith('--base=')) parsed.base = argument.slice('--base='.length);
     else if (argument === '--scenes') parsed.scenes = parseSceneList(argumentsList[++index]);
     else if (argument.startsWith('--scenes=')) parsed.scenes = parseSceneList(argument.slice('--scenes='.length));
     else if (argument === '--output') parsed.output = argumentsList[++index];
@@ -665,6 +673,7 @@ function printHelp() {
 
 Options:
   --url <url>            Showcase origin or entry URL (default: ${DEFAULT_URL})
+  --base <path>          Site path (default: / for an origin URL; overrides an entry path)
   --scenes <ids>         Comma-separated story scene ids (default: sprint scenes)
   --all                 Discover and check every story in the served atlas
   --mobile              Also capture and check a 390-pixel mobile story layout

@@ -13,6 +13,7 @@ import {
   addVisibilityGraphRecipe,
   addBuildingTessellationRecipe,
   addPatchProximityRecipe,
+  type GPUPatchProximityOutput,
   type GPUVisibilityGraphProps,
   type GPUVisibilityGraphAdjacencyCSRProps,
   type GPUVisibilityGraphAdjacencyCSROutput,
@@ -122,6 +123,16 @@ function checkRasterDestinationTypes(
   return {missing, incomplete, complete};
 }
 
+function checkPatchProximityDestinationTypes(
+  graph: GPUCommandGraph,
+  props: GPUPatchProximityProps,
+  metrics: GPUPatchProximityOutput['metrics']
+) {
+  addPatchProximityRecipe(graph, {...props, output: {metrics}});
+  // @ts-expect-error Reference proximity has no class-level metrics destination.
+  addPatchProximityRecipe(graph, {...props, output: {classMetrics: metrics}});
+}
+
 function checkNetworkReferenceType(graph: GPUCommandGraph, props: GPUVisibilityGraphProps) {
   const result = addNetworkVisibilityGraphRecipe(graph, {...props, mode: 'reference'});
   expectTypeOf(result.outputs.adjacency).not.toBeAny();
@@ -141,5 +152,6 @@ it('ENT-14 qualified adjacency and network contracts expose their respective out
   expectTypeOf(checkDispatchTypes).toBeFunction();
   expectTypeOf(checkLiteralTypes).toBeFunction();
   expectTypeOf(checkRasterDestinationTypes).toBeFunction();
+  expectTypeOf(checkPatchProximityDestinationTypes).toBeFunction();
   expectTypeOf(checkNetworkReferenceType).toBeFunction();
 });

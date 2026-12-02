@@ -4,15 +4,15 @@
 
 import {describe, expect, it} from 'vitest';
 import * as arrow from 'apache-arrow';
-import {prepareNativeGeoArrowSource} from '../../../../examples/deck/kepler-compute/src/geometry-preparation/geometry-native-geoarrow';
+import {
+  prepareNativeGeoArrowSource,
+  type NativeGeoArrowEncoding
+} from '../../../../examples/deck/kepler-compute/src/geometry-preparation/geometry-native-geoarrow';
 import {
   prepareKeplerGeometrySourceFromArrow,
   type PreparedKeplerGeometrySource
 } from '../../../../examples/deck/kepler-compute/src/geometry-preparation/geometry-gpu-vectors';
-import {
-  convertGeoArrowVectorToInterleaved,
-  type GeoArrowNativeEncoding
-} from '@luma.gl/graph/arrow';
+import {convertGeoArrowVectorToInterleaved} from '@luma.gl/graph/arrow';
 
 const SQUARE = [
   [0, 0, 5],
@@ -28,7 +28,7 @@ const HOLE = [
 ];
 
 type Fixture = {
-  encoding: GeoArrowNativeEncoding;
+  encoding: NativeGeoArrowEncoding;
   depth: number;
   rows: unknown[];
 };
@@ -148,7 +148,7 @@ function toComparable(source: PreparedKeplerGeometrySource) {
 
 function expectFastEqualsGeneric(
   vector: arrow.Vector,
-  encoding: GeoArrowNativeEncoding,
+  encoding: NativeGeoArrowEncoding,
   dimension: 'xy' | 'xyz',
   fp64 = false
 ) {

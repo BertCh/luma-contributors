@@ -4,7 +4,120 @@
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {GPUMultiscaleGeographicallyWeightedRegression} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-multiscale-geographically-weighted-regression';
+import {
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+
+function createSnapshotFixture(graph: GPUCommandGraph) {
+  return {
+    id: 'mgwr-snapshot',
+    positions: createTransientView(graph, 'positions', 'float32x2', 8),
+    predictors: createTransientView(graph, 'predictors', 'float32', 8),
+    response: createTransientView(graph, 'response', 'float32', 8),
+    parameters: createTransientView(graph, 'parameters', 'float32', 3),
+    predictorCount: 1,
+    maximumIterations: 1,
+    output: {
+      coefficients: createTransientView(graph, 'coefficients', 'float32', 16),
+      fitted: createTransientView(graph, 'fitted', 'float32', 8),
+      status: {
+        codes: createTransientView(graph, 'codes', 'uint32', 8),
+        iterationCount: createTransientView(graph, 'iterations', 'uint32', 1)
+      }
+    },
+    inference: {
+      output: {
+        standardErrors: createTransientView(graph, 'standard-errors', 'float32', 16),
+        effectiveParameters: createTransientView(graph, 'effective-parameters', 'float32', 2),
+        summary: createTransientView(graph, 'summary', 'float32', 4),
+        status: createTransientView(graph, 'inference-status', 'uint32', 1)
+      }
+    }
+  };
+}
+
+it('publishes to the fitted view validated at construction', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const props = createSnapshotFixture(graph);
+    const {fitted} = props.output;
+    const contributor = new GPUMultiscaleGeographicallyWeightedRegression(props);
+    props.output.fitted = props.response;
+    contributor.getCommandNodes(graph);
+    const publish = getWGSLKernelNodeRecord(graph, `${contributor.id}-publish`)!;
+    expect(publish.bindings.find(binding => binding.name === 'fitted')?.view === fitted).toBe(true);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('reads declared getters once and retains the grid and nested settings', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const props = createSnapshotFixture(graph);
+    const grid: [number, number] = [2, 3];
+    let gridReads = 0;
+    let fittedReads = 0;
+    const {fitted, status} = props.output;
+    const inferenceOutput = props.inference.output;
+    const bandwidthSelection = {criterion: 'AICc' as const, searchMethod: 'finite-grid' as const};
+    const contributor = new GPUMultiscaleGeographicallyWeightedRegression({
+      ...props,
+      kernel: 'bisquare',
+      get indexGridSize() {
+        gridReads++;
+        return grid;
+      },
+      bandwidthSelection,
+      bandwidthCandidates: createTransientView(graph, 'bandwidth-candidates', 'float32', 2),
+      bandwidthCandidateCount: 1,
+      output: {
+        ...props.output,
+        get fitted() {
+          fittedReads++;
+          return fitted;
+        }
+      }
+    });
+    grid[0] = 0;
+    status.codes = createTransientView(graph, 'replacement-codes', 'uint32', 8);
+    inferenceOutput.standardErrors = props.output.coefficients;
+    const nodes = contributor.getCommandNodes(graph);
+    expect([gridReads, fittedReads]).toEqual([1, 1]);
+    expect(contributor.props.indexGridSize).toEqual([2, 3]);
+    expect(contributor.props.output.status.codes === status.codes).toBe(false);
+    expect(
+      contributor.props.inference?.output.standardErrors === inferenceOutput.standardErrors
+    ).toBe(false);
+    expect(contributor.props.bandwidthSelection).toEqual(bandwidthSelection);
+    expect(contributor.props.bandwidthSelection === bandwidthSelection).toBe(false);
+    expect(nodes.some(node => node.id === `${contributor.id}-full-inference-publish`)).toBe(true);
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each(['own', 'inherited'])('rejects overlapping %s inference output fields', location => {
+  const device = createNullWebGPUDevice();
+  try {
+    const props = createSnapshotFixture(new GPUCommandGraph(device));
+    props.inference.output.standardErrors = props.output.coefficients;
+    if (location === 'inherited') {
+      props.inference.output = Object.create(props.inference.output);
+    }
+    expect(() => new GPUMultiscaleGeographicallyWeightedRegression(props)).toThrow(
+      /mgwr-snapshot.*coefficients and inference\.output\.standardErrors logical writable byte ranges must not overlap/
+    );
+  } finally {
+    device.destroy();
+  }
+});
 
 for (const [port, required] of [
   ['coefficients', 6],

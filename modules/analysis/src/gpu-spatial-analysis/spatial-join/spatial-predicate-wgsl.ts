@@ -356,7 +356,7 @@ export function forEachEdge(
   }`;
 }
 
-/** Exact fallback for polygon pieces whose distinct crossings collapse to the same f32 value. */
+/** Exact fallback for polygon pieces whose f32 projections cannot resolve the piece. */
 function getProjectivePolygonWGSL(side: SpatialPredicateSide): string {
   const prefix = side.prefix;
   return `
@@ -394,6 +394,18 @@ fn ${prefix}ProjectiveLocate(query: SpatialQuery, a: vec2f, b: vec2f, forward: b
   return select(0u, 1u, inside);
 }
 fn ${prefix}NeedsExactPieces(a: vec2f, b: vec2f, feature: u32) -> bool {
+  // Collinear breaks and coverage divide by the squared length. Check the upper
+  // limit with half the direction so even subtracting opposite finite extremes is safe.
+  let halfDirection = b * 0.5 - a * 0.5;
+  if (max(abs(halfDirection.x), abs(halfDirection.y)) >= ${getWGSLFloatLiteral(2 ** 63)}) { return true; }
+  let halfLengthSquared = dot(halfDirection, halfDirection);
+  if (halfLengthSquared >= ${getWGSLFloatLiteral(2 ** 126)}) { return true; }
+  let minimumNormal = ${getWGSLFloatLiteral(2 ** -126)};
+  if (halfLengthSquared < minimumNormal) {
+    let direction = b - a;
+    // Subnormal divisors may be flushed to zero.
+    if (dot(direction, direction) < minimumNormal) { return true; }
+  }
   var parameters: array<f32, 24>;
   var starts: array<vec2f, 24>;
   var ends: array<vec2f, 24>;
@@ -581,8 +593,7 @@ fn ${p}PieceCode(a: vec2f, b: vec2f, f: u32, t0: f32) -> u32 {
 }
 // Bit 0: segment a-b lies in the closed polygon. Bit 1: part of it lies strictly inside.
 fn ${p}SegmentWithin(a: vec2f, b: vec2f, f: u32) -> u32 {
-  let ab = b - a;
-  if (dot(ab, ab) == 0.0) {
+  if (a.x == b.x && a.y == b.y) {
     let location = ${p}Locate(a, f);
     return select(0u, select(1u, 3u, location == 1u), location != 0u);
   }

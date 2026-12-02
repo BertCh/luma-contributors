@@ -11,7 +11,10 @@ import {
 } from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUIsobandRings} from '../../../src/raster-analysis/isolines/gpu-isoband-rings';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
-import {getGPUIsobandsParameterValues} from '../../../src/raster-analysis/isolines/isobands-parameters';
+import {
+  getGPUIsobandsParameterValues,
+  GPU_ISOBANDS_PARAMETER_LENGTH
+} from '../../../src/raster-analysis/isolines/isobands-parameters';
 import {
   createInputBuffer,
   createOutputBuffer,
@@ -22,6 +25,7 @@ import {
 import {buildIsobandTrianglesOnCPU, type IsobandsScene} from './isobands-oracle';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {AnalysisRig} from '../../gpu-spatial-analysis/catchment-accessibility/rig';
+import {makeContourTestGrid} from './isolines-oracle';
 
 it('distinguishes truncated boundary edges from final ring capacity and recovers with enough edges', async () => {
   const device = await getWebGPUTestDevice();
@@ -57,8 +61,8 @@ it('distinguishes truncated boundary edges from final ring capacity and recovers
             breaks: rig.input(new Float32Array([0.5]), 'float32'),
             parameters: rig.input(
               getGPUIsobandsParameterValues(
-                {breakCount: 1, firstBand: 1, lastBand: 1, extent: [0, 0, 2, 2]},
-                grid
+                {breakCount: 1, firstBand: 1, lastBand: 1},
+                makeContourTestGrid(grid, [0, 0, 2, 2])
               ),
               'float32'
             ),
@@ -139,7 +143,7 @@ for (const integerSamples of [false, true]) {
     const parameterBuffer = new GPUParameterBuffer(device, {
       id: 'isoband-rings-parameters',
       format: 'float32',
-      length: 12
+      length: GPU_ISOBANDS_PARAMETER_LENGTH
     });
     const valuesBuffer = createInputBuffer(device, scene.values);
     const validityBuffer = createInputBuffer(device, scene.validity!);
@@ -242,10 +246,9 @@ for (const integerSamples of [false, true]) {
     for (const [frameIndex, frame] of frames.entries()) {
       const parameters = getGPUIsobandsParameterValues(
         {
-          ...frame,
-          extent: [10, -5, 58, 35]
+          ...frame
         },
-        makeGPURasterMetadata({width: WIDTH, height: HEIGHT})
+        makeContourTestGrid(makeGPURasterMetadata({width: WIDTH, height: HEIGHT}), [10, -5, 58, 35])
       );
       parameterBuffer.write(parameters);
       submitGraph(device, compiled, undefined);

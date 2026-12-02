@@ -5,9 +5,9 @@
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {describe, expect, it} from 'vitest';
 import {
-  getGPURedcapSingleLinkageParameterValues,
-  GPURedcapSingleLinkage,
-  GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH
+  getGPUConstrainedSingleLinkageRegionsParameterValues,
+  GPUConstrainedSingleLinkageRegions,
+  GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH
 } from '../../../src/gpu-spatial-analysis/redcap-regions/index';
 import fixture from '../../oracles/fixtures/stx08-spatial-methods.json';
 import {requireTestDevice} from '../../utils/require-test-device';
@@ -30,7 +30,7 @@ async function runRedcap(options: {
   const converged = rig.output('uint32', 1);
   const status = rig.output('uint32', 1);
   const iterationLimitReached = rig.output('uint32', 1);
-  const contributor = new GPURedcapSingleLinkage({
+  const contributor = new GPUConstrainedSingleLinkageRegions({
     weights: rig.weights({
       offsets: options.offsets,
       neighbors: options.neighbors,
@@ -40,9 +40,9 @@ async function runRedcap(options: {
     columnCount: options.columnCount,
     componentIterations: options.componentIterations,
     parameters: rig.input(
-      getGPURedcapSingleLinkageParameterValues({regionCount: options.regionCount}),
+      getGPUConstrainedSingleLinkageRegionsParameterValues({regionCount: options.regionCount}),
       'uint32',
-      GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH
+      GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH
     ),
     output: {labels, regionCount, status: {converged, invalidCount: status, iterationLimitReached}}
   });
@@ -59,7 +59,7 @@ async function runRedcap(options: {
   return result;
 }
 
-describe('GPURedcapSingleLinkage', () => {
+describe('GPUConstrainedSingleLinkageRegions', () => {
   for (const reference of fixture.redcap) {
     it(`equals the SciPy constrained single-linkage cut on ${reference.name}`, async () => {
       for (const outcome of reference.outcomes) {
@@ -128,7 +128,7 @@ describe('GPURedcapSingleLinkage', () => {
     requireTestDevice(device);
     const rig = new AnalysisRig(device);
     const reference = fixture.redcap[0];
-    const contributor = new GPURedcapSingleLinkage({
+    const contributor = new GPUConstrainedSingleLinkageRegions({
       weights: rig.weights({
         offsets: reference.offsets,
         neighbors: reference.neighbors,
@@ -136,7 +136,10 @@ describe('GPURedcapSingleLinkage', () => {
       }),
       values: rig.input(new Float32Array(reference.values), 'float32'),
       columnCount: reference.columnCount,
-      parameters: rig.input(getGPURedcapSingleLinkageParameterValues({regionCount: 4}), 'uint32'),
+      parameters: rig.input(
+        getGPUConstrainedSingleLinkageRegionsParameterValues({regionCount: 4}),
+        'uint32'
+      ),
       output: {labels: rig.output('uint32', reference.offsets.length - 1)}
     });
     const nodeCount = contributor.getCommandNodes(rig.graph).length;

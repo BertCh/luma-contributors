@@ -133,9 +133,9 @@ table therefore feeds the projection directly.
   is measured, so only metric `'none'` is accepted.
 - **Cell table** (`GPUCellTable`). Capacity is `cells.length`. Rows `[0, status.count)` hold occupied
   cells in ascending key order. Later rows hold the empty key `0xffffffff` in both words, count 0
-  and NaN extremes. Columns: `counts`, fixed-point `sums` (signed 64-bit words of
-  `roundHalfEven(fround(value * sumScale))`, default scale 65536), `sumValues` (f32
-  `sums / sumScale`), `minimums` and `maximums`. On overflow the table keeps the smallest keys
+  and NaN extremes. Columns: `rowCount`, `fixedPointSum` (signed 64-bit words of
+  `roundHalfEven(fround(value * sumScale))`, default scale 65536), `sum` (f32
+  `fixedPointSum / sumScale`), `minimum` and `maximum`. On overflow the table keeps the smallest keys
   and sets `status.overflow`. That flag describes only this destination. Optional
   `status.candidateOverflow` reports source-table loss and is cleared to zero by raw aggregation.
   Rollup destinations and every coarser pyramid level must provide that scalar; a missing scalar
@@ -144,7 +144,7 @@ table therefore feeds the projection directly.
   views may occupy adjacent words (for example byte offsets 0 and 4) in one buffer. All output
   logical byte ranges must remain disjoint. Fields bound together, such as `count`, `overflow`
   and `requiredCount`, also need disjoint storage binding ranges after device-offset alignment.
-  Rollup accumulation also binds `counts` and `sums` writable together: their aligned ranges
+  Rollup accumulation also binds `rowCount` and `fixedPointSum` writable together: their aligned ranges
   must be disjoint, including at every coarser pyramid level. For one count at byte 0 and one
   sum at byte 8, the logical ranges are disjoint but a 256-byte device alignment makes the
   sum binding start at 0, overlapping the count binding; construction rejects that layout.
@@ -192,6 +192,10 @@ table therefore feeds the projection directly.
   performs no further capacity clamp, and the supplied level counts may already be clamped.
   Keep it in a small per-frame graph: switching levels rewrites one word and never
   re-runs the pyramid.
+  `pyramid.levelFirstRows` and `getCellTableFirstRow` compute first instances relative to the
+  buffer origin and require `cells.byteOffset` to be a multiple of the eight-byte cell row.
+  A word-aligned view at byte offset 4 is valid for compute. To draw it, bind the vertex buffer
+  at `cells.byteOffset` and use first instance zero.
 
 ```ts
 import {Buffer, type Device} from '@luma.gl/core';
@@ -209,7 +213,7 @@ export function declareCellPyramid(device: Device) {
   const resolutions = [18, 14, 10, 6, 2];
   const tables: GPUCellTable[] = resolutions.map((resolution) => ({
     cells: createTransientView(graph, `cells-${resolution}`, 'uint32x2', 3),
-    counts: createTransientView(graph, `counts-${resolution}`, 'uint32', 3),
+    rowCount: createTransientView(graph, `counts-${resolution}`, 'uint32', 3),
     status: {
       count: createTransientView(graph, `count-${resolution}`, 'uint32', 1),
       overflow: createTransientView(graph, `overflow-${resolution}`, 'uint32', 1),
@@ -336,8 +340,10 @@ and `GPUH3CellProjection` read. The zero key means "no cell".
     rows. The optional `validity` output (`uint32`, 1 for a valid cell, 0 otherwise) follows luma.gl
     `GPUDGGSCellProjection`, which decodes H3 and A5 centres with the same shader functions but
     writes a zero centre for an invalid cell.
-  - H3 boundaries follow h3-js `cellToBoundary` exactly in vertex count and order. That includes
-    face-crossing distortion vertices (up to 10, so use stride 10) and pentagons.
+  - The default H3 stride is 10, which stores every vertex in h3-js `cellToBoundary` order,
+    including distortion vertices and pentagons. Allocate ten longitude/latitude pairs per cell.
+    With an explicit H3 stride of 6 through 9, `vertexCounts` reports the number of stored
+    vertices, clipped to the stride.
   - Quadbin, quadkey, geohash and S2 have 4 vertices; A5 has 5.
   - `edgeModel` and `outputSpatialContext.edgeModel` are `'great-circle'` for H3, S2 and A5,
     and `'linear'` for quadbin, quadkey and geohash. Before linear polygon consumers, prepare
@@ -346,19 +352,20 @@ and `GPUH3CellProjection` read. The zero key means "no cell".
 
 ```ts
 import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
-import {GPUPointToCell, GPUCellGeometry, GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {GPUPointToCell, GPUCellGeometry} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsCellsExample2(graph: GPUCommandGraph, inputs: {
   positions: NonNullable<ConstructorParameters<typeof GPUPointToCell>[0]['positions']>;
   cells: NonNullable<NonNullable<ConstructorParameters<typeof GPUPointToCell>[0]['output']>['cells']>;
   centers: NonNullable<NonNullable<ConstructorParameters<typeof GPUCellGeometry>[0]['output']>['centers']>;
+  // Allocate cells.length * 10 float32x2 pairs for the default H3 stride.
   boundaries: NonNullable<NonNullable<ConstructorParameters<typeof GPUCellGeometry>[0]['output']>['boundaries']>;
   vertexCounts: NonNullable<NonNullable<ConstructorParameters<typeof GPUCellGeometry>[0]['output']>['vertexCounts']>;
 }) {
   const {positions, cells, centers, boundaries, vertexCounts} = inputs;
   graph.add(new GPUPointToCell({family: 'h3', resolution: 8, longitudePolicy: 'wrap', precision: 'double-single', positions, output: {cells}}));
   graph.add(new GPUCellGeometry({
-    family: 'h3', cells, maximumVertexCount: GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT,
+    family: 'h3', cells,
     output: {centers, boundaries, vertexCounts}
   }));
 }
@@ -1220,7 +1227,7 @@ The planner takes numeric shapes without allocating buffers: `rowCount` is the t
 row count, `inputChunkRowCounts` are the ordered chunk lengths (default one chunk), and
 `levelCapacities` are allocated cell rows, finest first. `hasValues` declares a value column;
 `includeLevelCounts` requests the count slots. `levelColumns` has one selection per level,
-using booleans `sums`, `sumValues`, `minimums`, `maximums` and `requiredCount`. Omitting it
+using booleans `fixedPointSum`, `sum`, `minimum`, `maximum` and `requiredCount`. Omitting it
 conservatively plans every value column when `hasValues` is true, plus required counts;
 explicit selections infer the finer-level intermediates needed by coarser levels.
 
@@ -1262,7 +1269,7 @@ export function planCellAllocationExample(deviceLimits: Device['limits']) {
   return planCells({
     rowCount: 16, inputChunkRowCounts: [8, 8], levelCapacities: [16, 4],
     scratchMode: 'auto', scratchTileSize: 8, hasValues: true, includeLevelCounts: true,
-    levelColumns: [{sums: true}, {sums: true, sumValues: true, requiredCount: true}]
+    levelColumns: [{fixedPointSum: true}, {fixedPointSum: true, sum: true, requiredCount: true}]
   }, deviceLimits);
 }
 
@@ -1289,7 +1296,7 @@ cell-count completeness is true. Saturation is inspected independently even when
 Usable fixed-point sums still carry the documented quantization; they do not certify an
 unquantized measurement.
 The decoder also accepts `Uint8Array` or `ArrayBuffer` buffer readbacks with checked word pairs.
-`sumValues` remains a separate float32 column; this decoder reads fixed-point `sums`.
+Use `sum` for the float32 column. This decoder reads `fixedPointSum`.
 
 ### `GPUCellTableCompare`
 
@@ -1330,14 +1337,22 @@ export function addOperatorsCellsExample12(graph: GPUCommandGraph, inputs: {
 ```
 
 - `output.cells` holds the union keys ascending (`uint32x2`, little-endian `(low, high)`); its length is the capacity. When the retained-input union is larger, the smallest keys are kept, `status.count` is clamped and `status.overflow` is 1. Required `status.candidateOverflow` receives the OR of both inputs' final and inherited loss; it is separate from destination overflow and is rewritten on every submission. Optional `status.requiredCount` receives the retained-input union requirement, a lower bound on the full union when input cells were lost. For one retained before-cell, an empty after-table and four union slots, source loss gives `count = requiredCount = 1`, `overflow = 0`, `candidateOverflow = 1`. Increase the source capacity to recover the missing cell.
+  For an empty before-table and two ascending after-keys with counts `1` and `3`, capacity one
+  gives `requiredCount = 2`, `overflow = 1`, and a standardized score of `0` for the first key.
+  Capacity two gives `requiredCount = 2`, `overflow = 0`, and scores `[-1, 1]`.
 - `presence`: bit 1 (`GPU_CELL_COMPARE_PRESENT_BEFORE`) when the cell is in `before`, bit 2 (`GPU_CELL_COMPARE_PRESENT_AFTER`) when in `after`.
 - The two loss flags publish separately and may share a buffer at adjacent word offsets.
   Mapping both flags to the same word is rejected. `count`, `overflow` and `requiredCount`
   publish together and must have nonoverlapping aligned storage binding ranges.
-- `before` / `after`: the measure (`'count'`, or `'sum'` decoded from the fixed-point `sums`), 0 when absent.
+- `before` / `after`: the measure (`rowCount` for `'count'`, or the decoded `fixedPointSum` for `'sum'`), 0 when absent.
 - `delta = after - before`, computed with an exact sign and unsigned 64-bit magnitude from the signed integer measures, then rounded once to nearest f32 (ties to even) and divided by `sumScale` for sums. Guard and sticky bits from both integer words decide rounding. Differences outside the signed 64-bit range retain their sign, and large sums with small differences are not lost to f32 cancellation. For example, sums of `-2^62` and `+2^62` at scale 1 produce `+2^63`.
 - `ratio = after / before` and `percentChange = 100 * (after - before) / before`, NaN when `before` is 0.
-- `zScore`: `'poisson'` (default for counts) is `delta / sqrt(before + after)`, 0 when both are 0. It is a statistic of counts: with `measure: 'sum'` use it only for sums of non-negative values, and a row where `before + after` is negative, or is 0 while the sums differ, gets NaN. `'standardized'` (default for sums) is `(delta - mean) / sd` over the union rows with the population standard deviation, 0 when sd is 0. A published extent reduction supplies one common power-of-two normalization for all finite deltas before computing mean, squared deviations and scores. This prevents squared-delta overflow and preserves scores across sum scales. The three subsequent fixed-order stages compute partial sums, partial squared deviations and the combined statistics, so a re-encode is bitwise identical.
+- `zScore`: `'poisson'` (default for counts) is `delta / sqrt(before + after)`, 0 when both are 0. It is a statistic of counts. With `measure: 'sum'`, use it only for sums of non-negative values. A row where `before + after` is negative, or is 0 while the sums differ, gets NaN. For large finite positive sums, the kernel adjusts each operand's exponent before adding them and accounts for that scale in the final quotient.
+  `'standardized'` (default for sums) computes `(delta - mean) / sd` using the retained
+  ascending-key prefix of the union as the population. Equal finite deltas score 0.
+  Full-union scores require complete input tables and enough output capacity. A published
+  extent reduction supplies a common power-of-two normalization before the fixed-order
+  mean and standard-deviation reductions. Re-encoding is bitwise identical.
 - Rows past `status.count` hold the empty key (all ones), presence 0, `before`/`after` 0, and NaN in `delta`, `ratio`, `percentChange` and `zScore`.
 
 The merge is a binary-search merge path with an exclusive scan of matched rows, so every union row is written by exactly one invocation and no atomics are used. Cost is O((n + m) log(n + m)). Table contents are per-frame (re-encode without recompiling); capacities, columns, `measure` and `zScore` are topology.
@@ -1374,7 +1389,7 @@ assembly losses before interpreting an empty polygon as an empty cell set.
 
 For a cell-key lookup against a fixed dictionary, `GPUKeyLookup.output.rightRows` is the dictionary
 row per event. Bind it to `GPUValueCube.cells`, pass gathered event periods, a float32 value of
-one per event and the live event mask, and request `GPUValueCube.output.counts`. Those counts
+one per event and the live event mask, and request `GPUValueCube.output.validCount`. Those counts
 are cell-major (`cell * periodCount + period`), not raw dictionary row numbers. For an existing per-slice
 table, align every slice to one shared key dictionary and zero-fill absent keys before building
 the cube. Transpose from slice-major tables to the cube's declared row-major layout; independent

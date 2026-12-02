@@ -61,7 +61,16 @@ const END_MARKER = '{/* /parameters */}';
  * the naming convention above. Add shared relationships here, never infer them from imports.
  * Each key below a class is the actual caller-supplied port (not an internal transient view).
  */
-type SharedParameterPacker = string | {name: string; fields: readonly string[]};
+type SharedParameterPacker =
+  | string
+  | {
+      name: string;
+      fields: readonly string[];
+      /** Recommended call for this producer when the shared signature is less specific. */
+      call?: string;
+      /** Descriptions for fields whose behavior differs by producer. */
+      fieldDescriptions?: Readonly<Record<string, string>>;
+    };
 
 const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParameterPacker[]>> = {
   GPURipleyEnvelope: {parameters: ['getGPURipleyParameterValues']},
@@ -101,7 +110,17 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
   },
   GPUGeographicallyWeightedRegressionNonstationarityTest: {
     bandwidthParameters: ['getGPUGeographicallyWeightedRegressionParameterValues'],
-    parameters: ['getGPUPermutationParameterValues']
+    parameters: [
+      {
+        name: 'getGPUPermutationParameterValues',
+        call: 'getGPUPermutationParameterValues(settings, {maximumPermutations})',
+        fields: ['seed', 'permutationCount'],
+        fieldDescriptions: {
+          permutationCount:
+            'Integer number of permutations in `[1, maximumPermutations]`. Pass the contributor’s `maximumPermutations` to the packer to check this bound before uploading. For an invalid raw-buffer count, the test withholds inference and writes NaN to `summary.permutationCount`. The optional `output.status.approximation` is 1 for truncated Gaussian refits and 0 for bisquare or exact Gaussian refits.'
+        }
+      }
+    ]
   },
   GPUHotSpotAnalysis: {parameters: ['getGPUSpatialAutocorrelationParameterValues']},
   GPULocalMoran: {parameters: ['getGPUSpatialAutocorrelationParameterValues']},
@@ -394,11 +413,14 @@ function collectEntryClassParameters(
           if (!exports.has(className)) continue;
           for (const [port, packers] of Object.entries(ports)) {
             for (const relationship of packers) {
-              const sharedName =
-                typeof relationship === 'string' ? relationship : relationship.name;
+              const consumer = typeof relationship === 'string' ? undefined : relationship;
+              const sharedName = consumer?.name ?? relationship;
               if (sharedName !== name || className === owner) continue;
-              const consumedFields =
-                typeof relationship === 'string' ? undefined : relationship.fields;
+              const {
+                fields: consumedFields,
+                call = packer.call,
+                fieldDescriptions
+              } = consumer ?? {};
               for (const field of consumedFields ?? []) {
                 if (!packer.fields.some(candidate => candidate.name === field)) {
                   throw new Error(`shared parameter setting ${name}.${field} is not public`);
@@ -406,10 +428,16 @@ function collectEntryClassParameters(
               }
               addPacker(className, {
                 ...packer,
+                call,
                 port,
                 consumedFields,
                 fields: consumedFields
-                  ? packer.fields.filter(field => consumedFields.includes(field.name))
+                  ? packer.fields
+                      .filter(field => consumedFields.includes(field.name))
+                      .map(field => ({
+                        ...field,
+                        description: fieldDescriptions?.[field.name] ?? field.description
+                      }))
                   : packer.fields
               });
             }

@@ -13,7 +13,7 @@
     "value": "3/3"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-raster.raster-arithmetic.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{result}{\\Delta N}=10^{-4}\\term{after}{N_{\\mathrm{after,DN}}}-10^{-4}\\term{before}{N_{\\mathrm{before,DN}}}\\quad(\\text{both raw values valid; otherwise NaN})</pre><p class=\"lens-ascii\">Subtract mode in this run: a = nirAfterDN*0.0001+0; b = nirBeforeDN*0.0001+0; result = min(max(a-b,-Infinity),+Infinity); either raw operand NaN or equal to noDataValue (0 here), or a NaN arithmetic result, yields NaN. The sentinel check precedes scaling.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-arithmetic-compiled:raster-arithmetic-evaluate\" data-value=\"result\">difference · output · valuesOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-arithmetic-compiled:raster-arithmetic-evaluate\" data-value=\"after\">after DN · input · aRaw</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-arithmetic-compiled:raster-arithmetic-evaluate\" data-value=\"before\">before DN · input · bRaw</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-raster.raster-arithmetic.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{result}{\\Delta N}=10^{-4}\\term{after}{N_{\\mathrm{after,DN}}}-10^{-4}\\term{before}{N_{\\mathrm{before,DN}}}\\quad(\\text{both raw values valid; otherwise NaN})</pre><p class=\"lens-ascii\">Subtract mode in this run: a = nirAfterDN*0.0001+0; b = nirBeforeDN*0.0001+0; result = min(max(a-b,-Infinity),+Infinity); either raw operand NaN or equal to noDataValue (0 here), or a NaN arithmetic result, yields NaN. The sentinel check precedes scaling.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-arithmetic-compiled:raster-arithmetic-evaluate\" data-value=\"gpu-raster-raster-arithmetic-compiled:raster-arithmetic-evaluate\" data-symbol-id=\"result\">difference · output · valuesOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-arithmetic-compiled:raster-arithmetic-evaluate\" data-value=\"gpu-raster-raster-arithmetic-compiled:raster-arithmetic-evaluate\" data-symbol-id=\"after\">after DN · input · aRaw</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-arithmetic-compiled:raster-arithmetic-evaluate\" data-value=\"gpu-raster-raster-arithmetic-compiled:raster-arithmetic-evaluate\" data-symbol-id=\"before\">before DN · input · bRaw</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -61,8 +61,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:19.015Z",
-    "runId": "run-470955fa",
+    "date": "2026-12-02T09:39:44.361Z",
+    "runId": "run-c0e4117a",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -70,7 +70,7 @@
     ]
   },
   "state": {
-    "runId": "run-470955fa",
+    "runId": "run-c0e4117a",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

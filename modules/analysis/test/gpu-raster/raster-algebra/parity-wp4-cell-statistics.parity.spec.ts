@@ -36,7 +36,8 @@ for (const scene of statisticsCases) {
       ...owner.output(name, 'float32', scene.cellCount)
     }));
     const integers = integerStatistics.map(name => ({
-      name,
+      name: name === 'counts' ? 'validCount' : name,
+      fixtureName: name,
       ...owner.output(name, 'uint32', scene.cellCount)
     }));
     owner.graph.add(
@@ -80,7 +81,7 @@ for (const scene of statisticsCases) {
             scene.reference,
             output.name,
             await readUint32(output.buffer, scene.cellCount),
-            await decodePackedNumbers(frame.expected[output.name]),
+            await decodePackedNumbers(frame.expected[output.fixtureName]),
             'E'
           );
         }

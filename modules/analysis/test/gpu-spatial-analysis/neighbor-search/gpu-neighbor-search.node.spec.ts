@@ -10,9 +10,11 @@ import {
   getGPUNeighborSearchWeightTransform,
   GPUNeighborSearch,
   GPU_NEIGHBOR_SEARCH_GREAT_CIRCLE_SUPPORT,
+  GPU_NEIGHBOR_SEARCH_MAXIMUM_K,
   GPU_NEIGHBOR_SEARCH_PARAMETER_LENGTH,
   type GPUNeighborSearchProps
 } from '../../../src/gpu-spatial-analysis/neighbor-search/index';
+import {GPU_NEIGHBOR_SEARCH_BVH_OCCUPANCY_THRESHOLD} from '../../../src/gpu-spatial-analysis/neighbor-search/neighbor-search-kernels';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodePipelineKeys,
@@ -33,10 +35,6 @@ import {
   computeNeighborSearchBVHModel,
   computeNeighborSearchOccupancy
 } from './neighbor-search-bvh-model';
-import {
-  GPU_NEIGHBOR_SEARCH_BVH_OCCUPANCY_THRESHOLD,
-  GPU_NEIGHBOR_SEARCH_MAXIMUM_K
-} from '../../../src/gpu-spatial-analysis/neighbor-search/index';
 
 let serial = 0;
 

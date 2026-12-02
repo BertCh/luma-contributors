@@ -64,7 +64,7 @@ export function createFillRunner(
         width,
         height,
         cellSizeMode: 'uniform' as const,
-        maxIterations: 512,
+        maximumIterations: 512,
         elevation: importGraphBuffer(nodeGraph, 'elevation', elevationBuffer, 'float32', cellCount),
         filled: importGraphBuffer(nodeGraph, 'filled', filledBuffer, 'float32', cellCount),
         settings: settings.importToGraph(nodeGraph),

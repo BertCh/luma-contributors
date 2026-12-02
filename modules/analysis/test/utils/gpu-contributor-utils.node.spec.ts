@@ -74,16 +74,16 @@ test('sampling rejects two writable ports imported from one physical word', () =
       positions: createTransientView(graph, 'positions', 'float32x2', 1),
       parameters: createTransientView(graph, 'parameters', 'float32', 12)
     };
-    expect(
-      () => new GPURasterSampling({...props, output: {values, outputValidity: validity}})
-    ).toThrow(/output.values.*output.outputValidity/);
+    expect(() => new GPURasterSampling({...props, output: {values, validity}})).toThrow(
+      /output.values.*output.validity/
+    );
     expect(
       () =>
         new GPURasterSampling({
           ...props,
           output: {
             values,
-            outputValidity: createTransientView(graph, 'distinct-validity', 'uint32', 1)
+            validity: createTransientView(graph, 'distinct-validity', 'uint32', 1)
           }
         })
     ).not.toThrow();
@@ -258,4 +258,45 @@ test('contributor validation helpers enforce graph membership and compact output
   ).toThrow(/output\.status\.count must contain one uint32 row/);
   buffer.destroy();
   device.destroy();
+});
+
+test('compact status accepts one-row subviews and rejects multiple rows for every scalar', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const ids = createTransientView(graph, 'ids', 'uint32', 3);
+    const backing = createTransientView(graph, 'status-backing', 'uint32', 8);
+    const status = {
+      count: graph.createDataView(backing.buffer, {format: 'uint32', length: 1, byteOffset: 4}),
+      overflow: graph.createDataView(backing.buffer, {format: 'uint32', length: 1, byteOffset: 8}),
+      candidateOverflow: graph.createDataView(backing.buffer, {
+        format: 'uint32',
+        length: 1,
+        byteOffset: 12
+      }),
+      requiredCount: graph.createDataView(backing.buffer, {
+        format: 'uint32',
+        length: 1,
+        byteOffset: 16
+      })
+    };
+    expect(() => validateCompactOutput('compact', {ids, status})).not.toThrow();
+
+    const multiRow = createTransientView(graph, 'multi-row', 'uint32', 3);
+    for (const name of Object.keys(status)) {
+      expect(() =>
+        validateCompactOutput('compact', {ids, status: {...status, [name]: multiRow}})
+      ).toThrowError(
+        expect.objectContaining({
+          message: `compact output.status.${name} must contain one uint32 row`,
+          code: 'VIEW_LENGTH',
+          path: `output.status.${name}`,
+          received: 3,
+          expected: {format: 'uint32', length: 1}
+        })
+      );
+    }
+  } finally {
+    device.destroy();
+  }
 });

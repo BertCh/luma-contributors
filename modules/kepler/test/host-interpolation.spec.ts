@@ -104,7 +104,10 @@ test('interpolation publishes a separate north-up grid with exact-hit, source va
       interpolation: {validSourceCount: 2}
     });
     expect(
-      (await analysis.readInterpolationPage(2, 2)).map(cell => [cell.value, cell.neighbors])
+      (await analysis.readInterpolationPage(2, 2)).map(cell => {
+        if (cell.operation === 'kriging-points') throw new Error('Expected an IDW cell');
+        return [cell.value, cell.neighbors];
+      })
     ).toEqual([
       [null, 0],
       [null, 0]

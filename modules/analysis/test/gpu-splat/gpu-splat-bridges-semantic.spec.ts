@@ -257,8 +257,8 @@ it('uses numeric attribute validity for zonal means while preserving dominance',
         zoneCapacity: 1,
         producerOverflow: candidateOverflow.view,
         output: {
-          means: mean.view,
-          valueCounts: valueCount.view,
+          mean: mean.view,
+          validCount: valueCount.view,
           status: {incomplete: incomplete.view}
         }
       })

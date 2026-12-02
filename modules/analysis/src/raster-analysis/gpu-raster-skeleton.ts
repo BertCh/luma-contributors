@@ -231,7 +231,7 @@ fn shouldRemove(index: u32, phase: u32) -> bool {
           id: `${id}-gate-${iteration}`,
           operation,
           state,
-          maxIterations: roundCount
+          maximumIterations: roundCount
         })
       );
     }

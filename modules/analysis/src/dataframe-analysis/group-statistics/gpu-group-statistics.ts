@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset,
+  validateWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {DataframePropKeys} from '../calendar-buckets/dataframe-constructor-contracts';
 import {
   createTransientView,
@@ -124,24 +128,24 @@ export type GPUGroupStatistic =
 
 /**
  * Caller-owned output views of one value column. Provide exactly the views of the statistics that
- * the column requests (`sum` takes `sums`, `sumValues`, or both). Per-group views hold
+ * the column requests (`sum` takes `fixedPointSum`, `sum`, or both). Per-group views hold
  * `output.keys.length` rows in ascending key order; rows past `output.status.count` hold zero for
- * `counts`, `sums`, `sumValues` and `uniqueCounts`, and NaN for every other float statistic.
+ * `validCount`, `fixedPointSum`, `sum` and `uniqueCount`, and NaN for every other float statistic.
  */
 export type GPUGroupStatisticsColumnOutput = {
   /** Finite values per group (`count`). */
-  counts?: GraphDataView<'uint32'>;
+  validCount?: GraphDataView<'uint32'>;
   /**
    * Fixed-point sums in units of `1 / sumScale`, signed 64-bit `(low, high)` words with the
    * cell-table semantics: the sum of `roundHalfEven(value * sumScale)`. Each value is rounded
    * to `1 / sumScale` first, so these words are exact only for values that are multiples of
-   * that unit; a value below half a unit adds nothing. Use `sumValues` for the sum of a column
+   * that unit; a value below half a unit adds nothing. Use `sum` for the sum of a column
    * of any magnitude. Scaled rows clamp just below 2^62 and totals wrap at 64 bits; request
    * `status.sumOverflow` to detect either loss.
    */
-  sums?: GraphDataView<'uint32x2'>;
+  fixedPointSum?: GraphDataView<'uint32x2'>;
   status?: {
-    /** One-row flag for retained-row clamping or a caller-scale total exceeding int64. Requires sums. */
+    /** One-row flag for retained-row clamping or a caller-scale total exceeding int64. Requires `fixedPointSum`. */
     sumOverflow?: GraphDataView<'uint32'>;
   };
   /**
@@ -149,34 +153,34 @@ export type GPUGroupStatisticsColumnOutput = {
    * whose unit follows the largest value of the column, rounded once to float32. It does not
    * depend on `sumScale`.
    */
-  sumValues?: GraphDataView<'float32'>;
+  sum?: GraphDataView<'float32'>;
   /**
    * Exact fixed-point total divided by the exact integer finite count (`mean`), within a few float32 units in the last
    * place of the true mean at any magnitude; NaN for empty groups. When the sum itself is past
-   * the float32 range (`sumValues` infinite), the mean is still taken from the exact accumulator
+   * the float32 range (`sum` infinite), the mean is still taken from the exact accumulator
    * and stays finite.
    */
-  means?: GraphDataView<'float32'>;
+  mean?: GraphDataView<'float32'>;
   /** Minimum finite value (`minimum`); NaN for empty groups. `-0` is reported as `+0`. */
-  minimums?: GraphDataView<'float32'>;
+  minimum?: GraphDataView<'float32'>;
   /** Maximum finite value (`maximum`); NaN for empty groups. `-0` is reported as `+0`. */
-  maximums?: GraphDataView<'float32'>;
-  /** Variance (`variance`), sample or population per {@link GPUGroupStatisticsProps.variance}. */
-  variances?: GraphDataView<'float32'>;
-  /** Square root of the variance (`standardDeviation`). */
-  standardDeviations?: GraphDataView<'float32'>;
+  maximum?: GraphDataView<'float32'>;
+  /** Variance with divisor `n - 1` for sample or `n` for population, per {@link GPUGroupStatisticsProps.variance}, where `n` is the finite value count. */
+  variance?: GraphDataView<'float32'>;
+  /** Square root of the variance, using divisor `n - 1` for sample or `n` for population, per {@link GPUGroupStatisticsProps.variance}. */
+  standardDeviation?: GraphDataView<'float32'>;
   /** Fisher-Pearson skewness `g1` (`skewness`); NaN when the group is constant. */
   skewness?: GraphDataView<'float32'>;
   /** Excess kurtosis `g2` (`kurtosis`); NaN when the group is constant. */
   kurtosis?: GraphDataView<'float32'>;
   /** Median, the linear-interpolated 0.5 quantile (`median`). */
-  medians?: GraphDataView<'float32'>;
+  median?: GraphDataView<'float32'>;
   /** Group-major quantile values. Group g, probability j is at row g * P + j. */
   quantiles?: GraphDataView<'float32'>;
   /** Most frequent finite value; ties resolve to the smallest value (`mode`). */
   modes?: GraphDataView<'float32'>;
   /** Number of distinct finite values (`uniqueCount`). */
-  uniqueCounts?: GraphDataView<'uint32'>;
+  uniqueCount?: GraphDataView<'uint32'>;
   /**
    * Per-source-row z-score (`zScore`), length equal to the row count: `(v - mean) / sd` with the
    * configured variance kind; 0 when sd is 0 (including one-row sample groups); NaN for masked,
@@ -206,7 +210,7 @@ export type GPUGroupStatisticsOutput<
   /** Distinct keys ascending, same format as the input keys. Empty tail rows hold the all-ones key. */
   keys: GraphDataView<KeyFormat>;
   /** Valid rows per group (mask set and key valid, regardless of value finiteness). */
-  counts: GraphDataView<'uint32'>;
+  rowCount: GraphDataView<'uint32'>;
   /**
    * One-row status scalars: `count` receives `min(requiredCount, capacity)`, `overflow` receives 1
    * when groups were dropped for lack of capacity, and the optional `requiredCount` receives the
@@ -240,8 +244,8 @@ export type GPUGroupStatisticsProps<
    * Dense mode. When set, `keys` must be `uint32` with group keys in `[0, keyCount)` and the
    * output tables are indexed by key: `output.keys.length` and every per-group view must hold
    * exactly `keyCount` rows, row `k` describes key `k`, and keys without rows stay in the table
-   * with `counts` 0, NaN float statistics (mean, minimum, maximum, variance, standard deviation,
-   * skewness, kurtosis, median, percentiles, mode) and 0 sums and unique counts. `output.keys[k]`
+   * with `rowCount` 0, NaN float statistics (mean, minimum, maximum, variance, standard deviation,
+   * skewness, kurtosis, median, percentiles, mode) and 0 for `fixedPointSum`, `sum` and `uniqueCount`. `output.keys[k]`
    * is `k`, `output.status.count` and `output.status.requiredCount` are `keyCount` and `output.status.overflow` is 0. Rows whose
    * key is outside the range (or all-ones) are skipped like masked rows. No key sort of the
    * output is needed, so dense choropleth tables line up with feature rows. Topology.
@@ -260,8 +264,8 @@ export type GPUGroupStatisticsProps<
    */
   probabilities?: GraphDataView<'float32'>;
   /**
-   * Fixed-point scale of the `sums` words only, a positive float32: one unit is `1 / sumScale`.
-   * Defaults to 65536. `sumValues`, `means` and the moments do not use it.
+   * Fixed-point scale of the `fixedPointSum` words only, a positive float32: one unit is `1 / sumScale`.
+   * Defaults to 65536. `sum`, `mean` and the moments do not use it.
    */
   sumScale?: number;
   /** Isolate adaptive float sum/mean units and finite-count headroom per retained group. Defaults to shared. */
@@ -279,32 +283,32 @@ const STATISTIC_OUTPUTS: Record<
   GPUGroupStatistic,
   readonly (keyof GPUGroupStatisticsColumnOutput)[]
 > = {
-  count: ['counts'],
-  sum: ['sums', 'sumValues'],
-  mean: ['means'],
-  minimum: ['minimums'],
-  maximum: ['maximums'],
-  variance: ['variances'],
-  standardDeviation: ['standardDeviations'],
+  count: ['validCount'],
+  sum: ['fixedPointSum', 'sum'],
+  mean: ['mean'],
+  minimum: ['minimum'],
+  maximum: ['maximum'],
+  variance: ['variance'],
+  standardDeviation: ['standardDeviation'],
   skewness: ['skewness'],
   kurtosis: ['kurtosis'],
-  median: ['medians'],
+  median: ['median'],
   percentiles: ['quantiles'],
   mode: ['modes'],
-  uniqueCount: ['uniqueCounts'],
+  uniqueCount: ['uniqueCount'],
   zScore: ['zScores']
 };
 
 const FLOAT_OUTPUTS = [
-  'sumValues',
-  'means',
-  'minimums',
-  'maximums',
-  'variances',
-  'standardDeviations',
+  'sum',
+  'mean',
+  'minimum',
+  'maximum',
+  'variance',
+  'standardDeviation',
   'skewness',
   'kurtosis',
-  'medians',
+  'median',
   'quantiles',
   'modes',
   'zScores'
@@ -325,8 +329,28 @@ const GROUP_STATISTICS_FIELDS = [
   'output'
 ] as const satisfies readonly (keyof GPUGroupStatisticsProps<GroupKeyRows, GroupValueRows>)[];
 
-const GROUP_STATISTICS_OUTPUT_FIELDS = ['keys', 'counts', 'status'] as const;
+const GROUP_STATISTICS_OUTPUT_FIELDS = ['keys', 'rowCount', 'status'] as const;
 const GROUP_STATISTICS_STATUS_FIELDS = ['count', 'overflow', 'requiredCount'] as const;
+const GROUP_STATISTICS_COLUMN_FIELDS = ['values', 'statistics', 'output'] as const;
+const GROUP_STATISTICS_COLUMN_OUTPUT_FIELDS = [
+  'validCount',
+  'fixedPointSum',
+  'status',
+  'sum',
+  'mean',
+  'minimum',
+  'maximum',
+  'variance',
+  'standardDeviation',
+  'skewness',
+  'kurtosis',
+  'median',
+  'quantiles',
+  'modes',
+  'uniqueCount',
+  'zScores'
+] as const satisfies readonly (keyof GPUGroupStatisticsColumnOutput)[];
+const GROUP_STATISTICS_COLUMN_STATUS_FIELDS = ['sumOverflow'] as const;
 
 type GroupStatisticsSnapshot<Props extends GPUGroupStatisticsProps<GroupKeyRows, GroupValueRows>> =
   Readonly<
@@ -360,7 +384,7 @@ type GroupStatisticsSnapshot<Props extends GPUGroupStatisticsProps<GroupKeyRows,
  * the rows of kept groups and by the bit length of the row count. A value keeps all 24
  * significand bits while its magnitude is at least `max * 2^(h - 71)` (`h` is that bit length;
  * about 1e15 of dynamic range at a million rows), so a column of 1e-4 and a column of 1e6 both
- * sum to float32 accuracy; smaller values round to the unit. The optional `sums` words are a
+ * sum to float32 accuracy; smaller values round to the unit. The optional `fixedPointSum` words are a
  * second, 64-bit accumulator in the caller's unit `1 / sumScale`. Moments are corrected two-pass:
  * `d = v - mean` is reduced in a fixed binary tree over sorted row blocks, with O(rows) work and
  * O(log rows) depth even for one dominant group. The central sums about the true mean come from the shifted
@@ -417,7 +441,7 @@ export class GPUGroupStatistics<
   readonly props: GroupStatisticsSnapshot<Props>;
   /** Variance kind used by variance, standard deviation and z-scores. */
   readonly variance: 'sample' | 'population';
-  /** Fixed-point scale of the `sums` words. */
+  /** Fixed-point scale of the `fixedPointSum` words. */
   readonly sumScale: number;
   /** Upper bound including published primitive allowances and the row-dependent moment tree. */
   readonly estimatedCommandNodeCount: number;
@@ -443,18 +467,52 @@ export class GPUGroupStatistics<
         `unknown prop ${field}; accepted props: ${allowed.join(', ')}`
       );
     }
-    const tableOutput = captureConstructionFields<
-      Props['output'],
-      typeof GROUP_STATISTICS_OUTPUT_FIELDS
-    >(declaredProps.output, GROUP_STATISTICS_OUTPUT_FIELDS);
+    // Each caller record is read once: validate the very object that is then captured, and reject
+    // undeclared destinations before the capture drops them, so a stale port name (such as a
+    // pre-rename `sumValues`) or a getter-added `complete` cannot leave a caller buffer unwritten.
+    const isRecord = (value: unknown): value is object =>
+      typeof value === 'object' && value !== null;
+    // A record shared by several parents (one output object for two columns) is captured once,
+    // so alias validation sees one consistent set of destinations.
+    const capturedRecords = new Map<object, object>();
+    const captureRecord = <Record extends object, const Keys extends readonly (keyof Record)[]>(
+      record: Record,
+      fields: Keys,
+      path: string
+    ): Readonly<Pick<Record, Keys[number]>> => {
+      if (!isRecord(record)) {
+        return captureConstructionFieldSubset(record, fields) as Readonly<
+          Pick<Record, Keys[number]>
+        >;
+      }
+      const previous = capturedRecords.get(record);
+      if (previous) {
+        return previous as Readonly<Pick<Record, Keys[number]>>;
+      }
+      const supportedFields = fields as readonly PropertyKey[];
+      validateWritableStatusFields(instanceId, record, supportedFields, path);
+      const captured = captureConstructionFieldSubset(record, fields) as Readonly<
+        Pick<Record, Keys[number]>
+      >;
+      // A supported getter may add an unsupported destination while it is being captured.
+      validateWritableStatusFields(instanceId, record, supportedFields, path);
+      capturedRecords.set(record, captured);
+      return captured;
+    };
+    const tableOutput = captureRecord<Props['output'], typeof GROUP_STATISTICS_OUTPUT_FIELDS>(
+      declaredProps.output,
+      GROUP_STATISTICS_OUTPUT_FIELDS,
+      'output'
+    );
     const capturedTable = {
       ...declaredProps,
       output: {
         ...tableOutput,
-        status: captureConstructionFields<
-          Props['output']['status'],
-          typeof GROUP_STATISTICS_STATUS_FIELDS
-        >(tableOutput.status, GROUP_STATISTICS_STATUS_FIELDS)
+        status: captureRecord<Props['output']['status'], typeof GROUP_STATISTICS_STATUS_FIELDS>(
+          tableOutput.status,
+          GROUP_STATISTICS_STATUS_FIELDS,
+          'output.status'
+        )
       }
     };
     const columnsToCapture: readonly GPUGroupStatisticsColumn<
@@ -462,27 +520,21 @@ export class GPUGroupStatistics<
     >[] = capturedTable.columns;
     const capturedColumns = {
       ...capturedTable,
-      columns: columnsToCapture.map(column => {
-        column = captureConstructionFields(column, ['values', 'statistics', 'output']);
-        const {status: declaredStatus, ...output} = captureConstructionFields(column.output, [
-          'counts',
-          'sums',
-          'status',
-          'sumValues',
-          'means',
-          'minimums',
-          'maximums',
-          'variances',
-          'standardDeviations',
-          'skewness',
-          'kurtosis',
-          'medians',
-          'quantiles',
-          'modes',
-          'uniqueCounts',
-          'zScores'
-        ]);
-        const status = declaredStatus && captureConstructionFields(declaredStatus, ['sumOverflow']);
+      columns: columnsToCapture.map((declaredColumn, columnIndex) => {
+        const path = `columns[${columnIndex}]`;
+        const column = captureRecord(declaredColumn, GROUP_STATISTICS_COLUMN_FIELDS, path);
+        const {status: declaredStatus, ...output} = captureRecord(
+          column.output,
+          GROUP_STATISTICS_COLUMN_OUTPUT_FIELDS,
+          `${path}.output`
+        );
+        const status =
+          declaredStatus &&
+          captureRecord(
+            declaredStatus,
+            GROUP_STATISTICS_COLUMN_STATUS_FIELDS,
+            `${path}.output.status`
+          );
         return {
           ...column,
           statistics: [...column.statistics],
@@ -570,19 +622,26 @@ export class GPUGroupStatistics<
     );
     const capacity = output.keys.length;
     validateCapacity(id, 'output.keys.length', capacity, 1, MAXIMUM_GROUP_CAPACITY);
-    validateSinglePackedView(output.counts, ['uint32'], `${id} output.counts`);
-    if (output.counts.length !== capacity) {
-      throw new Error(`${id} output.counts must have the same length as output.keys`);
+    validateSinglePackedView(output.rowCount, ['uint32'], `${id} output.rowCount`);
+    if (output.rowCount.length !== capacity) {
+      throw new Error(`${id} output.rowCount must have the same length as output.keys`);
     }
     for (const name of ['count', 'overflow', 'requiredCount'] as const) {
       const view = output.status[name];
       if (!view) {
+        validateRequirement(
+          id,
+          name === 'requiredCount',
+          `output.status.${name} is required (one uint32 row)`
+        );
         continue;
       }
       validateSinglePackedView(view, ['uint32'], `${id} output.status.${name}`);
-      if (view.length < 1) {
-        throw new Error(`${id} output.status.${name} must contain one uint32 row`);
-      }
+      validateRequirement(
+        id,
+        view.length === 1,
+        `output.status.${name} must contain exactly one uint32 row (got ${view.length})`
+      );
     }
 
     let percentileColumnCount = 0;
@@ -632,7 +691,7 @@ export class GPUGroupStatistics<
         }
       }
       const columnOutput = column.output;
-      for (const field of ['counts', 'uniqueCounts'] as const) {
+      for (const field of ['validCount', 'uniqueCount'] as const) {
         const view = columnOutput[field];
         if (view) {
           validateSinglePackedView(view, ['uint32'], `${id} ${name}.output.${field}`);
@@ -642,8 +701,8 @@ export class GPUGroupStatistics<
       if (sumOverflow) {
         validateRequirement(
           id,
-          Boolean(columnOutput.sums),
-          `${name}.output.status.sumOverflow requires output.sums`
+          Boolean(columnOutput.fixedPointSum),
+          `${name}.output.status.sumOverflow requires output.fixedPointSum`
         );
         validateSinglePackedView(
           sumOverflow,
@@ -656,8 +715,12 @@ export class GPUGroupStatistics<
           `${name}.output.status.sumOverflow must hold one uint32 row`
         );
       }
-      if (columnOutput.sums) {
-        validateSinglePackedView(columnOutput.sums, ['uint32x2'], `${id} ${name}.output.sums`);
+      if (columnOutput.fixedPointSum) {
+        validateSinglePackedView(
+          columnOutput.fixedPointSum,
+          ['uint32x2'],
+          `${id} ${name}.output.fixedPointSum`
+        );
       }
       for (const field of FLOAT_OUTPUTS) {
         const view = columnOutput[field];
@@ -669,19 +732,19 @@ export class GPUGroupStatistics<
         ['zScores', rowCount]
       ];
       for (const field of [
-        'counts',
-        'sums',
-        'sumValues',
-        'means',
-        'minimums',
-        'maximums',
-        'variances',
-        'standardDeviations',
+        'validCount',
+        'fixedPointSum',
+        'sum',
+        'mean',
+        'minimum',
+        'maximum',
+        'variance',
+        'standardDeviation',
         'skewness',
         'kurtosis',
-        'medians',
+        'median',
         'modes',
-        'uniqueCounts'
+        'uniqueCount'
       ] as const) {
         expectedLengths.push([field, capacity]);
       }
@@ -805,7 +868,7 @@ export class GPUGroupStatistics<
       id,
       {
         'output.keys': props.output.keys,
-        'output.counts': props.output.counts,
+        'output.rowCount': props.output.rowCount,
         'output.status.count': props.output.status.count,
         'output.status.overflow': props.output.status.overflow,
         'output.status.requiredCount': props.output.status.requiredCount,
@@ -830,7 +893,7 @@ export class GPUGroupStatistics<
     if (!this.usesTiledScratch) {
       validateDisjointWritableViews(id, {
         'output.keys': props.output.keys,
-        'output.counts': props.output.counts
+        'output.rowCount': props.output.rowCount
       });
     }
     validateDisjointWritableViews(id, {
@@ -844,9 +907,9 @@ export class GPUGroupStatistics<
       // These are the caller-owned writable subsets of finish-sums, finish-extremes and
       // finish-moments respectively. Other column dispatches bind at most one output field.
       for (const fields of [
-        ['counts', 'sumValues', 'means'],
-        ['minimums', 'maximums'],
-        ['variances', 'standardDeviations', 'skewness', 'kurtosis']
+        ['validCount', 'sum', 'mean'],
+        ['minimum', 'maximum'],
+        ['variance', 'standardDeviation', 'skewness', 'kurtosis']
       ] as const) {
         validateDisjointWritableViews(
           id,
@@ -870,7 +933,7 @@ export class GPUGroupStatistics<
     const {output} = this.props;
     return [
       output.keys,
-      output.counts,
+      output.rowCount,
       output.status.count,
       output.status.overflow,
       output.status.requiredCount,
@@ -954,8 +1017,7 @@ export class GPUGroupStatistics<
       const needsMoments = column.statistics.some(statistic =>
         ['variance', 'standardDeviation', 'skewness', 'kurtosis', 'zScore'].includes(statistic)
       );
-      const needsFloatSums =
-        Boolean(column.output.sumValues || column.output.means) || needsMoments;
+      const needsFloatSums = Boolean(column.output.sum || column.output.mean) || needsMoments;
       if (column.output.status?.sumOverflow)
         scratchLengths.push([`columns[${columnIndex}] sum overflow guards`, capacity + 1]);
       if (needsFloatSums)
@@ -1057,7 +1119,7 @@ export class GPUGroupStatistics<
         structure,
         valueChunks,
         needs: {
-          sums: requested.has('sum') || requested.has('mean'),
+          sum: requested.has('sum') || requested.has('mean'),
           minimum: requested.has('minimum'),
           maximum: requested.has('maximum'),
           moments: hasMoments,

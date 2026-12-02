@@ -38,7 +38,7 @@ it('TYP-11 accepts each derivative output on its own and rejects an empty select
       {slope: createTransientView(graph, 'slope', 'float32', 1)},
       {aspect: createTransientView(graph, 'aspect', 'float32', 1)},
       {hillshade: createTransientView(graph, 'hillshade', 'float32', 1)},
-      {outputValidity: createTransientView(graph, 'validity', 'uint32', 1)},
+      {validity: createTransientView(graph, 'validity', 'uint32', 1)},
       {hillshadeTexture}
     ];
     for (const output of outputs) {

@@ -617,7 +617,7 @@ segmentParameters.write(getGPUTrajectorySegmentsParameterValues({activityMinimum
     title: 'Trajectory recursions',
     summary: 'For a circle around every fix: revisits, residence time and first passage time.',
     explanation:
-      'After Bracis, Bildstein and Mueller (recurse) and Fauchald and Tveraa: how often a track returns to a place, how long it stays and how long it takes to leave. Crossings are exact on the straight segments. Work grows with the square of the track length (reference tier).',
+      'After Bracis, Bildstein and Mueller (recurse) and Fauchald and Tveraa: how often a track returns to a place, how long it stays and how long it takes to leave. Crossings are solved in float32 on the straight segments, so keep positions in a local frame. Work grows with the square of the track length (reference tier).',
     dataTypes: {input: ['trajectories'], output: ['trajectories']},
     useCases: ['measure', 'find-patterns'],
     domains: ['ecology', 'transport'],

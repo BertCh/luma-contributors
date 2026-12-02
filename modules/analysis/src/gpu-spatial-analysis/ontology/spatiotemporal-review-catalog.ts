@@ -589,7 +589,7 @@ const SPATIOTEMPORAL_REVIEW_OPERATOR_OVERRIDES: Readonly<
     tests: `${TEST_ROOT}/recipes/recipe-wave3.spec.ts`,
     documentation: MOVEMENT_SEMANTICS_DOCUMENTATION,
     summary:
-      'Bins the live stop prefix bounded by stops.status.count into fixed periods using signed Int64 start or finish timestamps and a stable dictionary whose rows also index the supplied weights. Cell assignment uses approximate float32 indexing; integer cell-major counts at cell * periods.count + period are exact after cell assignment. Invalid live stop references/count or supplied overflow and candidateOverflow flags from stops, slices or weights suppress the cube to zero; weights.status.requiredCount alone is not checked and remains available on the returned weights. Returns invalidCount, overflow and candidateOverflow, with distinct stops, slice-N and cube stage scopes; only the stops stage forwards the live-prefix count.',
+      'Bins the live stop prefix bounded by stops.status.count into fixed periods using signed Int64 start or finish timestamps and a stable dictionary whose rows also index the supplied weights. Cell assignment uses approximate float32 indexing; integer cell-major validCount values at cell * periods.count + period are exact after cell assignment. Invalid live stop references/count or supplied overflow and candidateOverflow flags from stops, slices or weights suppress the cube to zero; a supplied weights.status.requiredCount is checked on its own against the slot capacity, the terminal CSR offset and the supplied live count, and exceeding any of them sets the final overflow and zeroes every validCount bin (zeros then mean suppressed, not empty). Returns invalidCount, overflow and candidateOverflow, with distinct stops, slice-N and cube stage scopes; only the stops stage forwards the live-prefix count.',
     contract: 'GPUStopValueCubeRecipeProps'
   },
   addTrajectorySortCheck: {
@@ -775,7 +775,7 @@ const SPATIOTEMPORAL_REVIEW_OPERATOR_OVERRIDES: Readonly<
       'Geographical detector factor statistic: q of a stratification, its non-central F statistic and non-centrality (geodetector 0.2.0).',
     contract: 'GPUGeographicalDetectorProps'
   },
-  GPURedcapSingleLinkage: {
+  GPUConstrainedSingleLinkageRegions: {
     ...STX08_DESCRIPTOR,
     primaryCapability: 'group-and-regional-analysis',
     inputs: ['spatial-weights', 'attributes', 'parameters'],
@@ -785,8 +785,8 @@ const SPATIOTEMPORAL_REVIEW_OPERATOR_OVERRIDES: Readonly<
     status: ['approximation'],
     tests: `${TEST_ROOT}/stx08-spatial-methods/stx08-redcap-single-linkage.spec.ts`,
     summary:
-      'Contiguity-constrained single-linkage clustering cut at a per-frame region count, from the minimum spanning tree: the tree of first-order single-linkage REDCAP with the heaviest edges removed, not its SSD partition (that is GPUSkaterRegions).',
-    contract: 'GPURedcapSingleLinkageProps'
+      'Cuts the heaviest edges of the contiguity-constrained single-linkage tree to reach a per-frame region count. For the SSD-based first-order single-linkage REDCAP partition, compose GPUSpatialWeightsMinimumSpanningTree with GPUSkaterRegions.',
+    contract: 'GPUConstrainedSingleLinkageRegionsProps'
   },
   GPUCategoryPairCounts: {
     ...STX08_DESCRIPTOR,
@@ -912,7 +912,7 @@ const SPATIOTEMPORAL_REVIEW_OPERATOR_OVERRIDES: Readonly<
     semantics: 'exact',
     tests: `${TEST_ROOT}/rts08-healpix-a5/rts08-healpix-cell-aggregation.spec.ts`,
     summary:
-      'Distinct HEALPix cells in key order with row counts and per-cell sums, minima and maxima of a value column.',
+      'Distinct HEALPix cells in key order with rowCount and optional sum, minimum and maximum of a value column.',
     contract: 'GPUHealpixCellAggregationProps'
   },
   GPUPopulationSupportAlignment: {

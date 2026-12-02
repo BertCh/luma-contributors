@@ -22,6 +22,22 @@ it('getGPUCoverageValidityParameterValues packs and validates the gap width', ()
   expect(GPU_COVERAGE_VALIDITY_PARAMETER_LENGTH).toBe(4);
 });
 
+it('rejects a gap width that overflows float32 before writing the destination', () => {
+  const target = Float32Array.of(1, 2, 3, 4, 5);
+  expect(() => getGPUCoverageValidityParameterValues({gapWidth: 2 ** 128}, target)).toThrow(
+    /gapWidth.*float32/
+  );
+  expect(target).toEqual(Float32Array.of(1, 2, 3, 4, 5));
+});
+
+it('preserves the original packed words for finite float32 gap widths', () => {
+  for (const gapWidth of [-0, 0.1, 1 / 3, 2 ** -149, (2 - 2 ** -23) * 2 ** 127]) {
+    const original = new Float32Array([gapWidth, 0, 0, 0]);
+    const packed = getGPUCoverageValidityParameterValues({gapWidth});
+    expect(new Uint32Array(packed.buffer)).toEqual(new Uint32Array(original.buffer));
+  }
+});
+
 it('GPUCoverageValidity and GPUCoverageDissolve validate props and declare nodes', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice(), {id: 'coverage-topology-nodes'});
   let serial = 0;

@@ -1564,7 +1564,7 @@ device.submit();`,
     summary:
       'Extracts marching-squares contour lines of a raster at several levels, as segments and stitched polylines.',
     explanation:
-      'Best for elevation contours, isochrone edges or any threshold line on a surface. Levels and extent are per-frame buffer writes, so sliding a level never recompiles.',
+      'Best for elevation contours, isochrone edges or any threshold line on a surface. Levels and grid placement are per-frame buffer writes, so sliding a level never recompiles.',
     dataTypes: {input: ['raster', 'terrain'], output: ['lines']},
     useCases: ['transform', 'classify'],
     domains: ['cartography', 'hydrology'],
@@ -1577,7 +1577,10 @@ device.submit();`,
         required: true,
         description: 'Level values; the first levelCount rows are active.'
       },
-      {...parametersParameter, description: 'Packed levelCount, extent and localOrigin.'},
+      {
+        ...parametersParameter,
+        description: 'Packed level count, grid affine and optional local origin.'
+      },
       {
         name: 'mask',
         type: 'GraphDataView<"uint32"> | undefined',
@@ -1619,18 +1622,19 @@ device.submit();`,
     ],
     example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUIsolines, getGPUIsolinesParameterValues} from '@luma-contributors/analysis/raster-analysis';
+import {GPUIsolines, getGPUIsolinesParameterValues, GPU_ISOLINES_PARAMETER_LENGTH} from '@luma-contributors/analysis/raster-analysis';
 
 const graph = new GPUCommandGraph(device, {id: 'isolines'});
-const parameters = new GPUParameterBuffer(device, {id: 'iso-parameters', format: 'float32', length: 8});
+const parameters = new GPUParameterBuffer(device, {id: 'iso-parameters', format: 'float32', length: GPU_ISOLINES_PARAMETER_LENGTH});
 
+// grid: raster metadata with the affine of the native rows
 // values: row-major float32; levels: float32 view holding e.g. [100, 200, 300]
 graph.add(new GPUIsolines({
   grid, values, levels, parameters: parameters.importToGraph(graph),
   output: {segments, segmentLevels, status: {count, overflow}}
 }));
 const compiled = await graph.compileAsync();
-parameters.write(getGPUIsolinesParameterValues({levelCount: 3, extent: [minX, minY, maxX, maxY]}, grid));
+parameters.write(getGPUIsolinesParameterValues({levelCount: 3}, grid));
 compiled.encode(device.commandEncoder, {parameters: undefined});
 device.submit();`,
     preview: {
@@ -1665,7 +1669,7 @@ device.submit();`,
         required: true,
         description: 'Ascending break values.'
       },
-      {...parametersParameter, description: 'Packed breakCount, extent and band window.'},
+      {...parametersParameter, description: 'Packed break count, band window and grid affine.'},
       {
         name: 'mask',
         type: 'GraphDataView<"uint32"> | undefined',
@@ -1707,18 +1711,19 @@ device.submit();`,
     ],
     example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUIsobands, getGPUIsobandsParameterValues} from '@luma-contributors/analysis/raster-analysis';
+import {GPUIsobands, getGPUIsobandsParameterValues, GPU_ISOBANDS_PARAMETER_LENGTH} from '@luma-contributors/analysis/raster-analysis';
 
 const graph = new GPUCommandGraph(device, {id: 'isobands'});
-const parameters = new GPUParameterBuffer(device, {id: 'band-parameters', format: 'float32', length: 8});
+const parameters = new GPUParameterBuffer(device, {id: 'band-parameters', format: 'float32', length: GPU_ISOBANDS_PARAMETER_LENGTH});
 
 // breaks: float32 view such as [0, 5, 10, 20] minutes of travel time
+// grid carries the native raster affine
 graph.add(new GPUIsobands({
   grid, values, breaks, parameters: parameters.importToGraph(graph),
   output: {triangles, triangleBands, status: {count, overflow}}
 }));
 const compiled = await graph.compileAsync();
-parameters.write(getGPUIsobandsParameterValues({breakCount: 4, extent: [minX, minY, maxX, maxY]}, grid));
+parameters.write(getGPUIsobandsParameterValues({breakCount: 4}, grid));
 compiled.encode(device.commandEncoder, {parameters: undefined});
 device.submit();`,
     preview: {kind: 'contours', seed: 320, caption: 'Filled bands between breaks, one color each.'},
@@ -1749,7 +1754,7 @@ device.submit();`,
         required: true,
         description: 'Ascending break values.'
       },
-      {...parametersParameter, description: 'Packed breakCount, extent and band window.'},
+      {...parametersParameter, description: 'Packed break count, band window and grid affine.'},
       {
         name: 'edgeCapacity',
         type: 'number',
@@ -1793,19 +1798,20 @@ device.submit();`,
     ],
     example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
-import {GPUIsobandRings, getGPUIsobandsParameterValues} from '@luma-contributors/analysis/raster-analysis';
+import {GPUIsobandRings, getGPUIsobandsParameterValues, GPU_ISOBANDS_PARAMETER_LENGTH} from '@luma-contributors/analysis/raster-analysis';
 
 const graph = new GPUCommandGraph(device, {id: 'rings'});
-const parameters = new GPUParameterBuffer(device, {id: 'ring-parameters', format: 'float32', length: 8});
+const parameters = new GPUParameterBuffer(device, {id: 'ring-parameters', format: 'float32', length: GPU_ISOBANDS_PARAMETER_LENGTH});
 
 // status holds one-row scalars: ring count, overflow and edge overflow
+// grid carries the native raster affine
 graph.add(new GPUIsobandRings({
   grid, values, breaks, parameters: parameters.importToGraph(graph),
   edgeCapacity: 100000,
   output: {ringOffsets, positions, ringIsHole, status: {count, overflow, edgeOverflow}}
 }));
 const compiled = await graph.compileAsync();
-parameters.write(getGPUIsobandsParameterValues({breakCount: 4, extent: [minX, minY, maxX, maxY]}, grid));
+parameters.write(getGPUIsobandsParameterValues({breakCount: 4}, grid));
 compiled.encode(device.commandEncoder, {parameters: undefined});
 device.submit();`,
     preview: {
@@ -1943,7 +1949,10 @@ device.submit();`,
         type: 'number | undefined',
         description: 'Streamline steps in each direction, at most 256.'
       },
-      {...parametersParameter, description: 'Float32 settings from the LIC packer.'},
+      {
+        ...parametersParameter,
+        description: 'Output grid affine and float32 settings from the LIC packer.'
+      },
       {
         name: 'uint32Parameters',
         type: 'GraphDataView<"uint32">',
@@ -1987,7 +1996,7 @@ graph.add(new GPULineIntegralConvolution({
   output: {values, speeds}
 }));
 const compiled = await graph.compileAsync();
-// write fieldPlacement and outputPlacement through the two packers; bump phase per frame
+// Pack the signed source field placement and output grid affine; advance phase per frame.
 compiled.encode(device.commandEncoder, {parameters: undefined});
 device.submit();`,
     preview: {

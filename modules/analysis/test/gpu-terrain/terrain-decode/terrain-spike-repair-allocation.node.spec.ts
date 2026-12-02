@@ -4,14 +4,13 @@
 import {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi, type MockInstance} from 'vitest';
-import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUTerrainSpikeRepair} from '../../../src/gpu-terrain/terrain-decode/gpu-terrain-spike-repair';
+import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
-it('W5-04 releases partial work-buffer acquisition and supports retry without owning caller buffers', () => {
+it('A-18 declares graph-owned scratch and releases it on compilation failure and disposal', () => {
   const device = createNullWebGPUDevice();
-  const graph = new GPUCommandGraph(device);
   const elevation = device.createBuffer({
     byteLength: 16,
     usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
@@ -29,22 +28,47 @@ it('W5-04 releases partial work-buffer acquisition and supports retry without ow
     vi.spyOn(output, 'destroy'),
     vi.spyOn(validity, 'destroy')
   ];
-  const contributor = new GPUTerrainSpikeRepair({
-    id: 'fault-repair',
-    grid: makeGPURasterMetadata({width: 2, height: 2}),
-    elevation: {
-      id: 'elevation',
-      format: 'float32',
-      storage: {
-        kind: 'buffer',
-        values: importGraphBuffer(graph, 'elevation', elevation, 'float32', 4)
+  const declareRepair = () => {
+    const graph = new GPUCommandGraph(device);
+    const declarations = vi.spyOn(graph, 'createTransientBuffer');
+    const contributor = new GPUTerrainSpikeRepair({
+      id: 'fault-repair',
+      grid: makeGPURasterMetadata({width: 2, height: 2}),
+      elevation: {
+        id: 'elevation',
+        format: 'float32',
+        storage: {
+          kind: 'buffer',
+          values: importGraphBuffer(graph, 'elevation', elevation, 'float32', 4)
+        }
+      },
+      maximumComponentIterations: 2,
+      output: {
+        values: importGraphBuffer(graph, 'output', output, 'float32', 4),
+        validity: importGraphBuffer(graph, 'validity', validity, 'uint32', 4)
       }
-    },
-    output: {
-      values: importGraphBuffer(graph, 'output', output, 'float32', 4),
-      outputValidity: importGraphBuffer(graph, 'validity', validity, 'uint32', 4)
+    });
+    try {
+      // The null device can plan and allocate graph resources. Skip backend shader compilation.
+      const compile = () => ({encode() {}});
+      for (const node of contributor.getCommandNodes(graph)) {
+        graph.add(node.type === 'compute' ? {...node, compile} : node);
+      }
+      expect(declarations.mock.calls.map(([descriptor]) => descriptor)).toEqual(
+        expect.arrayContaining(
+          [
+            ['fault-repair-offsets', 20],
+            ['fault-repair-neighbors', 32],
+            ['fault-repair-labels', 16],
+            ['fault-repair-converged', 4]
+          ].map(([id, byteLength]) => expect.objectContaining({id, byteLength}))
+        )
+      );
+      return {graph, contributor};
+    } finally {
+      declarations.mockRestore();
     }
-  });
+  };
   const allocate = device.createBuffer.bind(device);
   const destructions: MockInstance<() => void>[] = [];
   let allocationCount = 0;
@@ -56,20 +80,35 @@ it('W5-04 releases partial work-buffer acquisition and supports retry without ow
     return buffer;
   });
   try {
-    expect(() => contributor.getCommandNodes(graph)).toThrow('injected third allocation failure');
+    const failed = declareRepair();
+    expect(allocation).not.toHaveBeenCalled();
+    expect(() => failed.graph.compile()).toThrow('injected third allocation failure');
     expect(destructions).toHaveLength(2);
     for (const destruction of destructions) expect(destruction).toHaveBeenCalledTimes(1);
-    // Both earlier acquisitions must be released exactly once; retry acquires a fresh set of four.
-    expect(() => contributor.getCommandNodes(graph)).not.toThrow();
-    expect(destructions).toHaveLength(6);
-    for (const destruction of destructions.slice(2)) expect(destruction).not.toHaveBeenCalled();
-    contributor.destroy();
-    contributor.destroy();
-    for (const destruction of destructions) expect(destruction).toHaveBeenCalledTimes(1);
-    for (const destruction of callerDestructions) expect(destruction).not.toHaveBeenCalled();
+    failed.contributor.destroy();
+
+    // A failed compile freezes its definition. Re-import the same buffers into a fresh graph.
+    // Repeat after successful disposal to exercise redeclaration with the same resource IDs.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = destructions.length;
+      const {graph, contributor} = declareRepair();
+      expect(destructions).toHaveLength(before);
+      const compiled = graph.compile();
+      const graphDestructions = destructions.slice(before);
+      try {
+        expect(graphDestructions.length).toBeGreaterThan(0);
+        contributor.destroy();
+        contributor.destroy();
+        for (const destruction of graphDestructions) expect(destruction).not.toHaveBeenCalled();
+      } finally {
+        compiled.destroy();
+      }
+      compiled.destroy();
+      for (const destruction of destructions) expect(destruction).toHaveBeenCalledTimes(1);
+      for (const destruction of callerDestructions) expect(destruction).not.toHaveBeenCalled();
+    }
   } finally {
     allocation.mockRestore();
-    contributor.destroy();
     elevation.destroy();
     output.destroy();
     validity.destroy();

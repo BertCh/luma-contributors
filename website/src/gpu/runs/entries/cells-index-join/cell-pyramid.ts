@@ -81,7 +81,7 @@ export default defineOperationRun({
         const table = outputs.levels[level];
         const keys = peek(table.cells);
         const count = peek(table.count);
-        const tableSums = peek(table.sumValues);
+        const tableSums = peek(table.sum);
         const overflow = peek(table.overflow);
         const candidateOverflow = peek(table.candidateOverflow);
         let sum = '…';
@@ -103,7 +103,7 @@ export default defineOperationRun({
         positions: fill.boundaries,
         indices: fill.indices,
         owners: fill.owners,
-        values: outputs.levels[values['level']].sumValues,
+        values: outputs.levels[values['level']].sum,
         triangleCount: fill.triangleCount,
         range: [0, 8 * Math.pow(3, values['level'])]
       }

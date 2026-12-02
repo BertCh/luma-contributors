@@ -41,9 +41,11 @@ type Scenario = {
     | 'coKrigingMean'
     | 'targetVariable'
     | 'driftCount'
+    | 'emptyNeighborhood'
   > & {sampleIndexChunkQueryCount?: number};
   /** Row-major float32 external drift columns, `driftCount` per sample and per query. */
   sampleDrift?: number[];
+  covariance?: GPULocalKrigingProps['covariance'];
   queryDrift?: number[];
 };
 
@@ -168,7 +170,7 @@ async function runLocalKriging(
       scenario.supportFormat === 'float32x4' ? 4 : 2
     ),
     supportCount: scenario.supportCount,
-    covariance: {model: 'exponential', sill: 1.3, range: 4, nugget: 0.02},
+    covariance: scenario.covariance ?? {model: 'exponential', sill: 1.3, range: 4, nugget: 0.02},
     ...(scenario.sampleDrift && scenario.queryDrift
       ? {
           sampleDrift: input(scenario.sampleDrift, 'float32', 1),
@@ -605,4 +607,97 @@ it('PTS-119 local kriging float validity has the same strictly positive rule in 
     expect(result.values[1]).toBeCloseTo(1.4118469628733618, 5);
     expect(result.values[3]).toBe(1);
   }
+});
+
+const exactHit: Scenario = {
+  name: 'exact hit',
+  positions: [4, 0],
+  observations: [7, 0, 0, 1],
+  supports: [4, 0, 1, 0],
+  supportFormat: 'float32x4',
+  supportCount: 1,
+  covariance: {model: 'exponential', sill: 1, range: 2},
+  props: {mode: 'simple', neighborCount: 1, emptyNeighborhood: 'prior'}
+};
+
+it.each([
+  'brute-force',
+  'grid'
+] as const)('keeps exact hits under large known means (%s)', async sampleIndex => {
+  const ordinary = await runLocalKriging(exactHit, sampleIndex);
+  expect(ordinary, 'supportCount=1, weight=1').toEqual({
+    values: [7, 0, 1, 1],
+    status: [0],
+    weights: [1]
+  });
+  for (const supportCount of [1, 2]) {
+    expect(
+      await runLocalKriging(
+        {
+          ...exactHit,
+          supportCount,
+          supports: Array.from({length: supportCount}, () => exactHit.supports).flat(),
+          props: {...exactHit.props, means: [2 ** 30]}
+        },
+        sampleIndex
+      ),
+      `supportCount=${supportCount}, weight=1, mean=2^30`
+    ).toEqual(ordinary);
+  }
+});
+
+// The base centroid arithmetic for equal weights near 2^125 (supports x [1, 4, -5], radius
+// 1e-8) is pinned on the emitted WGSL in local-kriging-rbf-release.node.spec.ts. Native GPUs may
+// round the weighted centroid differently and drop the sample, as the base code also did; that
+// extreme case is a post-alpha roadmap row (FIX-KRIG-TIGHT-RADIUS), not a headless pin.
+
+it.each([
+  'brute-force',
+  'grid'
+] as const)('retains the base result for a finite unevenly weighted centroid (%s)', async sampleIndex => {
+  const result = await runLocalKriging(
+    {
+      ...exactHit,
+      positions: [2 ** -48, 0],
+      supports: [0, 0, 2 ** 70, 0, 2 ** 120, 0, 2 ** -98, 0],
+      supportCount: 2,
+      props: {...exactHit.props, searchRadius: 2 ** -50}
+    },
+    sampleIndex
+  );
+  expect(result.status).toEqual([0]);
+  expect(result.values[0]).toBeCloseTo(7, 5);
+  expect(result.values[3]).toBe(1);
+});
+
+it.each([
+  'brute-force',
+  'grid'
+] as const)('keeps a noiseless hit with a second retained neighbor and a large known mean (%s)', async sampleIndex => {
+  const result = await runLocalKriging(
+    {
+      ...exactHit,
+      positions: [4, 0, 10, 0],
+      observations: [7, 0, 0, 1, 8, 0, 0, 1],
+      props: {...exactHit.props, neighborCount: 2, means: [2 ** 30]}
+    },
+    sampleIndex
+  );
+  expect(result.status).toEqual([0]);
+  expect(result.values[0]).toBe(7);
+  expect(result.values[1]).toBeCloseTo(0, 6);
+  expect(result.values[3]).toBe(2);
+  expect(result.weights[0]).toBeCloseTo(1, 6);
+  expect(result.weights[1]).toBeCloseTo(0, 6);
+});
+
+it('uses an exhaustive scan for grid bounds spanning irrelevant extreme rows', async () => {
+  const scenario = {
+    ...exactHit,
+    positions: [4, 0, -3e38, 0, 3e38, 0],
+    observations: [7, 0, 0, 1, 8, 0, 0, 0, 9, 0, 0, 0]
+  };
+  const scan = await runLocalKriging(scenario, 'brute-force');
+  expect(scan).toEqual({values: [7, 0, 1, 1], status: [0], weights: [1]});
+  expect(await runLocalKriging(scenario, 'grid')).toEqual(scan);
 });

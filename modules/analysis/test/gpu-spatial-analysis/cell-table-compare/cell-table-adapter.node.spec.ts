@@ -17,7 +17,7 @@ it('the recipe table adapter observes optional sum loss without changing occupan
   const sumValues = createTransientView(graph, 'sums', 'float32', 4);
   const sumOverflow = createTransientView(graph, 'sum-overflow', 'uint32', 1);
   try {
-    const table = {counts, sumValues, status: {sumOverflow}};
+    const table = {rowCount: counts, sum: sumValues, status: {sumOverflow}};
     const nodes = captureGraphCommandNodes(graph, () =>
       addCellTableColumnsNode(graph, 'adapter', table, {
         values: createTransientView(graph, 'values', 'float32', 4),

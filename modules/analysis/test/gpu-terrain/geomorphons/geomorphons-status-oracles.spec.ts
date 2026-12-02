@@ -54,7 +54,7 @@ it('geomorphon validity writes the entire border and clears every previously val
       },
       parameters: parameters.importToGraph(graph),
       output: {
-        outputValidity: importGraphBuffer(graph, 'output-validity', outputBuffer, 'uint32', 25)
+        validity: importGraphBuffer(graph, 'output-validity', outputBuffer, 'uint32', 25)
       }
     })
   );

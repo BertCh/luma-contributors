@@ -21,6 +21,7 @@ export function getGTWRGridAdaptiveBandwidthWGSL(): string {
   return /* wgsl */ `
 // Distance to a not-yet-visited slab, padded by a whole cell for float bin/edge rounding.
 fn getUnvisitedAxisGap(origin: f32, lower: f32, upper: f32, firstCell: i32, lastCell: i32) -> f32 {
+  if (max(abs(lower), abs(upper)) > GTWR_SAFE_COORDINATE_MAGNITUDE) { return 0.0; }
   let width = (upper - lower) / f32(GRID_DIMENSION);
   if (!isFiniteBits(width) || !(width > 0.0)) { return 0.0; }
   var gap = 3.402823466e+38;
@@ -33,16 +34,16 @@ fn getUnvisitedAxisGap(origin: f32, lower: f32, upper: f32, firstCell: i32, last
   return max(0.0, gap - width - abs(origin) * 1.0e-6);
 }
 
-fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> f32 {
+fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> GTWRDistance {
   if (!isFiniteBits(requested) || requested < 1.0 || requested != round(requested)
       || requested > ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}.0 || !isFiniteBits(timeScale) || timeScale < 0.0) {
-    return getNaN();
+    return GTWRDistance(getNaN(), 0i);
   }
   let count = u32(requested);
-  if (count > cellOffsets[cellOffsetsOffset + GRID_DIMENSION * GRID_DIMENSION * GRID_DIMENSION]) { return getNaN(); }
+  if (count > cellOffsets[cellOffsetsOffset + GRID_DIMENSION * GRID_DIMENSION * GRID_DIMENSION]) { return GTWRDistance(getNaN(), 0i); }
   let originBase = recordsOffset + focal * RECORD_WORDS;
   let originX = records[originBase];
-  if (!isFiniteBits(originX)) { return getNaN(); }
+  if (!isFiniteBits(originX)) { return GTWRDistance(getNaN(), 0i); }
   let originY = records[originBase + 1u];
   let originTime = records[originBase + 2u];
   let minimumX = spatialBounds[spatialBoundsOffset];
@@ -62,8 +63,10 @@ fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> f32 {
   let lastColumnCell = select(0, i32(GRID_DIMENSION) - 1, maximumX > minimumX);
   let lastRowCell = select(0, i32(GRID_DIMENSION) - 1, maximumY > minimumY);
   let lastRing = max(max(lastColumnCell, lastRowCell), lastTime);
-  var distances: array<f32, ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}>;
-  for (var neighbor = 0u; neighbor < count; neighbor++) { distances[neighbor] = 3.402823466e+38; }
+  var distances: array<GTWRDistance, ${GPU_GTWR_MAXIMUM_NEIGHBOR_COUNT}>;
+  for (var neighbor = 0u; neighbor < count; neighbor++) {
+    distances[neighbor] = GTWRDistance(3.402823466e+38, GTWR_EXTENDED_DISTANCE_EXPONENT);
+  }
   for (var ring = 0; ring <= lastRing; ring++) {
     let firstColumn = max(0, centerColumn - ring);
     let lastColumn = min(lastColumnCell, centerColumn + ring);
@@ -92,15 +95,15 @@ fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> f32 {
           for (var slot = firstSlot; slot < endSlot; slot++) {
             let row = sortedRows[sortedRowsOffset + slot];
             let base = recordsOffset + row * RECORD_WORDS;
-            let deltaX = records[base] - originX;
-            let deltaY = records[base + 1u] - originY;
-            let deltaTime = records[base + 2u] - originTime;
-            let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-            if (distance < distances[count - 1u]) {
+            let distance = getGTWRDistance(
+              vec3f(records[base], records[base + 1u], records[base + 2u]),
+              vec3f(originX, originY, originTime), timeScale);
+            if (gtwrDistanceLess(distance, distances[count - 1u])) {
               var position = count - 1u;
               loop {
-                if (position == 0u || distances[position - 1u] <= distance) { break; }
-                distances[position] = distances[position - 1u];
+                if (position == 0u) { break; }
+                if (!gtwrDistanceLess(distance, distances[position - 1u])) { break; }
+                distances[position] = GTWRDistance(distances[position - 1u].value, distances[position - 1u].exponent);
                 position--;
               }
               distances[position] = distance;
@@ -120,14 +123,16 @@ fn getAdaptiveBandwidth(focal: u32, requested: f32, timeScale: f32) -> f32 {
       let rawTimeGap = getUnvisitedAxisGap(originTime, minimumTime, maximumTime, firstTimeCell, lastTimeCell);
       var timeGap = 0.0;
       if (rawTimeGap > max(${GPU_GTWR_MINIMUM_CANDIDATE_RADIUS}, ${GPU_GTWR_MINIMUM_NORMAL_VALUE} / timeScale)) {
-        timeGap = rawTimeGap * sqrt(timeScale);
+        let timeRoot = sqrt(timeScale);
+        timeGap = rawTimeGap * min(timeRoot, GTWR_SAFE_COORDINATE_MAGNITUDE / max(1.0, rawTimeGap));
       }
       gap = min(gap, timeGap);
     }
     // Never stop on a distance that could be affected by subnormal squared-distance flushing.
     gap = max(0.0, gap - ${2 * GPU_GTWR_MINIMUM_CANDIDATE_RADIUS});
-    if (distances[count - 1u] < gap) { break; }
+    if (distances[count - 1u].exponent == 0i && distances[count - 1u].value < gap) { break; }
   }
-  return distances[count - 1u] * 1.0000001;
+  let kth = distances[count - 1u];
+  return GTWRDistance(kth.value * 1.0000001, kth.exponent);
 }`;
 }

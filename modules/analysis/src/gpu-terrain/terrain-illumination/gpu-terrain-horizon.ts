@@ -307,7 +307,7 @@ export type GPUTerrainHorizonOutput = TerrainOutputSelection<{
    */
   anisotropicSkyViewFactor?: GraphDataView<'float32'>;
   /** Per-pixel 1 where the center elevation is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
   /** Storage texture (`r32float` or `rgba32float`, channel 0) receiving the sky-view factor. */
   skyViewFactorTexture?: GraphTextureView<'r32float' | 'rgba32float'>;
 }>;
@@ -526,7 +526,7 @@ export class GPUTerrainHorizon implements GPUCommandNodeProducer {
       !output.positiveOpenness &&
       !output.negativeOpenness &&
       !output.anisotropicSkyViewFactor &&
-      !output.outputValidity &&
+      !output.validity &&
       !output.skyViewFactorTexture
     ) {
       throw new Error(`${id} requires at least one output`);
@@ -605,13 +605,7 @@ export class GPUTerrainHorizon implements GPUCommandNodeProducer {
       'float32',
       pixelCount
     );
-    validateTerrainIlluminationView(
-      id,
-      'output.outputValidity',
-      output.outputValidity,
-      'uint32',
-      pixelCount
-    );
+    validateTerrainIlluminationView(id, 'output.validity', output.validity, 'uint32', pixelCount);
     validateRasterParameters(
       id,
       props.parameters,
@@ -642,7 +636,7 @@ export class GPUTerrainHorizon implements GPUCommandNodeProducer {
         output.positiveOpenness,
         output.negativeOpenness,
         output.anisotropicSkyViewFactor,
-        output.outputValidity
+        output.validity
       ],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
@@ -707,7 +701,7 @@ export class GPUTerrainHorizon implements GPUCommandNodeProducer {
       output.positiveOpenness,
       output.negativeOpenness,
       output.anisotropicSkyViewFactor,
-      output.outputValidity
+      output.validity
     ]);
     const pixelCount = width * height;
     // The irradiance sky-view factor is reduced from the horizon map, so it keeps one (float32)
@@ -862,7 +856,7 @@ export class GPUTerrainHorizon implements GPUCommandNodeProducer {
         })
       );
     }
-    if (skyViewTarget || output.positiveOpenness || output.outputValidity) {
+    if (skyViewTarget || output.positiveOpenness || output.validity) {
       const bindings: WGSLKernelBinding[] = [
         {
           name: 'elevationValidity',
@@ -893,10 +887,10 @@ export class GPUTerrainHorizon implements GPUCommandNodeProducer {
           access: 'read_write'
         });
       }
-      if (output.outputValidity) {
+      if (output.validity) {
         bindings.push({
           name: 'validityValues',
-          view: output.outputValidity,
+          view: output.validity,
           type: 'u32',
           access: 'read_write'
         });
@@ -926,7 +920,7 @@ ${TERRAIN_ILLUMINATION_WGSL_CONSTANTS}`,
     90.0 - angleSum[angleSumOffset + index] / DIRECTION_COUNT, isValid);`
       : ''
   }
-  ${output.outputValidity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
+  ${output.validity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
         })
       );
     }

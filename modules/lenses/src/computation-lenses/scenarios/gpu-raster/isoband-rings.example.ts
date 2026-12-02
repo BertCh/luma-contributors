@@ -16,7 +16,7 @@ import {
 export type IsobandRingsExampleInput = {
   graph: GPUCommandGraph;
   grid: GPURasterMetadata;
-  /** Elevation with row 0 at the southern edge, as GPUIsobandRings expects. */
+  /** Elevation in native grid row order. */
   dem: GraphDataView<'float32'>;
   breaks: GraphDataView<'float32'>;
   ringOffsets: GraphDataView<'uint32'>;
@@ -42,22 +42,21 @@ export async function runExample(device: Device, input: IsobandRingsExampleInput
     edgeOverflow
   } = input;
   // #region example
-  const [west, north, cell] = [grid.affine[2], grid.affine[5], grid.affine[0]];
-  const south = north - grid.height * cell;
-  const extent = [west, south, west + grid.width * cell, north] as const; // UTM 10N metres
+  const west = grid.affine[2];
+  const south = grid.affine[5] + grid.height * grid.affine[4]; // UTM 10N metres
   const parameters = new GPUParameterBuffer(device, {
     id: 'isoband-rings-parameters',
     format: 'float32',
     length: GPU_ISOBANDS_PARAMETER_LENGTH,
     values: getGPUIsobandsParameterValues(
-      {breakCount: 7, extent, localOrigin: [west, south]}, // vertices relative to the corner
+      {breakCount: 7, localOrigin: [west, south]}, // vertices relative to the corner
       grid
     )
   });
   graph.add(
     new GPUIsobandRings({
       grid,
-      values: dem, // elevation in metres, row 0 at the southern edge
+      values: dem, // elevation in metres
       breaks, // 1100, 1200, ... 1700 m: eight bands
       parameters: parameters.importToGraph(graph),
       edgeCapacity: 3600, // band boundary edges before chaining

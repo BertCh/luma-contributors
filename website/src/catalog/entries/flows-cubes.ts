@@ -199,13 +199,14 @@ graph.add(new GPUKernelFlowSmoothing({
       },
       {
         name: 'transitions',
-        type: 'GPUFlowAggregationOutput | undefined',
-        description: 'Busiest edge-to-edge movements.'
+        type: "GPUMapMatchedEdgeVolumesProps['output']['transitions']",
+        description: 'Busiest moves; requires status.candidateOverflow; pairOverflow is pair-only.'
       },
       {
         name: 'status.candidateOverflow',
         type: "GraphDataView<'uint32'>",
-        description: 'Required flag: capacity or matching loss makes volumes incomplete.'
+        description:
+          'Required one-row loss flag; capacity or matching loss makes volumes incomplete.'
       }
     ],
     example: `import {GPUMapMatching, GPUMapMatchedEdgeVolumes} from '@luma-contributors/analysis/gpu-network';
@@ -473,7 +474,7 @@ graph.add(new GPUPeriodIndex({
     title: 'Value cube',
     summary: 'Bins a value column into a dense cell-by-period cube of counts, sums and means.',
     explanation:
-      'Use it to turn timestamped, valued events into the cube that space-time operators read. Sums are exact and independent of thread order. Empty bins are NaN in `means`, so the cube feeds `GPUEmergingHotSpots` directly.',
+      'Use it to turn timestamped, valued events into the cube that space-time operators read. Sums are exact and independent of thread order. Empty bins are NaN in `mean`, so the cube feeds `GPUEmergingHotSpots` directly.',
     dataTypes: {input: ['table', 'points'], output: ['table', 'time-series']},
     useCases: ['summarize', 'index'],
     domains: ['spatial-statistics', 'data-engineering'],
@@ -502,17 +503,17 @@ graph.add(new GPUPeriodIndex({
     ],
     outputs: [
       {
-        name: 'counts',
+        name: 'validCount',
         type: "GraphDataView<'uint32'> | undefined",
         description: 'Rows per (cell, period).'
       },
       {
-        name: 'sums',
+        name: 'sum',
         type: "GraphDataView<'float32'> | undefined",
         description: 'Exact sum per (cell, period).'
       },
       {
-        name: 'means',
+        name: 'mean',
         type: "GraphDataView<'float32'> | undefined",
         description: 'Mean per (cell, period), NaN when empty.'
       },
@@ -524,7 +525,7 @@ graph.add(new GPUPeriodIndex({
     ],
     example: `import {GPUValueCube} from '@luma-contributors/analysis/dataframe-analysis';
 
-// cells, periods (from GPUPeriodIndex), energy, filterMask, means, counts: views on graph
+// cells, periods (from GPUPeriodIndex), energy, filterMask, mean, validCount: views on graph
 graph.add(new GPUValueCube({
   cellCount: 24,
   periodCount: 18,
@@ -532,7 +533,7 @@ graph.add(new GPUValueCube({
   periods,
   values: energy,
   mask: filterMask, // for example outputMask of GPUTimeWindowFilter
-  output: {counts, means} // cellCount * periodCount rows, cell-major
+  output: {validCount, mean} // cellCount * periodCount rows, cell-major
 }));`,
     preview: {kind: 'cells', seed: 4416, caption: 'Flash energy by cell and hour.'},
     related: ['period-index', 'cube-layout-transpose', 'cell-period-keys', 'group-statistics'],
@@ -605,7 +606,7 @@ graph.add(new GPUCellPeriodKeys({
 graph.add(new GPUGroupStatistics({
   keys,
   columns: [],
-  output: {keys: groupKeys, counts: groupCounts, status}
+  output: {keys: groupKeys, rowCount: groupCounts, status}
 }));`,
     preview: {kind: 'cells', seed: 4417, caption: 'A sparse cell-by-period table of flash counts.'},
     related: ['value-cube', 'period-index', 'group-statistics', 'point-to-cell'],

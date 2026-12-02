@@ -4,11 +4,51 @@
 
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   validateSinglePackedView,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPULineGeometryOutput} from './line-segmentize-types';
+
+const LINE_STATUS_FIELDS = [
+  'count',
+  'overflow',
+  'requiredCount',
+  'vertexCount',
+  'requiredVertexCount'
+] as const;
+
+/**
+ * Captures named port destinations while retaining the original view identities. A requested
+ * status field without a writer (own, inherited or getter-backed) throws before capture; only
+ * contributors that write `approximation` (segmentization and great-circle arcs) accept it.
+ * @internal
+ */
+export function captureLineGeometryOutput(
+  id: string,
+  output: GPULineGeometryOutput,
+  {writesApproximation}: {writesApproximation: boolean}
+): GPULineGeometryOutput {
+  const fields = captureConstructionFields(output, [
+    'positions',
+    'lineOffsets',
+    'sourceLineIndices',
+    'sourceRows',
+    'measures',
+    'status'
+  ]);
+  return Object.freeze({
+    ...fields,
+    status: writesApproximation
+      ? captureWritableStatusFields(id, fields.status, [...LINE_STATUS_FIELDS, 'approximation'])
+      : captureWritableStatusFields(id, fields.status, LINE_STATUS_FIELDS)
+  });
+}
 
 /** Returns every view of a line output, for aliasing and graph-membership checks. @internal */
 export function getLineGeometryOutputViews(
@@ -30,26 +70,27 @@ export function getLineGeometryOutputViews(
 }
 
 /**
- * Validates the formats and lengths of a {@link GPULineGeometryOutput}.
+ * Validates the formats and lengths of a {@link GPULineGeometryOutput}, and the writable
+ * ranges for segmentization and arc emission.
  *
  * @param id Contributor ID for error messages.
  * @param output Output to validate.
  * @param lineCapacity Required number of output lines (`lineOffsets.length - 1`).
- * @param writesApproximation Whether the contributor writes `status.approximation`; when false a
- * view for it is rejected, because it would be left unwritten.
+ * @param segmentizePasses Describes the arc or segmentization passes that can write approximation.
+ * Other contributors reject approximation and validate their own pass layouts.
  * @internal
  */
 export function validateLineGeometryOutput(
   id: string,
   output: GPULineGeometryOutput,
   lineCapacity: number,
-  writesApproximation = false
+  segmentizePasses?: {separateSourceRows: boolean}
 ): void {
   // An unwritten status view would read as stale data, so contributors that never flag an
   // approximation refuse one.
   validateRequirement(
     id,
-    writesApproximation || output.status.approximation === undefined,
+    segmentizePasses !== undefined || output.status.approximation === undefined,
     'output.status.approximation is written only by GPULineSegmentize and GPUGreatCircleArcs'
   );
   validateSinglePackedView(output.positions, ['float32x2'], `${id} output.positions`);
@@ -71,7 +112,7 @@ export function validateLineGeometryOutput(
   ] as const) {
     if (scalar) {
       validateSinglePackedView(scalar, ['uint32'], `${id} output.status.${name}`);
-      if (scalar.length < 1) {
+      if (scalar.length !== 1) {
         throw new Error(`${id} output.status.${name} must contain one uint32 row`);
       }
     }
@@ -96,6 +137,38 @@ export function validateLineGeometryOutput(
     validateSinglePackedView(output.measures, ['float32'], `${id} output.measures`);
     if (output.measures.length !== capacity) {
       throw new Error(`${id} output.measures length must equal output.positions length`);
+    }
+  }
+  if (segmentizePasses) {
+    const emit = {
+      'output.positions': output.positions,
+      'output.measures': output.measures,
+      'output.sourceRows': segmentizePasses.separateSourceRows ? undefined : output.sourceRows
+    };
+    const publish = {
+      'output.lineOffsets': output.lineOffsets,
+      'output.status.overflow': output.status.overflow,
+      'output.status.vertexCount': output.status.vertexCount,
+      'output.status.requiredVertexCount': output.status.requiredVertexCount
+    };
+    const lineCount = {
+      'output.status.count': output.status.count,
+      'output.status.requiredCount': output.status.requiredCount
+    };
+    validateDisjointWritableViews(
+      id,
+      {
+        ...emit,
+        ...publish,
+        ...lineCount,
+        'output.sourceRows': output.sourceRows,
+        'output.sourceLineIndices': output.sourceLineIndices,
+        'output.status.approximation': output.status.approximation
+      },
+      {separateDispatches: true}
+    );
+    for (const pass of [emit, publish, lineCount]) {
+      validateDisjointWritableViews(id, pass, {strictAlignedBindings: true});
     }
   }
 }

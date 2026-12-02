@@ -67,8 +67,8 @@ function validateOptions(id: string, options: CPUTrajectorySplitOptions): void {
 
 /**
  * Splits each track into maximal runs, drops runs shorter than two rows and repeats the first
- * row of the next run in value-change mode. Segment and row capacities are independent, exactly
- * as in the contributor (including its terminal offset when segment capacity overflows).
+ * row of the next run in value-change mode. Both capacities bound the same prefix of whole
+ * segments as in the GPU contributor.
  *
  * What differs from the GPU contributor:
  * - Time differences use float64; Int64 words are subtracted exactly before conversion. A gap
@@ -138,7 +138,8 @@ export function computeTrajectorySplitOnCPU(
         : new Float32Array(rowCapacity)
   };
   let segmentTotal = 0;
-  let rowTotal = 0;
+  let retainedSegments = 0;
+  let retainedRows = 0;
   for (let track = 0; track + 1 < trackOffsets.length; track++) {
     const end = trackOffsets[track + 1];
     let start = trackOffsets[track];
@@ -151,40 +152,44 @@ export function computeTrajectorySplitOnCPU(
       while (finish < end && !breaksBefore(finish)) finish++;
       const emittedRows = finish - start + Number(mode === 'value-change' && finish < end);
       if (emittedRows >= 2) {
-        if (segmentTotal < segmentCapacity) {
-          result.segmentOffsets[segmentTotal] = rowTotal;
-          result.segmentTracks[segmentTotal] = track;
-        }
-        for (let offset = 0; offset < emittedRows && rowTotal + offset < rowCapacity; offset++) {
-          const source = start + offset;
-          const target = rowTotal + offset;
-          result.rowIds[target] = source;
-          result.outputPositions.set(
-            input.positions.subarray(source * 2, source * 2 + 2),
-            target * 2
-          );
-          if (input.timestamps instanceof Uint32Array)
-            result.outputTimestamps.set(
-              input.timestamps.subarray(source * 2, source * 2 + 2),
+        if (
+          retainedSegments === segmentTotal &&
+          retainedSegments < segmentCapacity &&
+          retainedRows + emittedRows <= rowCapacity
+        ) {
+          result.segmentOffsets[retainedSegments] = retainedRows;
+          result.segmentTracks[retainedSegments] = track;
+          for (let offset = 0; offset < emittedRows; offset++) {
+            const source = start + offset;
+            const target = retainedRows + offset;
+            result.rowIds[target] = source;
+            result.outputPositions.set(
+              input.positions.subarray(source * 2, source * 2 + 2),
               target * 2
             );
-          else result.outputTimestamps[target] = input.timestamps[source];
+            if (input.timestamps instanceof Uint32Array)
+              result.outputTimestamps.set(
+                input.timestamps.subarray(source * 2, source * 2 + 2),
+                target * 2
+              );
+            else result.outputTimestamps[target] = input.timestamps[source];
+          }
+          retainedSegments++;
+          retainedRows += emittedRows;
         }
         segmentTotal++;
-        rowTotal += emittedRows;
       }
       start = finish;
     }
   }
-  const count = Math.min(segmentTotal, segmentCapacity);
-  result.segmentOffsets[count] = Math.min(rowTotal, rowCapacity);
-  result.count[0] = count;
+  result.segmentOffsets[retainedSegments] = retainedRows;
+  result.count[0] = retainedSegments;
   result.requiredCount[0] = segmentTotal;
-  result.overflow[0] = Number(segmentTotal > segmentCapacity || rowTotal > rowCapacity);
+  result.overflow[0] = Number(retainedSegments < segmentTotal);
   return result;
 }
 
-/** CPU split operation with the contributor's independent segment and row capacity rules. */
+/** CPU split operation with the contributor's whole-segment prefix capacity rules. */
 export class CPUTrajectorySplitOperation extends GPUCPUOperation {
   constructor(props: TrajectorySplitOperationProps) {
     const {staypointStatus} = props;

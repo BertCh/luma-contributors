@@ -150,7 +150,7 @@ it('GPUSolarIrradiance matches the oracle for chunked, unchunked, and unorm16 ho
       output: {
         sunHours: float('sun-hours', outputs[0]),
         insolation: float('insolation', outputs[1]),
-        outputValidity: importGraphBuffer(graph, 'validity', outputs[2], 'uint32', pixelCount)
+        validity: importGraphBuffer(graph, 'validity', outputs[2], 'uint32', pixelCount)
       }
     });
     graph.add(contributor);

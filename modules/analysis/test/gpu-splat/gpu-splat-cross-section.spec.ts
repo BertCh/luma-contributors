@@ -203,6 +203,7 @@ function addSection(
     cameraParameters,
     opacityWords,
     rotationWords,
+    sourceColorWords: colors,
     frameOverflow,
     parameters,
     mask,
@@ -905,6 +906,136 @@ it('retains 32 half-ULP contributions after 128 unit splats in density and RGB',
     }
     expect(await readIntegers(section.contributingCount.buffer)).toEqual([rowCount]);
     expect(await readIntegers(section.candidateOverflow.buffer, 4)).toEqual([0]);
+  }));
+
+it('keeps a finite weighted RGB mean when the unscaled numerator overflows', () =>
+  withFixture(async fixture => {
+    const red = 2 ** 127;
+    expect(Math.fround(red + red)).toBe(Infinity);
+    const section = addSection(
+      fixture,
+      {
+        positions: [0, 0, 0, 0, 0, 0],
+        scales: [1, 1, 1, 1, 1, 1],
+        rotations: [1, 0, 0, 0, 1, 0, 0, 0],
+        opacities: [1, 1],
+        colors: [red, Infinity, -4, 1, red, 6, NaN, 1]
+      },
+      centeredSlice(1, 1),
+      {width: 1, height: 1}
+    );
+    await fixture.run();
+    expect(await readFloats(section.fieldDensity.buffer, 12)).toEqual([2]);
+    expect(await readIntegers(section.validity.buffer)).toEqual([1]);
+    expect(await readIntegers(section.contributingCount.buffer)).toEqual([2]);
+    expect(await readIntegers(section.candidateOverflow.buffer, 4)).toEqual([0]);
+    const colors = await readFloats(section.colorWords.buffer, 8);
+    expect(colors.slice(0, 3)).toEqual([red, 3, -2]);
+  }));
+
+it('preserves the visit-order color residual after cancelling large weighted terms', () =>
+  withFixture(async fixture => {
+    const red = [2 ** 112, -(2 ** 111), 1, 2 ** 25, -(2 ** 25)];
+    const section = addSection(
+      fixture,
+      {
+        positions: new Array<number>(red.length * 3).fill(0),
+        scales: new Array<number>(red.length * 3).fill(1),
+        rotations: red.flatMap(() => [1, 0, 0, 0]),
+        opacities: [0.5, 1, 1, 1, 1],
+        colors: red.flatMap(value => [value, -value, 0, 1])
+      },
+      centeredSlice(1, 1),
+      {width: 1, height: 1}
+    );
+
+    await fixture.run();
+
+    expect(await readFloats(section.fieldDensity.buffer, 12)).toEqual([4.5]);
+    expect(await readIntegers(section.contributingCount.buffer)).toEqual([red.length]);
+    const colors = await readFloats(section.colorWords.buffer, 8);
+    expectFloat(colors[0], 1 / 4.5, 'red residual', 2e-7);
+    expectFloat(colors[1], -1 / 4.5, 'green residual', 2e-7);
+    expect(colors[2]).toBe(0);
+  }));
+
+it('preserves a large color times a tiny normal alpha in both slice products', () =>
+  withFixture(async fixture => {
+    const large = 2 ** 127;
+    const thresholds = {minimumAlpha: 0, minimumOpacity: 0};
+    const section = addSection(
+      fixture,
+      {
+        positions: [0, 0, 0, 0, 0, 0],
+        scales: [1, 1, 1, 1, 1, 1],
+        rotations: [1, 0, 0, 0, 1, 0, 0, 0],
+        opacities: [2 ** -120, 0.5],
+        colors: [large, -large, 0, 1, 0, 0, 0, 1]
+      },
+      centeredSlice(1, 1),
+      {width: 1, height: 1},
+      {thresholds}
+    );
+    const values = fixture.view('float32', Float32Array.of(NaN));
+    const validity = fixture.view('uint32', Uint32Array.of(0));
+    fixture.graph.add(
+      new GPUSplatAttributeRaster({
+        ...thresholds,
+        frame: section.frame.port,
+        attribute: fixture.view('float32', Float32Array.of(large, 0)).view,
+        normalization: 'none',
+        output: {
+          values: values.view,
+          validity: validity.view,
+          status: {candidateOverflow: fixture.view('uint32', Uint32Array.of(0)).view}
+        }
+      })
+    );
+    await fixture.run();
+    expect(await readIntegers(validity.buffer)).toEqual([1]);
+    expect(await readFloats(values.buffer)).toEqual([128]);
+    expect(await readIntegers(section.validity.buffer)).toEqual([1]);
+    expect(await readIntegers(section.contributingCount.buffer)).toEqual([2]);
+    expect(await readFloats(section.colorWords.buffer, 8)).toEqual([256, -256, 0, 0.5]);
+  }));
+
+it('preserves the ordinary weighted RGB words across signed colour and weight combinations', () =>
+  withFixture(async fixture => {
+    const opacities = [1, 0.5, 0.25, 0.25];
+    const section = addSection(
+      fixture,
+      {
+        positions: new Array<number>(12).fill(0),
+        scales: new Array<number>(12).fill(1),
+        rotations: opacities.flatMap(() => [1, 0, 0, 0]),
+        opacities,
+        colors: new Array<number>(16).fill(1)
+      },
+      centeredSlice(1, 1),
+      {width: 1, height: 1}
+    );
+    for (let sample = 0; sample < 12; sample++) {
+      const colors = Float32Array.from({length: 16}, (_, index) => {
+        if (index % 4 === 3) return 1;
+        return (((sample * 13 + index * 7) % 57) - 28) * 2 ** ((sample % 7) - 3);
+      });
+      section.sourceColorWords!.buffer.write(colors);
+      await fixture.run();
+
+      // The old expression is the compensated sum of float32 products, divided by
+      // the raw density. These dyadic products and sums are exact in any visit order.
+      const previous = Float32Array.from([0, 1, 2], channel => {
+        const numerator = opacities.reduce(
+          (sum, weight, row) => sum + Math.fround(weight * colors[4 * row + channel]),
+          0
+        );
+        return numerator / 2;
+      });
+      expect(
+        (await readIntegers(section.colorWords.buffer, 8)).slice(0, 3),
+        `sample ${sample}`
+      ).toEqual(Array.from(new Uint32Array(previous.buffer)));
+    }
   }));
 
 it('compares coincident section and voxel density with a below-threshold splat', () =>

@@ -369,7 +369,7 @@ graph.add(new GPUTemporalReduction({cellIds: tractIds, timestamps: seconds, valu
   parameters: bucketParameters, cellCount: 791, bucketCount: 26, output: reduction}));
 graph.add(new GPUSpatialScanStatistic({
   spatialContext: projection.spatialContext,
-  positions: tractCentroids, cases: reduction.counts, baseline,
+  positions: tractCentroids, cases: reduction.validCount, baseline,
   timeBuckets: 26, maximumPermutations: 999, maximumClusters: 7,   // every tract may join a window
   parameters: scanParameters,
   output: {clusterIndices, clusterStatistics, statistics, summary, zoneStatistics}

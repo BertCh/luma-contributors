@@ -77,7 +77,7 @@ const REQUIRED_PORTS: Record<string, string[]> = {
   GPURasterTemporal: [
     'values',
     'output.values',
-    'output.counts',
+    'output.validCount',
     'output.chosenSlice',
     'output.status'
   ],

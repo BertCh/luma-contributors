@@ -68,12 +68,12 @@ const MAXIMUM_FLOAT_BUCKET_COUNT = 2 ** 20;
 
 /** Caller-owned dense columns of {@link GPUTemporalReduction}, indexed `cell * bucketCount + bucket`. */
 export type GPUTemporalReductionOutput = {
-  /** Rows reduced into each slot. Zero for an empty slot. */
-  counts: GraphDataView<'uint32'>;
+  /** Accepted rows per slot, excluding NaN values. Zero for an empty slot. */
+  validCount: GraphDataView<'uint32'>;
   /** Minimum value per slot; NaN for an empty slot. */
-  minimums: GraphDataView<'float32'>;
+  minimum: GraphDataView<'float32'>;
   /** Maximum value per slot; NaN for an empty slot. */
-  maximums: GraphDataView<'float32'>;
+  maximum: GraphDataView<'float32'>;
   /** Value at the earliest timestamp per slot (lowest row on ties); NaN for an empty slot. */
   first: GraphDataView<'float32'>;
   /** Value at the latest timestamp per slot (lowest row on ties); NaN for an empty slot. */
@@ -188,9 +188,9 @@ export class GPUTemporalReduction implements GPUCommandNodeProducer {
       'sorted'
     ]);
     const declaredOutput = captureConstructionFields(props.output, [
-      'counts',
-      'minimums',
-      'maximums',
+      'validCount',
+      'minimum',
+      'maximum',
       'first',
       'last',
       'occupiedSlots'
@@ -263,11 +263,11 @@ export class GPUTemporalReduction implements GPUCommandNodeProducer {
         );
       }
     }
-    validateSinglePackedView(output.counts, ['uint32'], `${id} output.counts`);
-    for (const name of ['minimums', 'maximums', 'first', 'last'] as const) {
+    validateSinglePackedView(output.validCount, ['uint32'], `${id} output.validCount`);
+    for (const name of ['minimum', 'maximum', 'first', 'last'] as const) {
       validateSinglePackedView(output[name], ['float32'], `${id} output.${name}`);
     }
-    for (const name of ['counts', 'minimums', 'maximums', 'first', 'last'] as const) {
+    for (const name of ['validCount', 'minimum', 'maximum', 'first', 'last'] as const) {
       if (output[name].length < this.slotCount) {
         throw new Error(`${id} output.${name} must hold cellCount * bucketCount rows`);
       }
@@ -276,9 +276,9 @@ export class GPUTemporalReduction implements GPUCommandNodeProducer {
     {
       const writableOutputs: Readonly<Record<string, GraphDataView | GraphVectorView | undefined>> =
         {
-          counts: output.counts,
-          minimums: output.minimums,
-          maximums: output.maximums,
+          validCount: output.validCount,
+          minimum: output.minimum,
+          maximum: output.maximum,
           first: output.first,
           last: output.last,
           ids: output.occupiedSlots.ids,
@@ -292,8 +292,8 @@ export class GPUTemporalReduction implements GPUCommandNodeProducer {
         | GraphVectorView
         | undefined
       )[])[] = [
-        [output.counts, output.first, output.last],
-        [output.counts, output.minimums, output.maximums],
+        [output.validCount, output.first, output.last],
+        [output.validCount, output.minimum, output.maximum],
         [
           output.occupiedSlots.status.count,
           output.occupiedSlots.status.overflow,
@@ -319,9 +319,9 @@ export class GPUTemporalReduction implements GPUCommandNodeProducer {
     validateGraphOutputsDisjointFromInputs(
       id,
       [
-        output.counts,
-        output.minimums,
-        output.maximums,
+        output.validCount,
+        output.minimum,
+        output.maximum,
         output.first,
         output.last,
         output.occupiedSlots.ids,
@@ -346,9 +346,9 @@ export class GPUTemporalReduction implements GPUCommandNodeProducer {
       values: props.values,
       mask: props.mask,
       parameters: props.parameters,
-      counts: output.counts,
-      minimums: output.minimums,
-      maximums: output.maximums,
+      validCount: output.validCount,
+      minimum: output.minimum,
+      maximum: output.maximum,
       first: output.first,
       last: output.last,
       occupiedIds: output.occupiedSlots.ids,
@@ -426,7 +426,7 @@ export class GPUTemporalReduction implements GPUCommandNodeProducer {
     const firstRows = u32('first-rows', slotCount);
     const lastRows = u32('last-rows', slotCount);
     const occupied = u32('occupied', slotCount);
-    const {counts} = output;
+    const {validCount: counts} = output;
     const valueKeyExpression = rowValueKeys
       ? 'rowValueKeys[rowValueKeysOffset + index]'
       : 'getOrderedKey(values[valuesOffset + index])';
@@ -746,8 +746,8 @@ var<workgroup> localLastTimes: array<atomic<u32>, ${slotCount}>;`,
           read('minKeys', minKeys, 'u32'),
           read('maxKeys', maxKeys, 'u32'),
           write('counts', counts, 'u32'),
-          write('minOut', output.minimums, 'f32'),
-          write('maxOut', output.maximums, 'f32')
+          write('minOut', output.minimum, 'f32'),
+          write('maxOut', output.maximum, 'f32')
         ],
         invocationCount: slotCount,
         declarations: ORDERED_KEY_WGSL,

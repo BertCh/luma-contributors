@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isobands-parameters';
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
@@ -23,6 +24,7 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {makeContourTestGrid} from './isolines-oracle';
 
 async function runZeroIsobandsWindow(
   device: Device,
@@ -44,8 +46,8 @@ async function runZeroIsobandsWindow(
   const parameters = new GPUParameterBuffer(device, {
     id: 'isobands-settings',
     format: 'float32',
-    length: 12,
-    values: getGPUIsobandsParameterValues({breakCount: 1, extent: bounds}, grid)
+    length: GPU_ISOBANDS_PARAMETER_LENGTH,
+    values: getGPUIsobandsParameterValues({breakCount: 1}, makeContourTestGrid(grid, bounds))
   });
   const contributor = new GPUIsobands({
     grid,

@@ -53,26 +53,26 @@ export async function run(device: Device, options?: LensScenarioRunOptions) {
           keySpace: 'group',
           meaning: 'Distinct community areas in ascending order.'
         },
-        groupRows: {
-          view: example.groupRows,
+        rowCount: {
+          view: example.rowCount,
           role: 'output',
           keySpace: 'group',
           meaning: 'Tracts per community area, including tracts with a suppressed estimate.'
         },
-        counts: {
-          view: example.counts,
+        validCount: {
+          view: example.validCount,
           role: 'output',
           keySpace: 'group',
           meaning: 'Tracts with a finite poverty estimate per community area.'
         },
-        means: {view: example.means, role: 'output', keySpace: 'group'},
-        variances: {
-          view: example.variances,
+        mean: {view: example.mean, role: 'output', keySpace: 'group'},
+        variance: {
+          view: example.variance,
           role: 'output',
           keySpace: 'group',
           meaning: 'Sample variance (n - 1); NaN for a group with a single finite value.'
         },
-        medians: {view: example.medians, role: 'output', keySpace: 'group'}
+        median: {view: example.median, role: 'output', keySpace: 'group'}
       },
       keySpaces: [
         {id: 'row', label: 'Census tract', size: poverty.length, indexSpace: '1d'},

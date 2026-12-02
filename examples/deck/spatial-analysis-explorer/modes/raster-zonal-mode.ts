@@ -193,12 +193,12 @@ export const rasterZonalMode: SpatialAnalysisModeDefinition = {
           ignoredZone: 0,
           output: {
             ...(name === 'elevation'
-              ? {cellCounts: uint32Column('cell-counts', cellCountsBuffer)}
+              ? {cellCount: uint32Column('cell-counts', cellCountsBuffer)}
               : {}),
-            valueCounts: uint32Column(`${name}-value-counts`, columns[name].valueCounts),
-            means: meansViews[name],
-            minimums: float32Column(`${name}-minimums`, columns[name].minimums),
-            maximums: float32Column(`${name}-maximums`, columns[name].maximums)
+            validCount: uint32Column(`${name}-value-counts`, columns[name].valueCounts),
+            mean: meansViews[name],
+            minimum: float32Column(`${name}-minimums`, columns[name].minimums),
+            maximum: float32Column(`${name}-maximums`, columns[name].maximums)
           }
         })
       );

@@ -12,6 +12,10 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {type WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {createStatisticsKernelNode as createWGSLKernelNode} from '../spatial-weights/statistics-kernel-node';
 import {
   validateGraphOutputsDisjointFromInputs,
@@ -32,10 +36,7 @@ import {
 } from '../spatial-weights/float32-values';
 import {SPATIAL_AUTOCORRELATION_FLOAT_WGSL} from '../spatial-autocorrelation/spatial-autocorrelation-kernels';
 
-import {
-  resolveStatisticsPopulationCount,
-  type SpatialStatisticsPopulationOutput
-} from '../spatial-weights/spatial-statistics-population-output';
+import type {SpatialStatisticsPopulationOutput} from '../spatial-weights/spatial-statistics-population-output';
 
 const OPERATION = 'GPUEmpiricalBayesRates';
 /** Lanes of the reduction workgroups. */
@@ -65,8 +66,6 @@ export const GPU_EMPIRICAL_BAYES_SUMMARY = {
 
 /** Caller-owned outputs of {@link GPUEmpiricalBayesRates}; at least one must be given. */
 export type GPUEmpiricalBayesRatesOutput = SpatialStatisticsPopulationOutput & {
-  // Exact population cardinality uses includedCount; legacy count remains an alias.
-  // summary.count retains its compatible float32 layout.
   /** Unmasked negative or non-finite events or invalid populations (non-finite or non-positive). */
   status?: GPUInvalidStatusPort;
   /**
@@ -149,14 +148,38 @@ export class GPUEmpiricalBayesRates implements GPUCommandNodeProducer {
   readonly id: string;
   /** Validated properties. */
   readonly props: GPUEmpiricalBayesRatesProps;
-  private readonly populationCount?: GraphDataView<'uint32'>;
-
-  constructor(props: GPUEmpiricalBayesRatesProps) {
+  constructor(inputProps: GPUEmpiricalBayesRatesProps) {
+    const fields = captureConstructionFields(inputProps, [
+      'id',
+      'events',
+      'populations',
+      'mask',
+      'clampPriorVariance',
+      'output'
+    ]);
+    const outputFields = captureConstructionFields(fields.output, [
+      'includedCount',
+      'status',
+      'standardizedRates',
+      'smoothedRates',
+      'rawRates',
+      'summary',
+      'excessRisk'
+    ]);
+    const output = outputFields.status
+      ? Object.freeze({
+          ...outputFields,
+          status: captureWritableStatusFields(
+            fields.id ?? 'empirical-bayes-rates',
+            outputFields.status,
+            ['invalidCount']
+          )
+        })
+      : outputFields;
+    const props = Object.freeze({...fields, output});
     const id = props.id ?? 'empirical-bayes-rates';
     this.id = id;
     this.props = props;
-    this.populationCount = resolveStatisticsPopulationCount(id, props.output);
-    const {output} = props;
     const rows = validateFloat32OrUint32Values(props.events, `${id} events`);
     validateCapacity(id, 'events rows', rows, 1, MAXIMUM_EMPIRICAL_BAYES_ROWS);
     if (rows < 1) {
@@ -196,14 +219,14 @@ export class GPUEmpiricalBayesRates implements GPUCommandNodeProducer {
       !output.rawRates &&
       !output.summary &&
       !output.excessRisk &&
-      !this.populationCount &&
+      !output.includedCount &&
       !output.status?.invalidCount
     ) {
       throw new Error(`${id} requests no output`);
     }
     validateGPUStatusPort(id, output.status ?? {});
     for (const [name, view] of [
-      [output.includedCount ? 'includedCount' : 'count', this.populationCount],
+      ['includedCount', output.includedCount],
       ['status.invalidCount', output.status?.invalidCount]
     ] as const) {
       if (view) {
@@ -220,7 +243,7 @@ export class GPUEmpiricalBayesRates implements GPUCommandNodeProducer {
         output.rawRates,
         output.summary,
         output.excessRisk,
-        this.populationCount,
+        output.includedCount,
         output.status?.invalidCount
       ],
       [props.events, props.populations, props.mask]
@@ -266,7 +289,7 @@ export class GPUEmpiricalBayesRates implements GPUCommandNodeProducer {
       createTransientView(graph, `${id}-summary`, 'float32', GPU_EMPIRICAL_BAYES_SUMMARY.length);
     const countPartials = createTransientView(graph, `${id}-count-partials`, 'uint32', groups);
     const exactCount =
-      this.populationCount ?? createTransientView(graph, `${id}-count`, 'uint32', 1);
+      output.includedCount ?? createTransientView(graph, `${id}-count`, 'uint32', 1);
     const S = GPU_EMPIRICAL_BAYES_SUMMARY;
     const clampPriorVariance = props.clampPriorVariance ?? true;
     const constants = `const ROWS: u32 = ${rows}u;

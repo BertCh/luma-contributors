@@ -20,8 +20,8 @@ it('TRJ-107 checks both backward outputs before publishing either', () => {
     ) => createTransientView(graph, name, format, length);
     const contributor = new GPUTrajectoryKalman({
       positions: view('positions', 'float32x2', 2),
-      times: view('times', 'float32', 2),
-      offsets: view('offsets', 'uint32', 2),
+      timestamps: view('times', 'float32', 2),
+      trackOffsets: view('offsets', 'uint32', 2),
       parameters: view('parameters', 'float32', 4),
       output: {
         filteredState: view('state', 'float32x4', 2),

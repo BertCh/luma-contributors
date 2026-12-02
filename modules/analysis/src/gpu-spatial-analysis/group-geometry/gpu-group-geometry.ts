@@ -88,8 +88,10 @@ export type GPUGroupGeometryOutput = RequiredGeometryOutput<
     weightSums?: GraphDataView<'float32'>;
     /**
      * Original row index of the medoid per group: the included row minimizing the summed Euclidean
-     * distance to every included row of the group, lowest row index on ties. A group larger than
-     * `medoidMaximumGroupSize` gets {@link GPU_GROUP_GEOMETRY_NO_MEDOID} and sets `status.overflow`.
+     * distance to every included row of the group, lowest row index on ties. A shared power-of-two
+     * scale protects the squared distances for groups with very small or very large spreads.
+     * A group larger than `medoidMaximumGroupSize` gets {@link GPU_GROUP_GEOMETRY_NO_MEDOID}
+     * and sets `status.overflow`.
      */
     medoidIndices?: GraphDataView<'uint32'>;
     /**
@@ -529,6 +531,7 @@ export class GPUGroupGeometry implements GPUCommandNodeProducer {
     const needSorted = Boolean(output.bounds || output.medoidIndices);
     const sortedX = needSorted ? f32('sorted-x', rows) : undefined;
     const sortedY = needSorted ? f32('sorted-y', rows) : undefined;
+    const sortedMagnitudes = output.medoidIndices ? f32('sorted-magnitudes', rows) : undefined;
     if (sortedX && sortedY) {
       nodes.push(
         kernel(
@@ -538,11 +541,46 @@ export class GPUGroupGeometry implements GPUCommandNodeProducer {
             read('sortedIndices', sortedIndices, 'u32'),
             read('positions', positions, 'f32'),
             write('sortedX', sortedX),
-            write('sortedY', sortedY)
+            write('sortedY', sortedY),
+            ...(sortedMagnitudes
+              ? [
+                  read('sortedKeys', sortedKeys, 'u32'),
+                  read('segmentOffsets', segmentOffsets, 'u32'),
+                  write('magnitudes', sortedMagnitudes)
+                ]
+              : [])
           ],
           `let row = sortedIndices[sortedIndicesOffset + index];
-  sortedX[sortedXOffset + index] = positions[positionsOffset + row * 2u];
-  sortedY[sortedYOffset + index] = positions[positionsOffset + row * 2u + 1u];`
+  let x = positions[positionsOffset + row * 2u];
+  let y = positions[positionsOffset + row * 2u + 1u];
+  sortedX[sortedXOffset + index] = x;
+  sortedY[sortedYOffset + index] = y;
+  ${
+    sortedMagnitudes
+      ? `let group = sortedKeys[sortedKeysOffset + index];
+  var magnitude = 0.0;
+  if (group < GROUP_COUNT) {
+    // An anchor measures the spread, so a large common origin does not trigger scaling.
+    let first = segmentOffsets[segmentOffsetsOffset + group];
+    let anchor = positionsOffset + 2u * sortedIndices[sortedIndicesOffset + first];
+    magnitude = max(medoidAnchorSpread(x, positions[anchor]),
+      medoidAnchorSpread(y, positions[anchor + 1u]));
+  }
+  magnitudes[magnitudesOffset + index] = magnitude;`
+      : ''
+  }`,
+          sortedMagnitudes
+            ? `fn medoidAnchorSpread(value: f32, anchor: f32) -> f32 {
+  let valueBits = bitcast<u32>(value);
+  let anchorBits = bitcast<u32>(anchor);
+  let magnitude = max(valueBits & 0x7fffffffu, anchorBits & 0x7fffffffu);
+  if (magnitude >= 0x7f000000u && ((valueBits ^ anchorBits) & 0x80000000u) != 0u) {
+    // This estimate may halve a huge spread, but it still triggers group downscaling.
+    return abs(ldexp(value, -1i) - ldexp(anchor, -1i));
+  }
+  return abs(value - anchor);
+}`
+            : ''
         )
       );
     }
@@ -642,9 +680,19 @@ export class GPUGroupGeometry implements GPUCommandNodeProducer {
     }
 
     // 5. Medoid: per-row summed distance, then per-group first minimum.
-    if (output.medoidIndices && sortedX && sortedY) {
+    if (output.medoidIndices && sortedX && sortedY && sortedMagnitudes) {
       const costs = f32('medoid-costs', rows);
+      const groupMagnitudes = f32('medoid-group-magnitudes', groupCount);
       nodes.push(
+        createSegmentSumNode<Parameters>(graph, {
+          id: `${id}-medoid-magnitude`,
+          operation: OPERATION,
+          segmentCount: groupCount,
+          input: sortedMagnitudes,
+          segmentOffsets,
+          output: groupMagnitudes,
+          reduction: 'max'
+        }),
         kernel(
           'medoid-cost',
           rows,
@@ -653,6 +701,7 @@ export class GPUGroupGeometry implements GPUCommandNodeProducer {
             read('segmentOffsets', segmentOffsets, 'u32'),
             read('sortedX', sortedX, 'f32'),
             read('sortedY', sortedY, 'f32'),
+            read('groupMagnitudes', groupMagnitudes, 'f32'),
             write('costs', costs)
           ],
           `let group = sortedKeys[sortedKeysOffset + index];
@@ -663,9 +712,29 @@ export class GPUGroupGeometry implements GPUCommandNodeProducer {
     if (end - begin <= MEDOID_MAXIMUM_GROUP_SIZE) {
       let x = sortedX[sortedXOffset + index];
       let y = sortedY[sortedYOffset + index];
+      let spreadBits = bitcast<u32>(groupMagnitudes[groupMagnitudesOffset + group]);
+      let exponent = i32(spreadBits >> 23u);
+      // A pairwise displacement is at most four times the largest anchor estimate.
+      // Bring a large estimate below 2^61 before subtracting and squaring.
+      let downshift = 187i - exponent;
+      // Below 2^-63 bring a nonzero spread close to one before squaring.
+      let upshift = 127i - max(1i, exponent);
       for (var other = begin; other < end; other++) {
-        let dx = sortedX[sortedXOffset + other] - x;
-        let dy = sortedY[sortedYOffset + other] - y;
+        let otherX = sortedX[sortedXOffset + other];
+        let otherY = sortedY[sortedYOffset + other];
+        var dx: f32;
+        var dy: f32;
+        if (exponent >= 188i) {
+          dx = ldexp(otherX, downshift) - ldexp(x, downshift);
+          dy = ldexp(otherY, downshift) - ldexp(y, downshift);
+        } else {
+          dx = otherX - x;
+          dy = otherY - y;
+          if (exponent < 64i && spreadBits != 0u) {
+            dx = ldexp(dx, upshift);
+            dy = ldexp(dy, upshift);
+          }
+        }
         cost += sqrt(dx * dx + dy * dy);
       }
     }

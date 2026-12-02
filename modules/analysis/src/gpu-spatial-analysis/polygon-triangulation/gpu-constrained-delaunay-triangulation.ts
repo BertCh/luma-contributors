@@ -49,6 +49,22 @@ const CONSTRAINED_DELAUNAY_MAXIMUM_PARALLEL_POLYGON_COUNT = Math.floor(0xfffffff
 /** Indexed half-edges and candidate records use three uint32 words per triangle. */
 const CONSTRAINED_DELAUNAY_MAXIMUM_PARALLEL_TRIANGLE_COUNT = Math.floor(0xffffffff / 3);
 
+/** Checks an explicit per-polygon flip budget against the serial shader's range. */
+export function validateConstrainedDelaunayMaximumFlips(
+  id: string,
+  maximumFlips: number | undefined
+): void {
+  if (maximumFlips !== undefined) {
+    validateCapacity(
+      id,
+      'maximumFlips',
+      maximumFlips,
+      1,
+      CONSTRAINED_DELAUNAY_MAXIMUM_REFERENCE_FLIPS
+    );
+  }
+}
+
 export type GPUConstrainedDelaunayTriangulationProps = Omit<
   GPUPolygonTriangulationProps,
   'output'
@@ -87,13 +103,7 @@ export class GPUConstrainedDelaunayTriangulation implements GPUCommandNodeProduc
       props.output.status.converged.length >= polygonCount,
       `output.status.converged must have at least ${polygonCount} rows (one per polygon)`
     );
-    validateCapacity(
-      this.id,
-      'maximumFlips',
-      props.maximumFlips ?? 4096,
-      1,
-      CONSTRAINED_DELAUNAY_MAXIMUM_REFERENCE_FLIPS
-    );
+    validateConstrainedDelaunayMaximumFlips(this.id, props.maximumFlips ?? 4096);
     validateSinglePackedView(
       props.output.status.converged,
       ['uint32'],

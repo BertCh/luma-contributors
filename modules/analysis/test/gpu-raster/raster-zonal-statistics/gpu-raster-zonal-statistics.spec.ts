@@ -26,11 +26,12 @@ import {
 import {
   computeZonalStatistics,
   type ZonalStatisticsOracleOptions,
-  type ZonalStatisticsOracleResult
+  type ZonalStatisticsOracleResult,
+  ZONAL_PARITY_FIXTURE_COLUMNS
 } from './raster-zonal-statistics-oracle';
 import {requireTestDevice} from '../../utils/require-test-device';
 
-const COLUMNS = ['cellCounts', 'valueCounts', 'sums', 'means', 'minimums', 'maximums'] as const;
+const COLUMNS = ['cellCount', 'validCount', 'sum', 'mean', 'minimum', 'maximum'] as const;
 const NO_DATA = -9999;
 
 async function readReviewWeight(
@@ -67,7 +68,7 @@ async function readReviewWeight(
         }
       },
       parameters: importGraphBuffer(graph, 'parameters', owned[2], 'float32', settings.length),
-      output: {weightSums: importGraphBuffer(graph, 'weight', owned[3], 'float32', 1)}
+      output: {weightSum: importGraphBuffer(graph, 'weight', owned[3], 'float32', 1)}
     })
   );
   const compiled = graph.compile();
@@ -269,20 +270,20 @@ function createFixture(device: Device, options: FixtureOptions): Fixture {
   const columnBuffers = {} as Fixture['columnBuffers'];
   const cellCountsBuffer = createOutputBuffer(device, zoneCapacity);
   owned.push(cellCountsBuffer);
-  columnBuffers.cellCounts = cellCountsBuffer;
+  columnBuffers.cellCount = cellCountsBuffer;
   const output: GPURasterZonalStatisticsProps['output'] = {
-    cellCounts: importGraphBuffer(graph, 'cellCounts', cellCountsBuffer, 'uint32', zoneCapacity)
+    cellCount: importGraphBuffer(graph, 'cellCounts', cellCountsBuffer, 'uint32', zoneCapacity)
   };
   for (const name of COLUMNS) {
-    if (name === 'cellCounts') continue;
+    if (name === 'cellCount') continue;
     const buffer = createOutputBuffer(device, zoneCapacity);
     owned.push(buffer);
     columnBuffers[name] = buffer;
     (output as Record<string, unknown>)[name] = importGraphBuffer(
       graph,
-      name,
+      ZONAL_PARITY_FIXTURE_COLUMNS[name],
       buffer,
-      name === 'valueCounts' ? 'uint32' : 'float32',
+      name === 'validCount' ? 'uint32' : 'float32',
       zoneCapacity
     );
   }
@@ -318,9 +319,9 @@ async function expectMatchesOracle(
   expected: ZonalStatisticsOracleResult
 ): Promise<void> {
   const {zoneCapacity, columnBuffers} = fixture;
-  expect(await readUint32(columnBuffers.cellCounts, zoneCapacity)).toEqual(expected.cellCounts);
-  expect(await readUint32(columnBuffers.valueCounts, zoneCapacity)).toEqual(expected.valueCounts);
-  for (const name of ['sums', 'means', 'minimums', 'maximums'] as const) {
+  expect(await readUint32(columnBuffers.cellCount, zoneCapacity)).toEqual(expected.cellCount);
+  expect(await readUint32(columnBuffers.validCount, zoneCapacity)).toEqual(expected.validCount);
+  for (const name of ['sum', 'mean', 'minimum', 'maximum'] as const) {
     expectCloseArray(await readFloat32(columnBuffers[name], zoneCapacity), expected[name]);
   }
   expect(await readUint32(fixture.overflowBuffer, 1)).toEqual([expected.overflow]);
@@ -357,16 +358,14 @@ it('GPURasterZonalStatistics matches the oracle on a random grid with calibratio
   submitGraph(device, compiled, undefined);
   const expected = computeZonalStatistics(data.zones, data.values, oracleOptions);
   expect(expected.overflow).toBe(1);
-  expect(expected.cellCounts[9]).toBe(0);
-  expect(expected.valueCounts.some(count => count > 0 && count < expected.cellCounts[0])).toBe(
-    true
-  );
+  expect(expected.cellCount[9]).toBe(0);
+  expect(expected.validCount.some(count => count > 0 && count < expected.cellCount[0])).toBe(true);
   await expectMatchesOracle(fixture, expected);
-  const means = await readFloat32(fixture.columnBuffers.means, 10);
-  const minimums = await readFloat32(fixture.columnBuffers.minimums, 10);
-  const maximums = await readFloat32(fixture.columnBuffers.maximums, 10);
+  const means = await readFloat32(fixture.columnBuffers.mean, 10);
+  const minimums = await readFloat32(fixture.columnBuffers.minimum, 10);
+  const maximums = await readFloat32(fixture.columnBuffers.maximum, 10);
   expect([means[9], minimums[9], maximums[9]].every(Number.isNaN)).toBe(true);
-  expect((await readFloat32(fixture.columnBuffers.sums, 10))[9]).toBe(0);
+  expect((await readFloat32(fixture.columnBuffers.sum, 10))[9]).toBe(0);
   compiled.destroy();
   destroyFixture(fixture);
 });
@@ -394,7 +393,7 @@ it('GPURasterZonalStatistics skips ignoredZone silently and reports overflow onl
     ignoredZone: 0,
     noDataValue: NO_DATA
   });
-  expect(expected.cellCounts[0]).toBe(0);
+  expect(expected.cellCount[0]).toBe(0);
   // Zones 4..8 exceed capacity 4 and are not ignored.
   expect(expected.overflow).toBe(1);
   await expectMatchesOracle(fixture, expected);
@@ -446,7 +445,7 @@ it('GPURasterZonalStatistics handles a single cell and zoneCapacity 1', async ()
     fixture,
     computeZonalStatistics(single.zones, single.values, {zoneCapacity: 1})
   );
-  expect(await readFloat32(fixture.columnBuffers.means, 1)).toEqual([2.5]);
+  expect(await readFloat32(fixture.columnBuffers.mean, 1)).toEqual([2.5]);
   compiled.destroy();
   destroyFixture(fixture);
 
@@ -612,8 +611,8 @@ it('GPURasterZonalStatistics sumOrder sorted is bitwise reproducible and matches
   let firstMeans: number[] | undefined;
   for (let run = 0; run < 4; run++) {
     submitGraph(device, compiled, undefined);
-    const sums = await readBits(fixture.columnBuffers.sums, 5);
-    const means = await readBits(fixture.columnBuffers.means, 5);
+    const sums = await readBits(fixture.columnBuffers.sum, 5);
+    const means = await readBits(fixture.columnBuffers.mean, 5);
     firstSums ??= sums;
     firstMeans ??= means;
     expect(sums).toEqual(firstSums);
@@ -624,18 +623,18 @@ it('GPURasterZonalStatistics sumOrder sorted is bitwise reproducible and matches
     zoneCapacity: 5,
     ignoredZone: 2
   });
-  expect(expected.cellCounts[2]).toBe(0);
+  expect(expected.cellCount[2]).toBe(0);
   expect(expected.overflow).toBe(1);
-  expect(await readUint32(fixture.columnBuffers.cellCounts, 5)).toEqual(expected.cellCounts);
-  expect(await readUint32(fixture.columnBuffers.valueCounts, 5)).toEqual(expected.valueCounts);
-  const sums = await readFloat32(fixture.columnBuffers.sums, 5);
-  const means = await readFloat32(fixture.columnBuffers.means, 5);
+  expect(await readUint32(fixture.columnBuffers.cellCount, 5)).toEqual(expected.cellCount);
+  expect(await readUint32(fixture.columnBuffers.validCount, 5)).toEqual(expected.validCount);
+  const sums = await readFloat32(fixture.columnBuffers.sum, 5);
+  const means = await readFloat32(fixture.columnBuffers.mean, 5);
   for (const zone of [0, 1, 3]) {
     // Float32 sequential CPU sums drift from a tree sum; allow a loose relative tolerance.
-    const scale = Math.max(1, Math.abs(expected.sums[zone]), expected.valueCounts[zone]);
-    expect(Math.abs(sums[zone] - expected.sums[zone])).toBeLessThanOrEqual(scale * 1e-3 + 1);
-    expect(Math.abs(means[zone] - expected.means[zone])).toBeLessThanOrEqual(
-      Math.max(1e-3, Math.abs(expected.means[zone]) * 1e-2)
+    const scale = Math.max(1, Math.abs(expected.sum[zone]), expected.validCount[zone]);
+    expect(Math.abs(sums[zone] - expected.sum[zone])).toBeLessThanOrEqual(scale * 1e-3 + 1);
+    expect(Math.abs(means[zone] - expected.mean[zone])).toBeLessThanOrEqual(
+      Math.max(1e-3, Math.abs(expected.mean[zone]) * 1e-2)
     );
   }
   expect(sums[0]).not.toBe(0);
@@ -773,7 +772,7 @@ it('GPURasterZonalStatistics preserves thin geographic weights across windows', 
               'float32',
               settings.length
             ),
-            output: {weightSums: importGraphBuffer(graph, 'weight-sums', owned[3], 'float32', 1)}
+            output: {weightSum: importGraphBuffer(graph, 'weight-sums', owned[3], 'float32', 1)}
           })
         );
         const compiled = graph.compile();
@@ -823,15 +822,15 @@ it('GPURasterZonalStatistics weights geographic cells by spherical area', async 
       createInputBuffer(device, values),
       createInputBuffer(device, new Float32Array(settingsValues))
     ];
-    const names = ['sums', 'means', 'weightSums', 'variances', 'standardDeviations'] as const;
+    const names = ['sum', 'mean', 'weightSum', 'sampleVariance', 'standardDeviation'] as const;
     const outputBuffers = names.map(() => createOutputBuffer(device, 2));
     owned.push(...outputBuffers);
     const output = {
-      sums: importGraphBuffer(graph, 'sums', outputBuffers[0], 'float32', 2),
-      means: importGraphBuffer(graph, 'means', outputBuffers[1], 'float32', 2),
-      weightSums: importGraphBuffer(graph, 'weightSums', outputBuffers[2], 'float32', 2),
-      variances: importGraphBuffer(graph, 'variances', outputBuffers[3], 'float32', 2),
-      standardDeviations: importGraphBuffer(
+      sum: importGraphBuffer(graph, 'sums', outputBuffers[0], 'float32', 2),
+      mean: importGraphBuffer(graph, 'means', outputBuffers[1], 'float32', 2),
+      weightSum: importGraphBuffer(graph, 'weightSums', outputBuffers[2], 'float32', 2),
+      sampleVariance: importGraphBuffer(graph, 'variances', outputBuffers[3], 'float32', 2),
+      standardDeviation: importGraphBuffer(
         graph,
         'standardDeviations',
         outputBuffers[4],
@@ -911,12 +910,12 @@ for (const sumOrder of ['sorted', 'atomic'] as const) {
       createInputBuffer(device, validity),
       createInputBuffer(device, new Float32Array(settingsValues))
     ];
-    const names = [...COLUMNS, 'weightSums', 'variances', 'standardDeviations'] as const;
+    const names = [...COLUMNS, 'weightSum', 'sampleVariance', 'standardDeviation'] as const;
     const outputBuffers = names.map(() => createOutputBuffer(device, zoneCapacity));
     const overflowBuffer = createOutputBuffer(device, 1);
     owned.push(...outputBuffers, overflowBuffer);
     const output = {
-      cellCounts: importGraphBuffer(graph, 'cellCounts', outputBuffers[0], 'uint32', zoneCapacity),
+      cellCount: importGraphBuffer(graph, 'cellCounts', outputBuffers[0], 'uint32', zoneCapacity),
       ...Object.fromEntries(
         names
           .slice(1)
@@ -924,9 +923,9 @@ for (const sumOrder of ['sorted', 'atomic'] as const) {
             name,
             importGraphBuffer(
               graph,
-              name,
+              ZONAL_PARITY_FIXTURE_COLUMNS[name],
               outputBuffers[index + 1],
-              name === 'valueCounts' ? 'uint32' : 'float32',
+              name === 'validCount' ? 'uint32' : 'float32',
               zoneCapacity
             )
           ])
@@ -966,7 +965,7 @@ for (const sumOrder of ['sorted', 'atomic'] as const) {
     expect(expected.overflow).toBe(1);
     expect(await readUint32(overflowBuffer, 1)).toEqual([1]);
     for (const [index, name] of names.entries()) {
-      if (name === 'cellCounts' || name === 'valueCounts') {
+      if (name === 'cellCount' || name === 'validCount') {
         expect(await readUint32(outputBuffers[index], zoneCapacity)).toEqual(expected[name]);
       } else {
         // Same tolerance derivation as the geographic case above (f32 areas, relative 1e-6).

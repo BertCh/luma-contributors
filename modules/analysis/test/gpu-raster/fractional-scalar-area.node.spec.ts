@@ -72,7 +72,7 @@ it('uses row ground areas for scalar density integrals across two latitudes', ()
   expect(result.validArea).toEqual(result.coveredArea);
   expect(result.totals[0] / (2 * north + 2 * south)).toBeCloseTo(1, 6);
   // Means keep their existing coverage-fraction weighting, independently of area units.
-  expect(result.means[0]).toBe(Math.fround(4 / 1.5));
+  expect(result.mean[0]).toBe(Math.fround(4 / 1.5));
 });
 
 it('R4 suppresses ground areas from a repacked non-axis-aligned affine', () => {
@@ -94,7 +94,7 @@ it('R4 suppresses ground areas from a repacked non-axis-aligned affine', () => {
     cellSizeMode: 'geographic'
   });
   expect(result.validity[0]).toBe(0);
-  for (const port of ['coveredArea', 'validArea', 'totals', 'means'] as const)
+  for (const port of ['coveredArea', 'validArea', 'totals', 'mean'] as const)
     expect(result[port][0]).toBeNaN();
 });
 
@@ -118,7 +118,7 @@ it('R6 suppresses unrepresentable aggregates while keeping an ordinary zone usab
     zoneCount: 2
   });
   expect(Array.from(result.validity)).toEqual([0, 1]);
-  for (const port of ['coveredArea', 'validArea', 'totals', 'means'] as const)
+  for (const port of ['coveredArea', 'validArea', 'totals', 'mean'] as const)
     expect(result[port][0]).toBeNaN();
   expect(result.totals[1]).toBe(6);
   expect(result.coveredArea[1]).toBe(3);
@@ -149,7 +149,7 @@ it('suppresses a zone with invalid explicit areas and rejects short support colu
       options
     );
     expect(result.validity[0]).toBe(0);
-    for (const port of ['totals', 'means', 'coveredArea', 'validArea'] as const)
+    for (const port of ['totals', 'mean', 'coveredArea', 'validArea'] as const)
       expect(result[port][0]).toBeNaN();
   }
   expect(() =>

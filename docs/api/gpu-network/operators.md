@@ -203,9 +203,12 @@ Pivots run `laneCount` at a time (default `recommendLaneCount()`, about 1M expan
 outputs are bit-identical for every lane count). Each batch runs one lane-expanded `GPUNetworkReachability`
 (`costLimit` is the radius, `maximumIterations` and `localIterations` as there; the defaults are 64 and 16).
 Closeness comes straight from those costs: one workgroup per lane reduces the reached count, cost sum and
-harmonic sum in a fixed order. Betweenness adds Brandes' (2001) accumulation on the tight edges, those with
-`cost[u] + weight == cost[w]` in f32, with either a strict cost increase or an exactly zero-weight
-edge on an equal-cost plateau, exactly as the relaxation computes it. The
+harmonic sum in a fixed order. The direct graph and the continuation scale large partial cost sums before
+addition and carry the scale through the closeness division. A pivot that reaches four nodes at cost
+`2^126` each therefore has closeness `2^-126`, even though the sum exceeds float32 range. Ordinary
+costs keep the same float32 additions and division. Betweenness adds Brandes' (2001) accumulation on
+the tight edges, those with `cost[u] + weight == cost[w]` in f32, with either a strict cost increase
+or an exactly zero-weight edge on an equal-cost plateau, exactly as the relaxation computes it. The
 sigma phase (path counts) is a push-ready, pull-sum frontier schedule: a node is queued when its last tight
 predecessor releases it through an `atomicSub` on a counter that starts at its tight in-degree, then sums
 its predecessors' sigma in reverse-CSR order. The delta phase mirrors it from the nodes without tight
@@ -333,7 +336,17 @@ Each batch must still converge within `maximumIterations`. `createNetworkCentral
 provides host-controlled continuation for longer paths. Do not interleave runs sharing output buffers;
 inspect the final accumulated status before consuming the result.
 
+Construction captures continuation options and port bindings. Each batch reads the current contents of
+the captured GPU views. The optional `output.status` map accepts `converged`, `zeroWeightCycle`,
+`iterationLimitReached`, and `approximation`.
+
 Continuation owns the command encoder for each submission and destroys it when the submission attempt ends, including on an encoding error.
+Once `runner.destroy()` starts, the runner is closed to new batches. Teardown attempts every compiled
+graph and owned buffer, reports cleanup failures together, and retries failed disposals on a later
+`destroy()` call. If construction and cleanup both fail, the thrown `AggregateError` includes the
+original construction error as `cause` and provides `retryCleanup()`. Call that method on the
+original error to retry the remaining disposals. It throws an `AggregateError` if any still fail and
+can be called again. After successful cleanup, further calls have no effect.
 
 Continuation accepts each planner descriptor directly: upload that step's pivots, then
 `await runner.runBatch(step)`. The planner emits `reset: 1` for the first batch and `reset: 0` for
@@ -756,6 +769,13 @@ Find intersections within a hop radius of road-network starts and return hop dis
 
 Compute node-aligned degree and min-max normalized columns from road connectivity.
 
+Construction captures the forward and reverse topology bindings, the requested columns and status
+bindings, and `components.maximumIterations`. Each execution reads the current contents of the
+captured CSR views. The optional `components.status` map accepts `converged`.
+
+Degree normalization returns zero for a constant column. When the maximum degree exceeds 2²⁴,
+it subtracts in uint32 before converting the differences to float32 for division.
+
 ::lens{scenario=gpu-network.network-analytics-columns rung=result caption="Find high-degree junctions; the highlighted intersection has 6 outgoing roads."}
 
 #### How it computes
@@ -1157,7 +1177,7 @@ Accessibility over the same directed CSR road network as `GPUNetworkReachability
   Neither uses float atomics, so results are bitwise reproducible. Non-finite opportunity, supply or
   demand weights are missing values and are skipped. For exponential or power decay, supply an
   explicit finite nonnegative `beta`, including `beta: 0` when constant weights are intended.
-  The power-decay `minimumCost` must be positive and finite (default 1).
+  The power-decay `minimumCost` must encode as a positive finite float32 (default 1).
 
 Encode the matrix graph when the network or the opportunity set changes. Encode the scoring graph
 every frame: threshold, decay, and beta changes never re-run a search. The threshold must not
@@ -1417,7 +1437,7 @@ Parameter-buffer settings packed by `getGPUNetworkAccessibilityParameterValues(s
 | Field | Type | Description |
 |---|---|---|
 | `threshold` | `number` | Cost cutoff: only matrix entries with a finite cost `<= threshold` contribute. `Infinity` keeps every reached entry. Must not exceed the `costLimit` the matrix was built with. |
-| `minimumCost` (optional) | `number` | Power-decay floor so zero costs stay finite. Must be positive and finite. Defaults to 1. |
+| `minimumCost` (optional) | `number` | Floor of the `'power'` decay. Must encode as a positive finite float32. Defaults to 1. |
 | `decay` (optional) | `'none'` | - |
 | `beta` (optional) | `number` | - |
 
@@ -1426,7 +1446,7 @@ Parameter-buffer settings packed by `getGPUNetworkAccessibilityParameterValues(s
 | Field | Type | Description |
 |---|---|---|
 | `threshold` | `number` | Cost cutoff: only matrix entries with a finite cost `<= threshold` contribute. `Infinity` keeps every reached entry. Must not exceed the `costLimit` the matrix was built with. |
-| `minimumCost` (optional) | `number` | Power-decay floor so zero costs stay finite. Must be positive and finite. Defaults to 1. |
+| `minimumCost` (optional) | `number` | Floor of the `'power'` decay. Must encode as a positive finite float32. Defaults to 1. |
 | `decay` | `GPUNetworkAccessibilityDecay` | Decay applied to gravity and catchment scoring. Exponential and power require beta. |
 | `beta` | `number` | Finite nonnegative rate, also finite after float32 conversion, in inverse cost units (exponential) or exponent (power). Zero explicitly selects constant weights. |
 
@@ -1451,7 +1471,8 @@ Convert a facility-by-node travel-cost matrix into sparse catchment weights with
 Optional `costsComplete` (the matrix `status.converged`) and `costLimit` (the matrix limit view) drive `output.status.complete`. It is 1 only when the matrix is complete, no in-range entry was dropped for capacity, and the weights `costLimit` does not exceed the matrix limit. A converged matrix with a smaller horizon is not complete for a larger cutoff. `output.status.complete` requires `costsComplete`. Withhold dependent weights/scores when that
 word is zero, even if final `overflow` is zero. `outputWeights.status.complete` retains that
 positive certificate; supplied `costsComplete` or `costLimit` requires a `complete` destination. NaN producer horizons cannot certify the consumer
-cutoff; +Infinity is unbounded (gaussian decay still requires a finite positive cutoff).
+cutoff. `Infinity` is unbounded for binary, exponential and power decay. Gaussian decay requires a
+cutoff that encodes as a positive finite float32.
 
 ::lens{scenario=gpu-network.network-cost-weights rung=result caption="See the 823 intersections within the first facility's cost limit; shade shows the decay weight."}
 
@@ -1469,14 +1490,21 @@ and `orientation: 'columns'` their exact transpose, the demand weights.
   (2010) kernel `(exp(-c^2 / 2L^2) - exp(-1/2)) / (1 - exp(-1/2))` with `L = costLimit`, which is 1 at
   0 and 0 at the limit (weights consumers skip zero-weight slots).
 - Supply explicit finite nonnegative `beta` for `'exponential'` and `'power'`; zero is valid.
-  Binary `{costLimit}` and `'gaussian'` do not need a rate. The power floor defaults to 1 cost unit.
+  Binary `{costLimit}` and `'gaussian'` do not need a rate. The power floor must encode as a positive
+  finite float32 and defaults to 1 cost unit.
 - `columns` maps locations to matrix columns, for example the node each demand location is snapped
   to, so neighbor IDs index locations rather than nodes. Out-of-range columns are unreached.
-- Capacity is `output.neighbors.length`; `rowCount x locations` always suffices. Slots past it are
-  dropped, offsets are clamped to stay a consistent CSR, and `output.status.overflow` / `output.status.requiredCount`
-  feed the `getGPUSpatialWeightsCapacityPlan` grow loop.
-- Passes: a per-row count (one workgroup per row), a `GPUScan` into `offsets`, an ordered per-row fill
-  and a finalize pass. No atomics.
+- The count pass supports up to 16,777,214 weights rows. Construction checks `rowCount` in
+  `'rows'` orientation and the number of locations in `'columns'` orientation. The count dispatch
+  reserves a 256-invocation workgroup for each weights row and one for the trailing scan word.
+- Capacity is `output.neighbors.length`. Slots past capacity are dropped, and the offsets describe
+  the retained CSR prefix. `output.status.overflow` flags truncation, and
+  `output.status.requiredCount` counts in-range entries before truncation, saturated at
+  `0xffffffff`. A saturated count is a lower bound on the true count.
+- `output.status` accepts `overflow`, `requiredCount` and `complete`. Each requested view receives
+  one uint32 word. Construction rejects unsupported fields, including inherited ones.
+- Passes: a per-row count, an exclusive scan into `offsets`, an ordered per-row fill and a finalize
+  pass. The scan saturates offsets when the product of matrix rows and locations exceeds `0xffffffff`.
 
 ```ts
 import {GPUNetworkCostWeights, getGPUNetworkCostWeightsParameterValues}
@@ -1580,8 +1608,8 @@ Parameter-buffer settings packed by `getGPUNetworkCostWeightsParameterValues(set
 
 | Field | Type | Description |
 |---|---|---|
-| `costLimit` | `number` | Catchment cost: an entry becomes a neighbor when its cost is finite, non-negative and `<= costLimit`. `Infinity` keeps every reached entry (not allowed with `'gaussian'`). |
-| `minimumCost` (optional) | `number` | Floor of the `'power'` decay so a zero cost stays finite, positive and finite. Defaults to 1. |
+| `costLimit` | `number` | Catchment cost: an entry becomes a neighbor when its cost is finite, non-negative and `<= costLimit`. `Infinity` keeps every reached entry. Gaussian decay requires a positive finite float32 cutoff. |
+| `minimumCost` (optional) | `number` | Floor of the `'power'` decay. Must encode as a positive finite float32. Defaults to 1. |
 | `decay` (optional) | `'none' \| 'gaussian'` | - |
 | `beta` (optional) | `number` | - |
 
@@ -1589,8 +1617,8 @@ Parameter-buffer settings packed by `getGPUNetworkCostWeightsParameterValues(set
 
 | Field | Type | Description |
 |---|---|---|
-| `costLimit` | `number` | Catchment cost: an entry becomes a neighbor when its cost is finite, non-negative and `<= costLimit`. `Infinity` keeps every reached entry (not allowed with `'gaussian'`). |
-| `minimumCost` (optional) | `number` | Floor of the `'power'` decay so a zero cost stays finite, positive and finite. Defaults to 1. |
+| `costLimit` | `number` | Catchment cost: an entry becomes a neighbor when its cost is finite, non-negative and `<= costLimit`. `Infinity` keeps every reached entry. Gaussian decay requires a positive finite float32 cutoff. |
+| `minimumCost` (optional) | `number` | Floor of the `'power'` decay. Must encode as a positive finite float32. Defaults to 1. |
 | `decay` | `GPUNetworkCostWeightsDecay` | Exponential and power decay require beta; binary and Gaussian accept its omission. |
 | `beta` | `number` | Finite nonnegative rate, also finite after float32 conversion, in inverse cost units (exponential) or exponent (power). Zero explicitly selects constant weights. |
 
@@ -1684,10 +1712,10 @@ passes validate their co-bound ports at construction as well.
   `table.cells.length`; `tableCapacity` applies only when the table is omitted (default: node
   count). Caller-owned `cellFacilities` must have exactly that many rows; omitted facility and
   minimum-cost buffers use the same capacity. With a supplied table, `tableCapacity` is ignored,
-  including zero. The table receives sorted distinct cell keys and reached-node counts, with
+  including zero. The table receives sorted distinct cell keys and reached-node counts in `rowCount`, with
   optional `status.requiredCount` and `status.candidateOverflow` diagnostics. This composition
-  supplies no per-node aggregation values: requesting `table.sums`, `sumValues`, `minimums` or
-  `maximums` is refused at construction. The same refusal applies through
+  supplies no per-node aggregation values: requesting `table.fixedPointSum`, `sum`, `minimum` or
+  `maximum` is refused at construction. The same refusal applies through
   `addDriveTimeCatchmentRecipe`'s `isochrones.cellOutline.table` option. For value reductions,
   run `GPUCellAggregation` separately with its
   `values` input. Without a supplied table, `tableCapacity` must be at least the node count: the
@@ -1740,7 +1768,8 @@ passes validate their co-bound ports at construction as well.
 #### `addDriveTimeCatchmentRecipe`
 
 Snap facilities and demand points to roads, compute **facility to demand** drive-time catchments
-and count demand per cost band.
+and count demand per cost band. `bands.rowCount` counts the demand rows assigned to each
+band. When `demandValues` is supplied, `bands.sum` and `bands.mean` summarize those values.
 
 
 The two snapping stages have independent point-row domains:

@@ -270,9 +270,31 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
     workgroupSize,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
+  const kernelDescription = Object.freeze({
+    entryPoint: 'main',
+    workgroupSize: Object.freeze([workgroupSize, 1, 1] as const),
+    bindings: Object.freeze([
+      ...props.bindings.map((binding, location) =>
+        Object.freeze({
+          name: binding.name,
+          group: 0,
+          location,
+          type: binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
+        })
+      ),
+      Object.freeze({
+        name: 'densityDispatch',
+        group: 0,
+        location: props.bindings.length,
+        type: 'uniform' as const
+      })
+    ]),
+    source
+  });
   return createGPUComputeCommandNode<Parameters>({
     id: props.id,
     condition: props.condition,
+    kernel: kernelDescription,
     resources: [
       ...props.bindings.map(binding => ({
         buffer: binding.view,
@@ -294,23 +316,18 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
         data: values,
         usage: Buffer.UNIFORM | Buffer.COPY_DST
       });
-      const kernel = new Kernel(device, {
-        id: props.id,
-        source,
-        constants: props.constants,
-        shaderLayout: {
-          bindings: [
-            ...props.bindings.map((binding, location) => ({
-              name: binding.name,
-              group: 0,
-              location,
-              type:
-                binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
-            })),
-            {name: 'densityDispatch', group: 0, location: props.bindings.length, type: 'uniform'}
-          ]
-        }
-      });
+      let kernel: Kernel;
+      try {
+        kernel = new Kernel(device, {
+          id: props.id,
+          source: kernelDescription.source,
+          constants: props.constants,
+          shaderLayout: {bindings: [...kernelDescription.bindings]}
+        });
+      } catch (error) {
+        metadata.destroy();
+        throw error;
+      }
       return {
         encode: ({computePass, getBuffer}) => {
           const bindings: Record<string, Binding> = {
@@ -322,8 +339,11 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           kernel.dispatch(computePass, {bindings, ...dispatch});
         },
         destroy: () => {
-          kernel.destroy();
-          metadata.destroy();
+          try {
+            kernel.destroy();
+          } finally {
+            metadata.destroy();
+          }
         }
       };
     }

@@ -9,14 +9,24 @@ import type {Device} from '@luma.gl/core';
 import {getDemo} from '../demos';
 import {createGpuDevice} from '../device';
 import type {GpuSceneInstance} from '../types';
-import type {RunDebug} from './define-run';
+import {
+  nextAnimationFrame,
+  type RunDebug,
+  type RunSceneContext,
+  type RunSettlement,
+  type RunStartupStage,
+  waitForRunSettlement
+} from './define-run';
 import {getRunParameters, getRunScene, listRunIds} from './registry';
 import {CARD_DISPLAY_WIDTH} from './text/display';
+
+type HarnessSettlement = RunSettlement & {runId: string};
 
 type HarnessState = {
   status: 'loading' | 'ready' | 'error';
   backend: string;
   error: string | null;
+  settlement: HarnessSettlement | null;
   gpuErrors: string[];
   consoleErrors: string[];
   parameters: {
@@ -41,13 +51,13 @@ type HarnessState = {
 
 type RunHarness = {
   state: HarnessState;
-  setParameters(values: Record<string, number>): Promise<void>;
-  setInputsOnly(isInputsOnly: boolean): Promise<void>;
+  setParameters(values: Record<string, number>): Promise<HarnessSettlement>;
+  setInputsOnly(isInputsOnly: boolean): Promise<HarnessSettlement>;
   /** Moves the pointer to a position across the canvas (0 to 1, y down) and settles. */
-  setPointer(position: [number, number]): Promise<void>;
+  setPointer(position: [number, number]): Promise<HarnessSettlement>;
   /** Returns the gesture to its rest state and settles. */
-  resetPointer(): Promise<void>;
-  settle(): Promise<void>;
+  resetPointer(): Promise<HarnessSettlement>;
+  settle(): Promise<HarnessSettlement>;
   listRunIds(): string[];
 };
 
@@ -61,6 +71,7 @@ const state: HarnessState = {
   status: 'loading',
   backend: '',
   error: null,
+  settlement: null,
   gpuErrors: [],
   consoleErrors: [],
   parameters: [],
@@ -87,31 +98,39 @@ window.addEventListener('unhandledrejection', event =>
 
 let instance: (GpuSceneInstance & {debug?: RunDebug}) | null = null;
 let reportedReadout: string | null = null;
+const query = new URLSearchParams(location.search);
+const runId = query.get('id') ?? '';
+
+function reportSettlement(settlement: RunSettlement): HarnessSettlement {
+  state.settlement = {...settlement, runId};
+  return state.settlement;
+}
 
 /** Scenes without a debug handle (the flagship demos) settle by drawing a few frames. */
-async function settleInstance(): Promise<void> {
+async function settleInstance(): Promise<HarnessSettlement> {
+  if (!instance && state.settlement) return state.settlement;
+  let settlement: RunSettlement;
   if (instance?.debug) {
-    await instance.debug.settle();
-    return;
+    settlement = await instance.debug.settle();
+  } else {
+    for (let frame = 0; frame < 30; frame++) await nextAnimationFrame();
+    settlement = {status: 'settled'};
   }
-  for (let frame = 0; frame < 30; frame++) {
-    await new Promise(resolve => requestAnimationFrame(resolve));
-  }
+  refresh();
+  return reportSettlement(settlement);
 }
 
 async function mount(): Promise<void> {
-  const query = new URLSearchParams(location.search);
-  const id = query.get('id') ?? '';
   const theme = query.get('theme') === 'light' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset['theme'] = theme;
   const canvas = document.querySelector('canvas') as HTMLCanvasElement;
   // The verifier exercises run-specific debug controls. Posters follow the public page's
   // scene priority, including the flagship demos which have no RunDebug interface.
   const poster = query.has('poster');
   // `?demo` loads the flagship demo live, for scripts/verify-demos.mjs.
-  const demo = poster || query.has('demo') ? getDemo(id) : undefined;
-  const loader = demo?.loader ?? getRunScene(id);
-  if (!loader) throw new Error(`No run for entry id "${id}"`);
+  const demo = poster || query.has('demo') ? getDemo(runId) : undefined;
+  const loader = demo?.loader ?? getRunScene(runId);
+  if (!loader) throw new Error(`No run for entry id "${runId}"`);
   const device: Device | null = await createGpuDevice(canvas);
   if (!device) throw new Error('No GPU device');
   state.backend = device.type;
@@ -123,7 +142,7 @@ async function mount(): Promise<void> {
   await canvasContext.initialized;
   canvasContext.setDrawingBufferSize(canvas.width, canvas.height);
   const module = await loader();
-  const parameters = demo?.parameters ?? getRunParameters(id) ?? [];
+  const parameters = demo?.parameters ?? getRunParameters(runId) ?? [];
   state.parameters = parameters.map(({id: parameterId, label, min, max, step, default: value}) => ({
     id: parameterId,
     label,
@@ -134,7 +153,8 @@ async function mount(): Promise<void> {
   }));
   const values: Record<string, number> = {};
   for (const parameter of parameters) values[parameter.id] = parameter.default;
-  const created = await module.default({
+  let startupStage: RunStartupStage = 'build';
+  const sceneContext: RunSceneContext = {
     device,
     canvas,
     width: canvas.width,
@@ -147,8 +167,27 @@ async function mount(): Promise<void> {
     parameters: values,
     reportReadout: text => {
       reportedReadout = text;
+    },
+    reportStartupStage: stage => {
+      startupStage = stage;
     }
-  });
+  };
+  const startup = Promise.resolve(module.default(sceneContext));
+  if (!demo) {
+    let isStarting = true;
+    const finishStartup = () => {
+      isStarting = false;
+    };
+    void startup.then(finishStartup, finishStartup);
+    const settlement = await waitForRunSettlement(() => (isStarting ? [startupStage] : []));
+    if (settlement.status === 'pending') {
+      reportSettlement(settlement);
+      state.status = 'error';
+      void startup.then(created => created.destroy()).catch(() => undefined);
+      return;
+    }
+  }
+  const created = await startup;
   instance = created as GpuSceneInstance & {debug?: RunDebug};
   if (poster) {
     // Use the scene's own reduced-motion frame at a fixed timestamp. Waiting for a
@@ -161,8 +200,8 @@ async function mount(): Promise<void> {
     };
     requestAnimationFrame(loop);
   }
-  await instance.debug?.settle();
-  refresh();
+  if (instance.debug) await settleInstance();
+  else refresh();
   state.status = 'ready';
 }
 
@@ -181,35 +220,28 @@ function refresh(): void {
 
 window.runHarness = {
   state,
-  async setParameters(values) {
+  setParameters(values) {
     instance?.setParameters?.(values);
-    await settleInstance();
-    refresh();
+    return settleInstance();
   },
-  async setInputsOnly(isInputsOnly) {
+  setInputsOnly(isInputsOnly) {
     instance?.debug?.setInputsOnly(isInputsOnly);
-    await instance?.debug?.settle();
-    refresh();
+    return settleInstance();
   },
-  async setPointer(position) {
+  setPointer(position) {
     const canvas = document.querySelector('canvas') as HTMLCanvasElement;
     instance?.setPointer?.([position[0] * canvas.width, position[1] * canvas.height]);
-    await settleInstance();
-    refresh();
+    return settleInstance();
   },
-  async resetPointer() {
+  resetPointer() {
     instance?.resetPointer?.();
-    await settleInstance();
-    refresh();
+    return settleInstance();
   },
-  async settle() {
-    await settleInstance();
-    refresh();
-  },
+  settle: settleInstance,
   listRunIds
 };
 
-if (!new URLSearchParams(location.search).get('id')) {
+if (!runId) {
   state.status = 'error';
   state.error = 'Missing ?id=';
 } else {

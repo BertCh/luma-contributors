@@ -8,6 +8,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
+import {CLEARANCE_DISTANCE_WGSL} from './clearance-distance-wgsl';
 /** @internal Distinct vertex candidates include collapsed parts absent from the segment BVH. */
 export function createVertexClearanceNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -60,20 +61,70 @@ export function createVertexClearanceNodes<Parameters>(
         {name: 'leaves', view: bvh.leafIds, type: 'u32', access: 'read'},
         {name: 'nearest', view: nearest, type: 'f32', access: 'read_write'}
       ],
-      declarations: `fn vertex(row:u32)->vec2f{return vec2f(positions[positionsOffset+row*2u],positions[positionsOffset+row*2u+1u]);}
-// Expand the rounded incumbent before squaring: sqrt(2) rounds downward in f32.
-fn squaredUpperBound(distance:f32)->f32 {
-  let bits=bitcast<u32>(distance);
-  if(bits>=0x7f7fffffu) {return distance*distance;}
-  let upper=bitcast<f32>(bits+1u);return upper*upper;
+      declarations: `${CLEARANCE_DISTANCE_WGSL}
+const INFINITY_BITS: u32 = 0x7f800000u;
+const LAST_FINITE_BITS: u32 = 0x7f7fffffu;
+fn vertex(row: u32) -> vec2f {
+  return vec2f(positions[positionsOffset + row * 2u], positions[positionsOffset + row * 2u + 1u]);
 }
-fn boxDistance(node:u32,point:vec2f)->f32{let minimum=vec2f(minima[minimaOffset+node*2u],minima[minimaOffset+node*2u+1u]);let maximum=vec2f(maxima[maximaOffset+node*2u],maxima[maximaOffset+node*2u+1u]);let gap=max(max(minimum-point,point-maximum),vec2f(0.0));return dot(gap,gap);}`,
-      body: `let feature=features[featuresOffset+index];if(feature==0xffffffffu){return;}let point=vertex(index);if(any((bitcast<vec2u>(point)&vec2u(0x7f800000u))==vec2u(0x7f800000u))){return;}
-let base=nearestOffset+index*4u;var best=nearest[base];var bestPoint=vec2f(nearest[base+1u],nearest[base+2u]);let incumbentPoint=bestPoint;let incumbentDistance=best;var incumbentIsVertex=false;var bestPartner=0xffffffffu;var bestSquared=squaredUpperBound(best);var stack:array<u32,64>;var depth=1u;stack[0]=0u;
-loop{if(depth==0u){break;}depth-=1u;let node=stack[depth];if(boxDistance(node,point)>bestSquared){continue;}if(node<${bvh.internalNodeCount}u){stack[depth]=node*2u+1u;stack[depth+1u]=node*2u+2u;depth+=2u;continue;}let row=leaves[leavesOffset+node-${bvh.internalNodeCount}u];if(row>=${count}u||features[featuresOffset+row]!=feature){continue;}let candidate=vertex(row);let delta=point-candidate;let distanceSquared=dot(delta,delta);if(distanceSquared>0.0){let distance=sqrt(distanceSquared);if(distance==incumbentDistance && all(candidate==incumbentPoint)){incumbentIsVertex=true;}if(distance<best || (distance==best && row<bestPartner)){best=distance;bestSquared=max(distanceSquared,squaredUpperBound(distance));bestPoint=candidate;bestPartner=row;}}}
+// Expand the rounded incumbent before squaring: sqrt(2) rounds downward in f32.
+fn squaredUpperBound(bits: u32) -> ClearanceSquare {
+  if (bits >= LAST_FINITE_BITS) { return ClearanceSquare(CLEARANCE_MISSING_BAND, 0.0); }
+  let upper = bitcast<f32>(bits + 1u);
+  return clearancePointSquare(vec2f(upper, 0.0), vec2f(0.0));
+}
+fn boxDistance(node: u32, point: vec2f) -> ClearanceSquare {
+  let minimum = vec2f(minima[minimaOffset + node * 2u], minima[minimaOffset + node * 2u + 1u]);
+  let maximum = vec2f(maxima[maximaOffset + node * 2u], maxima[maximaOffset + node * 2u + 1u]);
+  return clearanceBoxSquare(point, minimum, maximum);
+}`,
+      body: `let feature = features[featuresOffset + index];
+if (feature == 0xffffffffu) { return; }
+let point = vertex(index);
+if (any((bitcast<vec2u>(point) & vec2u(INFINITY_BITS)) == vec2u(INFINITY_BITS))) { return; }
+let base = nearestOffset + index * 4u;
+var bestBits = bitcast<u32>(nearest[base]);
+var bestPoint = vec2f(nearest[base + 1u], nearest[base + 2u]);
+let incumbentPoint = bestPoint;
+let incumbentBits = bestBits;
+var incumbentIsVertex = false;
+var bestPartner = 0xffffffffu;
+var bestSquared = squaredUpperBound(bestBits);
+var stack: array<u32, 64>;
+var depth = 1u;
+stack[0] = 0u;
+loop {
+  if (depth == 0u) { break; }
+  depth -= 1u;
+  let node = stack[depth];
+  if (clearanceSquareBefore(bestSquared, boxDistance(node, point))) { continue; }
+  if (node < ${bvh.internalNodeCount}u) {
+    stack[depth] = node * 2u + 1u;
+    stack[depth + 1u] = node * 2u + 2u;
+    depth += 2u;
+    continue;
+  }
+  let row = leaves[leavesOffset + node - ${bvh.internalNodeCount}u];
+  if (row >= ${count}u || features[featuresOffset + row] != feature) { continue; }
+  let candidate = vertex(row);
+  let square = clearancePointSquare(point, candidate);
+  if (square.band == CLEARANCE_ZERO_BAND) { continue; }
+  let bits = bitcast<u32>(clearanceSquareRoot(square));
+  if (bits >= INFINITY_BITS) { continue; }
+  if (bits == incumbentBits && all(candidate == incumbentPoint)) { incumbentIsVertex = true; }
+  if (bits < bestBits || (bits == bestBits && row < bestPartner)) {
+    bestBits = bits;
+    bestSquared = squaredUpperBound(bits);
+    if (clearanceSquareBefore(bestSquared, square)) { bestSquared = square; }
+    bestPoint = candidate;
+    bestPartner = row;
+  }
+}
 // Keep an interior segment witness when no stored endpoint represents its tied point.
-if(best==incumbentDistance && !incumbentIsVertex){bestPoint=incumbentPoint;}
-nearest[base]=best;nearest[base+1u]=bestPoint.x;nearest[base+2u]=bestPoint.y;`
+if (bestBits == incumbentBits && !incumbentIsVertex) { bestPoint = incumbentPoint; }
+nearest[base] = bitcast<f32>(bestBits);
+nearest[base + 1u] = bestPoint.x;
+nearest[base + 2u] = bestPoint.y;`
     })
   );
   if (props.overflow)

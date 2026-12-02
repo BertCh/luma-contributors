@@ -342,6 +342,80 @@ it('review2 R14 predicates snapshot secondary context and other operand once', (
   }
 });
 import {GPUGeometryPredicates} from '../../../src/gpu-spatial-analysis/geometry-predicates/gpu-geometry-predicates';
+it.each([
+  {features: [1, 0], polygons: [0, 1], rings: [0, 3], valid: false},
+  {features: [2, 2], polygons: [0, 1], rings: [0, 3], valid: false},
+  {features: [0, 1], polygons: [1, 0], rings: [0, 3], valid: false},
+  {features: [0, 3], polygons: [0, 1, 0, 1], rings: [0, 3], valid: false},
+  {features: [0, 2], polygons: [0, 2, 1], rings: [0, 3], valid: false},
+  {features: [0, 1], polygons: [0, 1], rings: [3, 0], valid: false},
+  {features: [0, 1], polygons: [0, 1], rings: [0, 4], valid: false},
+  {features: [0, 0], polygons: [0, 1], rings: [0, 3], valid: true},
+  {features: [0, 1], polygons: [0, 0], rings: [0, 3], valid: true},
+  {features: [0, 1], polygons: [0, 1], rings: [0, 0], valid: true}
+])('validates aligned polygon windows before classifying emptiness ($features / $polygons / $rings)', ({
+  features,
+  polygons,
+  rings,
+  valid
+}) => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const memory = createCPUGraphMemory();
+  try {
+    const offsets = (name: string, values: number[]) => {
+      const view = createTransientView(graph, name, 'uint32', values.length);
+      memory.write(view, Uint32Array.from(values));
+      return view;
+    };
+    const positions = createTransientView(graph, 'aligned-positions', 'float32x2', 3);
+    memory.write(positions, Float32Array.of(0, 0, 1, 0, 0, 1));
+    const empty = {
+      kind: 'polygons' as const,
+      positions,
+      featureOffsets: offsets('empty-features', [0, 0]),
+      polygonOffsets: offsets('empty-polygons', [0, 1]),
+      ringOffsets: offsets('empty-rings', [0, 3])
+    };
+    const operand = {
+      ...empty,
+      featureOffsets: offsets('operand-features', features),
+      polygonOffsets: offsets('operand-polygons', polygons),
+      ringOffsets: offsets('operand-rings', rings)
+    };
+    const relate = createTransientView(graph, 'aligned-matrix', 'uint32', 1);
+    const equals = createTransientView(graph, 'aligned-equals', 'uint32', 1);
+    for (const [order, [geometry, other]] of [
+      [operand, empty],
+      [empty, operand]
+    ].entries()) {
+      const contributor = new GPUGeometryPredicates({
+        id: `aligned-empty-${order}`,
+        geometry,
+        other,
+        output: {relate, topological: {equals}}
+      });
+      executeCommandNodesOnCPU(contributor.getCommandNodes(graph), memory);
+      expect(memory.readUint32(relate)[0]).toBe(valid ? 196608 : 0);
+      expect(memory.readUint32(equals)[0]).toBe(valid ? 1 : 0);
+    }
+    if (!valid) {
+      const triangle = {...empty, featureOffsets: offsets('triangle-features', [0, 1])};
+      const contributor = new GPUGeometryPredicates({
+        id: 'aligned-triangle',
+        geometry: operand,
+        other: triangle,
+        output: {relate, topological: {equals}}
+      });
+      executeCommandNodesOnCPU(contributor.getCommandNodes(graph), memory);
+      expect(memory.readUint32(relate)[0]).toBe(0);
+      expect(memory.readUint32(equals)[0]).toBe(0);
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
 it('review2 R13 aligned writable predicate columns cannot alias', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);

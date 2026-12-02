@@ -10,6 +10,12 @@ import {getGPUParticleAdvectionParameterValues} from '../../../src/raster-analys
 type Placement = {origin: readonly [number, number]; cellSize: readonly [number, number]};
 
 const VALID_PLACEMENT: Placement = {origin: [10, 20], cellSize: [2, 3]};
+const VALID_GRID = {
+  width: 4,
+  height: 4,
+  affine: [2, 0, 10, 0, 3, 20],
+  pixelInterpretation: 'area'
+} as const;
 // A size that is zero, rounds to zero in float32, or is not finite makes every field sample
 // invalid in the kernel (a division by the cell size), so the packers refuse it.
 const UNUSABLE_SIZES = [0, -0, 1e-50, Number.NaN, Number.POSITIVE_INFINITY, 1e39];
@@ -43,17 +49,17 @@ describe('flow field extent validation', () => {
   it('GPULineIntegralConvolution rejects an unusable field or output cell size', () => {
     for (const size of UNUSABLE_SIZES) {
       expect(() =>
-        getGPULineIntegralConvolutionParameterValues({
-          fieldPlacement: withCellWidth(size),
-          outputPlacement: VALID_PLACEMENT
-        })
+        getGPULineIntegralConvolutionParameterValues(
+          {fieldPlacement: withCellWidth(size)},
+          VALID_GRID
+        )
       ).toThrow(/GPULineIntegralConvolution fieldPlacement cellWidth/);
       expect(() =>
-        getGPULineIntegralConvolutionParameterValues({
-          fieldPlacement: VALID_PLACEMENT,
-          outputPlacement: withCellHeight(size)
-        })
-      ).toThrow(/GPULineIntegralConvolution outputPlacement cellHeight/);
+        getGPULineIntegralConvolutionParameterValues(
+          {fieldPlacement: VALID_PLACEMENT},
+          {...VALID_GRID, affine: [2, 0, 10, 0, size, 20]}
+        )
+      ).toThrow(/GPULineIntegralConvolution grid.affine/);
     }
   });
 
@@ -100,10 +106,7 @@ describe('flow field extent validation', () => {
     ).toEqual([10, 127, 2, -3]);
     expect(
       Array.from(
-        getGPULineIntegralConvolutionParameterValues({
-          fieldPlacement: northUpPlacement,
-          outputPlacement: VALID_PLACEMENT
-        })
+        getGPULineIntegralConvolutionParameterValues({fieldPlacement: northUpPlacement}, VALID_GRID)
       ).slice(0, 8)
     ).toEqual([10, 127, 2, -3, 10, 20, 2, 3]);
     expect(

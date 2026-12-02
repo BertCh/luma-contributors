@@ -14,8 +14,12 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import type {GPUContributorCapacityPlan} from '../../analysis-core/contracts/capacity-planning';
-import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createWGSLKernelNode,
+  getWGSLFloatLiteral
+} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
+import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   getGPULatticeWeightsParameterValues,
   GPU_LATTICE_WEIGHTS_PARAMETER_LENGTH
@@ -46,6 +50,26 @@ const CELL_WORDS = 2;
 const MINIMUM_CELL_SIZE = 2 ** -149;
 
 const OPERATION = 'GPULatticeWeights';
+
+const LATTICE_DISTANCE_WGSL = /* wgsl */ `
+${IS_FINITE_VALUE_WGSL}
+fn latticeDistance(columnDelta: i32, rowDelta: i32, cellWidth: f32, cellHeight: f32) -> f32 {
+  let horizontal = abs(f32(columnDelta) * cellWidth);
+  let vertical = abs(f32(rowDelta) * cellHeight);
+  let scale = max(horizontal, vertical);
+  // Leave headroom for both squares at the upper end and for devices that flush small squares
+  // at the lower end. Preserve the multiplication order in the ordinary range.
+  if (scale >= ${getWGSLFloatLiteral(2 ** -50)} && scale <= ${getWGSLFloatLiteral(2 ** 63)}) {
+    return sqrt(f32(columnDelta * columnDelta) * cellWidth * cellWidth +
+                f32(rowDelta * rowDelta) * cellHeight * cellHeight);
+  }
+  let shorter = min(horizontal, vertical);
+  if (shorter == 0.0 || !isFiniteValue(scale)) {
+    return scale;
+  }
+  let ratio = shorter / scale;
+  return scale * sqrt(1.0 + ratio * ratio);
+}`;
 
 /** Largest supported neighborhood `radius` in cells. */
 export const GPU_LATTICE_WEIGHTS_MAXIMUM_RADIUS = 32;
@@ -422,7 +446,9 @@ const CAPACITY: u32 = ${capacity}u;`,
             : [])
         ],
         invocationCount: rows,
-        declarations,
+        declarations: weights.distances
+          ? `${declarations}\n${LATTICE_DISTANCE_WGSL}`
+          : declarations,
         body: `var next = offsets[offsetsOffset + index];
   let end = offsets[offsetsOffset + index + 1u];
   ${visitWGSL(`if (next < end) {
@@ -430,7 +456,7 @@ const CAPACITY: u32 = ${capacity}u;`,
             weights[weightsOffset + next] = 1.0;
             ${
               weights.distances
-                ? `distances[distancesOffset + next] = sqrt(f32(dx * dx) * parameters[parametersOffset] * parameters[parametersOffset] + f32(dy * dy) * parameters[parametersOffset + 1u] * parameters[parametersOffset + 1u]);`
+                ? `distances[distancesOffset + next] = latticeDistance(dx, dy, parameters[parametersOffset], parameters[parametersOffset + 1u]);`
                 : ''
             }
             next++;

@@ -28,6 +28,7 @@ import {
 import {
   validateCapacity,
   validateGPUStorageBindingByteLength,
+  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
@@ -51,8 +52,12 @@ import type {GPUStatusScalar} from '../../analysis-core/contracts/status';
 import {validateRasterGrid} from '../../raster-analysis/raster-band-utils';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {getZoneAnchorNodes} from './zone-anchor-nodes';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
+import {getWeightsPortKeys} from '../spatial-weights/weights-construction-snapshot';
 
 const OPERATION = 'GPUPycnophylacticInterpolation';
+const STATUS_FIELDS = ['converged', 'iterationCount', 'invalidCount'] as const;
 /** Planar coordinates, or longitude/latitude rasters smoothed as density per spherical cell area. */
 const SUPPORT: GPUSpatialContextSupport = Object.freeze({
   ...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
@@ -224,10 +229,48 @@ export class GPUPycnophylacticInterpolation implements GPUCommandNodeProducer {
   readonly spatialContext: GPUSpatialContext;
 
   constructor(props: GPUPycnophylacticInterpolationProps) {
-    const id = props.id ?? 'pycnophylactic';
+    const captured = captureConstructionFields(props, [
+      'id',
+      'grid',
+      'zones',
+      'zoneCount',
+      'totals',
+      'maximumIterations',
+      'tolerance',
+      'spatialContext',
+      'parameters',
+      'zoneAnchorCells',
+      'kernel',
+      'output'
+    ]);
+    const outputFields = captureConstructionFields(captured.output, ['mass', 'density', 'status']);
+    const id = captured.id ?? 'pycnophylactic';
+    const {status} = outputFields;
+    if (status) {
+      validateRequirement(id, typeof status === 'object', 'output.status must be a status map');
+      for (const field of getWeightsPortKeys(status)) {
+        if (STATUS_FIELDS.some(supported => supported === field)) continue;
+        validateRequirement(
+          id,
+          (status as Record<PropertyKey, unknown>)[field] === undefined,
+          `output.status.${String(field)} is unsupported; use converged, iterationCount or invalidCount`
+        );
+      }
+    }
+    props = {
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      output: Object.freeze({
+        ...outputFields,
+        status: status && captureConstructionFields(status, STATUS_FIELDS)
+      })
+    };
     this.id = id;
-    this.props = props;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext, SUPPORT);
+    this.props = Object.freeze({
+      ...props,
+      spatialContext: props.spatialContext && this.spatialContext
+    });
     const cellCount = validateRasterGrid(id, props.grid);
     validateCapacity(id, 'zoneCount', props.zoneCount);
     validateCapacity(

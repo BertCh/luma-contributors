@@ -18,9 +18,9 @@ import {
 export type EventCube = {
   mask: RunBuffer<'uint32'>;
   periods: RunBuffer<'uint32'>;
-  counts: RunBuffer<'uint32'>;
-  sums: RunBuffer<'float32'>;
-  means: RunBuffer<'float32'>;
+  validCount: RunBuffer<'uint32'>;
+  sum: RunBuffer<'float32'>;
+  mean: RunBuffer<'float32'>;
   invalidCount: RunBuffer<'uint32'>;
 };
 
@@ -60,14 +60,14 @@ export function addEventCube(
       values: builder.upload('energy', 'float32', events.energy).view,
       mask: mask.view,
       output: {
-        counts: counts.view,
-        sums: sums.view,
-        means: means.view,
+        validCount: counts.view,
+        sum: sums.view,
+        mean: means.view,
         status: {invalidCount: invalidCount.view}
       }
     })
   );
-  return {mask, periods, counts, sums, means, invalidCount};
+  return {mask, periods, validCount: counts, sum: sums, mean: means, invalidCount};
 }
 
 /** Writes the row mask: 1 for flashes whose energy is at least `minimumEnergy`. */

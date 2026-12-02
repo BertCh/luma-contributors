@@ -92,6 +92,50 @@ describe('Vecchia ingress regressions', () => {
     expect(getSets(result.offsets, result.neighbors)).toEqual(expected);
   });
 
+  it.each([1, 1e160, 1e-180])('preserves prediction neighbor words at scale %s', scale => {
+    const positions = [3, 0, 1, 0, 0, 1, 17, 3, 25, -7];
+    const queries = [0, 0, 12, 1, 25, -7, -5, 1];
+    const expected = [];
+    for (let query = 0; query < queries.length; query += 2) {
+      const candidates = Array.from({length: positions.length / 2}, (_, row) => ({
+        row,
+        distance: Math.hypot(
+          positions[row * 2] - queries[query],
+          positions[row * 2 + 1] - queries[query + 1]
+        )
+      }));
+      candidates.sort(
+        (first, second) => first.distance - second.distance || first.row - second.row
+      );
+      expected.push(candidates[0].row, candidates[1].row);
+    }
+    const result = buildVecchiaPredictionNeighborhoods({
+      positions: positions.map(value => value * scale),
+      queries: queries.map(value => value * scale),
+      neighborCount: 2
+    });
+    expect(result.offsets).toEqual(new Uint32Array([0, 2, 4, 6, 8]));
+    expect(result.neighbors).toEqual(new Uint32Array(expected));
+  });
+
+  it('compares prediction distances even when both coordinate differences overflow', () => {
+    const result = buildVecchiaPredictionNeighborhoods({
+      positions: [-1.6e308, 0, -1.2e308, 0],
+      queries: [1.7e308, 0],
+      neighborCount: 1
+    });
+    expect(result.neighbors).toEqual(new Uint32Array([1]));
+  });
+
+  it('compares coincident, tiny, ordinary and huge distances within the same query', () => {
+    const result = buildVecchiaPredictionNeighborhoods({
+      positions: [3e-180, 0, 1e-180, 0, 1, 0, 1e160, 0, 0, 0],
+      queries: [0, 0],
+      neighborCount: 5
+    });
+    expect(result.neighbors).toEqual(new Uint32Array([4, 1, 0, 2, 3]));
+  });
+
   it('ignores masked NaNs while retaining source row IDs (ING-02)', () => {
     const props = {positions: [0, 0, NaN, 0, 1, 1], validity: [1, 0, 1], neighborCount: 1};
     const result = buildVecchiaConditioningSets(props);
@@ -135,15 +179,18 @@ function createPositions(rowCount: number, seed: number): Float64Array {
 /** Written independently of the code under test: keeps the `neighborCount` nearest by scan. */
 function findBruteForceNeighbors(
   positions: ArrayLike<number>,
-  rowCount: number,
   neighborCount: number,
-  order: readonly number[]
+  order: readonly number[],
+  times?: readonly number[],
+  timeScale = 0
 ): number[][] {
   return order.map((row, position) => {
     const candidates = order.slice(0, position).map((sample, samplePosition) => {
       const offsetX = positions[row * 2] - positions[sample * 2];
       const offsetY = positions[row * 2 + 1] - positions[sample * 2 + 1];
-      return {sample, samplePosition, distance: offsetX * offsetX + offsetY * offsetY};
+      const offsetTime = times ? timeScale * (times[row] - times[sample]) : 0;
+      const distance = offsetX * offsetX + offsetY * offsetY + offsetTime * offsetTime;
+      return {sample, samplePosition, distance};
     });
     candidates.sort(
       (first, second) =>
@@ -168,7 +215,6 @@ describe('buildVecchiaConditioningSets', () => {
     expect(getSets(offsets, neighbors)).toEqual(
       findBruteForceNeighbors(
         positions,
-        rowCount,
         neighborCount,
         Array.from({length: rowCount}, (_, row) => row)
       )
@@ -188,7 +234,7 @@ describe('buildVecchiaConditioningSets', () => {
       order
     });
     expect(getSets(offsets, neighbors)).toEqual(
-      findBruteForceNeighbors(positions, 16, 5, order).reduce<number[][]>(
+      findBruteForceNeighbors(positions, 5, order).reduce<number[][]>(
         (byRow, set, position) => {
           byRow[order[position]] = set;
           return byRow;
@@ -196,6 +242,49 @@ describe('buildVecchiaConditioningSets', () => {
         Array.from({length: 16}, () => [])
       )
     );
+  });
+
+  it.each([
+    1, 1e160, 1e-180
+  ])('matches independent spatial and space-time scans at scale %s', scale => {
+    const positions = [3, 0, 1, 0, 0, 0, 0, 1, 17, 3, 25, -7];
+    const order = [0, 3, 1, 2, 5, 4];
+    const neighborCount = 2;
+    for (const times of [undefined, [0, 20, 0, 0, 10, 0]]) {
+      const timeScale = 2;
+      const expected = findBruteForceNeighbors(positions, neighborCount, order, times, timeScale);
+      const result = buildVecchiaConditioningSets({
+        positions: positions.map(value => value * scale),
+        order,
+        neighborCount,
+        times,
+        timeScale: timeScale * scale
+      });
+      const byRow = getSets(result.offsets, result.neighbors);
+      expect(order.map(row => byRow[row])).toEqual(expected);
+    }
+  });
+
+  it.each([
+    1e200, 1e-200
+  ])('compares scaled time products outside float64 range at scale %s', scale => {
+    const result = buildVecchiaConditioningSets({
+      positions: [0, 0, 0, 0, 0, 0],
+      times: [3 * scale, scale, 0],
+      timeScale: scale,
+      neighborCount: 1
+    });
+    expect(result.neighbors).toEqual(new Uint32Array([0, 1]));
+  });
+
+  it('scales an overflowing time difference before comparing it to spatial offsets', () => {
+    const result = buildVecchiaConditioningSets({
+      positions: [0, 0, 4, 0, 0, 0],
+      times: [-1.5e308, 1.5e308, 1.5e308],
+      timeScale: 1e-308,
+      neighborCount: 1
+    });
+    expect(result.neighbors).toEqual(new Uint32Array([0, 0]));
   });
 
   it('leaves invalid rows out of every conditioning set', () => {
@@ -269,6 +358,23 @@ describe('getVecchiaMaxMinOrdering', () => {
     expect(Array.from(getVecchiaMaxMinOrdering(positions))).toEqual(
       bruteForceMaxMin(positions, 1200)
     );
+  });
+
+  it.each([1, 1e160, 1e-180])('matches the independent max-min order at scale %s', scale => {
+    const positions = [3, 0, 1, 0, 0, 0, 0, 1, 17, 3, 25, -7];
+    expect(getVecchiaMaxMinOrdering(positions.map(value => value * scale))).toEqual(
+      new Uint32Array(bruteForceMaxMin(positions, positions.length / 2))
+    );
+  });
+
+  it('finds the row nearest the centroid when its common X coordinate is at the finite limit', () => {
+    const positions = [Number.MAX_VALUE, 3, Number.MAX_VALUE, 1, Number.MAX_VALUE, 0];
+    expect(getVecchiaMaxMinOrdering(positions)).toEqual(new Uint32Array([1, 0, 2]));
+  });
+
+  it('finds the row nearest the centroid of subnormal coordinates', () => {
+    const positions = [2 * Number.MIN_VALUE, 0, Number.MIN_VALUE, 0, 0, 0, 0, 0];
+    expect(getVecchiaMaxMinOrdering(positions)).toEqual(new Uint32Array([1, 0, 2, 3]));
   });
 
   it('matches the exact greedy order on a lattice with many ties', () => {

@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {KeplerAllocationError} from '../runtime/dataset-registry';
+import {validateCapacity} from '@luma-contributors/analysis/analysis-core';
 import {Buffer} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {MeteredCommandGraph} from '../session/metered-command-graph';
@@ -31,6 +32,9 @@ import {
   type GPUColumnStatisticsRoute
 } from './gpu-column-statistics';
 
+// Match the histogram capacity of GPUColumnProfile.
+const MAXIMUM_HISTOGRAM_BIN_COUNT = 2 ** 20;
+
 export type KeplerTablePageRequest = {
   offset: number;
   limit: number;
@@ -50,6 +54,8 @@ export type KeplerTableDerivedSnapshot = {
 type SortColumns = {value: GPUResidentScalarFormat; selected: 'uint32'};
 type SortProgram = {
   key: string;
+  values: GPUVector<GPUResidentScalarFormat>;
+  validity: GPUVector<'uint32'> | undefined;
   query: CompiledGPUDataFrameGlobalSort<SortColumns>;
   reservation: KeplerMemoryReservation;
   revision: number;
@@ -111,32 +117,36 @@ export class GPUKeplerTableInspector {
   }
 
   async readPage(request: KeplerTablePageRequest): Promise<KeplerTablePage | null> {
-    const derived = this.getDerivedColumns?.();
+    const snapshot = this.getDerivedColumns?.();
     const source = this.lease.dataset.value;
-    if (derived && Object.keys(derived.columns).some(name => name in source.columns))
+    if (snapshot && Object.keys(snapshot.columns).some(name => name in source.columns))
       throw new Error('Derived table fields must have distinct names');
     validateTablePageRequest(
       request,
-      [...Object.keys(source.columns), ...Object.keys(derived?.columns ?? {})],
+      [...Object.keys(source.columns), ...Object.keys(snapshot?.columns ?? {})],
       this.maximumPageSize
     );
-    const validity = {...source.analytics.validity, ...derived?.validity};
-    const valuesPerRow =
-      2 +
-      request.columns.length +
-      request.columns.filter(name => validity[name]).length +
-      (request.sort ? 1 : 0);
-    // Include selection counts and permutation IDs in the same explicit inspection budget.
-    if (request.limit * valuesPerRow * 4 + 8 > this.explorer.maximumInspectionReadbackBytes)
-      throw new KeplerAllocationError('memory-budget', {
-        message: 'Table page exceeds readback byte budget'
-      });
-    // Capture mutable caller input before queuing the operation.
+    // Capture mutable caller input before admitting and queuing the operation.
     const captured = {
       ...request,
       columns: [...request.columns],
       sort: request.sort ? {...request.sort} : undefined
     };
+    const derived = captureDerivedColumns(
+      snapshot,
+      captured.sort ? [...captured.columns, captured.sort.column] : captured.columns
+    );
+    // The selection count is still on the GPU. Bound the possible page length by the source.
+    const maximumLength = Math.min(
+      captured.limit,
+      Math.max(0, source.source.numRows - captured.offset)
+    );
+    this.validateReadbackBudget(
+      maximumLength,
+      captured.columns,
+      derived,
+      captured.sort ? 'sorted-page' : captured.population === 'selected' ? 'selected-page' : 'rows'
+    );
     const requestRevision = ++this.requestRevision;
     const result = this.readTail.then(() =>
       this.readCurrentPage(captured, requestRevision, derived)
@@ -156,15 +166,17 @@ export class GPUKeplerTableInspector {
     sourceRows: readonly number[],
     columns: readonly string[]
   ): Promise<KeplerTablePage | null> {
-    const derived = this.getDerivedColumns?.();
+    const snapshot = this.getDerivedColumns?.();
     const source = this.lease.dataset.value;
     if (sourceRows.length > this.maximumPageSize) throw new Error('Invalid bounded table page');
-    const known = [...Object.keys(source.columns), ...Object.keys(derived?.columns ?? {})];
+    const known = [...Object.keys(source.columns), ...Object.keys(snapshot?.columns ?? {})];
     if (new Set(columns).size !== columns.length || columns.some(name => !known.includes(name)))
       throw new Error('Unknown or duplicate table column');
-    const requestRevision = ++this.requestRevision;
     const captured = [...sourceRows];
     const names = [...columns];
+    const derived = captureDerivedColumns(snapshot, names);
+    this.validateReadbackBudget(captured.length, names, derived);
+    const requestRevision = ++this.requestRevision;
     const result = this.readTail.then(async () => {
       if (!this.isCurrent(requestRevision) || (derived && !derived.isCurrent())) return null;
       const selection = await this.explorer.readSelectedCount();
@@ -215,24 +227,40 @@ export class GPUKeplerTableInspector {
 
   /**
    * Fused GPU column profile (count, nulls, range, mean, deviation, histogram, distinct estimate)
-   * for the whole table or the current selection. Only a few hundred bytes return to the CPU.
+   * for the whole table or the current selection. A small fixed summary plus four bytes per
+   * histogram bin return to the CPU (a few hundred bytes at the default 20 bins).
    */
   async readColumnStatistics(request: {
     column: string;
     population: 'all' | 'selected';
     histogramBinCount?: number;
   }): Promise<(GPUColumnStatistics & {revision: number}) | null> {
+    const {column: columnName, population} = request;
+    const histogramBinCount = request.histogramBinCount ?? DEFAULT_GPU_COLUMN_STATISTICS_BINS;
+    validateCapacity(
+      'column-statistics',
+      'histogramBinCount',
+      histogramBinCount,
+      1,
+      MAXIMUM_HISTOGRAM_BIN_COUNT
+    );
     const derived = this.getDerivedColumns?.();
     const source = this.lease.dataset.value;
+    const values =
+      (derived && Object.hasOwn(derived.columns, columnName)
+        ? derived.columns[columnName]
+        : undefined) ??
+      (Object.hasOwn(source.columns, columnName) ? source.columns[columnName] : undefined);
+    if (!values) throw new Error('Unknown table column');
     const requestRevision = ++this.requestRevision;
     const result = this.readTail.then(async () => {
       if (!this.isCurrent(requestRevision) || (derived && !derived.isCurrent())) return null;
       const selection = await this.explorer.readSelectedCount();
       if (!selection || !this.isCurrent(requestRevision, selection.revision)) return null;
-      const values = derived?.columns[request.column] ?? source.columns[request.column];
-      if (!values) throw new Error('Unknown table column');
+      // The derived snapshot can retire while the count is read; never publish a retired column.
+      if (derived && !derived.isCurrent()) return null;
       const populationRows =
-        request.population === 'selected' ? selection.selectedCount : source.source.numRows;
+        population === 'selected' ? selection.selectedCount : source.source.numRows;
       if (populationRows === 0) {
         return {
           populationRows,
@@ -245,16 +273,12 @@ export class GPUKeplerTableInspector {
           standardDeviation: NaN,
           sampleVariance: NaN,
           distinctEstimate: 0,
-          histogram: new Uint32Array(
-            request.histogramBinCount ?? DEFAULT_GPU_COLUMN_STATISTICS_BINS
-          ),
+          histogram: new Uint32Array(histogramBinCount),
           revision: selection.revision
         };
       }
-      const validity =
-        derived?.validity?.[request.column] ?? source.analytics.validity[request.column];
-      const selectionMask =
-        request.population === 'selected' ? this.explorer.selectionMask : undefined;
+      const validity = derived?.validity?.[columnName] ?? source.analytics.validity[columnName];
+      const selectionMask = population === 'selected' ? this.explorer.selectionMask : undefined;
       const route = planGPUColumnStatistics({
         format: values.format,
         rowCount: source.source.numRows,
@@ -263,7 +287,6 @@ export class GPUKeplerTableInspector {
         selection: selectionMask
       });
       if (!route.supported) throw new Error(route.reason);
-      const histogramBinCount = request.histogramBinCount ?? DEFAULT_GPU_COLUMN_STATISTICS_BINS;
       const reservation = this.session.registry.reserveMemory(
         getGPUColumnStatisticsByteLength(source.source.numRows, histogramBinCount),
         'gpu',
@@ -313,6 +336,26 @@ export class GPUKeplerTableInspector {
     return this.destruction;
   }
 
+  private validateReadbackBudget(
+    rowCount: number,
+    columns: readonly string[],
+    derived: KeplerTableDerivedSnapshot | undefined,
+    route: 'rows' | 'selected-page' | 'sorted-page' = 'rows'
+  ): void {
+    const sourceValidity = this.lease.dataset.value.analytics.validity;
+    const validityCount = columns.filter(name =>
+      derived?.columns[name] ? derived.validity?.[name] : sourceValidity[name]
+    ).length;
+    // The gather returns one source row ID per row. Sorted pages also read the permutation.
+    const wordsPerRow = 1 + columns.length + validityCount + (route === 'sorted-page' ? 1 : 0);
+    // The inspector reads the selection count, and the explorer reads it again for selected pages.
+    const countWords = route === 'selected-page' ? 2 : 1;
+    if ((countWords + rowCount * wordsPerRow) * 4 > this.explorer.maximumInspectionReadbackBytes)
+      throw new KeplerAllocationError('memory-budget', {
+        message: 'Table page exceeds readback byte budget'
+      });
+  }
+
   private isCurrent(requestRevision: number, selectionRevision?: number): boolean {
     return (
       !this.destroyed &&
@@ -341,8 +384,8 @@ export class GPUKeplerTableInspector {
     let page: GPUResidentPage | null;
     if (!request.sort || length === 0) {
       page =
-        request.population === 'selected'
-          ? await this.explorer.readPage(request.offset, request.limit, sourceColumns)
+        !request.sort && request.population === 'selected'
+          ? await this.explorer.readPage(request.offset, length, sourceColumns)
           : await this.explorer.readRows(
               Array.from({length}, (_, index) => request.offset + index),
               sourceColumns
@@ -391,13 +434,21 @@ export class GPUKeplerTableInspector {
     derived?: KeplerTableDerivedSnapshot
   ): Promise<SortProgram> {
     const sort = request.sort!;
+    const source = this.lease.dataset.value;
+    const values = derived?.columns[sort.column] ?? source.columns[sort.column];
+    const validity = derived?.validity?.[sort.column] ?? source.analytics.validity[sort.column];
     const key = JSON.stringify([
       sort.column,
       sort.direction,
       request.population,
       derived?.revision
     ]);
-    if (this.sortProgram?.key === key) return this.sortProgram;
+    if (
+      this.sortProgram?.key === key &&
+      this.sortProgram.values === values &&
+      this.sortProgram.validity === validity
+    )
+      return this.sortProgram;
     await this.releaseSortProgram();
     const reservation = this.session.registry.reserveMemory(
       this.sortMemoryBudgetBytes,
@@ -407,14 +458,9 @@ export class GPUKeplerTableInspector {
     let frame: GPUDataFrame<SortColumns> | undefined;
     let query: CompiledGPUDataFrameGlobalSort<SortColumns> | undefined;
     try {
-      const source = this.lease.dataset.value;
-      const validity = derived?.validity?.[sort.column] ?? source.analytics.validity[sort.column];
       const table = new GPUTable<SortColumns>({
         vectors: {
-          value: borrowNamedVector(
-            'value',
-            derived?.columns[sort.column] ?? source.columns[sort.column]
-          ),
+          value: borrowNamedVector('value', values),
           selected: borrowNamedVector('selected', this.explorer.selectionMask)
         }
       });
@@ -455,7 +501,7 @@ export class GPUKeplerTableInspector {
         throw new KeplerAllocationError('memory-budget', {
           message: 'Table sort exceeds its reserved working memory'
         });
-      this.sortProgram = {key, query, reservation, revision: -1};
+      this.sortProgram = {key, values, validity, query, reservation, revision: -1};
       return this.sortProgram;
     } catch (error) {
       query?.destroy();
@@ -575,6 +621,23 @@ export class GPUKeplerTableInspector {
       program.reservation.release();
     }
   }
+}
+
+/** Retains the requested views so readback admission and gathering use the same references. */
+function captureDerivedColumns(
+  snapshot: KeplerTableDerivedSnapshot | undefined,
+  names: readonly string[]
+): KeplerTableDerivedSnapshot | undefined {
+  if (!snapshot) return undefined;
+  const {columns: sourceColumns, validity: sourceValidity, revision} = snapshot;
+  const columns: Record<string, GPUVector<GPUResidentScalarFormat>> = Object.create(null);
+  const validity: Record<string, GPUVector<'uint32'> | undefined> = Object.create(null);
+  for (const name of new Set(names)) {
+    if (!Object.hasOwn(sourceColumns, name)) continue;
+    columns[name] = sourceColumns[name];
+    validity[name] = sourceValidity?.[name];
+  }
+  return {columns, validity, revision, isCurrent: () => snapshot.isCurrent()};
 }
 
 export function validateTablePageRequest(

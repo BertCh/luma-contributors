@@ -4,17 +4,17 @@
 
 import {
   addContiguityOrderCorrelogramRecipe,
-  getGPURedcapSingleLinkageParameterValues,
+  getGPUConstrainedSingleLinkageRegionsParameterValues,
   GPUCategoryPairCounts,
   GPUGeographicalDetector,
-  GPURedcapSingleLinkage,
+  GPUConstrainedSingleLinkageRegions,
   GPUSpatialEntropy,
   GPU_CATEGORY_PAIR_COUNTS_MAXIMUM_CATEGORY_COUNT,
   GPU_CONTIGUITY_ORDER_CORRELOGRAM_COLUMNS,
   GPU_GEOGRAPHICAL_DETECTOR_LAYOUT,
   GPU_MINIMUM_SPANNING_TREE_MAXIMUM_COLUMNS,
-  GPU_REDCAP_SINGLE_LINKAGE_MAXIMUM_COMPONENT_ITERATIONS,
-  GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH,
+  GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_MAXIMUM_COMPONENT_ITERATIONS,
+  GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH,
   GPU_SPATIAL_ENTROPY_LAYOUT,
   getGPURegionPartitionEvaluationMaximumRowCount,
   GPUHealpixCellAggregation,
@@ -22,7 +22,7 @@ import {
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import type {KernelAuditCase} from './kernel-audit-context';
 
-/** Cases of the first STX-08 group: geographical detector, REDCAP single linkage, entropy, correlogram. */
+/** Cases of the first STX-08 group: geographical detector, constrained single-linkage regions, entropy, correlogram. */
 export const STX08_SPATIAL_METHODS_AUDIT_CASES: readonly KernelAuditCase[] = [
   {
     exportName: 'GPUGeographicalDetector',
@@ -58,17 +58,18 @@ export const STX08_SPATIAL_METHODS_AUDIT_CASES: readonly KernelAuditCase[] = [
   },
   ...[1, GPU_MINIMUM_SPANNING_TREE_MAXIMUM_COLUMNS].map(
     (columnCount): KernelAuditCase => ({
-      exportName: 'GPURedcapSingleLinkage',
+      exportName: 'GPUConstrainedSingleLinkageRegions',
       name: `every output ${columnCount} columns at the maximum component iterations`,
       build: ({graph, view, weights}) => {
         const rows = 1000;
         graph.add(
-          new GPURedcapSingleLinkage({
+          new GPUConstrainedSingleLinkageRegions({
             weights: weights(rows, 8),
             values: view('float32', rows * columnCount),
             columnCount,
-            componentIterations: GPU_REDCAP_SINGLE_LINKAGE_MAXIMUM_COMPONENT_ITERATIONS,
-            parameters: view('uint32', GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH),
+            componentIterations:
+              GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_MAXIMUM_COMPONENT_ITERATIONS,
+            parameters: view('uint32', GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH),
             output: {
               labels: view('uint32', rows),
               regionCount: view('uint32', 1),
@@ -81,25 +82,25 @@ export const STX08_SPATIAL_METHODS_AUDIT_CASES: readonly KernelAuditCase[] = [
           })
         );
         // The packer is part of the surface; it must accept a valid count.
-        getGPURedcapSingleLinkageParameterValues({regionCount: 8});
+        getGPUConstrainedSingleLinkageRegionsParameterValues({regionCount: 8});
       }
     })
   ),
   {
-    exportName: 'GPURedcapSingleLinkage',
+    exportName: 'GPUConstrainedSingleLinkageRegions',
     name: 'rows and slots at the binding limit, 1 column',
     build: ({graph, view, maximumRows}) => {
       const rows = maximumRows(8);
       const slots = maximumRows(4);
       graph.add(
-        new GPURedcapSingleLinkage({
+        new GPUConstrainedSingleLinkageRegions({
           weights: {
             offsets: view('uint32', rows + 1),
             neighbors: view('uint32', slots),
             weights: view('float32', slots)
           },
           values: view('float32', rows),
-          parameters: view('uint32', GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH),
+          parameters: view('uint32', GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH),
           output: {labels: view('uint32', rows)}
         })
       );
@@ -190,10 +191,10 @@ export const STX08_SPATIAL_METHODS_AUDIT_CASES: readonly KernelAuditCase[] = [
           cellCapacity: 512,
           output: {
             cells: view('uint32x2', 512),
-            counts: view('uint32', 512),
-            sums: view('float32', 512),
-            minimums: view('float32', 512),
-            maximums: view('float32', 512),
+            rowCount: view('uint32', 512),
+            sum: view('float32', 512),
+            minimum: view('float32', 512),
+            maximum: view('float32', 512),
             status: {
               count: view('uint32', 1),
               requiredCount: view('uint32', 1),

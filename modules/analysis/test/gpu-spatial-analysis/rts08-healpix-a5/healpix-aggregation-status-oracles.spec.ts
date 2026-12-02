@@ -17,7 +17,7 @@ const CASES = [
     mask: [1, 1, 1, 1, 1, 1],
     values: [2, 3, 5, 7, 11, 13],
     keys: [0, 5, 7, 9],
-    counts: [2, 2, 1, 1],
+    rowCount: [2, 2, 1, 1],
     status: [4, 4, 0, 0]
   },
   {
@@ -26,7 +26,7 @@ const CASES = [
     mask: [1, 1, 1, 1, 1, 1],
     values: [2, 3, 5, 7, 11, 13],
     keys: [0, 5],
-    counts: [2, 2],
+    rowCount: [2, 2],
     status: [2, 4, 1, 0]
   },
   // Rows 2 (masked), 4 (NaN), 5 (infinity) are excluded exactly once each.
@@ -36,7 +36,7 @@ const CASES = [
     mask: [1, 1, 0, 1, 1, 1],
     values: [2, 3, 5, 7, NaN, Infinity],
     keys: [0, 5],
-    counts: [2, 1, 0, 0],
+    rowCount: [2, 1, 0, 0],
     status: [2, 2, 0, 3]
   },
   {
@@ -45,7 +45,7 @@ const CASES = [
     mask: [0, 0, 0, 0, 0, 0],
     values: [2, 3, 5, 7, 11, 13],
     keys: [],
-    counts: [0, 0, 0, 0],
+    rowCount: [0, 0, 0, 0],
     status: [0, 0, 0, 6]
   }
 ];
@@ -59,7 +59,7 @@ for (const scheme of ['nested', 'uniq'] as const) {
     const fixture = createOracleFixture(device);
     const keyOffset = scheme === 'uniq' ? 16 : 0;
     const cells = fixture.output('uint32x2', scene.capacity);
-    const counts = fixture.output('uint32', scene.capacity);
+    const rowCount = fixture.output('uint32', scene.capacity);
     const status = {
       count: fixture.output('uint32', 1),
       requiredCount: fixture.output('uint32', 1),
@@ -79,7 +79,7 @@ for (const scheme of ['nested', 'uniq'] as const) {
         cellCapacity: scene.capacity,
         output: {
           cells: cells.view,
-          counts: counts.view,
+          rowCount: rowCount.view,
           status: {
             count: status.count.view,
             requiredCount: status.requiredCount.view,
@@ -92,9 +92,9 @@ for (const scheme of ['nested', 'uniq'] as const) {
     const compiled = fixture.graph.compile();
     try {
       for (let submission = 0; submission < 2; submission++) {
-        for (const output of [cells, counts, ...Object.values(status)]) output.poison();
+        for (const output of [cells, rowCount, ...Object.values(status)]) output.poison();
         submitGraph(device, compiled, undefined);
-        expect(await counts.read()).toEqual(scene.counts);
+        expect(await rowCount.read()).toEqual(scene.rowCount);
         expect(await cells.read()).toEqual([
           ...scene.keys.flatMap(key => [key + keyOffset, 0]),
           ...new Array((scene.capacity - scene.keys.length) * 2).fill(0)

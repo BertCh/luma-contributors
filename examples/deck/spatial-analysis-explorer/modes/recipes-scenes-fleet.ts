@@ -88,10 +88,10 @@ export function createFleetDwellScene(variant: 'stops' | 'zone-events'): RecipeS
     // The recipe tables are dense (one row per zone), so they are drawn directly: empty zones hold
     // 0 total dwell and NaN mean, which the raster layer treats as no data.
     const table = {
-      counts: counts.view,
-      sumValues: sumValues.view,
-      means: means.view,
-      maximums: maximums.view
+      rowCount: counts.view,
+      sum: sumValues.view,
+      mean: means.view,
+      maximum: maximums.view
     };
 
     const stopParameters = kit.parameter(

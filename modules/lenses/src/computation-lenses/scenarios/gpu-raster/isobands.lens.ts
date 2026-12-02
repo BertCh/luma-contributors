@@ -19,8 +19,7 @@ const TRIANGLE_CAPACITY = 5000;
 const UNIT = 'm (relative to localOrigin)';
 
 /**
- * Records GPUIsobands on the Dixie Fire window. The DEM file runs north to south, while the
- * contributor places row 0 at the southern edge, so rows are flipped before upload. Triangles are
+ * Records GPUIsobands on the Dixie Fire window in native north-first DEM row order. Triangles are
  * three consecutive vertices each, so their offsets are the multiples of three.
  */
 export async function run(device: Device): Promise<LensScenarioResult> {
@@ -38,11 +37,6 @@ export async function run(device: Device): Promise<LensScenarioResult> {
   const terrain = await loadDixieDem();
   const entry = getRasterOperatorEntries()['GPUIsobands'];
   const {grid} = terrain;
-  const southUp = new Float32Array(terrain.elevation.length);
-  for (let row = 0; row < grid.height; row++) {
-    const source = (grid.height - 1 - row) * grid.width;
-    southUp.set(terrain.elevation.subarray(source, source + grid.width), row * grid.width);
-  }
   return runRasterLens({
     device,
     scenarioId: SCENARIO_ID,
@@ -113,7 +107,7 @@ export async function run(device: Device): Promise<LensScenarioResult> {
         format: 'float32x2',
         length: 3 * TRIANGLE_CAPACITY
       });
-      const dem = session.input('isobandsElevation', 'float32', southUp, {
+      const dem = session.input('isobandsElevation', 'float32', terrain.elevation, {
         role: 'input',
         keySpace: 'cells',
         geometry: {
@@ -122,10 +116,10 @@ export async function run(device: Device): Promise<LensScenarioResult> {
           coordinateModel: terrain.coordinateModel,
           cellSize: grid.affine[0],
           unit: UNIT,
-          origin: [0, 0],
-          rowDirection: 'north'
+          origin: [0, -grid.height * grid.affine[4]],
+          rowDirection: 'south'
         },
-        meaning: 'elevation (m), rows counted from the southern edge'
+        meaning: 'elevation (m), rows counted from the northern edge'
       });
       const breaks = session.input('isobandsBreaks', 'float32', BREAKS, false);
       const {parameters} = await runExample(device, {

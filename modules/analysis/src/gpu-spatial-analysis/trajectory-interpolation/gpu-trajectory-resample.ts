@@ -23,8 +23,13 @@ import {
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
+  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  captureConstructionFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {GPU_TRAJECTORY_CLOCK_PARAMETER_LENGTH} from './trajectory-clock-parameters';
 import {
@@ -33,7 +38,10 @@ import {
   createTrajectoryResampleNode
 } from './trajectory-interpolation-kernels';
 import type {GPUTrajectoryGeometryFields} from '../../analysis-core/contracts/index';
-import {resolveGPUTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
+import {
+  resolveGPUTrajectoryTemporalContext,
+  snapshotTrajectoryTemporalContext
+} from '../trajectory-analysis/trajectory-common';
 
 /** Spatial contexts supported by this distance-measuring operation. */
 const SPATIAL_CONTEXT_SUPPORT = Object.freeze({
@@ -105,10 +113,11 @@ export type GPUTrajectoryResampleProps = Omit<GPUTrajectoryGeometryFields, 'time
    */
   clock?: GraphDataView<'float32'> | GraphDataView<'uint32'>;
   /**
-   * Optional per-frame gap limit, one float32 row in the timestamps' unit, for `spacing: 'clock'`
-   * and `'time'`. A sample strictly inside a bracketing interval longer than this limit is absent (NaN),
-   * exactly as for `GPUTrajectoryPlayhead`'s `gap` status: an interval equal to the limit is still
-   * interpolated, and samples at the fixes themselves stay present. Omitted or 0 means no limit.
+   * Optional per-frame gap limit for `spacing: 'clock'` and `'time'`, read from the first row of a
+   * nonempty float32 view in the timestamps' unit. A sample strictly inside a bracketing interval
+   * longer than this limit is absent (NaN), as with `GPUTrajectoryPlayhead`'s `gap` status.
+   * An interval equal to the limit is still interpolated, and samples at the fixes themselves
+   * stay present. Omitted or 0 means no limit.
    */
   maximumGap?: GraphDataView<'float32'>;
   /** Caller-owned output views. */
@@ -162,7 +171,32 @@ export class GPUTrajectoryResample implements GPUCommandNodeProducer {
   /** Resolved coordinate and metric context; native planar when `props.spatialContext` is omitted. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUTrajectoryResampleProps) {
+  constructor(inputProps: GPUTrajectoryResampleProps) {
+    const fields = captureConstructionFields(inputProps, [
+      'id',
+      'spatialContext',
+      'temporalContext',
+      'positions',
+      'trackOffsets',
+      'elevations',
+      'timestamps',
+      'sampleCount',
+      'spacing',
+      'clock',
+      'maximumGap',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...fields,
+      spatialContext:
+        fields.spatialContext && snapshotConstructionSpatialContext(fields.spatialContext),
+      temporalContext: snapshotTrajectoryTemporalContext(fields.temporalContext),
+      output: captureConstructionFields(fields.output, [
+        'samples',
+        'sampleElevations',
+        'sampleTimes'
+      ])
+    });
     this.id = props.id ?? 'trajectory-resample';
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(
@@ -205,6 +239,11 @@ export class GPUTrajectoryResample implements GPUCommandNodeProducer {
         throw new Error(`${id} maximumGap requires spacing 'clock' or 'time'`);
       }
       validateSinglePackedView(props.maximumGap, ['float32'], `${id} maximumGap`);
+      validateRequirement(
+        id,
+        props.maximumGap.length >= 1,
+        'maximumGap must have at least one row'
+      );
     }
     validateCapacity(id, 'sampleCount', props.sampleCount);
     if (props.timestamps) {

@@ -10,7 +10,7 @@ import {GPUWardRegionsOperation} from '../../../src/gpu-spatial-analysis/spatial
 import {GPUSkaterRegions} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-skater-regions';
 import {computeSkaterRegionsOnCPU} from '../../../src/gpu-spatial-analysis/spatial-regionalization/cpu-skater-regions-operation';
 import {CPUSkaterRegionsOperation} from '../../../src/gpu-spatial-analysis/spatial-regionalization/cpu-skater-regions-operation';
-import {GPURedcapSingleLinkage} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+import {GPUConstrainedSingleLinkageRegions} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {
   createWGSLKernelNode,
   getWGSLKernelNodeRecord,
@@ -498,7 +498,7 @@ for (const port of ['skater-count', 'redcap-count', 'redcap-converged', 'redcap-
               maximumRegionCount: 2,
               output: {labels, regionCount: empty}
             })
-          : new GPURedcapSingleLinkage({
+          : new GPUConstrainedSingleLinkageRegions({
               weights,
               values,
               parameters: view('uint32', 1),
@@ -620,7 +620,7 @@ it('R5 preserves the zero-cost edge on the connected tiny-cost cycle', () => {
     const iterationCount = view('uint32', 1);
     const iterationLimitReached = view('uint32', 1);
     const invalidCount = view('uint32', 1);
-    const nodes = new GPURedcapSingleLinkage({
+    const nodes = new GPUConstrainedSingleLinkageRegions({
       weights: {
         offsets: view('uint32', 5, Uint32Array.of(0, 2, 4, 6, 8)),
         neighbors: view('uint32', 8, Uint32Array.of(1, 3, 0, 2, 1, 3, 0, 2)),

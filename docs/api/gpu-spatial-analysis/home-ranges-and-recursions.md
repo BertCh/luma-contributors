@@ -125,17 +125,21 @@ Parameter-buffer settings packed by `getGPUBrownianBridgeUtilizationParameterVal
 
 Normalizes over the supplied raster's positive finite density, not over the unobserved plane.
 With equal-area cells this is the area-weighted raster normalization; it does not repair coarse-grid
-quadrature or restore mass outside the extent. Negative/NaN/zero-density rows have volume 1 and
+quadrature or restore mass outside the extent. Nonpositive or nonfinite rows have volume 1 and
 inside 0; an all-empty raster selects no cells. All grid rows are written; there is no compact tail.
 
 Sorts the cells by density and takes a cumulative sum, giving each cell the share of total mass
 held by the cells at least as dense as it, its own mass included (`output.volume`), and a mask
 `output.inside` of the smallest set of densest cells whose mass reaches `level`. A cell of zero
 density has volume 1, so `volume <= level` includes empty cells at `level: 1`.
-Use `output.inside` for membership. For densities `[7, 3, 0]`, volumes are `[0.7, 1, 1]` and
+Use `output.inside` for membership. Level 1 includes every positive finite cell, even when float32
+rounding makes the preceding mass equal to the total. For densities `[7, 3, 0]`, volumes are `[0.7, 1, 1]` and
 `inside = [1, 1, 0]` at level 1; the volume threshold alone would select all three cells.
 Cells of equal density are
-ordered by cell index. Sums are float32 in a fixed order. The volume raster of `move`
+ordered by cell index. Sums are float32 in a fixed order. When the density and cell count indicate
+a risk of overflow, a common power-of-two scale keeps sums finite for normalization and membership.
+Optional `output.totalMass` reports the raw float32 total and yields positive infinity on overflow.
+The volume raster of `move`
 (`getVolumeUD`) serves the same purpose; whether it counts a cell's own mass was not checked, so
 values can differ from it by one cell's share.
 
@@ -161,7 +165,13 @@ Parameter-buffer settings packed by `getGPUUtilizationVolumeIsoplethsParameterVa
 
 For a circle of radius `r` around each fix (several radii in one pass), after Bracis et al.
 (`recurse::getRecursions`, Ecography 2018). The path between fixes is the straight segment at
-constant speed, so circle crossings are exact and times are linearly interpolated.
+constant speed. A float32 quadratic estimates the circle crossings and times are linearly
+interpolated between fixes. Long segments relative to the radius, or positions far from the
+origin, can lose crossings or time inside the circle (keep positions in a local frame; see the
+roadmap for the known extreme-magnitude cases). A tangent contact counts as a visit with zero
+residence time. The optional `output.status.candidateOverflow` must be exactly one uint32 row and,
+like every output, must not overlap the retained inputs; the named operation form declares it as
+a one-row uint32 output.
 
 | Output | Definition |
 | --- | --- |

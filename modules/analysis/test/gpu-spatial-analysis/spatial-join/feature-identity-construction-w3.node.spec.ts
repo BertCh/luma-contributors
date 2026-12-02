@@ -154,7 +154,7 @@ it('ENT-02 CommonJS-created chunked values select atomic zonal output handling',
     const zonal = new GPUZonalStatistics({
       features: {kind: 'feature-rows', pointFeatureRows: integers(2), featureCount: 1},
       values,
-      output: {sums: createTransientView(graph, 'sums', 'float32', 1)}
+      output: {sum: createTransientView(graph, 'sums', 'float32', 1)}
     });
     expect(zonal.sumOrder).toBe('atomic');
     expect(() => zonal.getCommandNodes(graph)).not.toThrow();

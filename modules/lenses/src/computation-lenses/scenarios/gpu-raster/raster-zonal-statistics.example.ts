@@ -16,15 +16,15 @@ export type RasterZonalStatisticsExampleInput = {
   grid: GPURasterMetadata;
   dem: GraphDataView<'float32'>;
   zones: GraphDataView<'uint32'>;
-  cellCounts: GraphDataView<'uint32'>;
-  means: GraphDataView<'float32'>;
-  minimums: GraphDataView<'float32'>;
-  maximums: GraphDataView<'float32'>;
+  cellCount: GraphDataView<'uint32'>;
+  mean: GraphDataView<'float32'>;
+  minimum: GraphDataView<'float32'>;
+  maximum: GraphDataView<'float32'>;
 };
 
 /** Adds the recorded raster-zonal-statistics computation; it owns no extra resources. */
 export async function runExample(device: Device, input: RasterZonalStatisticsExampleInput) {
-  const {graph, grid, dem, zones, cellCounts, means, minimums, maximums} = input;
+  const {graph, grid, dem, zones, cellCount, mean, minimum, maximum} = input;
   // #region example
   graph.add(
     new GPURasterZonalStatistics({
@@ -32,7 +32,7 @@ export async function runExample(device: Device, input: RasterZonalStatisticsExa
       zones, // dense zone ID per cell: 0 tree, 1 grass, 2 crop, 3 built-up, 4 water
       values: makeGPURasterBand(dem, grid), // elevation in metres
       zoneCapacity: 5, // one output row per zone
-      output: {cellCounts, means, minimums, maximums} // elevation in metres per zone
+      output: {cellCount, mean, minimum, maximum} // elevation in metres per zone
     })
   );
   // #endregion example

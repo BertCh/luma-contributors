@@ -3,7 +3,9 @@
 
 import {
   createTransientView,
+  GPUGather,
   GPUGroupAggregation,
+  GPUSort,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GraphDataView
@@ -12,7 +14,17 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {getSortedSegmentSumNodes} from '../../analysis-core/kernels/sorted-segment-sums';
+import {
+  createSegmentSumNode,
+  getSortedSegmentSumNodes,
+  getSortKeyBits,
+  type SortedSegmentReduction
+} from '../../analysis-core/kernels/sorted-segment-sums';
+import {createSortedSegmentOffsetsNode} from '../../analysis-core/kernels/sorted-segment-offsets';
+import {
+  getRasterWeightDenominatorNodes,
+  type RasterWeightDenominatorPlan
+} from './raster-zonal-weight-denominators';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getCellWeightWGSL} from './raster-zonal-cell-weight';
 import type {
@@ -34,12 +46,12 @@ export function hasSortedSums(
   const momentPath =
     props.cellSizeMode === 'geographic' ||
     Boolean(
-      output?.variances ||
-        output?.populationVariances ||
-        output?.standardDeviations ||
-        output?.weightSums
+      output?.sampleVariance ||
+        output?.populationVariance ||
+        output?.standardDeviation ||
+        output?.weightSum
     );
-  return sumOrder === 'sorted' && (momentPath || Boolean(output?.sums || output?.means));
+  return sumOrder === 'sorted' && (momentPath || Boolean(output?.sum || output?.mean));
 }
 
 /** Common route selection for constructor alias validation and graph declaration. @internal */
@@ -51,22 +63,17 @@ export function getRasterZonalReductionPlan(
   const {output} = props;
   const weighted = props.cellSizeMode === 'geographic';
   const needsVariance = Boolean(
-    output.variances || output.populationVariances || output.standardDeviations
+    output.sampleVariance || output.populationVariance || output.standardDeviation
   );
-  const momentPath = weighted || needsVariance || Boolean(output.weightSums);
-  const needsMeans = Boolean(output.means) || needsVariance;
-  const needsWeightSums = Boolean(output.weightSums) || (weighted && needsMeans);
+  const momentPath = weighted || needsVariance || Boolean(output.weightSum);
+  const needsMean = Boolean(output.mean) || needsVariance;
+  const needsWeightSum = Boolean(output.weightSum) || (weighted && needsMean);
   const sortedSums = hasSortedSums(sumOrder, props);
-  const needsValueCounts =
-    Boolean(output.valueCounts) ||
-    (sortedSums && Boolean(output.means)) ||
-    (momentPath && needsMeans);
-  const columnCount = [
-    output.cellCounts,
-    needsValueCounts,
-    output.minimums,
-    output.maximums
-  ].filter(Boolean).length;
+  const needsValidCount =
+    Boolean(output.validCount) || (sortedSums && Boolean(output.mean)) || (momentPath && needsMean);
+  const columnCount = [output.cellCount, needsValidCount, output.minimum, output.maximum].filter(
+    Boolean
+  ).length;
   // WebGPU accounts for each statically allocated workgroup variable separately, rounded to
   // 16 bytes. Three arrays at capacity 1365 take 3*5472=16416, not 3*5460=16380 bytes.
   const fusedWorkgroupBytes = columnCount * Math.ceil((props.zoneCapacity * 4) / 16) * 16;
@@ -74,10 +81,10 @@ export function getRasterZonalReductionPlan(
     weighted,
     needsVariance,
     momentPath,
-    needsMeans,
-    needsWeightSums,
+    needsMean,
+    needsWeightSum,
     sortedSums,
-    needsValueCounts,
+    needsValidCount,
     fused: columnCount > 0 && fusedWorkgroupBytes <= maximumWorkgroupStorageSize
   };
 }
@@ -93,9 +100,9 @@ export function getRasterZonalMomentNodes<Parameters>(
   props: GPURasterZonalStatisticsProps,
   plan: {
     weighted: boolean;
-    needsMeans: boolean;
+    needsMean: boolean;
     needsVariance: boolean;
-    needsWeightSums: boolean;
+    needsWeightSum: boolean;
     sortedSums: boolean;
     canonicalValues?: GraphDataView<'float32'>;
     canonicalValidity?: GraphDataView<'uint32'>;
@@ -103,7 +110,8 @@ export function getRasterZonalMomentNodes<Parameters>(
     sortRows?: GraphDataView<'uint32'>;
     contributions: GraphDataView<'float32'>;
     weightContributions?: GraphDataView<'float32'>;
-    valueCounts?: GraphDataView<'uint32'>;
+    validCount?: GraphDataView<'uint32'>;
+    weightDenominatorPlan?: RasterWeightDenominatorPlan;
   }
 ): GPUCommandNode<Parameters>[] {
   const {zones, zoneCapacity, output} = props;
@@ -111,38 +119,45 @@ export function getRasterZonalMomentNodes<Parameters>(
   const ignoredZone = props.ignoredZone ?? GPU_RASTER_ZONAL_STATISTICS_NO_ZONE;
   const {weighted, sortedSums} = plan;
   const nodes: GPUCommandNode<Parameters>[] = [];
-  const sumsView =
-    output.sums ??
-    (plan.needsMeans
+  const ordering =
+    sortedSums && plan.weightDenominatorPlan
+      ? createRasterZonalOrdering(graph, `${id}-sorted`, plan.sortRows!, zoneCapacity)
+      : undefined;
+  if (ordering) nodes.push(...ordering.nodes);
+  const sumNodes = (sortedId: string, atomicPrefix: string, reductions: SortedSegmentReduction[]) =>
+    getSumNodes(graph, props, sortedId, atomicPrefix, sortedSums, plan, reductions, ordering);
+  const sumView =
+    output.sum ??
+    (plan.needsMean
       ? createTransientView(graph, `${id}-sorted-sums`, 'float32', zoneCapacity)
       : undefined);
-  const weightSumsView =
-    output.weightSums ??
-    (plan.needsWeightSums
+  const weightSumView =
+    output.weightSum ??
+    (plan.needsWeightSum
       ? createTransientView(graph, `${id}-weight-sums`, 'float32', zoneCapacity)
       : undefined);
   const reductions = [
-    ...(sumsView ? [{name: 'sums', contributions: plan.contributions, output: sumsView}] : []),
-    ...(weightSumsView
-      ? [{name: 'weights', contributions: plan.weightContributions!, output: weightSumsView}]
+    ...(sumView ? [{name: 'sums', contributions: plan.contributions, output: sumView}] : []),
+    ...(weightSumView
+      ? [{name: 'weights', contributions: plan.weightContributions!, output: weightSumView}]
       : [])
   ];
-  nodes.push(...getSumNodes(graph, props, `${id}-sorted`, `${id}-`, sortedSums, plan, reductions));
+  nodes.push(...sumNodes(`${id}-sorted`, `${id}-`, reductions));
 
-  const meansView =
-    output.means ??
+  const meanView =
+    output.mean ??
     (plan.needsVariance
       ? createTransientView(graph, `${id}-mean-values`, 'float32', zoneCapacity)
       : undefined);
-  if (meansView) {
+  if (meanView) {
     const bindings: WGSLKernelBinding[] = [
-      {name: 'sums', view: sumsView!, type: 'f32', access: 'read'},
-      {name: 'valueCounts', view: plan.valueCounts!, type: 'u32', access: 'read'}
+      {name: 'sums', view: sumView!, type: 'f32', access: 'read'},
+      {name: 'valueCounts', view: plan.validCount!, type: 'u32', access: 'read'}
     ];
     if (weighted) {
-      bindings.push({name: 'weightSums', view: weightSumsView!, type: 'f32', access: 'read'});
+      bindings.push({name: 'weightSums', view: weightSumView!, type: 'f32', access: 'read'});
     }
-    bindings.push({name: 'means', view: meansView, type: 'u32', access: 'read_write'});
+    bindings.push({name: 'means', view: meanView, type: 'u32', access: 'read_write'});
     nodes.push(
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-means`,
@@ -255,26 +270,20 @@ ${weighted ? getCellWeightWGSL(width, height, props.parameterLayoutVersion ?? 2)
   );
   const refinedMeans = createTransientView(graph, `${id}-refined-means`, 'float32', zoneCapacity);
   nodes.push(
-    createDeviationNode(`${id}-first-deviations`, meansView!, {linear: firstDeviations}),
-    ...getSumNodes(
-      graph,
-      props,
-      `${id}-first-deviation-sorted`,
-      `${id}-first-deviation-`,
-      sortedSums,
-      plan,
-      [{name: 'linear-deviations', contributions: firstDeviations, output: firstDeviationSums}]
-    ),
+    createDeviationNode(`${id}-first-deviations`, meanView!, {linear: firstDeviations}),
+    ...sumNodes(`${id}-first-deviation-sorted`, `${id}-first-deviation-`, [
+      {name: 'linear-deviations', contributions: firstDeviations, output: firstDeviationSums}
+    ]),
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-refined-means`,
       operation: 'GPURasterZonalStatistics',
       variant: weighted ? 'weighted-refined-means' : 'refined-means',
       bindings: [
-        {name: 'means', view: meansView!, type: 'f32', access: 'read'},
+        {name: 'means', view: meanView!, type: 'f32', access: 'read'},
         {name: 'linearDeviationSums', view: firstDeviationSums, type: 'f32', access: 'read'},
         weighted
-          ? {name: 'weightSums', view: weightSumsView!, type: 'f32', access: 'read'}
-          : {name: 'valueCounts', view: plan.valueCounts!, type: 'u32', access: 'read'},
+          ? {name: 'weightSums', view: weightSumView!, type: 'f32', access: 'read'}
+          : {name: 'valueCounts', view: plan.validCount!, type: 'u32', access: 'read'},
         {name: 'refinedMeans', view: refinedMeans, type: 'f32', access: 'read_write'}
       ],
       invocationCount: zoneCapacity,
@@ -299,9 +308,10 @@ ${weighted ? getCellWeightWGSL(width, height, props.parameterLayoutVersion ?? 2)
     'float32',
     cellCount
   );
-  const weightSquares = weighted
-    ? createTransientView(graph, `${id}-weight-squares`, 'float32', cellCount)
-    : undefined;
+  const weightSquares =
+    weighted && (output.sampleVariance || output.standardDeviation)
+      ? createTransientView(graph, `${id}-weight-squares`, 'float32', cellCount)
+      : undefined;
   nodes.push(
     createDeviationNode(`${id}-deviations`, refinedMeans, {
       squared: deviations,
@@ -325,7 +335,7 @@ ${weighted ? getCellWeightWGSL(width, height, props.parameterLayoutVersion ?? 2)
     ? createTransientView(graph, `${id}-weight-square-sums`, 'float32', zoneCapacity)
     : undefined;
   nodes.push(
-    ...getSumNodes(graph, props, `${id}-variance-sorted`, `${id}-variance-`, sortedSums, plan, [
+    ...sumNodes(`${id}-variance-sorted`, `${id}-variance-`, [
       {name: 'deviations', contributions: deviations, output: squaredDeviationSums},
       {name: 'linear-deviations', contributions: linearDeviations, output: linearDeviationSums},
       ...(weightSquares && weightSquareSums
@@ -334,20 +344,48 @@ ${weighted ? getCellWeightWGSL(width, height, props.parameterLayoutVersion ?? 2)
     ])
   );
 
+  const weightDenominators = weightSquareSums
+    ? createTransientView(graph, `${id}-weight-denominators`, 'float32', zoneCapacity)
+    : undefined;
+  if (weightSquareSums && weightDenominators) {
+    nodes.push(
+      ...getRasterWeightDenominatorNodes(graph, {
+        id,
+        zones,
+        ordering,
+        plan: plan.weightDenominatorPlan!,
+        weights: plan.weightContributions!,
+        validCount: plan.validCount!,
+        weightSum: weightSumView!,
+        weightSquareSums,
+        weightDenominators
+      })
+    );
+  }
+
   const finalizeBindings: WGSLKernelBinding[] = [
-    {name: 'valueCounts', view: plan.valueCounts!, type: 'u32', access: 'read'},
+    {name: 'valueCounts', view: plan.validCount!, type: 'u32', access: 'read'},
     {name: 'squaredDeviationSums', view: squaredDeviationSums, type: 'f32', access: 'read'},
     {name: 'linearDeviationSums', view: linearDeviationSums, type: 'f32', access: 'read'}
   ];
-  if (weightSquareSums) {
-    finalizeBindings.push(
-      {name: 'weightSums', view: weightSumsView!, type: 'f32', access: 'read'},
-      {name: 'weightSquareSums', view: weightSquareSums, type: 'f32', access: 'read'}
-    );
+  if (weighted) {
+    finalizeBindings.push({name: 'weightSums', view: weightSumView!, type: 'f32', access: 'read'});
   }
-  for (const name of ['variances', 'populationVariances', 'standardDeviations'] as const) {
-    if (output[name]) {
-      finalizeBindings.push({name, view: output[name], type: 'u32', access: 'read_write'});
+  if (weightDenominators) {
+    finalizeBindings.push({
+      name: 'weightDenominators',
+      view: weightDenominators,
+      type: 'f32',
+      access: 'read'
+    });
+  }
+  for (const [port, name] of [
+    ['sampleVariance', 'variances'],
+    ['populationVariance', 'populationVariances'],
+    ['standardDeviation', 'standardDeviations']
+  ] as const) {
+    if (output[port]) {
+      finalizeBindings.push({name, view: output[port], type: 'u32', access: 'read_write'});
     }
   }
   nodes.push(
@@ -364,16 +402,8 @@ ${weighted ? getCellWeightWGSL(width, height, props.parameterLayoutVersion ?? 2)
   var variance = 0x7fc00000u;
   var populationVariance = 0x7fc00000u;
   var deviation = 0x7fc00000u;
-  var denominator = 0.0;
-  ${
-    weightSquareSums
-      ? `let weightSum = weightSums[weightSumsOffset + index];
-  if (weightSum != 0.0) {
-    denominator = weightSum - weightSquareSums[weightSquareSumsOffset + index] / weightSum;
-  }`
-      : 'denominator = f32(valueCount) - 1.0;'
-  }
-  let total = ${weightSquareSums ? 'weightSum' : 'f32(valueCount)'};
+  let denominator = ${weightDenominators ? 'weightDenominators[weightDenominatorsOffset + index]' : 'f32(valueCount) - 1.0'};
+  let total = ${weighted ? 'weightSums[weightSumsOffset + index]' : 'f32(valueCount)'};
   if (valueCount >= 1u && total > 0.0) {
     let linearDeviationSum = linearDeviationSums[linearDeviationSumsOffset + index];
     let squaredDeviationSum = squaredDeviationSums[squaredDeviationSumsOffset + index];
@@ -385,12 +415,60 @@ ${weighted ? getCellWeightWGSL(width, height, props.parameterLayoutVersion ?? 2)
       deviation = bitcast<u32>(sqrt(result));
     }
   }
-  ${output.populationVariances ? 'populationVariances[populationVariancesOffset + index] = populationVariance;' : ''}
-  ${output.variances ? 'variances[variancesOffset + index] = variance;' : ''}
-  ${output.standardDeviations ? 'standardDeviations[standardDeviationsOffset + index] = deviation;' : ''}`
+  ${output.populationVariance ? 'populationVariances[populationVariancesOffset + index] = populationVariance;' : ''}
+  ${output.sampleVariance ? 'variances[variancesOffset + index] = variance;' : ''}
+  ${output.standardDeviation ? 'standardDeviations[standardDeviationsOffset + index] = deviation;' : ''}`
     })
   );
   return nodes;
+}
+
+/** One stable ordering shared by all three sorted passes and the exceptional weight pairs. */
+function createRasterZonalOrdering<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  zoneRows: GraphDataView<'uint32'>,
+  zoneCapacity: number
+) {
+  const operation = 'GPURasterZonalStatistics';
+  const cellCount = zoneRows.length;
+  const cellRows = createTransientView(graph, `${id}-sort-indices`, 'uint32', cellCount);
+  const sortedKeys = createTransientView(graph, `${id}-sorted-keys`, 'uint32', cellCount);
+  const sortedRows = createTransientView(graph, `${id}-sorted-indices`, 'uint32', cellCount);
+  const segmentOffsets = createTransientView(
+    graph,
+    `${id}-segment-offsets`,
+    'uint32',
+    zoneCapacity + 1
+  );
+  return {
+    sortedRows,
+    segmentOffsets,
+    nodes: [
+      createWGSLKernelNode<Parameters>(graph, {
+        id: `${id}-sort-prepare`,
+        operation,
+        invocationCount: cellCount,
+        bindings: [{name: 'cellRows', view: cellRows, type: 'u32', access: 'read_write'}],
+        body: 'cellRows[cellRowsOffset + index] = index;'
+      }),
+      ...new GPUSort({
+        id: `${id}-sort`,
+        keys: zoneRows,
+        values: cellRows,
+        outputKeys: sortedKeys,
+        outputValues: sortedRows,
+        keyBits: getSortKeyBits(zoneCapacity)
+      }).getCommandNodes(graph),
+      createSortedSegmentOffsetsNode<Parameters>(graph, {
+        id: `${id}-segment-offsets`,
+        operation,
+        segmentCount: zoneCapacity,
+        sortedKeys,
+        segmentOffsets
+      })
+    ]
+  };
 }
 
 /** Per-zone sums of contributions using sorted segmented sums or grouped partial reductions. */
@@ -401,14 +479,40 @@ function getSumNodes<Parameters>(
   atomicPrefix: string,
   sortedSums: boolean,
   plan: {sortRows?: GraphDataView<'uint32'>; valueMask?: GraphDataView<'uint32'>},
-  reductions: {
-    name: string;
-    contributions: GraphDataView<'float32'>;
-    output: GraphDataView<'float32'>;
-  }[]
+  reductions: SortedSegmentReduction[],
+  ordering?: {
+    sortedRows: GraphDataView<'uint32'>;
+    segmentOffsets: GraphDataView<'uint32'>;
+  }
 ): GPUCommandNode<Parameters>[] {
   if (reductions.length === 0) {
     return [];
+  }
+  if (ordering) {
+    return reductions.flatMap(({name, contributions, output}) => {
+      const sortedContributions = createTransientView(
+        graph,
+        `${sortedId}-reduction-${name}-sorted`,
+        'float32',
+        contributions.length
+      );
+      return [
+        ...new GPUGather({
+          id: `${sortedId}-gather-${name}`,
+          source: contributions,
+          indices: ordering.sortedRows,
+          output: sortedContributions
+        }).getCommandNodes(graph),
+        createSegmentSumNode<Parameters>(graph, {
+          id: `${sortedId}-reduce-${name}`,
+          operation: 'GPURasterZonalStatistics',
+          segmentCount: props.zoneCapacity,
+          input: sortedContributions,
+          segmentOffsets: ordering.segmentOffsets,
+          output
+        })
+      ];
+    });
   }
   if (sortedSums) {
     return getSortedSegmentSumNodes<Parameters>(graph, {

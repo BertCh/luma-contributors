@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {GPURaster, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
@@ -511,11 +512,12 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
             ? {}
             : {coverage, ...(this.props.parameters ? {} : {canopy})})
         },
-        body: `var minimum = 3.402823e38; var maximum = -3.402823e38; var flags = 0u;
+        declarations: IS_FINITE_VALUE_WGSL,
+        body: `var minimum = bitcast<f32>(0x7f7fffffu); var maximum = -minimum; var flags = 0u;
 for (var slot = readOffsets(index); slot < readOffsets(index+1u); slot++) {
   let point = readSortedIndices(slot);
   let position = readPositions(point);
-  if (!all(abs(position) <= vec3f(3.402823e38))) { continue; }
+  if (!isFiniteValue(position.x) || !isFiniteValue(position.y) || !isFiniteValue(position.z)) { continue; }
   ${getPointCloudCellSource(grid, 'position', Boolean(this.props.gridParameters))}
   if (!inside || cellIndex != index) { continue; }
   flags |= ${GPU_POINT_CLOUD_COVERAGE_ANY_POINT}u; maximum = max(maximum, position.z);
@@ -541,8 +543,9 @@ ${this.props.gridParameters ? '' : 'writeCoverage(index, flags);'}`
             length: terrain.length,
             inputs: {},
             outputs: {terrain, surface, canopy, coverage},
+            declarations: IS_FINITE_VALUE_WGSL,
             body: `let minimum = readTerrain(index); let maximum = readSurface(index);
-let hasGround = (bitcast<u32>(minimum) & 0x7f800000u) != 0x7f800000u; let hasPoint = (bitcast<u32>(maximum) & 0x7f800000u) != 0x7f800000u;
+let hasGround = isFiniteValue(minimum); let hasPoint = isFiniteValue(maximum);
 writeCoverage(index, u32(hasPoint) | (u32(hasGround) * 2u));
 writeTerrain(index, select(0.0, minimum, hasGround)); writeSurface(index, select(0.0, maximum, hasPoint));
 writeCanopy(index, select(0.0, maximum - minimum, hasGround && hasPoint));`

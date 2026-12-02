@@ -68,7 +68,11 @@ it('UST-17 rejects empty primary status in all six named model readers before co
     ['getGPUSpatialErrorGMModelResult', () => getGPUSpatialErrorGMModelResult(readback)],
     [
       'getGPUSpatialPanelErrorMaximumLikelihoodModelResult',
-      () => getGPUSpatialPanelErrorMaximumLikelihoodModelResult(readback, {entityCount: 2})
+      () =>
+        getGPUSpatialPanelErrorMaximumLikelihoodModelResult(readback, {
+          entityCount: 2,
+          effects: 'unit'
+        })
     ]
   ] as const;
   for (const [name, read] of readers) {
@@ -142,7 +146,7 @@ const REVIEW_READERS = [
     (status: Uint32Array | Uint8Array | ArrayBuffer) =>
       getGPUSpatialPanelErrorMaximumLikelihoodModelResult(
         {status, table: new Float32Array(12), summary: new Float32Array(64).fill(8)},
-        {entityCount: 2}
+        {entityCount: 2, effects: 'unit'}
       )
   ]
 ] as const;
@@ -184,7 +188,7 @@ it('S1 validates primary status before touching coefficient/table getters', () =
   ])
     expect(() => read(spatial)).toThrow(/status must hold/);
   expect(() =>
-    getGPUSpatialPanelErrorMaximumLikelihoodModelResult(spatial, {entityCount: 2})
+    getGPUSpatialPanelErrorMaximumLikelihoodModelResult(spatial, {entityCount: 2, effects: 'unit'})
   ).toThrow(/status must hold/);
 });
 

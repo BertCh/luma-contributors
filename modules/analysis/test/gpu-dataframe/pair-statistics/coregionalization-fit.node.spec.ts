@@ -376,6 +376,24 @@ it('rejects malformed arrays and unsupported dimensions by name', () => {
   ).toThrow(/variableCount.*4/);
 });
 
+it('coregionalization parameter packing validates every structure before changing the target bytes', () => {
+  const first = {model: 'spherical', range: 2, sill: 3} as const;
+  const second = {model: 'gaussian', range: 4, sill: 5, nugget: 6} as const;
+  const target = Float32Array.of(17, 18, 19, 20, 21, 22, 23, 24, 25, -0, 27);
+  const before = new Uint8Array(target.buffer).slice();
+  const sparseStructures = [first, second];
+  delete sparseStructures[1];
+  for (const structures of [[first, {...second, range: 0}], sparseStructures]) {
+    expect(() => getGPUCoregionalizationFitParameterValues(structures, 0.5, target)).toThrow(
+      /coregionalization-fit structures\[1\]/
+    );
+    expect(new Uint8Array(target.buffer)).toEqual(before);
+  }
+  expect(getGPUCoregionalizationFitParameterValues([first, second], 0.5, target)).toBe(target);
+  expect(target.subarray(0, 9)).toEqual(Float32Array.of(0.5, 0, 0, 3, 2, 2, 6, 5, 4));
+  expect(new Uint8Array(target.buffer).subarray(36)).toEqual(before.subarray(36));
+});
+
 it('enforces GPU caps, graph topology, packed formats and node budget before emitting nodes', () => {
   const context = createKernelAuditContext('coregionalization-limits');
   try {

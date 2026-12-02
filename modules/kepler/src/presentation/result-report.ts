@@ -273,8 +273,8 @@ export const KEPLER_RESULT_FACT_SOURCES: Readonly<Record<string, KeplerResultFac
   'cell-aggregation': {countColumn: 'count', areaNoun: CELL_NOUN},
   // zonal-point-statistics: `catalog-platform3-b-zones.ts:272`; column `count`.
   'zonal-point-statistics': {countColumn: 'count', areaNoun: ZONE_NOUN},
-  // dggs-cell-aggregation: `catalog-platform4-dggs.ts:554`; column `count`.
-  'dggs-cell-aggregation': {countColumn: 'count', areaNoun: CELL_NOUN},
+  // dggs-cell-aggregation: `catalog-platform4-dggs.ts:554`; column `rowCount`.
+  'dggs-cell-aggregation': {countColumn: 'rowCount', areaNoun: CELL_NOUN},
   // recipe-points-in-polygons-choropleth: `catalog-platform5-recipes.ts:267`; `point_count`
   // (`:226`) counts the points of each polygon whatever the statistic in `value`.
   'recipe-points-in-polygons-choropleth': {countColumn: 'point_count'},

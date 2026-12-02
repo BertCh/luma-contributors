@@ -90,9 +90,9 @@ function createProps(
     cellCount: 3,
     bucketCount: slots / 3,
     output: {
-      counts: view('uint32', slots),
-      minimums: view('float32', slots),
-      maximums: view('float32', slots),
+      validCount: view('uint32', slots),
+      minimum: view('float32', slots),
+      maximum: view('float32', slots),
       first: view('float32', slots),
       last: view('float32', slots),
       occupiedSlots: {
@@ -172,8 +172,8 @@ function expectSameReduction(
   actual: GPUTemporalReductionCPUResult,
   expected: GPUTemporalReductionCPUResult
 ) {
-  expect(Array.from(actual.count)).toEqual(Array.from(expected.count));
-  for (const name of ['minimums', 'maximums', 'first', 'last'] as const) {
+  expect(Array.from(actual.validCount)).toEqual(Array.from(expected.validCount));
+  for (const name of ['minimum', 'maximum', 'first', 'last'] as const) {
     const bits = (values: Float32Array) =>
       Array.from(new Uint32Array(values.buffer)).map(bit => (bit === 0x7fc00000 ? 'nan' : bit));
     expect(bits(actual[name]), name).toEqual(bits(expected[name]));
@@ -206,7 +206,7 @@ function expectRangeEqualsFullReduction(
   expectSameReduction(sliced, full);
   // Every row of the range lands in a bucket, so the counts add up to the range size exactly
   // when no row is skipped for another reason (these scenes have none).
-  expect(full.count.reduce((sum, value) => sum + value, 0)).toBe(range.rowCount);
+  expect(full.validCount.reduce((sum, value) => sum + value, 0)).toBe(range.rowCount);
 }
 
 it('sorted range oracle: float range equals the rows the bucket assignment keeps (adversarial edges)', () => {

@@ -92,10 +92,10 @@ const STATISTICS: Record<
  * uncertain point-in-polygon pairs.
  */
 type Summary = {
-  counts: Uint32Array;
-  means: Float32Array;
+  pointCount: Uint32Array;
+  mean: Float32Array;
   densities: Float32Array;
-  sums: Float32Array;
+  sum: Float32Array;
   sumBits: Uint32Array;
   extent: [number, number];
   overflow: boolean;
@@ -231,10 +231,10 @@ export const zonalMode: SpatialAnalysisModeDefinition = {
           positions: view('points', positionsBuffer, 'float32x2', pointCount),
           values: view('values', valuesBuffer, 'float32', pointCount),
           output: {
-            counts: view('counts', countsBuffer, 'uint32', featureCount),
-            means: view('means', meansBuffer, 'float32', featureCount),
+            pointCount: view('counts', countsBuffer, 'uint32', featureCount),
+            mean: view('means', meansBuffer, 'float32', featureCount),
             densities: view('densities', densitiesBuffer, 'float32', featureCount),
-            sums: view('sums', sumsBuffer, 'float32', featureCount),
+            sum: view('sums', sumsBuffer, 'float32', featureCount),
             extent: view('extent', extentBuffer, 'float32', 2),
             extentStatistic: STATISTICS[statistic].extent,
             status: {
@@ -381,16 +381,16 @@ export const zonalMode: SpatialAnalysisModeDefinition = {
 
     function getDisplayValue(row: number, which: Statistic = statistic): number {
       if (!summary) return NaN;
-      if (which === 'count') return summary.counts[row];
+      if (which === 'count') return summary.pointCount[row];
       if (which === 'density') return summary.densities[row] * 1e6;
-      return summary.means[row];
+      return summary.mean[row];
     }
 
     function describeFeature(row: number): string {
       if (!summary) return '...';
       const name = zips.featureNames[row] ?? String(zips.featureIds[row]);
       return (
-        `ZIP ${name}: ${formatCount(summary.counts[row])} racks, ` +
+        `ZIP ${name}: ${formatCount(summary.pointCount[row])} racks, ` +
         `${formatStatistic(getDisplayValue(row, 'density'), 'density')} racks/km², ` +
         `${formatStatistic(getDisplayValue(row, 'mean'), 'mean')} mean spaces`
       );
@@ -516,10 +516,10 @@ export const zonalMode: SpatialAnalysisModeDefinition = {
         const words = new Uint32Array(copy);
         const floats = new Float32Array(copy);
         const next: Summary = {
-          counts: words.subarray(0, featureCount),
-          means: floats.subarray(featureCount, featureCount * 2),
+          pointCount: words.subarray(0, featureCount),
+          mean: floats.subarray(featureCount, featureCount * 2),
           densities: floats.subarray(featureCount * 2, featureCount * 3),
-          sums: floats.subarray(featureCount * 3, featureCount * 4),
+          sum: floats.subarray(featureCount * 3, featureCount * 4),
           sumBits: words.subarray(featureCount * 3, featureCount * 4),
           extent: [floats[featureCount * 4], floats[featureCount * 4 + 1]],
           overflow: words[featureCount * 4 + 2] !== 0,
@@ -553,7 +553,7 @@ export const zonalMode: SpatialAnalysisModeDefinition = {
       const info = STATISTICS[statistic];
       overflowReadout.setValue(summary.overflow ? 'YES' : 'no');
       let assigned = 0;
-      for (let row = 0; row < featureCount; row++) assigned += summary.counts[row];
+      for (let row = 0; row < featureCount; row++) assigned += summary.pointCount[row];
       unassignedReadout.setValue(
         assigned === pointCount
           ? '0'

@@ -14,10 +14,19 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import type {GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {validateGraphViewsBelongToGraph} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
+  validateFiniteNumber,
+  validateGraphViewsBelongToGraph,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  snapshotRasterGrid,
   validateParameterTarget,
   validateRasterBuffersDistinct,
   validateRasterGrid,
@@ -62,9 +71,9 @@ export const GPU_RELIEF_BLEND_MODE_CODES: Readonly<Record<GPUReliefBlendMode, nu
 
 /** Per-frame description of one layer, packed by {@link getGPUReliefBlendParameterValues}. */
 export type GPUReliefBlendLayerSettings = {
-  /** Input value mapped to 0. */
+  /** Finite float32 input bound mapped to 0. */
   minimum: number;
-  /** Input value mapped to 1. Must be greater than `minimum`. */
+  /** Input bound mapped to 1. Must be finite and greater than `minimum` after float32 rounding. */
   maximum: number;
   /**
    * Flips the normalized value to `1 - n`. RVT inverts slope gradient and negative openness so
@@ -84,43 +93,46 @@ export type GPUReliefBlendLayerSettings = {
  * Packs layer settings into `[minimum, maximum, invert, blendModeCode, opacity]` per layer,
  * ordered bottom to top.
  *
- * @throws If there are more than 5 layers, a value is not finite, `maximum <= minimum`, the
- * opacity is outside `[0, 1]`, or `target` is shorter than `5 * layers.length`.
+ * @throws If the layer count is outside 1 to 5, a stretch bound is non-finite after float32
+ * rounding, the rounded bounds are not strictly increasing, the opacity is outside `[0, 1]`,
+ * the blend mode is unknown, or `target` is shorter than `5 * layers.length`.
  */
 export function getGPUReliefBlendParameterValues(
   layers: readonly GPUReliefBlendLayerSettings[],
   target: Float32Array = new Float32Array(layers.length * GPU_RELIEF_BLEND_LAYER_PARAMETER_LENGTH)
 ): Float32Array {
-  if (layers.length < 1 || layers.length > GPU_RELIEF_BLEND_MAXIMUM_LAYER_COUNT) {
-    throw new Error('Relief blend supports 1 to 5 layers');
-  }
-  validateParameterTarget(
-    'getGPUReliefBlendParameterValues',
-    target,
-    layers.length * GPU_RELIEF_BLEND_LAYER_PARAMETER_LENGTH
+  const id = 'getGPUReliefBlendParameterValues';
+  const layerCount = layers.length;
+  validateRequirement(
+    id,
+    layerCount >= 1 && layerCount <= GPU_RELIEF_BLEND_MAXIMUM_LAYER_COUNT,
+    `layers must contain 1 to ${GPU_RELIEF_BLEND_MAXIMUM_LAYER_COUNT} settings`
   );
+  validateParameterTarget(id, target, layerCount * GPU_RELIEF_BLEND_LAYER_PARAMETER_LENGTH);
+  const packed: number[] = [];
   for (const [layer, settings] of layers.entries()) {
+    const {minimum, maximum, invert, blendMode} = settings;
     const opacity = settings.opacity ?? 1;
-    if (![settings.minimum, settings.maximum, opacity].every(Number.isFinite)) {
-      throw new Error('Relief blend settings must be finite');
-    }
-    if (settings.maximum <= settings.minimum) {
-      throw new Error('Relief blend layer maximum must be greater than minimum');
-    }
-    if (opacity < 0 || opacity > 1) {
-      throw new Error('Relief blend opacity must be in [0, 1]');
-    }
-    const code = GPU_RELIEF_BLEND_MODE_CODES[settings.blendMode ?? 'normal'];
-    if (code === undefined) {
-      throw new Error('Relief blend blendMode is unknown');
-    }
-    const base = layer * GPU_RELIEF_BLEND_LAYER_PARAMETER_LENGTH;
-    target[base] = settings.minimum;
-    target[base + 1] = settings.maximum;
-    target[base + 2] = settings.invert ? 1 : 0;
-    target[base + 3] = code;
-    target[base + 4] = opacity;
+    const name = `layers[${layer}]`;
+    validateFiniteNumber(id, `${name}.minimum`, minimum);
+    validateFiniteNumber(id, `${name}.maximum`, maximum);
+    const packedMinimum = Math.fround(minimum);
+    const packedMaximum = Math.fround(maximum);
+    validateRequirement(
+      id,
+      packedMaximum > packedMinimum,
+      `${name}.maximum must be greater than ${name}.minimum after float32 rounding`
+    );
+    validateRequirement(
+      id,
+      Number.isFinite(opacity) && opacity >= 0 && opacity <= 1,
+      `${name}.opacity must be a finite number in [0, 1]`
+    );
+    const code = GPU_RELIEF_BLEND_MODE_CODES[blendMode ?? 'normal'];
+    validateRequirement(id, typeof code === 'number', `${name}.blendMode must be a known mode`);
+    packed.push(packedMinimum, packedMaximum, invert ? 1 : 0, code, opacity);
   }
+  target.set(packed);
   return target;
 }
 
@@ -160,7 +172,7 @@ export type GPUReliefBlendOutput = TerrainAtLeastOne<{
   /** Optional packed RGBA8 grey (`pack4x8unorm`, red in the low byte, alpha 255; 0 where invalid). */
   color?: GraphDataView<'uint32'>;
   /** Optional per-pixel 1 where every layer is finite, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
 }>;
 
 /**
@@ -192,7 +204,9 @@ export type GPUReliefBlendProps = {
  * Archaeological Topography (VAT) workflow of Kokalj and Somrak (2019), following RVT's
  * `BlenderCombination.render_all_images`.
  *
- * Each layer is normalized `clamp((x - min) / (max - min), 0, 1)`, optionally inverted, then
+ * Each layer is normalized `clamp((x - min) / (max - min), 0, 1)` with finite, strictly
+ * ordered float32 bounds. If the span would overflow, both differences use scaled operands.
+ * The normalized layer is optionally inverted, then
  * rendered from the bottom up: the bottom layer is used as is, and every next layer `a` over the
  * background `b` gives `top = mode(a, b)` and `b' = top * opacity + b * (1 - opacity)`. Modes:
  * multiply `a b`, screen `1 - (1 - a)(1 - b)`, overlay (switches on the BACKGROUND, `b > 0.5`:
@@ -218,33 +232,47 @@ export class GPUReliefBlend implements GPUCommandNodeProducer, GPURasterHaloStag
   /** Per-pixel operator: no neighbourhood, so no halo. */
   readonly requiredHalo = 0;
 
-  constructor(props: GPUReliefBlendProps) {
-    this.id = props.id ?? 'relief-blend';
+  constructor(inputProps: GPUReliefBlendProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'layers',
+      'parameters',
+      'output'
+    ]);
+    const id = captured.id ?? 'relief-blend';
+    const output = captureWritableStatusFields(
+      id,
+      captured.output,
+      ['blend', 'color', 'validity'],
+      'output'
+    );
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      layers: Object.freeze([...captured.layers]),
+      output: output as GPUReliefBlendOutput
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
-    const {output} = props;
     const pixelCount = validateRasterGrid(id, props.grid);
     const layerCount = props.layers.length;
-    if (layerCount < 1 || layerCount > GPU_RELIEF_BLEND_MAXIMUM_LAYER_COUNT) {
-      throw new Error(
-        `${id} layers must contain 1 to ${GPU_RELIEF_BLEND_MAXIMUM_LAYER_COUNT} views`
-      );
-    }
+    validateRequirement(
+      id,
+      layerCount >= 1 && layerCount <= GPU_RELIEF_BLEND_MAXIMUM_LAYER_COUNT,
+      `layers must contain 1 to ${GPU_RELIEF_BLEND_MAXIMUM_LAYER_COUNT} views`
+    );
     for (const [layer, view] of props.layers.entries()) {
       validateTerrainIlluminationView(id, `layer ${layer}`, view, 'float32', pixelCount);
     }
-    if (!output.blend && !output.color && !output.outputValidity) {
-      throw new Error(`${id} requires at least one output`);
-    }
+    validateRequirement(
+      id,
+      Boolean(output.blend || output.color || output.validity),
+      'output must provide at least one output view'
+    );
     validateTerrainIlluminationView(id, 'output.blend', output.blend, 'float32', pixelCount);
     validateTerrainIlluminationView(id, 'output.color', output.color, 'uint32', pixelCount);
-    validateTerrainIlluminationView(
-      id,
-      'output.outputValidity',
-      output.outputValidity,
-      'uint32',
-      pixelCount
-    );
+    validateTerrainIlluminationView(id, 'output.validity', output.validity, 'uint32', pixelCount);
     validateRasterParameters(
       id,
       props.parameters,
@@ -252,7 +280,7 @@ export class GPUReliefBlend implements GPUCommandNodeProducer, GPURasterHaloStag
     );
     validateRasterBuffersDistinct(
       id,
-      [output.blend, output.color, output.outputValidity],
+      [output.blend, output.color, output.validity],
       [...props.layers, props.parameters]
     );
   }
@@ -272,13 +300,9 @@ export class GPUReliefBlend implements GPUCommandNodeProducer, GPURasterHaloStag
       props.parameters,
       output.blend,
       output.color,
-      output.outputValidity
+      output.validity
     ]);
-    const target =
-      output.blend ??
-      (output.color || output.outputValidity
-        ? createTransientView(graph, `${id}-blend`, 'float32', pixelCount)
-        : undefined);
+    const target = output.blend ?? createTransientView(graph, `${id}-blend`, 'float32', pixelCount);
     const bindings: WGSLKernelBinding[] = [
       ...props.layers.map(
         (view, layer): WGSLKernelBinding => ({
@@ -289,7 +313,7 @@ export class GPUReliefBlend implements GPUCommandNodeProducer, GPURasterHaloStag
         })
       ),
       {name: 'settings', view: props.parameters, type: 'f32', access: 'read'},
-      {name: 'blend', view: target!, type: 'f32', access: 'read_write'}
+      {name: 'blend', view: target, type: 'f32', access: 'read_write'}
     ];
     const statements = props.layers.map((_, layer) => {
       const base = layer * GPU_RELIEF_BLEND_LAYER_PARAMETER_LENGTH;
@@ -308,10 +332,24 @@ export class GPUReliefBlend implements GPUCommandNodeProducer, GPURasterHaloStag
         bindings,
         invocationCount: pixelCount,
         declarations: `${TERRAIN_ILLUMINATION_WGSL_CONSTANTS}
+const MAXIMUM_FLOAT32: f32 = 3.4028234663852886e38;
+const HALF_MAXIMUM_FLOAT32: f32 = MAXIMUM_FLOAT32 * 0.5;
+// Scaling by 1/8 keeps both differences finite and the divisor below 2^126.
+const STRETCH_SCALE: f32 = 0.125;
+fn stretchFraction(value: f32, minimum: f32, maximum: f32) -> f32 {
+  if (minimum < -HALF_MAXIMUM_FLOAT32 || maximum > HALF_MAXIMUM_FLOAT32) {
+    let scaledMinimum = minimum * STRETCH_SCALE;
+    let scaledSpan = maximum * STRETCH_SCALE - scaledMinimum;
+    if (scaledSpan > MAXIMUM_FLOAT32 * STRETCH_SCALE) {
+      return (value * STRETCH_SCALE - scaledMinimum) / scaledSpan;
+    }
+  }
+  return (value - minimum) / (maximum - minimum);
+}
 fn normalizeLayer(value: f32, base: u32) -> f32 {
   let minimum = settings[settingsOffset + base];
   let maximum = settings[settingsOffset + base + 1u];
-  let normalized = clamp((value - minimum) / (maximum - minimum), 0.0, 1.0);
+  let normalized = clamp(stretchFraction(value, minimum, maximum), 0.0, 1.0);
   return select(normalized, 1.0 - normalized, settings[settingsOffset + base + 2u] > 0.5);
 }
 fn blendLayer(mode: u32, foreground: f32, background: f32) -> f32 {
@@ -348,17 +386,17 @@ fn renderLayer(foreground: f32, background: f32, base: u32) -> f32 {
   blend[blendOffset + index] = select(getQuietNaN(index), background, allFinite);`
       })
     ];
-    if (output.color || output.outputValidity) {
+    if (output.color || output.validity) {
       const encodeBindings: WGSLKernelBinding[] = [
-        {name: 'blend', view: target!, type: 'f32', access: 'read'}
+        {name: 'blend', view: target, type: 'f32', access: 'read'}
       ];
       if (output.color) {
         encodeBindings.push({name: 'color', view: output.color, type: 'u32', access: 'read_write'});
       }
-      if (output.outputValidity) {
+      if (output.validity) {
         encodeBindings.push({
           name: 'validityValues',
-          view: output.outputValidity,
+          view: output.validity,
           type: 'u32',
           access: 'read_write'
         });
@@ -375,7 +413,7 @@ fn renderLayer(foreground: f32, background: f32, base: u32) -> f32 {
   let isValid = isFiniteValue(value);
   let grey = clamp(value, 0.0, 1.0);
   ${output.color ? 'color[colorOffset + index] = select(0u, pack4x8unorm(vec4<f32>(grey, grey, grey, 1.0)), isValid);' : ''}
-  ${output.outputValidity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
+  ${output.validity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
         })
       );
     }

@@ -5,6 +5,7 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
+  GPUChunkedSpatialWeightsAlgebra,
   GPUSpatialWeightsAlgebra,
   GPUSpatialWeightsSummary,
   GPUSpatialWeightsTransform,
@@ -41,6 +42,57 @@ function setup() {
   });
   return {graph, view, weights};
 }
+
+it.each([
+  'packed',
+  'chunked'
+] as const)('validates scalar selfWeight before lowering %s algebra', layout => {
+  const {graph, view, weights} = setup();
+  const input = weights(2, 2, false);
+  const output = {...weights(2, 4, false), status: {overflow: view('uint32', 1)}};
+  const id = `${layout}-algebra`;
+  const create = (selfWeight: number) => {
+    const props = {id, operation: 'selfWeight' as const, selfWeight};
+    return layout === 'packed'
+      ? new GPUSpatialWeightsAlgebra({...props, weights: input, output})
+      : new GPUChunkedSpatialWeightsAlgebra({
+          ...props,
+          weights: {rowCount: 2, chunks: [{rowStart: 0, rowCount: 2, weights: input}]},
+          output: {chunks: [{rowStart: 0, rowCount: 2, weights: output}]}
+        });
+  };
+  try {
+    expect(() => create(1e100)).toThrow(new RegExp(`^${id} selfWeight must be a finite number`));
+    expect(() => create(-Number.MIN_VALUE)).toThrow(new RegExp(`^${id} selfWeight must be >= 0`));
+    expect(() => create(3.4028234663852886e38).getCommandNodes(graph)).not.toThrow();
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('rejects a strided packed selfWeight view at construction', () => {
+  const {graph, view, weights} = setup();
+  try {
+    const storage = view('float32', 4);
+    const selfWeight = graph.createDataView(storage.buffer, {
+      format: 'float32',
+      length: 2,
+      byteStride: 8
+    });
+    expect(
+      () =>
+        new GPUSpatialWeightsAlgebra({
+          id: 'packed-algebra',
+          operation: 'selfWeight',
+          weights: weights(2, 2, false),
+          selfWeight,
+          output: {...weights(2, 4, false), status: {overflow: view('uint32', 1)}}
+        })
+    ).toThrow(/^packed-algebra selfWeight.*packed/);
+  } finally {
+    graph.device.destroy();
+  }
+});
 
 it('GPUSpatialWeightsAlgebra validates props and declares nodes', () => {
   const {graph, view, weights} = setup();

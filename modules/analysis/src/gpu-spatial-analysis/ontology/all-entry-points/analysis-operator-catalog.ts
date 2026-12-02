@@ -69,7 +69,7 @@ function makeEntryPointOperator(
     inputs: kinds.inputs,
     outputs: kinds.outputs,
     dimensionality: detail.dimensionality ?? 'unspecified',
-    coordinateModels: capability.coordinateModels,
+    coordinateModels: detail.coordinateModels ?? capability.coordinateModels,
     topology: 'unspecified',
     cardinality: detail.cardinality ?? 'unspecified',
     semantics: 'unspecified',

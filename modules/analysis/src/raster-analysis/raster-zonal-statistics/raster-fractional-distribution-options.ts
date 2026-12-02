@@ -14,12 +14,12 @@ export function snapshotRasterFractionalDistributionOutput<
   Output extends Record<keyof GPURasterFractionalZonalDistributionOutput, unknown>
 >(output: Output): Output {
   return Object.freeze({
-    means: output.means,
-    populationVariances: output.populationVariances,
-    sampleVariances: output.sampleVariances,
+    mean: output.mean,
+    populationVariance: output.populationVariance,
+    sampleVariance: output.sampleVariance,
     effectiveSampleSizes: output.effectiveSampleSizes,
-    weightSums: output.weightSums,
-    squaredWeightSums: output.squaredWeightSums,
+    weightSum: output.weightSum,
+    squaredWeightSum: output.squaredWeightSum,
     coveredArea: output.coveredArea,
     validArea: output.validArea,
     quantiles: output.quantiles,

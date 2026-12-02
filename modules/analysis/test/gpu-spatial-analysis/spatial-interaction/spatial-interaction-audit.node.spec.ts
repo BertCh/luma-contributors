@@ -256,6 +256,43 @@ it('keeps zero observed counts in support and in Poisson deviance', () => {
   );
 });
 
+for (const constraint of ['destination', 'origin'] as const) {
+  for (const rows of [
+    [0, 1, 2],
+    [2, 0, 1]
+  ]) {
+    it(`keeps marginal residuals for the ${constraint}-constrained fit in row order ${rows}`, () => {
+      const largeFlow = 2 ** 61;
+      const pairs = [
+        {origin: 0, destination: 0, flow: 2, prediction: 1},
+        {origin: 1, destination: 0, flow: 0, prediction: 1},
+        {origin: 0, destination: 1, flow: largeFlow, prediction: largeFlow}
+      ];
+      const orderedPairs = rows.map(row => pairs[row]);
+      const origins = Uint32Array.from(orderedPairs, pair => pair.origin);
+      const destinations = Uint32Array.from(orderedPairs, pair => pair.destination);
+      const transposed = constraint === 'origin';
+      const actual = computeSpatialInteractionOnCPU(
+        {
+          origins: transposed ? destinations : origins,
+          destinations: transposed ? origins : destinations,
+          flows: Float32Array.from(orderedPairs, pair => pair.flow),
+          covariate: new Float32Array(3)
+        },
+        {originCount: 2, destinationCount: 2, coefficients: [0], constraint}
+      );
+      expectOracleRows(actual.status, [0], 0);
+      expectOracleRows(
+        actual.predictions,
+        orderedPairs.map(pair => pair.prediction),
+        0
+      );
+      expectOracleRows(actual.originResiduals, transposed ? [0, 0] : [1, -1], 0);
+      expectOracleRows(actual.destinationResiduals, transposed ? [1, -1] : [0, 0], 0);
+    });
+  }
+}
+
 for (const scene of ['no-mass', 'invalid'] as const) {
   it(`publishes every ${scene} output according to the support definition`, () => {
     const flows = new Float32Array(8);

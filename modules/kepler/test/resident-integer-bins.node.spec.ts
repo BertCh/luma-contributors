@@ -154,7 +154,7 @@ test('single-series lines match native full-series ordering, palettes and numeri
       filteredIndex: fixture.values.map((_, index) => index),
       getValue: (_name: string, index: number) => fixture.values[index]
     };
-    const groups = fixture.type === 'real' ? [] : [...new Set(fixture.values)];
+    const groups = fixture.type === 'real' ? [] : [...new Set<number | string>(fixture.values)];
     const boundaries = fixture.type === 'real' ? makeResidentNumericBoundaries(0, 1, 10) : [];
     const rows = Array.from(
       {length: fixture.type === 'real' ? 10 : groups.length},

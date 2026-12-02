@@ -454,7 +454,7 @@ addFleetDwellRecipe(stopsGraph, {
   output: {
     stops: {ids, status: {count, overflow}, centroids, durations},
     status: {joinOverflow},
-    table: {counts, sumValues, means, maximums}
+    table: {rowCount, sum, mean, maximum}
   },
   scratch: {stopZones}                                      // zone of each stop (0xffffffff outside)
 });
@@ -473,7 +473,7 @@ addFleetDwellZoneEventsRecipe(eventsGraph, {
   zones: {kind: 'polygons', positions: zonePositions, featureOffsets, polygonOffsets, ringOffsets},
   candidateCapacity: ${1 << 20}, trackEventCapacity: ${state.eventsPerVessel},
   output: {events: {ids, status: {count, overflow}, eventZones, eventTypes, eventTimes, eventPositions},
-            table: {counts, sumValues, means, maximums}}, // dense: row k is zone k
+            table: {rowCount, sum, mean, maximum}}, // dense: row k is zone k
   scratch: {visitTable: {ids: visitIds, zones: visitZones, dwellTimes}},   // one row per (track, zone) visit
 });
 const eventsCompiled = await eventsGraph.compileAsync();  // once`;

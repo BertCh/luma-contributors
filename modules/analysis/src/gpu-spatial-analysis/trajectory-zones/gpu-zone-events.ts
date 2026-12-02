@@ -28,7 +28,8 @@ import {
   validateGraphViewsBelongToGraph,
   validateCapacity,
   validateSinglePackedView,
-  validatePowerOfTwo
+  validatePowerOfTwo,
+  validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {
   GPUCandidateStatusPort,
@@ -265,15 +266,16 @@ export type GPUZoneEventsProps = {
   candidateCapacity: number;
   /** Events kept per track in `output.events`, at least 1. Dwell and visits always use every event. */
   trackEventCapacity: number;
-  /** Power-of-two BVH leaf slots. Defaults to the next power of two of the edge count. */
+  /** Power-of-two BVH leaf slots, at least the edge count. Defaults to the next power of two. */
   leafCapacity?: number;
   /** Morton-sorts edges before the BVH build (compile-time). Results are identical. Default false. */
   spatialSort?: boolean;
   /**
-   * Optional per-frame gap limit, one float32 row in the timestamps' unit. A segment longer than
-   * the limit is a data gap: crossings on it are reported at the first fix after the gap (its end
-   * time and position) and the gap adds no dwell, even when the track is inside the zone on both
-   * sides. A segment equal to the limit is still interpolated. Omitted or 0 means no limit.
+   * Optional per-frame gap limit, read from the first row of a nonempty float32 view in the
+   * timestamps' unit. A segment longer than the limit is a data gap. Crossings are reported at the
+   * first fix after the gap (its end time and position), and the gap adds no dwell, even when the
+   * track is inside the zone on both sides. A segment equal to the limit is still interpolated.
+   * Omitted or 0 means no limit.
    */
   maximumGap?: GraphDataView<'float32'>;
   /** Caller-owned output views. */
@@ -381,6 +383,11 @@ export class GPUZoneEvents implements GPUCommandNodeProducer {
     }
     if (props.maximumGap) {
       validateSinglePackedView(props.maximumGap, ['float32'], `${id} maximumGap`);
+      validateRequirement(
+        id,
+        props.maximumGap.length >= 1,
+        'maximumGap must have at least one row'
+      );
     }
     resolveGPUTrajectoryTemporalContext(id, tracks.timestamps, tracks.temporalContext);
     if (zones.featureOffsets.length < 2) {
@@ -479,6 +486,11 @@ export class GPUZoneEvents implements GPUCommandNodeProducer {
     }
     this.leafCapacity = props.leafCapacity ?? getNextPowerOfTwo(this.edgeCount);
     validatePowerOfTwo(id, 'leafCapacity', this.leafCapacity);
+    validateRequirement(
+      id,
+      this.leafCapacity >= this.edgeCount,
+      `leafCapacity must be at least edgeCount (${this.edgeCount})`
+    );
     validateTrajectoryOutputRanges(this.id, this.props.output);
     validateTrajectoryWritableDispatches(id, [
       {dwellTimes: output.dwellTimes, visitCounts: output.visitCounts},

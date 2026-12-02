@@ -9,9 +9,9 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
-  GPURedcapSingleLinkage,
-  getGPURedcapSingleLinkageParameterValues
-} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+  GPUConstrainedSingleLinkageRegions,
+  getGPUConstrainedSingleLinkageRegionsParameterValues
+} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {useCPUExecutorTestHooks} from '../segment-intersection/cpu-executor-test-hooks';
 import {
@@ -57,7 +57,7 @@ for (const testCase of REDCAP_AUDIT_CASES) {
       const iterationLimitReached = output('limit');
       const iterationCount = output('iterations');
       const invalidCount = output('invalid');
-      const nodes = new GPURedcapSingleLinkage({
+      const nodes = new GPUConstrainedSingleLinkageRegions({
         weights: {
           offsets: upload(input.offsets, 'uint32'),
           neighbors: upload(input.neighbors, 'uint32'),
@@ -65,7 +65,7 @@ for (const testCase of REDCAP_AUDIT_CASES) {
         },
         values: upload(input.values, 'float32'),
         parameters: upload(
-          getGPURedcapSingleLinkageParameterValues({regionCount: testCase.target}),
+          getGPUConstrainedSingleLinkageRegionsParameterValues({regionCount: testCase.target}),
           'uint32'
         ),
         componentIterations: 8,
@@ -182,7 +182,7 @@ it('separates the heaviest-edge cut from the exhaustive SSD cut in every existin
             views[port] as GraphDataView<Format>
         )
         .getCommandNodes(graph),
-      ...new GPURedcapSingleLinkage({
+      ...new GPUConstrainedSingleLinkageRegions({
         weights,
         values,
         standardize: false,

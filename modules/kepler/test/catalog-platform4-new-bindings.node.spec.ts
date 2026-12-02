@@ -11,6 +11,8 @@ import {
   runCatalogOperation
 } from '../src/analysis/catalog-bindings';
 import type {CatalogFeatureCollection} from '../src/analysis/catalog-geojson';
+import {getKeplerOperationDescriptor} from '../src/descriptors';
+import {planKeplerResultPresentation} from '../src/presentation/result-presentation';
 import {PLATFORM4_NEW_BINDINGS} from '../src/analysis/catalog-platform4-new-bindings';
 import {
   getDggsCpuBoundary,
@@ -110,6 +112,27 @@ test('DGGS CPU keys match published Quadbin, geohash and S2 references', () => {
   }
 });
 
+test('CPU Quadbin aggregation can color cells by their row count', () => {
+  const bindingId = 'dggs-cell-aggregation';
+  const aggregation = runCatalogOperation(
+    getCatalogBinding(bindingId)!,
+    {family: 'quadbin', resolution: 10},
+    {
+      points: points([
+        {coordinates: [10.01, 50.01]},
+        {coordinates: [10.02, 50.02]},
+        {coordinates: [-70, -33]}
+      ])
+    }
+  );
+  expect(aggregation.engine).toBe('cpu-reference');
+  const output = getKeplerOperationDescriptor(bindingId)!.outputs[0];
+  expect(planKeplerResultPresentation(aggregation.tables[0], output)).toMatchObject({
+    column: 'rowCount',
+    scale: 'sequential'
+  });
+});
+
 test('dggs-point-index and dggs-cell-aggregation count points per Quadbin cell', () => {
   const data = points([
     {coordinates: [10.01, 50.01], properties: {v: 2}},
@@ -133,12 +156,12 @@ test('dggs-point-index and dggs-cell-aggregation count points per Quadbin cell',
   const table = aggregation.tables[0];
   expect(aggregation.engine).toBe('cpu-reference');
   expect(table.rowCount).toBe(2);
-  expect([...(table.columns['count'] as number[])].sort()).toEqual([1, 2]);
-  const twin = (table.columns['count'] as number[]).indexOf(2);
+  expect([...(table.columns['rowCount'] as number[])].sort()).toEqual([1, 2]);
+  const twin = (table.columns['rowCount'] as number[]).indexOf(2);
   expect(table.columns['sum'][twin]).toBe(6);
   expect(table.columns['mean'][twin]).toBe(3);
-  expect(table.columns['min'][twin]).toBe(2);
-  expect(table.columns['max'][twin]).toBe(4);
+  expect(table.columns['minimum'][twin]).toBe(2);
+  expect(table.columns['maximum'][twin]).toBe(4);
   expect(String(table.columns['geometry'][twin])).toContain('Polygon');
   // H3 has no CPU engine.
   expect(() =>
@@ -171,7 +194,9 @@ test('dggs-cell-rollup nests parents exactly and dggs-cell-compare reports appea
   ).tables[0];
   const levels = rollup.columns['level'] as number[];
   for (let level = 0; level <= 3; level++) {
-    const total = (rollup.columns['count'] as number[]).filter((_, row) => levels[row] === level);
+    const total = (rollup.columns['rowCount'] as number[]).filter(
+      (_, row) => levels[row] === level
+    );
     expect(total.reduce((sum, count) => sum + count, 0)).toBe(40);
   }
   const ids = new Set(rollup.columns['cell_id'] as string[]);

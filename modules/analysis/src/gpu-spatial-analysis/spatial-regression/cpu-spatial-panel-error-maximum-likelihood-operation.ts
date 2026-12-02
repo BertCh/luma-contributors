@@ -98,67 +98,81 @@ function validateOptions(id: string, options: CPUSpatialPanelErrorMaximumLikelih
   );
 }
 
-/** Exact dyadic rank after eliminating the selected balanced-panel nuisance effects. */
-function hasPanelPredictorRank(
+// Every finite float32 value is an integer multiple of 2^-149.
+function getFloat32Integer(word: number): bigint {
+  const exponent = (word >>> 23) & 255;
+  const magnitude =
+    BigInt((word & 0x7fffff) | (exponent ? 0x800000 : 0)) << BigInt(Math.max(0, exponent - 1));
+  return word >>> 31 ? -magnitude : magnitude;
+}
+
+/** Compare exact dyadic ranks of X and [X, y] in the selected within-panel contrasts. */
+function getPanelWithinResponseRelation(
   input: CPUSpatialPanelErrorMaximumLikelihoodInput,
-  periods: number,
-  columns: number,
-  effects: string
-): boolean {
-  const entities = input.response.length / periods;
-  const bits = new Uint32Array(
+  periodCount: number,
+  predictorCount: number,
+  effects: NonNullable<CPUSpatialPanelErrorMaximumLikelihoodOptions['effects']>
+): {predictorsFullRank: boolean; exactFit: boolean} {
+  const entityCount = input.response.length / periodCount;
+  const columnCount = predictorCount + 1;
+  const predictorBits = new Uint32Array(
     input.predictors.buffer,
     input.predictors.byteOffset,
     input.predictors.length
   );
-  const integer = (row: number, column: number) => {
-    const word = bits[row * columns + column];
-    const exponent = (word >>> 23) & 255;
-    const magnitude =
-      BigInt((word & 0x7fffff) | (exponent ? 0x800000 : 0)) << BigInt(Math.max(0, exponent - 1));
-    return word >>> 31 ? -magnitude : magnitude;
-  };
-  const contrasts = Array.from({length: input.response.length}, (_, row) =>
-    Array.from({length: columns}, (_, column) => {
-      const entity = row % entities,
-        periodStart = row - entity;
-      if (effects === 'time') return integer(row, column) - integer(periodStart, column);
+  const responseBits = new Uint32Array(
+    input.response.buffer,
+    input.response.byteOffset,
+    input.response.length
+  );
+  const observation = (row: number, column: number) =>
+    getFloat32Integer(
+      column === predictorCount ? responseBits[row] : predictorBits[row * predictorCount + column]
+    );
+  const contrasts = Array.from({length: input.response.length}, (_, row) => {
+    const entity = row % entityCount;
+    const periodStart = row - entity;
+    return Array.from({length: columnCount}, (_, column) => {
+      if (effects === 'time') return observation(row, column) - observation(periodStart, column);
       if (effects === 'twoWay')
         return (
-          integer(row, column) -
-          integer(entity, column) -
-          integer(periodStart, column) +
-          integer(0, column)
+          observation(row, column) -
+          observation(entity, column) -
+          observation(periodStart, column) +
+          observation(0, column)
         );
-      return integer(row, column) - integer(entity, column);
-    })
-  );
-  let rank = 0;
-  for (let column = 0; column < columns; column++) {
-    const pivot = contrasts.findIndex((row, index) => index >= rank && row[column] !== 0n);
-    if (pivot < 0) return false;
-    [contrasts[rank], contrasts[pivot]] = [contrasts[pivot], contrasts[rank]];
-    for (let row = rank + 1; row < contrasts.length; row++) {
+      return observation(row, column) - observation(entity, column);
+    });
+  });
+  const greatestCommonDivisor = (first: bigint, second: bigint): bigint => {
+    while (second) {
+      const remainder = first % second;
+      first = second;
+      second = remainder;
+    }
+    return first < 0n ? -first : first;
+  };
+  for (let column = 0; column < predictorCount; column++) {
+    const pivot = contrasts.findIndex((row, index) => index >= column && row[column] !== 0n);
+    if (pivot < 0) return {predictorsFullRank: false, exactFit: false};
+    [contrasts[column], contrasts[pivot]] = [contrasts[pivot], contrasts[column]];
+    const pivotRow = contrasts[column];
+    const divisor = pivotRow[column];
+    for (let row = column + 1; row < contrasts.length; row++) {
       const factor = contrasts[row][column];
       if (!factor) continue;
-      const divisor = contrasts[rank][column];
-      for (let other = column; other < columns; other++)
-        contrasts[row][other] = contrasts[row][other] * divisor - contrasts[rank][other] * factor;
+      for (let other = column; other < columnCount; other++)
+        contrasts[row][other] = contrasts[row][other] * divisor - pivotRow[other] * factor;
       // Normalize each exact integer row to bound growth; no numeric rank tolerance.
-      const gcd = (first: bigint, second: bigint): bigint => {
-        while (second) {
-          const remainder = first % second;
-          first = second;
-          second = remainder;
-        }
-        return first < 0n ? -first : first;
-      };
-      const common = contrasts[row].reduce(gcd, 0n);
+      const common = contrasts[row].reduce(greatestCommonDivisor, 0n);
       if (common) contrasts[row] = contrasts[row].map(value => value / common);
     }
-    rank++;
   }
-  return true;
+  // A nonzero response entry below the predictor pivots adds one to the augmented rank.
+  const exactFit = contrasts.every(
+    (row, index) => index < predictorCount || row[predictorCount] === 0n
+  );
+  return {predictorsFullRank: true, exactFit};
 }
 
 /**
@@ -177,8 +191,9 @@ function hasPanelPredictorRank(
  * - Shared float64 chi-square survival and conditioning helpers retain their own conventions.
  * - An exact original-data certificate rejects a zero-variance pooled OLS fit with diagnostic
  *   status 2; roundoff in a QR residual cannot supply the positive variance required by LM tests.
- *   The Gram certificate also covers multivariate/effect-space exact fits; the GPU's original-
- *   input witness covers y=a+b*x_j on normal/zero coordinates certified by integer collinearity.
+ *   A separate exact rank check on original-data contrasts covers multivariate within-panel fits.
+ *   The GPU's original-input witness covers y=a+b*x_j on normal/zero coordinates certified by
+ *   integer collinearity.
  * - Trace standard errors remain available when exact-fit rejection returns status 3: they
  *   describe W and its probes independently of whether y has a positive-variance fit.
  */
@@ -323,8 +338,13 @@ export function computeSpatialPanelErrorMaximumLikelihoodOnCPU(
     input.response[row],
     ...input.predictors.subarray(row * predictorCount, (row + 1) * predictorCount)
   ]);
-  if (!hasPanelPredictorRank(input, periodCount, predictorCount, options.effects ?? 'unit'))
-    return fail(1);
+  const withinRelation = getPanelWithinResponseRelation(
+    input,
+    periodCount,
+    predictorCount,
+    options.effects ?? 'unit'
+  );
+  if (!withinRelation.predictorsFullRank) return fail(1);
   const demean = (time: boolean) => {
     const groupCount = time ? periodCount : entities;
     const observationCount = time ? entities : periodCount;
@@ -354,35 +374,15 @@ export function computeSpatialPanelErrorMaximumLikelihoodOnCPU(
   const response = panel.map(row => row[0] - responseMean);
   const initial = fitCPURegressionWithQR(design, response);
   if (!initial) return fail(1);
+  // Trace uncertainty describes W, so the trace errors already published survive this failure.
+  if (!(norm > 0) || withinRelation.exactFit) return fail(3);
   const initiallyOrthogonal = getCPUSpatialErrorResponseRelation(design, response).orthogonal;
   if (initiallyOrthogonal) initial.estimate.fill(0);
-  if (!(norm > 0)) return fail(3);
-  // Certify the original dyadic float32 observations, before the within means introduce
-  // float64 rounding. Otherwise an exact affine panel publishes a rounding-sized variance.
-  const originalDesign = Array.from({length: rows}, (_, row) => [
-    1,
-    ...input.predictors.subarray(row * predictorCount, (row + 1) * predictorCount),
-    ...(options.effects !== 'time'
-      ? Array.from({length: entities - 1}, (_, entity) => Number(row % entities === entity))
-      : []),
-    ...(periodEffects
-      ? Array.from({length: periodCount - 1}, (_, period) =>
-          Number(Math.floor(row / entities) === period)
-        )
-      : [])
-  ]);
-  const exactFit = getCPUSpatialErrorResponseRelation(
-    originalDesign,
-    Array.from(input.response)
-  ).exactFit;
   const initialResidual = response.map(
     (value, row) => value - getCPUErrorDot(design[row], initial.estimate)
   );
   const laggedColumns = design[0].map((_, column) => multiply(design.map(row => row[column])));
   const laggedResponse = multiply(initialResidual);
-  // Trace uncertainty describes W, not the existence of a positive-variance response fit.
-  // Preserve this independently meaningful output on an exact-fit failure, as the GPU does.
-  if (exactFit) return fail(3);
   const limit =
     exact || options.tailExtrapolation
       ? 0.99

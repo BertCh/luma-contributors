@@ -8,7 +8,10 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
-import {captureConstructionFieldSubset} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFieldSubset,
+  isRootObjectPrototype
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {
   GPUCardinalityPort,
   GPUOverflowStatusPort,
@@ -138,7 +141,7 @@ export function createSplatInputStatusReader(id: string) {
     const supplied = new Set<string>();
     for (
       let owner: object | null = status;
-      owner && owner !== Object.prototype;
+      owner && !isRootObjectPrototype(owner);
       owner = Object.getPrototypeOf(owner)
     ) {
       for (const name of Object.getOwnPropertyNames(owner)) supplied.add(name);

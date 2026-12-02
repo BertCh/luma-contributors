@@ -106,7 +106,7 @@ describe('TC-07 irregular date axis', () => {
     const values = years.map(polynomial);
     const output = () => ({
       values: harness.output(`values-${serial}`, 'float32', sliceCount),
-      counts: harness.output(`counts-${serial}`, 'uint32', sliceCount),
+      validCount: harness.output(`counts-${serial}`, 'uint32', sliceCount),
       chosenSlice: harness.output(`chosen-${serial}`, 'uint32', sliceCount),
       status: harness.output(`status-${serial++}`, 'uint32', sliceCount)
     });

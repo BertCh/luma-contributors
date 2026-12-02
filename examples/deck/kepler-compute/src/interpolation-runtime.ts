@@ -69,7 +69,7 @@ export type InterpolationCell = {
 export type InterpolationMetric = 'prediction' | 'variance';
 export type KrigingSummary = {
   invalidCount: number;
-  uncertainCount: number;
+  unresolvedCount: number;
   variance: {count: number; nullCount: number; minimum: number; maximum: number; mean: number};
   /** Interval half-widths at the minimum, mean and maximum variance (not a mean half-width). */
   interval?: {
@@ -298,7 +298,7 @@ export class InterpolationRuntime {
               ? {
                   kriging: {
                     invalidCount: diagnostics[3],
-                    uncertainCount: diagnostics[4],
+                    unresolvedCount: diagnostics[4],
                     variance: {
                       count: diagnostics[1],
                       nullCount: diagnostics[2],
@@ -783,7 +783,7 @@ export class InterpolationRuntime {
                   validCellCount: diagnostic(1),
                   noDataCellCount: diagnostic(2),
                   invalidCount: diagnostic(3),
-                  uncertainCount: diagnostic(4)
+                  unresolvedCount: diagnostic(4)
                 }
               }
             }

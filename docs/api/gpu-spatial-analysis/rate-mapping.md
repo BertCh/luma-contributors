@@ -55,9 +55,10 @@ risk[i] = events[i] / (populations[i] * pooled)
 The sums include exactly rows with finite nonnegative events, finite positive population and nonzero optional
 mask. This uses a pooled ratio, never the arithmetic mean of row rates. A nonpositive expected count
 produces NaN, including the all-zero event case. Excluded rows, including negative-event rows,
-produce NaN. `GPUEmpiricalBayesRates` exposes the same optional
-`output.excessRisk`, reusing its fixed-order GPU reductions; its existing outputs and defaults are
-unchanged. The recipe computes the existing moments even when only risk is requested.
+produce NaN. `GPUEmpiricalBayesRates` exposes the same optional `output.excessRisk` using its
+fixed-order GPU reductions. Its optional `output.includedCount` publishes the exact uint32 count
+of rows used in the pooled rate. The `summary.count` slot is float32. The recipe computes the
+moments even when only risk is requested.
 
 Zero events are eligible. For events `[6,-2]`, populations `[30,10]`, nonzero masks and reciprocal
 unit edges, only row 0 is eligible: excess risk is `[1,NaN]` and its invalidCount is 1. The spatial

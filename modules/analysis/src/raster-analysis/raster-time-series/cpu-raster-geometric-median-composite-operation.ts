@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -110,7 +111,22 @@ export function computeRasterGeometricMedianCompositeOnCPU(
 
 /** CPU twin, preserving fixed-count Weiszfeld semantics without GPU array/iteration caps. */
 export class CPURasterGeometricMedianCompositeOperation extends GPUCPUOperation {
-  constructor(props: RasterGeometricMedianCompositeOperationProps) {
+  constructor(input: RasterGeometricMedianCompositeOperationProps) {
+    const captured = captureConstructionFields(input, [
+      'id',
+      'cellCount',
+      'sliceCount',
+      'bandCount',
+      'iterationCount',
+      'values',
+      'mask',
+      'parameters',
+      'output'
+    ]);
+    const props = {
+      ...captured,
+      output: captureConstructionFields(captured.output, ['composite', 'status', 'lastStep'])
+    };
     const id = props.id ?? 'raster-geometric-median-composite';
     validateOperationGraphNames(
       id,
@@ -125,7 +141,6 @@ export class CPURasterGeometricMedianCompositeOperation extends GPUCPUOperation 
         ...(props.output.lastStep !== undefined ? {lastStep: props.output.lastStep} : {})
       }
     );
-    props = {...props, output: {...props.output}};
     validateCPUCompositeDimensions(id, props);
     validateCapacity(id, 'iterationCount', props.iterationCount);
     const lastStep = props.output.lastStep;

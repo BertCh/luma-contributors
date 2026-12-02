@@ -30,8 +30,8 @@ for (const scenario of [
     harness.graph.add(
       new GPUTrajectoryRestriction({
         positions: harness.input('positions', new Float32Array([0, 0, 0, 0.5]), 'float32x2', 2),
-        times: harness.input('times', new Float32Array([0, 0]), 'float32', 2),
-        offsets: harness.input('offsets', new Uint32Array([0, 1, 2]), 'uint32', 3),
+        timestamps: harness.input('times', new Float32Array([0, 0]), 'float32', 2),
+        trackOffsets: harness.input('offsets', new Uint32Array([0, 1, 2]), 'uint32', 3),
         parameters: harness.input(
           'parameters',
           new Float32Array([0, 4, 1, 0, 0, 0, 0]),
@@ -118,8 +118,8 @@ for (const scenario of RESTRICTION_STATUS_CASES) {
           'float32x2',
           2
         ),
-        times: harness.input('times', new Float32Array([0, 4]), 'float32', 2),
-        offsets: harness.input('offsets', new Uint32Array([0, 2]), 'uint32', 2),
+        timestamps: harness.input('times', new Float32Array([0, 4]), 'float32', 2),
+        trackOffsets: harness.input('offsets', new Uint32Array([0, 2]), 'uint32', 2),
         parameters: harness.input(
           'parameters',
           Float32Array.from(scenario.parameters),

@@ -242,7 +242,7 @@ it('R1 fills accumulation words at the original offset with the exact unresolved
       width: 2,
       height: 1,
       cellSizeMode: 'uniform',
-      maxIterations: 1,
+      maximumIterations: 1,
       elevation: context.view('float32', 2),
       receivers: context.view('uint32', 2),
       accumulation,

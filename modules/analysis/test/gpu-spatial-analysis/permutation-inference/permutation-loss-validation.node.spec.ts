@@ -268,12 +268,10 @@ for (const kind of ['local', 'global'] as const) {
             const length = fixture.device.limits.maxStorageBufferBindingSize / 4 + 1;
             const loss = fixture.view('uint32', length);
             const construct = () => fixture.construct(kind, fixture.place(placement, name, loss));
-            if (placement === 'outer') {
-              // Root chunked metadata still reaches the full binding-range preflight.
-              expect(() => construct().getCommandNodes(fixture.graph)).toThrow(
-                /binding.*needs 134217732 bytes.*limit 134217728/
-              );
-            } else expect(construct).toThrow(new RegExp(`${name}.*one uint32 row`));
+            // Every placement, the outer chunked status included (C2 R04 M3), must be a one-row
+            // uint32 view, so the oversized view is rejected at construction, before the binding
+            // range preflight in getCommandNodes.
+            expect(construct).toThrow(new RegExp(`loss-${kind}.*${name}.*one uint32 row`));
           } finally {
             fixture.device.destroy();
           }

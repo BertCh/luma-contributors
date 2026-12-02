@@ -334,8 +334,10 @@ Publisher and forwarding examples use different port scopes:
   columns can be dropped. Read `outputWeights.offsets[columnCount]` for the retained slot count.
 - `GPUSegmentSnap` has per-line `output.status.candidateOverflow` diagnostics, so its audited
   scalar status list remains `[]`; it is excluded from scalar `candidateOverflow` discovery.
-- `GPUEmergingHotSpots` advertises optional `count`: `output.count` aliases `includedCount`, the
-  exact included input population, rather than emitted rows or per-cell hot/cold slice counts.
+- `GPUEmergingHotSpots` advertises optional `includedCount`: `output.includedCount` is the exact
+  included input population (finite bins in included cells), rather than emitted rows or per-cell
+  hot/cold slice counts. `GPUEmpiricalBayesRates` and `GPUMultivariateLocalGeary` also publish an optional
+  `output.includedCount` population.
 - `addSpatialRegressionRecipe` exposes solver `stage.code` in `result.status.stages` for ordinary
   least squares and spatial diagnostics. `stage.status.invalidCount` counts excluded rows in each
   stage's input domain. Optional GWR stages instead expose per-observation `rowCodes`.
@@ -457,8 +459,11 @@ and then look up `addRasterRegionGraphTiles` to read its `recipeStages`. The loo
 
 Read those differences before substituting it for a GPU form: omitted CPU budgets, precision,
 tie rules and device limits can differ. `forms.variants` describes prepared or chunked alternatives;
-`forms.recipeStages` qualifies each stage and its `appliesWhen` condition. Missing metadata means
-undeclared, rather than no alternative or guaranteed parity.
+`forms.recipeStages` qualifies the stages a recipe declares on the caller's graph and gives their
+`appliesWhen` conditions. For example, `addExcessRiskRecipe` lists `GPUEmpiricalBayesRates`, and
+`addRasterZonalDistributionRecipe` lists `GPUGroupStatistics` for supplied whole-cell zone
+assignments. Preflight mirrors of caller-owned resources are temporary and outside the stage list.
+Missing metadata leaves the relationship unspecified.
 
 Import task search and operator lookup from the package root and output planning from the catalog.
 
@@ -616,6 +621,11 @@ getGPUAnalysisOperator({
 (`primaryCapability`, `input`, `output`, `coordinateModel`, `semantics`, `evidence`, `search`),
 plus `status`, `readback` and `tier`. Gaussian random fields are discoverable through both point
 and surface inputs and outputs, reflecting their point-sampling and grid modes.
+
+`coordinateModel` matches the operator's `coordinateModels` record. `GPUPointBuffer` matches
+`planar` and `spherical`, corresponding to native planar and great-circle longitude/latitude
+contexts. The `geospatial-transformation` capability lists the models available across its
+operators, including `ellipsoidal` for datum grid transformations.
 
 `GPU_SPATIAL_ANALYSIS_OPERATORS`, `GPU_SPATIAL_ANALYSIS_CAPABILITIES` and the functions that read them
 still describe `gpu-spatial-analysis` (and `GPUTerrainPeakProminence`) only. They remain historical
@@ -1086,7 +1096,7 @@ the operation forms reference above.
 | `gpu-spatial-analysis` | `GPUCellTableCompare` | [Contract](./gpu-spatial-analysis/operators-cells.md#gpucelltablecompare) | Outer-join diff of two sorted cell tables (period-over-period or A-versus-B compare maps). |
 | `gpu-spatial-analysis` | `GPUCellTopology` | [Contract](./gpu-spatial-analysis/operators-cells.md#gpucelltopology-and-gpucellcompaction) | Per-cell fixed fan-out topology of Quadbin, H3 and S2 cells: `gridDisk`, `gridDiskDistances`, `gridRing`, `cellToParent` and `cellToChildren`. |
 | `gpu-spatial-analysis` | `GPUH3CellIdentities` | [Contract](./gpu-spatial-analysis/operators-cells.md#cell-system-support) | Exact integer H3 directed edge and canonical vertex identities, including pentagons and faces. |
-| `gpu-spatial-analysis` | `GPUHealpixCellAggregation` | [Contract](./gpu-spatial-analysis/healpix-cells-dggs-json.md#aggregation-gpuhealpixcellaggregation) | Aggregates points that `GPUHealpixPointToCell` keyed into HEALPix cells: the distinct cells in key order with their row counts and, for a `values` column, per-cell sums, minima and maxima. |
+| `gpu-spatial-analysis` | `GPUHealpixCellAggregation` | [Contract](./gpu-spatial-analysis/healpix-cells-dggs-json.md#aggregation-gpuhealpixcellaggregation) | Aggregates points that `GPUHealpixPointToCell` keyed into HEALPix cells: the distinct cells in key order with `rowCount` and optional `sum`, `minimum` and `maximum` of `values` per cell. |
 | `gpu-spatial-analysis` | `GPUHealpixPointToCell` | [Contract](./gpu-spatial-analysis/healpix-cells-dggs-json.md#point-to-cell-gpuhealpixpointtocell) | Converts longitude/latitude points to HEALPix nested cell keys (RTS-08), one row per row, with the same output layout as `GPUPointToCell` (little-endian `(low, high)` words and an optional validity flag; masked and non-finite rows get the zero key). |
 | `gpu-spatial-analysis` | `GPUPointToCell` | [Contract](./gpu-spatial-analysis/operators-cells.md#gpupointtocell-and-gpucellgeometry) | Converts longitude/latitude points to 64-bit discrete global grid cell keys, one row per row. |
 | `gpu-spatial-analysis` | `GPUS2CapCovering` | [Contract](./gpu-spatial-analysis/global-coordinates.md#s2-identity-measurement-and-covers) | Bounded uniform-level spherical-cap covering. The `'uniform'` enumeration is the reference tier for levels up to 8; `refinement: 'level-synchronous'` refines from the six face cells and is parallel over frontier cells. No host readback or hidden refinement scheduler. |
@@ -1168,13 +1178,13 @@ the operation forms reference above.
 | `gpu-spatial-analysis` | `GPUModalSplit` | [Contract](./gpu-spatial-analysis/movement-semantics.md#gpumodalsplit) | Modal split of triplegs (trackintel `calculate_modal_split`): one thread per track accumulates count, summed haversine or Euclidean length, or summed duration per (track, mode). With `modeSpeedUpperBoundsFloat32`, the mode comes from trackintel's `simple-coarse` speed classes. |
 | `gpu-spatial-analysis` | `GPUTrackSimilarity` | [Contract](./gpu-spatial-analysis/operators-lines.md#gputracksimilarity) | Computes Hausdorff, discrete Frechet and maximum vertex distance between pairs of lines or polygon boundaries (rings given as closed vertex sequences). |
 | `gpu-spatial-analysis` | `GPUTrackSimilaritySearch` | [Contract](./gpu-spatial-analysis/track-similarity-measures.md#lower-bounds-and-pruned-search) | Batched planar threshold search composing the existing tiled dynamic programs. |
-| `gpu-spatial-analysis` | `GPUTrajectoryClosestApproach` | [Contract](./gpu-spatial-analysis/operators-lines.md#gputrajectoryclosestapproach) | Exact encounters between trajectories, the MobilityDB `tdwithin` / `nearestApproachDistance` question on the raw samples: tracks move linearly between their samples, and two tracks are an encounter while their positions at the same instant are at most `distance` apart. |
+| `gpu-spatial-analysis` | `GPUTrajectoryClosestApproach` | [Contract](./gpu-spatial-analysis/operators-lines.md#gputrajectoryclosestapproach) | Encounters between trajectories in float32, the MobilityDB `tdwithin` / `nearestApproachDistance` question on the raw samples: tracks move linearly between their samples, and two tracks are an encounter while their positions at the same instant are at most `distance` apart. |
 | `gpu-spatial-analysis` | `GPUTrajectoryEncounters` | [Contract](./gpu-spatial-analysis/operators-lines.md#gputrajectoryencounters) | Finds pairs of tracks that come within a distance of each other in the same time bucket, the MobilityDB `tdwithin` question for resampled trajectories. |
 | `gpu-spatial-analysis` | `GPUTrajectoryHampel` | [Contract](./gpu-spatial-analysis/movement-semantics.md#gputrajectoryhampel) | Hampel filter per track (the `hampel` package used by PTRAIL). |
 | `gpu-spatial-analysis` | `GPUTrajectoryKalman` | [Contract](./gpu-network/network-movement-coverage.md#bounded-network-optimization-and-trajectory-analysis) | Constant-velocity Kalman filter and optional Rauch–Tung–Striebel smoother, parallel across tracks. |
 | `gpu-spatial-analysis` | `GPUTrajectoryLocations` | [Contract](./gpu-spatial-analysis/movement-semantics.md#gputrajectorylocations) | Staypoint locations per track with trackintel's `generate_locations` (DBSCAN, `num_samples=1`, `agg_level='user'`) semantics: connected components of the graph joining staypoints of one track within `epsilon` (inclusive, haversine in meters for a great-circle context). |
 | `gpu-spatial-analysis` | `GPUTrajectoryMetrics` | [Contract](./gpu-spatial-analysis/operators-lines.md#gputrajectorymetrics) | Computes per-track movement metrics and stop (dwell) detection for GPS-style tracks. |
-| `gpu-spatial-analysis` | `GPUTrajectoryOutlierFlags` | [Contract](./gpu-spatial-analysis/movement-semantics.md#gputrajectoryoutlierflags) | Point-centred speed and acceleration outliers (review finding FX-08): unlike the `'step'` test of `addTrackQualityRecipe`, which flags the row ending a fast step, a fix is an outlier only when both adjacent step speeds exceed the limit, so the valid fix after a spike is left alone. |
+| `gpu-spatial-analysis` | `GPUTrajectoryOutlierFlags` | [Contract](./gpu-spatial-analysis/movement-semantics.md#gputrajectoryoutlierflags) | Point-centred speed and acceleration outliers (review finding FX-08). |
 | `gpu-spatial-analysis` | `GPUTrajectoryPlayhead` | [Contract](./gpu-spatial-analysis/operators-lines.md#gputrajectoryplayhead-and-gputrajectoryresample) | Interpolates every track at a per-frame playhead time: the "current positions" of a trips map. |
 | `gpu-spatial-analysis` | `GPUTrajectoryRecursions` | [Contract](./gpu-spatial-analysis/home-ranges-and-recursions.md#gputrajectoryrecursions) | Recursion analysis of trajectories after Bracis, Bildstein and Mueller (Ecography 2018, `recurse::getRecursions`), and a forward first passage time: for the circle of radius `r` around each fix, how often the track returns, how long it stays, and how long it takes to leave. |
 | `gpu-spatial-analysis` | `GPUTrajectoryResample` | [Contract](./gpu-spatial-analysis/operators-lines.md#gputrajectoryplayhead-and-gputrajectoryresample) | Resamples every track to a fixed number of samples, the dense input for trajectory similarity, k-means, and smooth fixed-vertex trails. |
@@ -1223,6 +1233,7 @@ the operation forms reference above.
 | `gpu-spatial-analysis` | `addVisibilityGraphRecipe` | [Contract](./gpu-spatial-analysis/urban-morphology.md#addisovistsrecipe-and-addvisibilitygraphrecipe--ur05) | Spatial CSR mode returns obstacle-blocked adjacency and degree. The same recipe name from `@luma-contributors/analysis/gpu-network` adds network metrics; qualify the import before choosing the result. |
 | `gpu-spatial-analysis` | `GPUAZPRegions` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuazpregions) | Bounded deterministic greedy AZP with batched moves. |
 | `gpu-spatial-analysis` | `GPUBoundedFacilityAllocation` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuboundedfacilityallocation) | Enumerates all facility subsets (at most 65536), evaluating subsets independently on the GPU. |
+| `gpu-spatial-analysis` | `GPUConstrainedSingleLinkageRegions` | [Contract](./gpu-spatial-analysis/geographical-detector-redcap-entropy.md#constrained-single-linkage-regions-gpuconstrainedsinglelinkageregions) | Cuts the heaviest edges of the contiguity-constrained single-linkage tree to reach a per-frame region count. Compose the minimum spanning tree with SKATER for the SSD-based REDCAP partition. |
 | `gpu-spatial-analysis` | `GPUGroupConvexHull` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpugroupconvexhull) | Convex hull of every label group by Andrew's monotone chain, with an exact orientation predicate. It outlines clusters, hot regions and trajectory footprints. |
 | `gpu-spatial-analysis` | `GPUGroupGeometry` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpugroupgeometry) | Per-label geometry summaries over a `uint32` label column: bounds, mean and weighted center, medoid, standard deviational ellipse, count. It is the "cluster, then describe it" step after `GPUDBSCAN` or any classifier. |
 | `gpu-spatial-analysis` | `GPUHDBSCAN` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuhdbscan) | HDBSCAN density clustering of planar points, fully on the GPU, matching scikit-learn's `HDBSCAN` with its defaults (`cluster_selection_method='eom'`, `allow_single_cluster=False`, `cluster_selection_epsilon=0`, Euclidean metric) up to a relabeling of the clusters. |
@@ -1231,7 +1242,6 @@ the operation forms reference above.
 | `gpu-spatial-analysis` | `GPUMaxPRegions` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpumaxpregions) | Parallel multi-seed Max-P regionalization. |
 | `gpu-spatial-analysis` | `GPUPickRegionMask` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuregionstatistics) | Converts a capacity-bounded index-picking region result into a deduplicated source-aligned 0/1 mask. The application adds `GPUIndexPickingTarget.addRegionPass` before this contributor; the graph orders the two through the hazard on `picks`. |
 | `gpu-spatial-analysis` | `GPUPopulationSupportAlignment` | [Contract](./gpu-spatial-analysis/landscape-ecology.md#gpupopulationsupportalignment) | Exact support-ID alignment using two sort/index joins and parallel status reductions. |
-| `gpu-spatial-analysis` | `GPURedcapSingleLinkage` | [Contract](./gpu-spatial-analysis/geographical-detector-redcap-entropy.md#redcap-single-linkage-gpuredcapsinglelinkage) | Contiguity-constrained single-linkage clustering: the single-linkage dendrogram of the contiguity graph cut at `k` regions, the region count chosen per frame. This is the first step of first-order single-linkage REDCAP (Guo 2008), the tree, with a different second step, so it is not the REDCAP partition (see "What this is not"). |
 | `gpu-spatial-analysis` | `GPURegionMask` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuregionstatistics) | Writes a 0/1 source-aligned mask of points inside a per-frame rectangle or even-odd lasso polygon, in world space or in screen pixels through a view-projection transform. |
 | `gpu-spatial-analysis` | `GPURegionPartitionEvaluation` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuspatialweightsminimumspanningtree-gpuskaterregions-and-gpuregionpartitionevaluation) | Evaluates a region partition on any label column: within-region and between-region sum of squares, the pseudo-F (Calinski-Harabasz) statistic, region sizes and a contiguity-graph boundary measure. |
 | `gpu-spatial-analysis` | `GPURegionStatistics` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuregionstatistics) | Selects points inside a per-frame rectangle, circle, lasso, or pick region and reduces them into counts, value statistics, a histogram, and stable selected IDs. |
@@ -1244,6 +1254,10 @@ the operation forms reference above.
 | `gpu-spatial-analysis` | `GPUZonalStatistics` | [Contract](./gpu-spatial-analysis/operators-statistics.md#gpuzonalstatistics) | Choropleth aggregation: joins points to features and reduces optional per-point values and weights into per-feature statistics, all on the GPU. |
 
 #### Spatial models
+
+The `advanced-spatial-models` opportunity links to the `spatial-inference-and-validation` family
+for the available SUR and probit operators. Remaining work includes small-sample SUR inference
+and constrained spatial maximum-likelihood probit.
 
 | Entry | Exports | Reference | Input or calculation |
 | --- | --- | --- | --- |
@@ -1449,7 +1463,7 @@ with their related task groups.
 
 - ["GPU Spatial Analysis: Spatial statistics"](./gpu-spatial-analysis/operators-statistics.md)
 - [GPUQuantileLISA](./gpu-spatial-analysis/quantile-lisa.md)
-- [Geographical detector, REDCAP, spatial entropy and the contiguity-order correlogram](./gpu-spatial-analysis/geographical-detector-redcap-entropy.md)
+- [Geographical detector, constrained single linkage, spatial entropy and the contiguity-order correlogram](./gpu-spatial-analysis/geographical-detector-redcap-entropy.md)
 - [Colocation quotient, local category dependence and adaptive-bandwidth density](./gpu-spatial-analysis/colocation-category-dependence-adaptive-density.md)
 - [Conditional LOSH residual inference](./gpu-spatial-analysis/losh-residual-permutation.md)
 - [GPUDorlingCartogram](./gpu-spatial-analysis/gpu-dorling-cartogram.md)

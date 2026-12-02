@@ -609,7 +609,7 @@ function createHorizonFixture(
         negativeOpenness: buffers.negativeOpenness
           ? importGraphBuffer(graph, 'negative', buffers.negativeOpenness, 'float32', pixelCount)
           : undefined,
-        outputValidity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', pixelCount)
+        validity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', pixelCount)
       }
     })
   );
@@ -1158,7 +1158,7 @@ async function runExtendedHorizon(
           'float32',
           pixelCount
         ),
-        outputValidity: importGraphBuffer(graph, 'validity', outputs.validity, 'uint32', pixelCount)
+        validity: importGraphBuffer(graph, 'validity', outputs.validity, 'uint32', pixelCount)
       }
     })
   );

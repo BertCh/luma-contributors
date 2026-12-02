@@ -790,13 +790,13 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     domain: 'spatial-models',
     stage: 'infer',
     summary:
-      'Potential extensions include time-effects and dynamic panels, SUR, probit and full multiscale post-selection inference.',
+      'Remaining gaps include dynamic panels, small-sample SUR inference, constrained spatial maximum-likelihood probit and full multiscale post-selection inference.',
     inputs: ['attributes', 'points', 'spatial-weights', 'parameters'],
     outputs: ['attributes', 'summary'],
     coordinateModels: ['planar', 'topological'],
     outputBound: 'fixed-sized',
     operators: [],
-    relatedCapabilities: ['spatial-regression'],
+    relatedCapabilities: ['spatial-regression', 'spatial-inference-and-validation'],
     limitation:
       'Pooled spatial-lag panels, regime OLS and bounded multiscale backfitting are available in local-panel-and-regime-regression. Further estimators require distinct inference and validation contracts.'
   }

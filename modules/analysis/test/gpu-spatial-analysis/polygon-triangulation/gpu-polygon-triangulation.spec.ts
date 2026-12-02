@@ -69,9 +69,13 @@ it('review Rule 1: middleInside decides the diagonal parity with the exact SoS r
   const source = getEarcutSource();
   expect(() => new WgslReflect(source)).not.toThrow();
   const middleInside = getFunctionBody(source, 'middleInside');
-  // Exact parity: orientOf (the kernel's existing orientSign wrapper) plus the helper's SoS side.
-  expect(middleInside).toContain('sosPointSide(orientOf(');
-  expect(middleInside).toContain('>= middle.y');
+  // Both orientation paths use the same SoS side. A rounded midpoint gets the expanded
+  // determinant during the exact search, including the height correction at a vertex tie.
+  expect(middleInside).toContain('if (useExactMidpoint && rounded)');
+  expect(middleInside).toContain('getMidpointOrientation(edgeStart, edgeEnd, first, second)');
+  expect(middleInside).toContain('orientOf(edgeStart, edgeEnd, middle)');
+  expect(middleInside).toContain('sosPointSide(orientation, edgeStart, edgeEnd)');
+  expect(middleInside).toContain('edgeStart.y == middle.y && heightOrder >= 0');
   // The old f32 division crossing is gone.
   expect(middleInside).not.toMatch(/\) \/ \(edgeEnd\.y - edgeStart\.y\)/);
   // No new orientSign call site: the existing wrappers and ringWinding call it, and the helper's

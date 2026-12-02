@@ -28,7 +28,7 @@ import {
   GPUSpatialWeightsMinimumSpanningTree,
   GPU_MINIMUM_SPANNING_TREE_STATUS_LAYOUT
 } from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-spatial-weights-minimum-spanning-tree';
-import {GPURedcapSingleLinkage} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+import {GPUConstrainedSingleLinkageRegions} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {validateSpatialOutputViews} from '../../../src/gpu-spatial-analysis/spatial-clustering/spatial-output-validation';
 
@@ -88,7 +88,7 @@ it('rejects output aliases in DBSCAN, k-means, HDBSCAN, REDCAP, regionalization 
     };
     expect(
       () =>
-        new GPURedcapSingleLinkage({
+        new GPUConstrainedSingleLinkageRegions({
           weights,
           values: view('float32', 8),
           parameters: view('uint32', 1),
@@ -404,7 +404,7 @@ it('accepts disjoint REDCAP and HDBSCAN outputs sharing an aligned binding prefi
       length: 1,
       byteOffset: 32
     });
-    const redcap = new GPURedcapSingleLinkage({
+    const redcap = new GPUConstrainedSingleLinkageRegions({
       weights: {
         offsets: view('uint32', 9),
         neighbors: view('uint32', 8),
@@ -421,7 +421,7 @@ it('accepts disjoint REDCAP and HDBSCAN outputs sharing an aligned binding prefi
     });
     expect(
       () =>
-        new GPURedcapSingleLinkage({
+        new GPUConstrainedSingleLinkageRegions({
           ...redcap.props,
           output: {
             ...redcap.props.output,
@@ -478,7 +478,7 @@ it('preflights REDCAP and partition input STORAGE usage and aligned ranges befor
       byteOffset: 64
     });
     const contributors = [
-      new GPURedcapSingleLinkage({
+      new GPUConstrainedSingleLinkageRegions({
         values,
         parameters: view('uint32', 1),
         weights: {

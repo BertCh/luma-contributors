@@ -108,3 +108,54 @@ for (const role of ['rows', 'columns'] as const)
       }
     });
   }
+
+it('captures a shared inherited completeness getter once and reads its word on every submission', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const memory = createCPUGraphMemory();
+  try {
+    const offsets = createTransientView(graph, 'offsets', 'uint32', 2);
+    const neighbors = createTransientView(graph, 'neighbors', 'uint32', 1);
+    const weights = createTransientView(graph, 'weights', 'float32', 1);
+    const complete = createTransientView(graph, 'complete', 'uint32', 1);
+    const demand = createTransientView(graph, 'demand', 'float32', 1);
+    const supply = createTransientView(graph, 'supply', 'float32', 1);
+    const accessibility = createTransientView(graph, 'accessibility', 'float32', 1);
+    const ratios = createTransientView(graph, 'ratios', 'float32', 1);
+    let reads = 0;
+    class Status {
+      get complete() {
+        reads++;
+        return complete;
+      }
+    }
+    const handle = {offsets, neighbors, weights, status: new Status()};
+    memory.write(offsets, Uint32Array.of(0, 1));
+    memory.write(neighbors, Uint32Array.of(0));
+    memory.write(weights, Float32Array.of(1));
+    memory.write(demand, Float32Array.of(1));
+    memory.write(supply, Float32Array.of(1));
+    memory.write(complete, Uint32Array.of(0));
+    const contributor = new GPUCatchmentAccessibility({
+      method: '3sfca',
+      demand,
+      supply,
+      facilityWeights: handle,
+      demandWeights: handle,
+      output: {accessibility, ratios}
+    });
+    expect(contributor.props.facilityWeights.status?.complete).toBe(complete);
+    expect(contributor.props.facilityWeights).toBe(contributor.props.demandWeights);
+    const nodes = contributor.getCommandNodes(graph);
+    executeCommandNodesOnCPU(nodes, memory);
+    expect(memory.readFloat32(accessibility)[0]).toBeNaN();
+    expect(memory.readFloat32(ratios)[0]).toBeNaN();
+    memory.write(complete, Uint32Array.of(1));
+    executeCommandNodesOnCPU(nodes, memory);
+    expect(memory.readFloat32(accessibility)[0]).toBe(1);
+    expect(memory.readFloat32(ratios)[0]).toBe(1);
+    expect(reads).toBe(1);
+  } finally {
+    device.destroy();
+  }
+});

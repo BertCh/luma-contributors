@@ -103,7 +103,7 @@ function createCellProps(graph: GPUCommandGraph): GPUNetworkIsochronesProps {
       tableCapacity: 3,
       table: {
         cells: createTransientView(graph, 'table-cells', 'uint32x2', 2),
-        counts: createTransientView(graph, 'table-counts', 'uint32', 2),
+        rowCount: createTransientView(graph, 'table-counts', 'uint32', 2),
         status: {
           count: createTransientView(graph, 'table-count', 'uint32', 1),
           overflow: createTransientView(graph, 'table-overflow', 'uint32', 1),

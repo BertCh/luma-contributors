@@ -164,7 +164,7 @@ export type GPUMultiScaleReliefOutput = TerrainAtLeastOne<{
   /** Optional relief per pixel, in elevation units times exaggeration, NaN where invalid. */
   relief?: GraphDataView<'float32'>;
   /** Optional per-pixel 1 where the center elevation is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
 }>;
 
 /**
@@ -267,21 +267,15 @@ export class GPUMultiScaleRelief implements GPUCommandNodeProducer, GPURasterHal
       ? Math.max(...this.lastGroundRadius.maximumRadius)
       : this.radii.lastRadius;
     validateReliefMeanFilter(id, props.quantum ?? GPU_RELIEF_DEFAULT_QUANTUM);
-    if (!output.relief && !output.outputValidity) {
+    if (!output.relief && !output.validity) {
       throw new Error(`${id} requires at least one output`);
     }
     validateTerrainIlluminationView(id, 'output.relief', output.relief, 'float32', pixelCount);
-    validateTerrainIlluminationView(
-      id,
-      'output.outputValidity',
-      output.outputValidity,
-      'uint32',
-      pixelCount
-    );
+    validateTerrainIlluminationView(id, 'output.validity', output.validity, 'uint32', pixelCount);
     validateRasterParameters(id, props.parameters, GPU_MULTI_SCALE_RELIEF_PARAMETER_LENGTH);
     validateRasterBuffersDistinct(
       id,
-      [output.relief, output.outputValidity],
+      [output.relief, output.validity],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
   }
@@ -302,11 +296,7 @@ export class GPUMultiScaleRelief implements GPUCommandNodeProducer, GPURasterHal
     const {output} = props;
     const {width, height} = props.grid;
     validateRasterBandBelongsToGraph(id, graph, props.elevation, []);
-    validateGraphViewsBelongToGraph(id, graph, [
-      props.parameters,
-      output.relief,
-      output.outputValidity
-    ]);
+    validateGraphViewsBelongToGraph(id, graph, [props.parameters, output.relief, output.validity]);
     const pixelCount = width * height;
     validateReliefMeanFilterRadius(id, graph.device, pixelCount, this.requiredHalo);
     const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
@@ -353,10 +343,10 @@ export class GPUMultiScaleRelief implements GPUCommandNodeProducer, GPURasterHal
     const target =
       output.relief ?? createTransientView(graph, `${id}-relief`, 'float32', pixelCount);
     bindings.push({name: 'relief', view: target, type: 'f32', access: 'read_write'});
-    if (output.outputValidity) {
+    if (output.validity) {
       bindings.push({
         name: 'validityValues',
-        view: output.outputValidity,
+        view: output.validity,
         type: 'u32',
         access: 'read_write'
       });
@@ -376,7 +366,7 @@ const SCALE_COUNT: f32 = ${radii.lastIndex - radii.firstIndex}.0;`,
   let fineValue = ${fine ? 'fine[fineOffset + index]' : '0.0'};
   let value = settings[settingsOffset] * (coarseValue - fineValue) / SCALE_COUNT;
   relief[reliefOffset + index] = select(getQuietNaN(index), value, isValid);
-  ${output.outputValidity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
+  ${output.validity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
       })
     );
     return nodes;

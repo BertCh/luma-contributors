@@ -31,15 +31,15 @@ it('B1 particle state and sentinel offsets support staging readback', () => {
   }
 });
 
-it('B3 the twelve-word LIC packet retains world-frame origins', () => {
+it('B3 the LIC packet retains world-frame origins', () => {
   expect(
     Array.from(
-      getGPULineIntegralConvolutionParameterValues({
-        fieldPlacement: {origin: [100, 200], cellSize: [2, 3]},
-        outputPlacement: {origin: [102, 203], cellSize: [2, 3]}
-      })
+      getGPULineIntegralConvolutionParameterValues(
+        {fieldPlacement: {origin: [100, 200], cellSize: [2, 3]}},
+        {width: 2, height: 2, affine: [2, 0, 102, 0, 3, 203], pixelInterpretation: 'area'}
+      )
     )
-  ).toEqual([100, 200, 2, 3, 102, 203, 2, 3, 0.5, 0, 0, 0]);
+  ).toEqual([100, 200, 2, 3, 102, 203, 2, 3, 0.5, 0, 0, 0, 0, 0, 6, 0]);
 });
 
 it('S1 default spawn far corners are computed in the rebased frame', () => {
@@ -86,7 +86,7 @@ it('S2 exported settings require named placements', () => {
     [
       'flow-texture/line-integral-convolution-parameters.ts',
       'GPULineIntegralConvolutionSettings',
-      ['fieldPlacement', 'outputPlacement']
+      ['fieldPlacement']
     ],
     [
       'flow-texture/streamlines-parameters.ts',
@@ -123,7 +123,7 @@ it('S2 exported settings require named placements', () => {
 it('S2 packer input types require every placement and reader types expose origins', () => {
   // These checks also enter the lead's test typecheck; no compiler is launched in this stream.
   const checkRejectedInputs = () => {
-    // @ts-expect-error field and output placement are mandatory.
+    // @ts-expect-error the field placement and output grid are mandatory.
     getGPULineIntegralConvolutionParameterValues({});
     // @ts-expect-error a particle field placement is mandatory.
     getGPUParticleAdvectionParameterValues({timeStep: 1}, [1, 1]);
@@ -136,7 +136,7 @@ it('S2 packer input types require every placement and reader types expose origin
     });
     // @ts-expect-error both a field and occupancy placement are mandatory.
     getGPUStreamlinesParameterValues({stepLength: 1});
-    // @ts-expect-error specifying only the field leaves the output placement absent.
+    // @ts-expect-error specifying only the field leaves the output grid absent.
     getGPULineIntegralConvolutionParameterValues({
       fieldPlacement: {origin: [0, 0], cellSize: [1, 1]}
     });
@@ -149,11 +149,6 @@ it('S2 packer input types require every placement and reader types expose origin
   void checkRejectedInputs;
   const readPlacementOrigins = (
     settings: import('../../../src/raster-analysis/flow-texture/line-integral-convolution-parameters').GPULineIntegralConvolutionSettings
-  ) => settings.fieldPlacement.origin[0] + settings.outputPlacement.origin[0];
-  expect(
-    readPlacementOrigins({
-      fieldPlacement: {origin: [100, 200], cellSize: [2, 3]},
-      outputPlacement: {origin: [102, 203], cellSize: [2, 3]}
-    })
-  ).toBe(202);
+  ) => settings.fieldPlacement.origin[0];
+  expect(readPlacementOrigins({fieldPlacement: {origin: [100, 200], cellSize: [2, 3]}})).toBe(100);
 });

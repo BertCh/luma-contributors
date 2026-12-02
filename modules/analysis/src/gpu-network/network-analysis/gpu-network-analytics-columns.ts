@@ -11,6 +11,10 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {createMaskedWeakComponentNodes} from '../../analysis-core/kernels/masked-weak-components';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -36,7 +40,8 @@ export type GPUNetworkAnalyticsColumn<Format extends 'uint32' | 'float32'> = {
   output: GraphDataView<Format>;
   /**
    * Optional caller-owned column holding `(value - min) / (max - min)`, or 0 when
-   * `max <= min`. Adding it schedules a GPU min/max reduction. Any graph view of one packed
+   * `max <= min`. For large uint32 values, differences are computed before float32 conversion.
+   * Adding it schedules a GPU min/max reduction. Any graph view of one packed
    * `float32` row per node.
    */
   normalized?: GraphDataView<'float32'>;
@@ -92,6 +97,44 @@ export type GPUNetworkAnalyticsColumnsProps = {
   };
 };
 
+function snapshotNetworkAnalyticsColumnsProps(originalProps: GPUNetworkAnalyticsColumnsProps) {
+  const props = captureConstructionFields(originalProps, [
+    'id',
+    'topology',
+    'reverseTopology',
+    'degree',
+    'inDegree',
+    'components'
+  ]);
+  const {topology, reverseTopology, degree, inDegree} = props;
+  const components =
+    props.components &&
+    captureConstructionFields(props.components, ['output', 'maximumIterations', 'status']);
+  const status =
+    components?.status &&
+    captureWritableStatusFields(
+      props.id ?? 'network-analytics-columns',
+      components.status,
+      ['converged'],
+      'components.status'
+    );
+  const columnFields = ['output', 'normalized', 'extent'] as const;
+  return Object.freeze({
+    ...props,
+    topology:
+      topology &&
+      captureConstructionFields(topology, ['offsets', 'neighbors', 'weights', 'nodePositions']),
+    ...(reverseTopology && {
+      reverseTopology: captureConstructionFields(reverseTopology, ['offsets', 'neighbors'])
+    }),
+    ...(degree && {degree: captureConstructionFields(degree, columnFields)}),
+    ...(inDegree && {inDegree: captureConstructionFields(inDegree, columnFields)}),
+    ...(components && {
+      components: status ? Object.freeze({...components, status}) : components
+    })
+  });
+}
+
 type AnalyticsAlgorithm = {
   getNodes<Parameters>(graph: GPUCommandGraph<Parameters>): GPUCommandNode<Parameters>[];
 };
@@ -130,13 +173,14 @@ type AnalyticsMetric = {
 export class GPUNetworkAnalyticsColumns implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
-  /** Validated properties. */
-  readonly props: GPUNetworkAnalyticsColumnsProps;
+  /** Validated construction snapshot. */
+  readonly props: ReturnType<typeof snapshotNetworkAnalyticsColumnsProps>;
   /** Number of nodes, `topology.offsets.length - 1`. */
   readonly nodeCount: number;
   private readonly metrics: readonly AnalyticsMetric[];
 
-  constructor(props: GPUNetworkAnalyticsColumnsProps) {
+  constructor(originalProps: GPUNetworkAnalyticsColumnsProps) {
+    const props = snapshotNetworkAnalyticsColumnsProps(originalProps);
     this.id = props.id ?? 'network-analytics-columns';
     this.props = props;
     const {id} = this;
@@ -164,7 +208,7 @@ export class GPUNetworkAnalyticsColumns implements GPUCommandNodeProducer {
     }
     validateCapacity(
       id,
-      'components iterations',
+      'components.maximumIterations (label propagation iterations)',
       props.components?.maximumIterations ?? 32,
       1,
       1024
@@ -277,6 +321,15 @@ export class GPUNetworkAnalyticsColumns implements GPUCommandNodeProducer {
       );
       if (!metric.normalized) continue;
       const elementType = metric.format === 'uint32' ? 'u32' : 'f32';
+      // Up to 2^24, all endpoints and their differences are exactly representable in float32.
+      const largeIntegerNormalization =
+        elementType === 'u32'
+          ? `if (highest > 16777216u) {
+    if (highest > lowest) {
+      scaled = f32(raw[rawOffset + index] - lowest) / f32(highest - lowest);
+    }
+  } else `
+          : '';
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
           id: `${id}-${metric.step}-normalize`,
@@ -288,12 +341,15 @@ export class GPUNetworkAnalyticsColumns implements GPUCommandNodeProducer {
             {name: 'normalized', view: metric.normalized, type: 'f32', access: 'read_write'}
           ],
           invocationCount: nodeCount,
-          body: `let lowest = f32(extent[extentOffset]);
-  let highest = f32(extent[extentOffset + 1u]);
-  let range = highest - lowest;
+          body: `let lowest = extent[extentOffset];
+  let highest = extent[extentOffset + 1u];
   var scaled = 0.0;
-  if (range > 0.0) {
-    scaled = (f32(raw[rawOffset + index]) - lowest) / range;
+  ${largeIntegerNormalization}{
+    let lowestFloat = f32(lowest);
+    let range = f32(highest) - lowestFloat;
+    if (range > 0.0) {
+      scaled = (f32(raw[rawOffset + index]) - lowestFloat) / range;
+    }
   }
   normalized[normalizedOffset + index] = scaled;`
         })
@@ -380,7 +436,9 @@ const SLOT_CAPACITY: u32 = ${adjacency.neighbors.length}u;`,
 }
 
 /** Returns every graph view referenced by the props. */
-function getViews(props: GPUNetworkAnalyticsColumnsProps): (GraphDataView | undefined)[] {
+function getViews(
+  props: ReturnType<typeof snapshotNetworkAnalyticsColumnsProps>
+): (GraphDataView | undefined)[] {
   return [
     props.topology.offsets,
     props.topology.neighbors,

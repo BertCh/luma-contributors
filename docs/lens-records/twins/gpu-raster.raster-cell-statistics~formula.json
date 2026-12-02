@@ -13,7 +13,7 @@
     "value": "3/3"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-raster.raster-cell-statistics.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{mean}{\\mu}=\\frac{\\term{sum}{\\sum_{\\ell\\in V} x_\\ell}}{\\max(\\term{count}{|V|},1)}\\quad(|V|=2;\\ \\text{otherwise NaN})</pre><p class=\"lens-ascii\">Mean output: count valid layers (NaN and optional sentinel excluded), sum in layer order, mean = sum/max(count,1); write mean only when count &gt;= max(1,minimumValidCount) and (noDataPolicy is ignore or count == layerCount), otherwise NaN. Here two reflectance layers, propagate, minimumValidCount=2; DN 0 is uploaded as NaN and valid DN is scaled by 0.0001.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-cell-statistics-compiled:raster-cell-statistics-moments\" data-value=\"mean\">mean · output · meanOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-cell-statistics-compiled:raster-cell-statistics-moments\" data-value=\"sum\">sum · intermediate · sum</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-cell-statistics-compiled:raster-cell-statistics-moments\" data-value=\"count\">count · intermediate · count</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-raster.raster-cell-statistics.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{mean}{\\mu}=\\frac{\\term{sum}{\\sum_{\\ell\\in V} x_\\ell}}{\\max(\\term{count}{|V|},1)}\\quad(|V|=2;\\ \\text{otherwise NaN})</pre><p class=\"lens-ascii\">Mean output: count valid layers (NaN and optional sentinel excluded), sum in layer order, mean = sum/max(count,1); write mean only when count &gt;= max(1,minimumValidCount) and (noDataPolicy is ignore or count == layerCount), otherwise NaN. Here two reflectance layers, propagate, minimumValidCount=2; DN 0 is uploaded as NaN and valid DN is scaled by 0.0001.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-cell-statistics-compiled:raster-cell-statistics-moments\" data-value=\"gpu-raster-raster-cell-statistics-compiled:raster-cell-statistics-moments\" data-symbol-id=\"mean\">mean · output · meanOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-cell-statistics-compiled:raster-cell-statistics-moments\" data-value=\"gpu-raster-raster-cell-statistics-compiled:raster-cell-statistics-moments\" data-symbol-id=\"sum\">sum · intermediate · sum</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-raster-cell-statistics-compiled:raster-cell-statistics-moments\" data-value=\"gpu-raster-raster-cell-statistics-compiled:raster-cell-statistics-moments\" data-symbol-id=\"count\">count · intermediate · count</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -61,8 +61,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:19.028Z",
-    "runId": "run-7c0b1c50",
+    "date": "2026-12-02T09:39:44.383Z",
+    "runId": "run-fbbf0388",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -70,7 +70,7 @@
     ]
   },
   "state": {
-    "runId": "run-7c0b1c50",
+    "runId": "run-fbbf0388",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

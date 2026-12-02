@@ -222,9 +222,9 @@ it('R6 permits convergence in the second host-controlled GPU-gated batch', async
   expect(row).not.toContain('without host readback/submission');
 });
 
-it('R7 scopes the missing size floor to direct REDCAP and preserves the SSD-route floor', () => {
+it('R7 scopes the missing size floor to the direct single-linkage cut and preserves the SSD-route floor', () => {
   const row = readRoadmapRow('STX-08', 'Spatiotemporal and platform');
-  expect(row).toContain('GPURedcapSingleLinkage');
+  expect(row).toContain('size floor is missing on the direct contributor');
   expect(row).toContain('minimumRegionSize');
   expect(row).toContain('both sides');
   expect(row).toContain('direct contributor');

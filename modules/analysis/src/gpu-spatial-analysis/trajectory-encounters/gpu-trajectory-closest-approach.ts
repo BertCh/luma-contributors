@@ -18,16 +18,22 @@ import {
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import {createFillNode, createPublishNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {createSaturatedScanTotalNodes} from '../../analysis-core/kernels/scan-total';
 import {
   validateCapacity,
-  validateCompactOutput,
   validateGraphOutputsDisjointFromInputs,
   validateGPUStorageBindingByteLength,
   validateGraphViewsBelongToGraph,
-  validateSinglePackedView
+  validateRequirement,
+  validateSinglePackedView,
+  validateWritableBuffersDisjointFromReadOnly
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUTrajectoryGeometryFields} from '../../analysis-core/contracts/index';
 import {
@@ -53,7 +59,8 @@ import {
 } from './closest-approach-kernels';
 import {
   getKeyBitCount,
-  resolveGPUTrajectoryTemporalContext
+  resolveGPUTrajectoryTemporalContext,
+  snapshotTrajectoryTemporalContext
 } from '../trajectory-analysis/trajectory-common';
 
 /** Spatial contexts supported by this distance-measuring operation. */
@@ -130,7 +137,7 @@ export type GPUTrajectoryClosestApproachProps = GPUTrajectoryGeometryFields & {
    */
   distance: GraphDataView<'float32'>;
   /**
-   * Optional per-frame gap limit, one float32 row in the timestamps' unit. A segment whose
+   * Optional per-frame gap limit, read from the first float32 row in the timestamps' unit. A segment whose
    * duration is longer than the limit is not linear motion and is skipped (it adds no hits and no
    * cell entries, so a long gap cannot raise `entryOverflow`); a duration equal to the limit is
    * still bridged. Omitted or 0 means no limit.
@@ -160,15 +167,15 @@ export type GPUTrajectoryClosestApproachProps = GPUTrajectoryGeometryFields & {
 };
 
 /**
- * Exact encounters between trajectories, the MobilityDB `tdwithin` / `nearestApproachDistance`
+ * Continuous-time encounters between trajectories, the MobilityDB `tdwithin` / `nearestApproachDistance`
  * question on the raw samples: tracks move linearly between their samples, and two tracks are an
  * encounter while their positions at the same instant are at most `distance` apart.
  *
  * Unlike the clock (bucket) mode of `GPUTrajectoryEncounters` and `addClockEncounters`, which
  * compares positions only at shared bucket instants and misses tracks that pass each other between
  * buckets, this solves the closest point of approach of every pair of overlapping segments.
- * Use the clock mode as a fast preview over resampled tables, and this contributor for the exact
- * answer.
+ * Use the clock mode as a fast preview over resampled tables, and this contributor to test the
+ * motion between samples.
  *
  * Composition: one kernel turns every sample row into a segment to the next sample of its track
  * with a space-time box (`x`, `y` padded by half the distance, time measured from row 0), counts
@@ -181,10 +188,11 @@ export type GPUTrajectoryClosestApproachProps = GPUTrajectoryGeometryFields & {
  * roots of `|D + V tau|^2 = distance^2`. Hits are sorted by `(track, partner, enter time)`, runs
  * are compacted with `GPUCompaction`, and reduction kernels write the per-pair minimum distance,
  * its time, the first enter time and the total time within the distance. Times are measured from
- * a segment's own start row, so `uint32x2` word timestamps stay exact until the final f32
- * difference. Only the candidate boxes measure time from row 0 as a float32; each box is padded by
- * `1e-6` of that time (eight times the two float32 roundings involved), so rounding there can add
- * candidates but cannot drop a pair, and the pair test itself does not use those times.
+ * a segment's own start row using timestamp differences. The candidate boxes use float32 times
+ * relative to row 0 with padding to account for rounding. The pair test and published times also
+ * use float32 arithmetic. Large coordinate or time spans can lose short overlaps or small
+ * separations, and rounding the published entry and exit times can erase a short duration.
+ * See the roadmap for the known extreme-magnitude cases.
  *
  * Bounds: `entryCapacity` (cell entries) and `hitCapacity` (segment-pair hits) are scratch
  * capacities reported in `output.status`; `output.pairs.status.overflow` reports the pair capacity.
@@ -200,10 +208,73 @@ export class GPUTrajectoryClosestApproach implements GPUCommandNodeProducer {
   readonly trackCount: number;
 
   constructor(input: GPUTrajectoryClosestApproachProps) {
-    this.id = input.id ?? 'trajectory-closest-approach';
-    const props = input;
+    const fields = captureConstructionFields(input, [
+      'id',
+      'positions',
+      'timestamps',
+      'trackOffsets',
+      'spatialContext',
+      'temporalContext',
+      'mask',
+      'distance',
+      'maximumGap',
+      'cellSize',
+      'timeCellSize',
+      'entryCapacity',
+      'hitCapacity',
+      'output'
+    ]);
+    const id = fields.id ?? 'trajectory-closest-approach';
+    const {pairs: declaredPairs, status: declaredStatus} = captureConstructionFields(
+      fields.output,
+      ['pairs', 'status']
+    );
+    validateRequirement(id, Boolean(declaredPairs), 'output.pairs is required');
+    const {status: declaredPairStatus, ...columns} = captureConstructionFields(declaredPairs, [
+      'ids',
+      'partners',
+      'minimumDistances',
+      'closestTimes',
+      'firstTimes',
+      'durations',
+      'status'
+    ]);
+    validateRequirement(
+      id,
+      Boolean(declaredPairStatus) && typeof declaredPairStatus === 'object',
+      'output.pairs.status must contain count and overflow uint32 views',
+      {
+        code: 'MISSING_PROP',
+        path: 'output.pairs.status',
+        received: declaredPairStatus,
+        expected: {required: ['count', 'overflow']}
+      }
+    );
+    validateRequirement(id, Boolean(declaredStatus), 'output.status is required');
+    const props = {
+      ...fields,
+      spatialContext:
+        fields.spatialContext && snapshotConstructionSpatialContext(fields.spatialContext),
+      temporalContext: snapshotTrajectoryTemporalContext(fields.temporalContext),
+      output: {
+        pairs: {
+          ...columns,
+          status: captureWritableStatusFields(
+            id,
+            declaredPairStatus,
+            ['count', 'overflow', 'candidateOverflow', 'requiredCount'],
+            'output.pairs.status'
+          )
+        },
+        status: captureWritableStatusFields(id, declaredStatus, [
+          'entryOverflow',
+          'hitOverflow',
+          'candidateOverflow'
+        ])
+      }
+    };
+    this.id = id;
     this.props = props;
-    const {id} = this;
     this.spatialContext = resolveGPUSpatialContext(
       id,
       props.spatialContext,
@@ -231,6 +302,11 @@ export class GPUTrajectoryClosestApproach implements GPUCommandNodeProducer {
     }
     if (props.maximumGap) {
       validateSinglePackedView(props.maximumGap, ['float32'], `${id} maximumGap`);
+      validateRequirement(
+        id,
+        props.maximumGap.length >= 1,
+        'maximumGap must contain at least one row'
+      );
     }
     resolveGPUTrajectoryTemporalContext(id, props.timestamps, props.temporalContext);
     for (const [name, value] of [
@@ -256,20 +332,24 @@ export class GPUTrajectoryClosestApproach implements GPUCommandNodeProducer {
       TRAJECTORY_MAXIMUM_CANDIDATE_CAPACITY
     );
     const {pairs, status} = props.output;
-    validateCompactOutput(id, pairs);
-    for (const [name, view] of [
-      ['status.entryOverflow', status.entryOverflow],
-      ['status.hitOverflow', status.hitOverflow],
-      ['status.candidateOverflow', status.candidateOverflow]
+    for (const [path, view, required] of [
+      ['output.status.entryOverflow', status.entryOverflow, true],
+      ['output.status.hitOverflow', status.hitOverflow, true],
+      ['output.status.candidateOverflow', status.candidateOverflow, false],
+      ['output.pairs.status.count', pairs.status.count, true],
+      ['output.pairs.status.overflow', pairs.status.overflow, true],
+      ['output.pairs.status.candidateOverflow', pairs.status.candidateOverflow, false],
+      ['output.pairs.status.requiredCount', pairs.status.requiredCount, false]
     ] as const) {
-      if (view === undefined) {
-        continue;
-      }
-      validateSinglePackedView(view, ['uint32'], `${id} ${name}`);
-      if (view.length < 1) {
-        throw new Error(`${id} ${name} must hold one row`);
-      }
+      if (!required && view === undefined) continue;
+      validateRequirement(
+        id,
+        view?.format === 'uint32' && view.length === 1,
+        `${path} must contain exactly one uint32 row`
+      );
+      validateSinglePackedView(view, ['uint32'], `${id} ${path}`);
     }
+    validateSinglePackedView(pairs.ids, ['uint32'], {id, contributor: id}, 'output.pairs.ids');
     const capacity = pairs.ids.length;
     for (const [name, view, format] of [
       ['partners', pairs.partners, 'uint32'],
@@ -285,6 +365,18 @@ export class GPUTrajectoryClosestApproach implements GPUCommandNodeProducer {
         }
       }
     }
+    const publishWrites = {
+      'output.pairs.status.count': pairs.status.count,
+      'output.pairs.status.overflow': pairs.status.overflow,
+      'output.pairs.status.candidateOverflow': pairs.status.candidateOverflow,
+      'output.pairs.status.requiredCount': pairs.status.requiredCount
+    };
+    // Only publication reads a caller output. The other kernels that write outputs read scratch.
+    validateWritableBuffersDisjointFromReadOnly(id, publishWrites, {
+      'output.status.candidateOverflow': pairs.status.candidateOverflow
+        ? status.candidateOverflow
+        : undefined
+    });
     validateTrajectoryOutputRanges(this.id, this.props.output);
     validateTrajectoryWritableDispatches(id, [
       {ids: pairs.ids, partners: pairs.partners},
@@ -295,7 +387,7 @@ export class GPUTrajectoryClosestApproach implements GPUCommandNodeProducer {
         durations: pairs.durations
       },
       {...props.output.status},
-      {...pairs.status}
+      publishWrites
     ]);
     validateGraphOutputsDisjointFromInputs(id, this.getOutputs(), this.getInputs());
   }

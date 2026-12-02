@@ -4,7 +4,14 @@
 
 import type {GPUContributorOperationOutput} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  captureConstructionFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  snapshotTrajectoryTemporalContext,
+  validateTrajectoryTimeColumns
+} from '../trajectory-analysis/trajectory-common';
 import {
   GPUTrajectoryRestriction,
   type GPUTrajectoryRestrictionProps
@@ -51,16 +58,54 @@ export type TrajectoryRestrictionOperationProps = Pick<
   };
 };
 
-/** @internal Validate the array and operation forms' trajectory input names. */
-export function validateRestrictionInputNames(
-  id: string,
-  input: {timestamps: unknown; trackOffsets: unknown}
-): void {
-  validateRequirement(
-    id,
-    input.timestamps !== undefined && input.trackOffsets !== undefined,
-    'timestamps and trackOffsets are required'
-  );
+/** @internal Capture the compile-time options shared by both operation forms. */
+export function snapshotRestrictionOperationProps(
+  input: TrajectoryRestrictionOperationProps
+): TrajectoryRestrictionOperationProps {
+  const props = captureConstructionFields(input, [
+    'id',
+    'spatialContext',
+    'temporalContext',
+    'positions',
+    'timestamps',
+    'trackOffsets',
+    'timestampFormat',
+    'timeOrigin',
+    'parameters',
+    'rowCount',
+    'trackCount',
+    'pairs',
+    'pairwiseTracks',
+    'pairCapacity',
+    'compactCapacity',
+    'intervalsPerPair',
+    'polygonRingVertexCounts',
+    'timeBoundary',
+    'geometryBoundary',
+    'intervalsPerSegment',
+    'mergeIntervals',
+    'output'
+  ]);
+  return {
+    ...props,
+    spatialContext:
+      props.spatialContext && snapshotConstructionSpatialContext(props.spatialContext),
+    temporalContext: snapshotTrajectoryTemporalContext(props.temporalContext),
+    pairs: props.pairs && captureConstructionFields(props.pairs, ['first', 'second', 'count']),
+    pairwiseTracks: props.pairwiseTracks?.map(pair => [...pair] as const),
+    polygonRingVertexCounts: props.polygonRingVertexCounts?.slice(),
+    output: captureConstructionFields(props.output, [
+      'intervals',
+      'positions',
+      'status',
+      'relationships',
+      'compactIntervals',
+      'compactPositions',
+      'compactSources',
+      'compactStatus',
+      'compactSummary'
+    ])
+  };
 }
 
 /**
@@ -69,8 +114,9 @@ export function validateRestrictionInputNames(
  * The inherited empty-output adapter preserves zero-row tracks/pairs without padding graph values.
  */
 export class GPUTrajectoryRestrictionOperation extends GPUContributorOperation {
-  constructor(props: TrajectoryRestrictionOperationProps) {
-    validateRestrictionInputNames(props.id ?? 'trajectory-restriction', props);
+  constructor(input: TrajectoryRestrictionOperationProps) {
+    const props = snapshotRestrictionOperationProps(input);
+    validateTrajectoryTimeColumns(props.id ?? 'trajectory-restriction', props);
     const pairCount = props.pairs ? props.pairCapacity! : props.pairwiseTracks?.length;
     const intervalCount =
       pairCount === undefined
@@ -104,8 +150,8 @@ export class GPUTrajectoryRestrictionOperation extends GPUContributorOperation {
       id: props.id ?? 'trajectory-restriction',
       inputs: {
         sourcePositions: props.positions,
-        times: props.timestamps,
-        offsets: props.trackOffsets,
+        timestamps: props.timestamps,
+        trackOffsets: props.trackOffsets,
         parameters: props.parameters,
         ...(props.timeOrigin !== undefined ? {timeOrigin: props.timeOrigin} : {}),
         ...(props.pairs
@@ -123,11 +169,11 @@ export class GPUTrajectoryRestrictionOperation extends GPUContributorOperation {
           spatialContext: props.spatialContext,
           temporalContext: props.temporalContext,
           positions: getView('sourcePositions', 'float32x2'),
-          times:
+          timestamps:
             props.timestampFormat === 'uint32x2'
-              ? getView('times', 'uint32x2')
-              : getView('times', 'float32'),
-          offsets: getView('offsets', 'uint32'),
+              ? getView('timestamps', 'uint32x2')
+              : getView('timestamps', 'float32'),
+          trackOffsets: getView('trackOffsets', 'uint32'),
           parameters: getView('parameters', 'float32'),
           timeOrigin: props.timeOrigin !== undefined ? getView('timeOrigin', 'uint32') : undefined,
           pairwiseTracks: props.pairwiseTracks,

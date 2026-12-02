@@ -337,7 +337,7 @@ export type GPUHotSpotAnalysisRecipeProps = GPURecipeOverrides<
   },
   {
     /**
-     * The deduplicated study table (`cells`, `counts` = cover multiplicity, `status.count`, `status.overflow`).
+     * The deduplicated study table (`cells`, `rowCount` = cover multiplicity, `status.count`, `status.overflow`).
      * A supplied candidateOverflow is the joined table's source-loss destination; the raw study
      * aggregation retains a separate stage word.
      */
@@ -435,8 +435,8 @@ type GPUHotSpotAnalysisRecipeViews = {
   /** Rows of every per-cell output. */
   rowCount: number;
   /**
-   * Study table (points source only): `cells` are the sorted study-area cells, `counts` and
-   * `sumValues` the points joined onto them (0 for empty cells), `status.count` the occupied rows.
+   * Study table (points source only): `cells` are the sorted study-area cells, `rowCount` and
+   * `sum` describe the points joined onto them (0 for empty cells), `status.count` the occupied rows.
    */
   table?: GPUCellTable;
   /** Cell centers (points source only). */
@@ -593,7 +593,7 @@ export function addHotSpotAnalysisRecipe<Parameters>(
 }
 
 function snapshotHotSpotCellTable(table: ProvidedCellTable | undefined) {
-  const fields = captureConstructionFields(table ?? {}, ['cells', 'counts', 'sumValues', 'status']);
+  const fields = captureConstructionFields(table ?? {}, ['cells', 'rowCount', 'sum', 'status']);
   return Object.freeze({
     ...fields,
     status:
@@ -781,12 +781,12 @@ function declareHotSpotAnalysisRecipe<Parameters>(
         pointScratch.mask,
         pointScratch.pointKeys,
         studyProvided.cells,
-        studyProvided.counts,
-        studyProvided.sumValues,
+        studyProvided.rowCount,
+        studyProvided.sum,
         ...Object.values(studyProvided.status ?? {}),
         pointProvided.cells,
-        pointProvided.counts,
-        pointProvided.sumValues,
+        pointProvided.rowCount,
+        pointProvided.sum,
         ...Object.values(pointProvided.status ?? {}),
         ...Object.values(scratchWeights),
         ...Object.values(scratchWeightsStatus ? snapshotWeightsStatus(scratchWeightsStatus) : {})
@@ -1032,12 +1032,12 @@ function declareHotSpotAnalysisRecipe<Parameters>(
     );
     const studyTable: GPUCellTable = {
       cells: getOrCreateView(graph, `${id}-cells`, 'uint32x2', rowCount, studyProvided.cells),
-      counts: getOrCreateView(
+      rowCount: getOrCreateView(
         graph,
         `${id}-study-counts`,
         'uint32',
         rowCount,
-        studyProvided.counts
+        studyProvided.rowCount
       ),
       status: {
         count: getOrCreateView(graph, `${id}-count`, 'uint32', 1, studyProvided.status?.count),
@@ -1087,20 +1087,20 @@ function declareHotSpotAnalysisRecipe<Parameters>(
         pointCapacity,
         pointProvided.cells
       ),
-      counts: getOrCreateView(
+      rowCount: getOrCreateView(
         graph,
         `${id}-point-counts`,
         'uint32',
         pointCapacity,
-        pointProvided.counts
+        pointProvided.rowCount
       ),
-      sumValues: source.values
+      sum: source.values
         ? getOrCreateView(
             graph,
             `${id}-point-sum-values`,
             'float32',
             pointCapacity,
-            pointProvided.sumValues
+            pointProvided.sum
           )
         : undefined,
       status: {
@@ -1198,18 +1198,18 @@ function declareHotSpotAnalysisRecipe<Parameters>(
         bindings: [
           {name: 'studyCells', view: studyTable.cells, type: 'u32', access: 'read'},
           {name: 'pointCells', view: pointTable.cells, type: 'u32', access: 'read'},
-          {name: 'pointCounts', view: pointTable.counts, type: 'u32', access: 'read'},
-          ...(pointTable.sumValues
+          {name: 'pointCounts', view: pointTable.rowCount, type: 'u32', access: 'read'},
+          ...(pointTable.sum
             ? [
                 {
                   name: 'pointSums',
-                  view: pointTable.sumValues,
+                  view: pointTable.sum,
                   type: 'f32',
                   access: 'read'
                 } as const
               ]
             : []),
-          ...(pointTable.sumValues && pointTable.status.sumOverflow
+          ...(pointTable.sum && pointTable.status.sumOverflow
             ? [
                 {
                   name: 'sumOverflow',
@@ -1266,7 +1266,7 @@ function declareHotSpotAnalysisRecipe<Parameters>(
         variant: 'outside',
         bindings: [
           {name: 'pointCells', view: pointTable.cells, type: 'u32', access: 'read'},
-          {name: 'pointCounts', view: pointTable.counts, type: 'u32', access: 'read'},
+          {name: 'pointCounts', view: pointTable.rowCount, type: 'u32', access: 'read'},
           {name: 'pointCount', view: pointTable.status.count, type: 'u32', access: 'read'},
           {name: 'studyCells', view: studyTable.cells, type: 'u32', access: 'read'},
           {name: 'studyCount', view: studyTable.status.count, type: 'u32', access: 'read'},
@@ -1448,8 +1448,8 @@ ${quadbinDensity ? getQuadbinAreaWGSL() : ''}`,
 
     table = {
       cells: studyTable.cells,
-      counts: joinedCounts,
-      sumValues: joinedSums,
+      rowCount: joinedCounts,
+      sum: joinedSums,
       status: {
         ...studyTable.status,
         candidateOverflow: joinedCandidateOverflow,

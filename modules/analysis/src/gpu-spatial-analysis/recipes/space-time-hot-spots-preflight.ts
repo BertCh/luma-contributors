@@ -23,7 +23,11 @@ import {
   validateGPUPeriodIndexStepsPerPeriod,
   validateGPUPeriodIndexOriginStep
 } from '../../dataframe-analysis/period-index/period-index-calendar';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  isGPUStatusDestination,
+  validateWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {GPU_COLOR_SCALE_PARAMETER_LENGTH} from '../../dataframe-analysis/column-classification/index';
 import {
   getGPUEmergingHotSpotsParameterValues,
@@ -74,6 +78,71 @@ function captureSpaceTimeCells(cells: SpaceTimeCellFields) {
   return captureConstructionFields(cells, SPACE_TIME_CELL_FIELDS);
 }
 
+const SPACE_TIME_STATUS_FIELDS = [
+  'skippedEventCount',
+  'groupOverflow',
+  'groupRequiredCount'
+] as const;
+
+/**
+ * Group statistics status words are one row. A caller may place them inside a larger uint32
+ * scratch range: bind exactly the first word at the caller's offset, before any range or overlap
+ * check, so the spare words are neither validated as writes nor written. Other formats and empty
+ * views pass through unchanged for the format and length checks to reject.
+ */
+function getFirstStatusWord(view: GraphDataView | undefined): GraphDataView | undefined {
+  if (!view || view.format !== 'uint32' || view.length <= 1) return view;
+  return (view.buffer.graph as GPUCommandGraph).createDataView(view.buffer, {
+    format: 'uint32',
+    length: 1,
+    byteOffset: view.byteOffset
+  });
+}
+
+function captureSpaceTimeStatus(
+  id: string | undefined,
+  status: NonNullable<NonNullable<GPUSpaceTimeHotSpotsRecipeProps['output']>['status']>
+) {
+  // A certificate such as `complete` has no writer in this recipe: reject it rather than drop it.
+  const recipeId = id ?? 'space-time-hot-spots';
+  validateWritableStatusFields(recipeId, status, SPACE_TIME_STATUS_FIELDS);
+  // Recipe destination records arrive as capturing proxies whose descriptors carry no value, so
+  // the descriptor-only check above cannot see their values. Read each unsupported own key once
+  // through the capture (accessors on such records report no getter, and real accessors are
+  // skipped) and reject only real GPU destinations; plain metadata, including plain objects such
+  // as `notes: {run: 1}`, is ignored as at base.
+  for (const key of Object.keys(status)) {
+    if ((SPACE_TIME_STATUS_FIELDS as readonly string[]).includes(key)) continue;
+    const descriptor = Object.getOwnPropertyDescriptor(status, key);
+    if (!descriptor || descriptor.get || descriptor.set) continue;
+    const value: unknown =
+      'value' in descriptor && descriptor.value !== undefined
+        ? descriptor.value
+        : (status as Record<string, unknown>)[key];
+    validateRequirement(
+      recipeId,
+      !isGPUStatusDestination(value),
+      `output.status.${key} has no writer; supported fields: ${SPACE_TIME_STATUS_FIELDS.join(', ')}`
+    );
+  }
+  const captured = captureConstructionFields(status, SPACE_TIME_STATUS_FIELDS);
+  return {
+    ...captured,
+    ...(captured.groupOverflow ? {groupOverflow: getFirstStatusWord(captured.groupOverflow)} : {}),
+    ...(captured.groupRequiredCount
+      ? {groupRequiredCount: getFirstStatusWord(captured.groupRequiredCount)}
+      : {})
+  } as typeof captured;
+}
+
+function narrowScratchGroupCount<Scratch extends {readonly groupCount?: GraphDataView<'uint32'>}>(
+  scratch: Scratch
+): Scratch {
+  return scratch.groupCount
+    ? {...scratch, groupCount: getFirstStatusWord(scratch.groupCount) as GraphDataView<'uint32'>}
+    : scratch;
+}
+
 /** Capture every declared recipe port, including inherited status getters, before validation. @internal */
 export function snapshotSpaceTimeHotSpotsRecipe(props: GPUSpaceTimeHotSpotsRecipeProps) {
   const destinations = resolveRecipeDestinations(props.id ?? 'space-time-hot-spots', props);
@@ -89,6 +158,7 @@ export function snapshotSpaceTimeHotSpotsRecipe(props: GPUSpaceTimeHotSpotsRecip
     'cells',
     'slices',
     'cellMask',
+    'occupiedCellsOnly',
     'settings',
     'parameters',
     'multipleTesting',
@@ -179,29 +249,23 @@ export function snapshotSpaceTimeHotSpotsRecipe(props: GPUSpaceTimeHotSpotsRecip
     ]),
     output: {
       ...output,
-      ...(output.status
-        ? {
-            status: captureConstructionFields(output.status, [
-              'skippedEventCount',
-              'groupOverflow',
-              'groupRequiredCount'
-            ])
-          }
-        : {})
+      ...(output.status ? {status: captureSpaceTimeStatus(captured.id, output.status)} : {})
     },
-    scratch: captureConstructionFields(captured.scratch ?? {}, [
-      'calendarYear',
-      'calendarMonth',
-      'calendarDayOfMonth',
-      'calendarHour',
-      'periods',
-      'keys',
-      'keyMask',
-      'groupKeys',
-      'groupCounts',
-      'groupCount',
-      'colorDomain'
-    ]),
+    scratch: narrowScratchGroupCount(
+      captureConstructionFields(captured.scratch ?? {}, [
+        'calendarYear',
+        'calendarMonth',
+        'calendarDayOfMonth',
+        'calendarHour',
+        'periods',
+        'keys',
+        'keyMask',
+        'groupKeys',
+        'groupCounts',
+        'groupCount',
+        'colorDomain'
+      ])
+    ),
     ...(captured.timeZone
       ? {timeZone: captureConstructionFields(captured.timeZone, ['transitions', 'offsets'])}
       : {}),

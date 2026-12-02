@@ -44,7 +44,7 @@ for (const representation of ['inherited', 'non-enumerable'] as const) {
       },
       output: {
         totals: totals.view,
-        means: means.view,
+        mean: means.view,
         coveredArea: area.view,
         validArea: validArea.view,
         validity: validity.view

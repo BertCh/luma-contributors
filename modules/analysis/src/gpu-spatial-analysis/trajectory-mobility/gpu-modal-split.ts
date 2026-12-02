@@ -46,6 +46,10 @@ import {
   getTrajectoryTimeMode,
   getTrajectoryTimeSource
 } from '../trajectory-analysis/trajectory-metrics-kernels';
+import {
+  resolveGPUTrajectoryTemporalContext,
+  snapshotTrajectoryTemporalContext
+} from '../trajectory-analysis/trajectory-common';
 import {GEODESIC_WGSL} from '../geometry-measures/geodesic-wgsl';
 import {createTrackTableOffsetsNode} from '../trajectory-staypoints/movement-common';
 
@@ -143,6 +147,7 @@ export class GPUModalSplit implements GPUCommandNodeProducer {
     const speedBounds = resolveModalSpeedOptions(snapshot.id ?? 'modal-split', snapshot);
     const props = {
       ...snapshot,
+      temporalContext: snapshotTrajectoryTemporalContext(snapshot.temporalContext),
       triplegs: {
         ...triplegSnapshot,
         status: captureConstructionFields(triplegSnapshot.status, [
@@ -183,6 +188,7 @@ export class GPUModalSplit implements GPUCommandNodeProducer {
     }
     validateSinglePackedView(positions, ['float32x2'], `${id} positions`);
     validateSinglePackedView(timestamps, ['float32', 'uint32x2'], `${id} timestamps`);
+    resolveGPUTrajectoryTemporalContext(id, timestamps, props.temporalContext);
     validateSinglePackedView(trackOffsets, ['uint32'], `${id} trackOffsets`);
     validateViewLength(id, 'timestamps', timestamps, positions.length);
     validateSinglePackedView(triplegs.tracks, ['uint32'], `${id} triplegs.tracks`);

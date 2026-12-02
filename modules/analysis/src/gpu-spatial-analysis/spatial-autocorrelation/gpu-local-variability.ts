@@ -49,20 +49,19 @@ import {
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  getGPUSpatialWeightsChunkDispatches,
   getGPUSpatialWeightsOrChunksViews,
   isGPUChunkedSpatialWeights,
   validateGPUSpatialWeightsOrChunks,
   type GPUChunkedSpatialWeights,
-  type GPUSpatialWeights,
-  type GPUSpatialWeightsChunkDispatch
+  type GPUSpatialWeights
 } from '../spatial-weights/index';
 
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
+import type {SpatialStatisticsPopulationOutput} from '../spatial-weights/spatial-statistics-population-output';
 import {
-  resolveStatisticsPopulationCount,
-  type SpatialStatisticsPopulationOutput
-} from '../spatial-weights/spatial-statistics-population-output';
+  getGPUSpatialWeightsChunkDispatches,
+  type GPUSpatialWeightsChunkDispatch
+} from '../spatial-weights/gpu-chunked-spatial-weights';
 import * as variabilityParameters from './local-variability-parameters';
 
 /** Per-row status: valid, excluded input, undefined statistic, incomplete weights. */
@@ -92,8 +91,7 @@ const LOCAL_VARIABILITY_OUTPUT_FIELDS = [
   'status',
   'normalizedResiduals',
   'residualCount',
-  'includedCount',
-  'count'
+  'includedCount'
 ] as const;
 
 function snapshotLocalVariabilityProps<Props extends LocalVariabilityProps>(value: Props) {
@@ -520,12 +518,11 @@ export type GPUMultivariateLocalGearyProps = LocalVariabilityProps & {
 export class GPUMultivariateLocalGeary implements GPUCommandNodeProducer {
   readonly props: ReturnType<typeof snapshotLocalVariabilityProps<GPUMultivariateLocalGearyProps>>;
   readonly id: string;
-  private readonly populationCount?: GraphDataView<'uint32'>;
   constructor(input: GPUMultivariateLocalGearyProps) {
     const props = snapshotLocalVariabilityProps(input);
     this.props = props;
     this.id = props.id ?? 'multivariate-local-geary';
-    this.populationCount = resolveStatisticsPopulationCount(this.id, props.output);
+    const {includedCount, statistic, status} = props.output;
     validateProps(this.id, props, props.variableCount);
     if (props.mode !== undefined && props.mode !== 'tiled' && props.mode !== 'reference')
       throw new Error(`${this.id} mode must be tiled or reference`);
@@ -537,29 +534,14 @@ export class GPUMultivariateLocalGeary implements GPUCommandNodeProducer {
         1,
         LOCAL_VARIABILITY_REFERENCE_MAXIMUM_ROWS
       );
-    if (this.populationCount) {
-      validateSinglePackedView(
-        this.populationCount,
-        ['uint32'],
-        `${this.id} output.${props.output.includedCount ? 'includedCount' : 'count'}`
-      );
-      validateCapacity(
-        this.id,
-        `output.${props.output.includedCount ? 'includedCount' : 'count'}.length`,
-        this.populationCount.length,
-        1
-      );
-      validateGraphOutputsDisjointFromInputs(
-        this.id,
-        [this.populationCount],
-        getAllInputViews(props)
-      );
+    if (includedCount) {
+      validateSinglePackedView(includedCount, ['uint32'], `${this.id} output.includedCount`);
+      validateCapacity(this.id, 'output.includedCount.length', includedCount.length, 1);
+      validateGraphOutputsDisjointFromInputs(this.id, [includedCount], getAllInputViews(props));
     }
-    validateSpatialStatisticsWritableDispatches(
-      this.id,
-      {statistic: props.output.statistic, status: props.output.status, count: this.populationCount},
-      [['statistic', 'status']]
-    );
+    validateSpatialStatisticsWritableDispatches(this.id, {statistic, status, includedCount}, [
+      ['statistic', 'status']
+    ]);
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
@@ -568,6 +550,7 @@ export class GPUMultivariateLocalGeary implements GPUCommandNodeProducer {
     validateSpatialStatisticsBindings(graph, id, this.props);
     const loss = createWeightsIncompleteNodes(graph, id, [this.props.weights]);
     const props = {...this.props, weights: {...this.props.weights, status: {overflow: loss.view}}};
+    const {includedCount} = props.output;
     const rows = getRowCount(props);
     validateSpatialStatisticsBindings(graph, id, props, {
       'row scratch': rows * 4,
@@ -613,11 +596,11 @@ export class GPUMultivariateLocalGeary implements GPUCommandNodeProducer {
                 ...valueBindings,
                 {name: 'centered', view: centered.values, type: 'f32', access: 'read'},
                 {name: 'variance', view: variance, type: 'f32', access: 'read_write'},
-                ...(this.populationCount
+                ...(includedCount
                   ? [
                       {
                         name: 'populationCount',
-                        view: this.populationCount,
+                        view: includedCount,
                         type: 'u32' as const,
                         access: 'read_write' as const
                       }
@@ -632,7 +615,7 @@ for (var row = 0u; row < ${rows}u; row++) {
   count += 1.0; let difference = value - mean; mean += difference / count; squared += difference * (value - mean);
 }
 variance[varianceOffset + index] = select(getNaN(), squared / count, count > 0.0);
-${this.populationCount ? 'if (index == 0u) { populationCount[populationCountOffset] = u32(count); }' : ''}`
+${includedCount ? 'if (index == 0u) { populationCount[populationCountOffset] = u32(count); }' : ''}`
             })
           ]
         : getLocalVariabilityMomentNodes(graph, {
@@ -643,7 +626,7 @@ ${this.populationCount ? 'if (index == 0u) { populationCount[populationCountOffs
             declarations: common,
             variance,
             centered: centered.values,
-            count: this.populationCount
+            count: includedCount
           })),
       ...dispatches.map(dispatch =>
         createSpatialStatisticsRowNode(graph, {

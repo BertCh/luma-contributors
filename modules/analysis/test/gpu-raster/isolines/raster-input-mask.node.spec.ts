@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPU_ISOBANDS_PARAMETER_LENGTH} from '../../../src/raster-analysis/isolines/isobands-parameters';
 import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {GPUIsobands} from '../../../src/raster-analysis/isolines/gpu-isobands';
@@ -70,7 +71,7 @@ it('isolines, isobands and reclassify take the contract mask', () => {
         grid,
         values,
         breaks: view('float32', 3),
-        parameters: view('float32', 12),
+        parameters: view('float32', GPU_ISOBANDS_PARAMETER_LENGTH),
         output: {bandClasses: view('uint32', 12)},
         ...overrides
       })

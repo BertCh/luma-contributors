@@ -347,6 +347,26 @@ describe('construction-time validation', () => {
       );
     });
   }
+  it('requires the canonical Kalman time columns in both operation forms', () => {
+    for (const Operation of [CPUTrajectoryKalmanOperation, GPUTrajectoryKalmanOperation]) {
+      expect(new Operation(PROPS).inputs).toEqual({
+        positions: PROPS.positions,
+        timestamps: PROPS.timestamps,
+        trackOffsets: PROPS.trackOffsets,
+        parameters: PROPS.parameters
+      });
+      expect
+        .soft(
+          () =>
+            new Operation({
+              ...PROPS,
+              trackOffsets: undefined,
+              offsets: 'legacy-offsets'
+            } as unknown as TrajectoryKalmanOperationProps)
+        )
+        .toThrow(/timestamps and trackOffsets are required/);
+    }
+  });
   it('CPU operation checks smoothing pairing, units and coordinate context', () => {
     expect(
       () =>

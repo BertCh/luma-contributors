@@ -248,8 +248,57 @@ it('keeps class and pooled medians exactly zero for opposite finite extreme endp
       const result = await runFit(rig, [-(2 ** 127), upper], [0, 0], 1);
       expect(result.counts).toEqual([2, 2]);
       expect(result.medians).toEqual([expectedMedian, expectedMedian]);
+      expect(result.summary[GPU_CLASSIFICATION_FIT_GADF]).toBe(0);
+      expect(result.summary[GPU_CLASSIFICATION_FIT_GVF]).toBe(0);
     } finally {
       rig.destroy();
     }
+  }
+});
+
+it('distinguishes a constant column from nonzero variation below the float32 square range', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const spread of [2 ** -80, 2 ** -60, 1, 2 ** 80]) {
+    const rig = new AnalysisRig(device);
+    try {
+      const result = await runFit(rig, [0, spread], [0, 0], 1);
+      expect(result.summary[GPU_CLASSIFICATION_FIT_GVF]).toBe(0);
+      expect(result.summary[GPU_CLASSIFICATION_FIT_GADF]).toBe(0);
+      expect(result.summary[GPU_CLASSIFICATION_FIT_ADCM]).toBe(spread);
+      expect(result.summary[GPU_CLASSIFICATION_FIT_ADAM]).toBe(spread);
+      if (spread <= 1) {
+        const squared = Math.fround(spread ** 2 / 2);
+        expect(result.squared).toEqual([squared, squared]);
+        expect(result.summary[GPU_CLASSIFICATION_FIT_TSS]).toBe(squared);
+      }
+    } finally {
+      rig.destroy();
+    }
+  }
+  const rig = new AnalysisRig(device);
+  try {
+    const constant = await runFit(rig, [2 ** -80, 2 ** -80], [0, 0], 1);
+    expect(constant.summary[GPU_CLASSIFICATION_FIT_GVF]).toBe(1);
+    expect(constant.summary[GPU_CLASSIFICATION_FIT_GADF]).toBe(1);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it('keeps small class deviations in their original units alongside an extreme pooled range', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = new AnalysisRig(device);
+  try {
+    const result = await runFit(rig, [0, 2, -(2 ** 127), 2 ** 127], [0, 0, 1, 2], 3);
+    expect(result.absolute.slice(0, 3)).toEqual([2, 0, 0]);
+    expect(result.squared.slice(0, 3)).toEqual([2, 0, 0]);
+    expect(result.summary[GPU_CLASSIFICATION_FIT_ADCM]).toBe(2);
+    expect(result.summary[GPU_CLASSIFICATION_FIT_TSS]).toBe(2);
+    expect(result.summary[GPU_CLASSIFICATION_FIT_GADF]).toBe(1);
+    expect(result.summary[GPU_CLASSIFICATION_FIT_GVF]).toBe(1);
+  } finally {
+    rig.destroy();
   }
 });

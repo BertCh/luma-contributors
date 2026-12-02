@@ -16,6 +16,7 @@ import {compareRoundFour} from '../../oracles/parity-wp4-round4-compare';
 import {compareContourRings} from '../../oracles/parity-wp4-contour-compare';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {makeContourTestGrid} from './isolines-oracle';
 
 for (const original of ringCases.filter(
   scene => scene.name === 'nested-annulus-island-and-domain-notch'
@@ -70,11 +71,15 @@ for (const original of ringCases.filter(
               getGPUIsobandsParameterValues(
                 {
                   breakCount: scene.breaks.length,
-                  extent: [0, 0, scene.width * coordinateScale, scene.height * coordinateScale],
                   firstBand: scene.firstBand,
                   lastBand: scene.lastBand
                 },
-                grid
+                makeContourTestGrid(grid, [
+                  0,
+                  0,
+                  scene.width * coordinateScale,
+                  scene.height * coordinateScale
+                ])
               )
             ),
             edgeCapacity,

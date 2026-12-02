@@ -47,8 +47,9 @@ validity bitmaps. Every output row is rewritten on each encoding.
 `values`, `mask` and `output` accept aligned chunked `GraphVectorView` columns with the same
 logical length. Statistics span the complete column. Source and output buffers must be disjoint;
 all views must belong to the graph. The logical row count is 0 through 4,294,967,295, subject to
-device binding and backing allocation limits. An empty column emits no output rows. Lengths, method, variance convention, and mask presence are topology;
-buffer contents are per-frame data. Buffers remain caller-owned and scratch is graph-owned.
+device binding and backing allocation limits. An empty column emits no output rows. Construction
+captures the columns, method, variance convention, and mask presence. Updates to the borrowed
+buffer contents are visible on replay. Buffers remain caller-owned and scratch is graph-owned.
 
 Arithmetic uses float32 shared hierarchical reductions, not GeoDa's float64 loops. Summation order
 is a hierarchical reduction, not GeoDa's sequential loop, so compare within a float32 tolerance, not bitwise. A shared extent reduction supplies an origin and radius. The origin is the minimum for same-sign extrema, otherwise zero. Values are normalized around

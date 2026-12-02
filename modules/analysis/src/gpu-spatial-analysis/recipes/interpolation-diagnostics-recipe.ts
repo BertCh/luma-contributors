@@ -8,7 +8,13 @@ import {addPreparedRecipe} from './prepared-recipe';
 
 import {validateRecipeBoundary, getRecipeView as getOrCreateView} from './recipe-utils';
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {GPUKriging, type GPUKrigingProps} from '../spatial-interpolation/gpu-kriging';
+import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
+import {
+  GPUKriging,
+  type GPUKrigingOutput,
+  type GPUKrigingProps
+} from '../spatial-interpolation/gpu-kriging';
 import {createRecipeKernelNode as createWGSLKernelNode} from './recipe-utils';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {RecipeBuilder, type GPURecipeResult} from './recipe-utils';
@@ -29,6 +35,27 @@ export type GPUInterpolationDiagnosticsOutput = {
   rootMeanSquaredError: GraphDataView<'float32'>;
 };
 
+/** Grid and spatial context declared for the kriging stage. */
+export type GPUInterpolationDiagnosticsRecipeIntermediates = {
+  grid: GPURasterMetadata;
+  spatialContext: GPUSpatialContext | undefined;
+};
+
+type GPUInterpolationDiagnosticsRecipeResult = Omit<
+  GPURecipeResult<
+    GPUInterpolationDiagnosticsOutput,
+    GPUInterpolationDiagnosticsRecipeIntermediates
+  >,
+  'status'
+> & {
+  status: {
+    stages: readonly [
+      {stage: 'kriging'; status: Required<NonNullable<GPUKrigingOutput['status']>>},
+      {stage: 'validation-summary'; status: {invalidCount: GraphDataView<'uint32'>}}
+    ];
+  };
+};
+
 export type GPUInterpolationDiagnosticsRecipeProps = {
   id?: string;
   kriging: Omit<GPUKrigingProps, 'id' | 'output'>;
@@ -40,14 +67,14 @@ export type GPUInterpolationDiagnosticsRecipeProps = {
 export function addInterpolationDiagnosticsRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUInterpolationDiagnosticsRecipeProps
-): GPURecipeResult<GPUInterpolationDiagnosticsOutput> {
+): GPUInterpolationDiagnosticsRecipeResult {
   return addPreparedRecipe(graph, props, declareInterpolationDiagnosticsRecipe);
 }
 
 function declareInterpolationDiagnosticsRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUInterpolationDiagnosticsRecipeProps
-): GPURecipeResult<GPUInterpolationDiagnosticsOutput> {
+): GPUInterpolationDiagnosticsRecipeResult {
   const id = props.id ?? 'interpolation-diagnostics-recipe';
   const destinations = resolveRecipeDestinations(id, props);
   const builder = new RecipeBuilder(graph);
@@ -117,7 +144,7 @@ function declareInterpolationDiagnosticsRecipe<Parameters>(
   );
   const krigingStatus = {
     invalidCount: getOrCreateView(graph, `${id}-invalid`, 'uint32', 1),
-    uncertainCount: getOrCreateView(graph, `${id}-uncertain`, 'uint32', 1)
+    unresolvedCount: getOrCreateView(graph, `${id}-uncertain`, 'uint32', 1)
   };
   builder.add(
     new GPUKriging({

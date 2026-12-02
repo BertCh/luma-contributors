@@ -1,6 +1,6 @@
 {
   "name": "luma-contributors-examples-deck-spatial-analysis-showcase",
-  "version": "10.0.0-alpha.10",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,8 @@
     "build:pages": "WEBSITE_BASE_URL=/luma.gl/ vite build",
     "serve": "vite preview",
     "typecheck": "tsc --noEmit -p .",
-    "check": "node scripts/check-datasets.mjs && node scripts/check-cartography.mjs && node scripts/check-colours.mjs && node scripts/check-story-steps.mjs && node scripts/check-wgsl-identifiers.mjs"
+    "check": "node scripts/check-datasets.mjs && node scripts/check-cartography.mjs && node scripts/check-colours.mjs && node scripts/check-story-steps.mjs && node scripts/check-wgsl-identifiers.mjs",
+    "check:smoke": "node scripts/check-sprint-scenes.mjs"
   },
   "dependencies": {
     "@deck.gl/core": "patch:@deck.gl/core@npm%3A9.4.0#~/.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch",

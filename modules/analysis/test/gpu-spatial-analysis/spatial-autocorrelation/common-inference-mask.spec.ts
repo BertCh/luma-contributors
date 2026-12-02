@@ -38,7 +38,7 @@ it('CMP-07 means to Moran and permutation adjustment retains membership loss and
           status: {candidateOverflow}
         },
         values: rig.input(Float32Array.of(1, 3, 2, 4, 100), 'float32', 5),
-        output: {means: means.view, status: {candidateOverflow: membershipLoss.view}}
+        output: {mean: means.view, status: {candidateOverflow: membershipLoss.view}}
       })
     );
     const common = GPULocalMoran.createCommonMaskNodes(rig.graph, {

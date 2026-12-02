@@ -10,6 +10,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
@@ -31,6 +32,7 @@ import {
 import {GPU_LINE_SEGMENTIZE_PARAMETER_LENGTH} from './line-segmentize-parameters';
 import type {GPULineGeometryOutput} from './line-segmentize-types';
 import {
+  captureLineGeometryOutput,
   createLineGeometryCountNode,
   getLineGeometryOutputViews,
   validateLineGeometryOutput
@@ -122,6 +124,21 @@ export class GPUGreatCircleArcs implements GPUCommandNodeProducer {
   readonly maximumSegmentCount: number;
 
   constructor(props: GPUGreatCircleArcsProps) {
+    const fields = captureConstructionFields(props, [
+      'id',
+      'sources',
+      'targets',
+      'spatialContext',
+      'maximumSegmentCount',
+      'parameters',
+      'output'
+    ]);
+    props = Object.freeze({
+      ...fields,
+      output: captureLineGeometryOutput(fields.id ?? 'great-circle-arcs', fields.output, {
+        writesApproximation: true
+      })
+    });
     this.id = props.id ?? 'great-circle-arcs';
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(
@@ -156,7 +173,7 @@ export class GPUGreatCircleArcs implements GPUCommandNodeProducer {
         `${id} parameters must hold ${GPU_LINE_SEGMENTIZE_PARAMETER_LENGTH} float32 values`
       );
     }
-    validateLineGeometryOutput(id, props.output, pairCount, true);
+    validateLineGeometryOutput(id, props.output, pairCount, {separateSourceRows: false});
     validateGraphOutputsDisjointFromInputs(id, getLineGeometryOutputViews(props.output), [
       props.sources,
       props.targets,

@@ -105,7 +105,7 @@ export function addElevation(context: LabGraphContext): {
           elevation.grid
         )
       ),
-      output: {hillshade, outputValidity: hillshadeValidity}
+      output: {hillshade, validity: hillshadeValidity}
     })
   );
   return {

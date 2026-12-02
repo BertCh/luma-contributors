@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
 vi.mock('../../../examples/deck/kepler-compute/src/h3-runtime', () => ({
   H3MetadataRuntime: vi.fn(function (props) {
     let revision = props.revision;
-    let snapshot;
+    let snapshot: H3MetadataRuntime['snapshot'];
     return {
       get snapshot() {
         return snapshot;

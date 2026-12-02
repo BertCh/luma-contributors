@@ -457,6 +457,17 @@ it.each([
 // their TSDoc. Regenerate with `UPDATE_DOC_PARAMETERS=1 npx vitest run --project node
 // modules/analysis/test/analysis-core/doc-parameters.node.spec.ts`.
 
+it('documents the GWR nonstationarity producer’s permutation contract', () => {
+  const entry = getReviewClasses().find(
+    candidate => candidate.className === 'GPUGeographicallyWeightedRegressionNonstationarityTest'
+  )!;
+  const rendered = renderClassParameters(entry, 4);
+  expect(rendered).toContain('`getGPUPermutationParameterValues(settings, {maximumPermutations})`');
+  expect(rendered).toContain('writes NaN to `summary.permutationCount`');
+  expect(rendered.match(/output\.status\.\w+/g)).toEqual(['output.status.approximation']);
+  expect(rendered).not.toContain('getParameterValues');
+});
+
 it('analysis doc "Parameters" subsections are in sync with the packers', () => {
   const {pages, undocumented} = generateDocPages();
   const stale: string[] = [];

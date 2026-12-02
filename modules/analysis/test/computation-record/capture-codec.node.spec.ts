@@ -3,10 +3,13 @@
 
 import {expect, test} from 'vitest';
 import {
+  createGPUComputationCaptures,
   serializeGPUComputationCaptures,
-  deserializeGPUComputationCaptures
+  deserializeGPUComputationCaptures,
+  getGPUComputationRasterSamplePosition
 } from '../../src/computation-record/index';
 import {validateGPUComputationSidecars} from '../../src/computation-record/validate-computation-record';
+import type {GPUComputationCaptureGeometry} from '../../src/computation-record/computation-record-types';
 import {computationCapturesFixture, computationRecordFixture} from './computation-record-fixture';
 
 test('UDF-04 binary capture codec preserves subarray boundaries and float bits in every category', () => {
@@ -39,6 +42,256 @@ test('UDF-04 binary capture codec preserves subarray boundaries and float bits i
     wire.snapshots[0].values = invalid;
     if (invalid === 'b64:') wire.snapshots[0].valueCount = 4;
     expect(() => deserializeGPUComputationCaptures(JSON.stringify(wire))).toThrow();
+  }
+});
+
+test('plain raster and point captures keep the bed78b077 JSON field order and metadata', () => {
+  const raster = {
+    id: 'raster',
+    geometry: {shape: [1, 1], band: 'nir', kind: 'raster', origin: [2, 3]} as const,
+    name: 'surface',
+    values: Float32Array.of(1),
+    elementType: 'f32' as const,
+    provenance: 'gpu-readback' as const,
+    label: 'test band'
+  };
+  const points = {
+    id: 'points',
+    name: 'locations',
+    geometry: {coordinateModel: 'projected', kind: 'points', sourceLayer: 'sites'} as const,
+    values: Float32Array.of(2, 3),
+    elementType: 'f32' as const,
+    components: 2,
+    provenance: 'gpu-readback' as const
+  };
+  const captures = {
+    schema: computationCapturesFixture.schema,
+    runId: 'run-plain',
+    snapshots: [raster, points],
+    stamps: [],
+    replays: []
+  };
+  const expected = [
+    '{"schema":"luma.computation-captures/1","runId":"run-plain","snapshots":[',
+    '{"id":"raster","geometry":{"shape":[1,1],"band":"nir","kind":"raster","origin":[2,3]},',
+    '"name":"surface","values":"b64:AACAPw==","elementType":"f32","provenance":"gpu-readback",',
+    '"label":"test band","valueCount":1},',
+    '{"id":"points","name":"locations","geometry":{"coordinateModel":"projected","kind":"points",',
+    '"sourceLayer":"sites"},"values":"b64:AAAAQAAAQEA=","elementType":"f32","components":2,',
+    '"provenance":"gpu-readback","valueCount":2}],"stamps":[],"replays":[]}'
+  ].join('');
+  expect(serializeGPUComputationCaptures(captures)).toBe(expected);
+  const created = createGPUComputationCaptures(captures);
+  expect(serializeGPUComputationCaptures(created)).toBe(expected);
+});
+
+test('the serializer reads capture geometry and its kind once, then encodes the snapshot', () => {
+  const captures = structuredClone(computationCapturesFixture);
+  let geometryReads = 0;
+  let kindReads = 0;
+  const geometry = {coordinateModel: 'projected'};
+  Object.defineProperty(geometry, 'kind', {
+    enumerable: true,
+    get: () => (++kindReads <= 2 ? 'points' : 'raster')
+  });
+  Object.defineProperty(captures.snapshots[0], 'geometry', {
+    enumerable: true,
+    get: () => {
+      geometryReads++;
+      return geometry;
+    }
+  });
+  const restored = deserializeGPUComputationCaptures(serializeGPUComputationCaptures(captures));
+  expect(geometryReads).toBe(1);
+  expect(kindReads).toBe(1);
+  expect(restored.snapshots[0].geometry).toEqual({coordinateModel: 'projected', kind: 'points'});
+});
+
+test.each<GPUComputationCaptureGeometry>([
+  {kind: 'raster', shape: [1, 1]},
+  {kind: 'points', coordinateModel: 'projected'}
+])('captures a prototype values getter for $kind geometry', geometry => {
+  const values = Float32Array.of(99, 7, 99).subarray(1, 2);
+  let reads = 0;
+  class Capture {
+    readonly id = 'result';
+    readonly name = 'result';
+    readonly elementType = 'f32';
+    readonly provenance = 'gpu-readback';
+    readonly geometry = geometry;
+
+    get values() {
+      reads++;
+      return values;
+    }
+  }
+  const capture = new Capture();
+  const captures = {...computationCapturesFixture, snapshots: [capture]};
+  const restored = deserializeGPUComputationCaptures(serializeGPUComputationCaptures(captures));
+  expect(reads).toBe(1);
+  expect(Array.from(restored.snapshots[0].values)).toEqual([7]);
+  expect(restored.snapshots[0].geometry).toEqual(geometry);
+
+  if (geometry.kind === 'raster') {
+    const created = createGPUComputationCaptures(captures);
+    expect(reads).toBe(2);
+    expect(created.snapshots[0].values).toBe(values);
+  }
+});
+
+test('the factory leaves a geometry-free capture values getter unread', () => {
+  let reads = 0;
+  const capture = {
+    id: 'result',
+    name: 'result',
+    elementType: 'f32' as const,
+    provenance: 'gpu-readback' as const,
+    get values() {
+      return Float32Array.of(++reads);
+    }
+  };
+  const created = createGPUComputationCaptures({
+    ...computationCapturesFixture,
+    snapshots: [capture]
+  });
+  expect(reads).toBe(0);
+  expect(created.snapshots[0]).toBe(capture);
+  expect(Array.from(created.snapshots[0].values)).toEqual([1]);
+});
+
+test.each([
+  ['origin', [Infinity, 20]],
+  ['origin', Array(2).fill(20, 1)],
+  ['origin', [null, 20]],
+  ['origin', [0, '20']],
+  ['shape', undefined],
+  ['shape', [1]],
+  ['shape', [-1, 1]],
+  ['shape', [1, Number.MAX_SAFE_INTEGER + 1]],
+  ['cellSize', 0],
+  ['cellSize', Infinity],
+  ['cellSize', [2, 2]],
+  ['rowDirection', 'east'],
+  ['coordinateModel', 'meters'],
+  ['unit', 42]
+])('rejects invalid raster geometry.%s (%j) on all capture paths', (field, value) => {
+  const captures = structuredClone(computationCapturesFixture);
+  const geometry = {kind: 'raster', shape: [1, 1], origin: [0, 20], cellSize: 2} as const;
+  const invalid = Object.assign({...geometry}, {[field]: value});
+  captures.snapshots[0].geometry = invalid;
+  const diagnostic = `geometry.${field}:`;
+  expect(() => createGPUComputationCaptures(captures)).toThrow(diagnostic);
+  expect(() => serializeGPUComputationCaptures(captures)).toThrow(diagnostic);
+  expect(() => deserializeGPUComputationCaptures(JSON.stringify(captures))).toThrow(diagnostic);
+  expect(() => getGPUComputationRasterSamplePosition(invalid, 0, 0)).toThrow(diagnostic);
+});
+
+test('a prototype raster origin keeps its sample position through capture creation and save/load', () => {
+  class RasterGeometry {
+    readonly kind = 'raster';
+    readonly shape = [1, 1] as const;
+    readonly cellSize = 2;
+
+    get origin() {
+      return [100, 200] as const;
+    }
+  }
+  const captures = structuredClone(computationCapturesFixture);
+  const geometry = new RasterGeometry();
+  captures.snapshots[0].geometry = geometry;
+  const position = getGPUComputationRasterSamplePosition(geometry, 0, 0);
+  expect(position).toEqual([101, 199]);
+
+  const created = createGPUComputationCaptures(captures);
+  expect(Object.hasOwn(created.snapshots[0].geometry!, 'origin')).toBe(true);
+  for (const sidecar of [captures, created]) {
+    const restored = deserializeGPUComputationCaptures(serializeGPUComputationCaptures(sidecar));
+    const restoredGeometry = restored.snapshots[0].geometry;
+    if (restoredGeometry?.kind !== 'raster') throw new Error('Expected raster geometry');
+    expect(getGPUComputationRasterSamplePosition(restoredGeometry, 0, 0)).toEqual(position);
+  }
+});
+
+test.each([
+  'factory',
+  'serializer',
+  'placement'
+])('the %s snapshots a raster origin in one read', path => {
+  const captures = structuredClone(computationCapturesFixture);
+  let reads = 0;
+  const geometry = {
+    kind: 'raster' as const,
+    shape: [1, 1] as const,
+    cellSize: 2,
+    get origin() {
+      return [++reads === 1 ? 100 : Infinity, 200] as const;
+    }
+  };
+  if (path === 'placement') {
+    expect(getGPUComputationRasterSamplePosition(geometry, 0, 0)).toEqual([101, 199]);
+  } else {
+    captures.snapshots[0].geometry = geometry;
+    const result =
+      path === 'factory'
+        ? createGPUComputationCaptures(captures)
+        : deserializeGPUComputationCaptures(serializeGPUComputationCaptures(captures));
+    expect(result.snapshots[0].geometry).toEqual({
+      kind: 'raster',
+      shape: [1, 1],
+      cellSize: 2,
+      origin: [100, 200]
+    });
+  }
+  expect(reads).toBe(1);
+});
+
+test('raster tuple elements are read once before placement and serialization', () => {
+  const captures = structuredClone(computationCapturesFixture);
+  let reads = 0;
+  const origin: [number, number] = [100, 200];
+  Object.defineProperty(origin, 0, {get: () => (++reads === 1 ? 100 : Infinity)});
+  const geometry = {kind: 'raster', shape: [1, 1], origin} as const;
+  expect(getGPUComputationRasterSamplePosition(geometry, 0, 0)).toEqual([100.5, 199.5]);
+  expect(reads).toBe(1);
+
+  reads = 0;
+  captures.snapshots[0].geometry = geometry;
+  const restored = deserializeGPUComputationCaptures(serializeGPUComputationCaptures(captures));
+  expect(reads).toBe(1);
+  expect(restored.snapshots[0].geometry).toEqual({
+    kind: 'raster',
+    shape: [1, 1],
+    origin: [100, 200]
+  });
+});
+
+test('sidecar validation checks the first value of each raster shape lane', () => {
+  const captures = structuredClone(computationCapturesFixture);
+  const shape: [number, number] = [1, 1];
+  let reads = 0;
+  Object.defineProperty(shape, 0, {
+    enumerable: true,
+    get: () => (++reads === 1 ? -1 : 1)
+  });
+  captures.snapshots[0].geometry = {kind: 'raster', shape};
+  const report = validateGPUComputationSidecars(computationRecordFixture, {captures});
+  expect(reads).toBe(1);
+  expect(report.valid).toBe(false);
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({level: 'error', path: 'captures.snapshots[0].geometry.shape'})
+  );
+});
+
+test('loads a legacy raster without optional placement fields', () => {
+  const captures = structuredClone(computationCapturesFixture);
+  const geometry = {kind: 'raster', shape: [2, 2]} as const;
+  captures.snapshots[0].geometry = geometry;
+  const restored = deserializeGPUComputationCaptures(JSON.stringify(captures));
+  const restoredGeometry = restored.snapshots[0].geometry;
+  expect(restoredGeometry).toEqual(geometry);
+  expect(restoredGeometry?.kind).toBe('raster');
+  if (restoredGeometry?.kind === 'raster') {
+    expect(getGPUComputationRasterSamplePosition(restoredGeometry, 0, 0)).toEqual([0.5, 1.5]);
   }
 });
 

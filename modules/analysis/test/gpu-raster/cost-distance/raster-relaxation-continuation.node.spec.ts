@@ -281,7 +281,7 @@ it('diagnostic: legal visibility orders can change round counts while preserving
       values,
       participates: () => true,
       getEdgeCost: () => 1,
-      maxIterations: 8,
+      maximumIterations: 8,
       activateAllTiles: false,
       state: {stamps: Uint32Array.of(1, 0, 0), iterationCount: 0},
       ...options
@@ -390,7 +390,7 @@ function runModelExecution(
     values,
     participates: passable,
     getEdgeCost,
-    maxIterations: budget,
+    maximumIterations: budget,
     sweepAfterIteration,
     activateAllTiles: false,
     state

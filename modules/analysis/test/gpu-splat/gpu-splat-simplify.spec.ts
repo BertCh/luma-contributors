@@ -7,10 +7,13 @@ import {
   GPUSplatClustering,
   GPUSplatCoverage,
   GPUSplatFrame,
+  GPUSplatShapeStatistics,
   GPUSplatSimplify,
   GPUSplatToPointCloud,
   GPUSplatVoxelMerge,
   GPU_SPLAT_SIMPLIFY_FLAGS,
+  GPU_SPLAT_SHAPE_STATISTICS_STATUS_MASKED,
+  GPU_SPLAT_SHAPE_STATISTICS_STATUS_NEEDLE,
   getGPUSplatCameraParameterValues,
   getGPUSplatSimplifyParameterValues,
   getSplatCovarianceValues,
@@ -400,6 +403,111 @@ function getCovariance(result: Result, row: number) {
 function floatBits(values: readonly number[]) {
   return Array.from(new Uint32Array(new Float32Array(values).buffer));
 }
+
+it.each([
+  3, 1
+])('computes shape statistics over retained representatives at capacity %i', async capacity => {
+  const groupIds = [10, 10, 20, 20, 20, 10];
+  const fixture = await makeFixture(
+    {
+      positions: [0, 0, 0, 0, 0, 0, 3, 0, 0, 3, 0, 0, 3, 0, 0, 30, 0, 0],
+      scales: [3, 2, 1, 3, 2, 1, 4, 2, 1, 4, 2, 1, 4, 2, 1, 9, 1, 1],
+      rotations: groupIds.flatMap(() => IDENTITY),
+      opacities: groupIds.map(() => 0.125),
+      mask: [1, 1, 1, 1, 1, 0]
+    },
+    {groupIds, outputCapacity: capacity}
+  );
+  try {
+    const shapes = fixture.view('float32x3', new Float32Array(3 * capacity).fill(NaN));
+    const measures = fixture.view('float32x3', new Float32Array(3 * capacity).fill(NaN));
+    const rowStatus = fixture.view('uint32', new Uint32Array(capacity).fill(MISSING));
+    const flaggedCount = fixture.view('uint32', Uint32Array.of(MISSING));
+    const invalidCount = fixture.view('uint32', Uint32Array.of(MISSING));
+    fixture.graph.add(
+      new GPUSplatShapeStatistics({
+        scene: fixture.output,
+        needleThreshold: 0.6,
+        output: {
+          shapes: shapes.view,
+          measures: measures.view,
+          rowStatus: rowStatus.view,
+          status: {flaggedCount: flaggedCount.view, invalidCount: invalidCount.view}
+        }
+      })
+    );
+    await fixture.run();
+
+    // Each group consists of coincident identical Gaussians, so the fitted scales are
+    // the original scales and opacity is the sum of the source opacities.
+    const retained = [
+      {scales: [3, 2, 1], sourceCount: 2},
+      {scales: [4, 2, 1], sourceCount: 3}
+    ].slice(0, capacity);
+    const tailCount = capacity - retained.length;
+    const truncated = Number(capacity < 2);
+    const simplified = await fixture.read();
+    expect(simplified.status).toEqual({
+      ...idealStatus(retained.length, 1),
+      requiredCount: 2,
+      overflow: truncated,
+      complete: 1 - truncated
+    });
+    expect(simplified.sourceCounts).toEqual(retained.map(group => group.sourceCount));
+    expect(simplified.outputRows).toEqual(
+      truncated ? [0, 0, MISSING, MISSING, MISSING, MISSING] : [0, 0, 1, 1, 1, MISSING]
+    );
+    expect(simplified.mask).toEqual([
+      ...retained.map(() => 1),
+      ...new Array<number>(tailCount).fill(0)
+    ]);
+
+    const expectedShapes = retained.flatMap(({scales: [major, middle, minor]}) => [
+      (major - middle) / major,
+      (middle - minor) / major,
+      minor / major
+    ]);
+    const expectedMeasures = retained.flatMap(({scales: [major, middle, minor], sourceCount}) => {
+      const scaleProduct = major * middle * minor;
+      return [
+        (4 * Math.PI * scaleProduct) / 3,
+        Math.PI * major * middle,
+        sourceCount * 0.125 * (2 * Math.PI) ** 1.5 * scaleProduct
+      ];
+    });
+    const emptyTriplets = new Array<number>(3 * tailCount).fill(0);
+    const actualShapes = await readFloats(shapes.buffer);
+    checkNumbers(actualShapes, [...expectedShapes, ...emptyTriplets], 1e-6, 'shape rows');
+    checkNumbers(
+      await readFloats(measures.buffer),
+      [...expectedMeasures, ...emptyTriplets],
+      1e-4,
+      'measure rows'
+    );
+    expect(await readIntegers(rowStatus.buffer)).toEqual(
+      truncated
+        ? [0]
+        : [0, GPU_SPLAT_SHAPE_STATISTICS_STATUS_NEEDLE, GPU_SPLAT_SHAPE_STATISTICS_STATUS_MASKED]
+    );
+    expect(await readIntegers(flaggedCount.buffer)).toEqual([truncated ? 0 : 2]);
+    expect(await readIntegers(invalidCount.buffer)).toEqual([0]);
+
+    const meanLinearity =
+      retained.reduce((sum, _, row) => sum + actualShapes[3 * row], 0) / retained.length;
+    expect(meanLinearity).toBeCloseTo(truncated ? 1 / 3 : (1 / 3 + 1 / 2) / 2, 6);
+    if (!truncated) {
+      const sourceWeighted =
+        simplified.sourceCounts.reduce(
+          (sum, count, row) => sum + count * actualShapes[3 * row],
+          0
+        ) / 5;
+      expect(sourceWeighted).toBeCloseTo((2 / 3 + 3 / 2) / 5, 6);
+      expect(Math.abs(sourceWeighted - meanLinearity)).toBeGreaterThan(0.01);
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
 
 it('triples the mass of two labelled groups and publishes an unlabelled row bit-for-bit', async () => {
   const columns: Columns = {

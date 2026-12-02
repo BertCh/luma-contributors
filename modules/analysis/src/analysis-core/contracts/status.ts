@@ -121,10 +121,12 @@ export type GPUGeneratedGeometryStatusPort = GPUBoundedResultStatusPort &
   GPUVertexCountStatusPort &
   GPURingCountStatusPort;
 
+type GPUStatusFields = Partial<GPUGeneratedGeometryStatusPort & GPULonLatPolygonStatusPort>;
+
 /** Status attributed to one named recipe stage; `status.complete` certifies only that stage. */
 export type GPURecipeStageStatusPort = {
   stage: string;
-  status: Partial<GPUBoundedResultStatusPort>;
+  status: GPUStatusFields;
   /**
    * Optional one-row result code of a stage whose contributor reports a code rather than row
    * counts (for example a solver's `status.code`): 0 on success, otherwise the contributor's
@@ -152,12 +154,33 @@ function validateStatusScalar(id: string, name: string, scalar: GPUStatusScalar)
   );
 }
 
+const GPU_STATUS_FIELDS = Object.keys({
+  count: true,
+  requiredCount: true,
+  complete: true,
+  overflow: true,
+  candidateOverflow: true,
+  uncertainCount: true,
+  unresolvedCount: true,
+  invalidCount: true,
+  iterationCount: true,
+  converged: true,
+  iterationLimitReached: true,
+  approximation: true,
+  antimeridianUncertainCount: true,
+  poleUncertainCount: true,
+  vertexCount: true,
+  requiredVertexCount: true,
+  ringCount: true,
+  requiredRingCount: true
+} satisfies Record<keyof GPUStatusFields, true>);
+
 /** Validates the format and scalar shape of every present status field. */
-export function validateGPUStatusPort(
-  id: string,
-  status: Partial<GPUBoundedResultStatusPort> & GPULonLatPolygonStatusPort
-): void {
-  for (const [name, scalar] of Object.entries(status)) {
+export function validateGPUStatusPort(id: string, status: GPUStatusFields): void {
+  // Include declared fields with prototype getters and any caller-defined enumerable fields.
+  const names = new Set([...Object.keys(status), ...GPU_STATUS_FIELDS]);
+  for (const name of names) {
+    const scalar = status[name as keyof GPUStatusFields];
     if (!scalar) {
       continue;
     }

@@ -132,15 +132,21 @@ describe('KeyRelationGraph', () => {
       offView: {count: 2}
     });
     const picked = coordinator.pick('selection', view, [1], {label: 'Cell 1'});
-    expect(picked.predicate).toEqual({kind: 'keys', keys: [4, 5, 6, 7]});
+    expect(picked).toEqual({
+      source: 'map',
+      keySpace: 'rows',
+      label: 'Cell 1',
+      predicate: {kind: 'keys', keys: [4, 5, 6, 7]}
+    });
     expect(coordinator.resolve('selection', 'rows', {keyCount: 9, viewId: 'table'})).toEqual({
       status: 'ok',
       keys: new Set([4, 5, 6, 7])
     });
     const additive = coordinator.pick('selection', view, [0], {additive: true});
-    expect(additive.predicate.kind === 'keys' && new Set(additive.predicate.keys)).toEqual(
+    expect(additive?.predicate.kind === 'keys' && new Set(additive.predicate.keys)).toEqual(
       new Set([0, 1, 2, 3, 4, 5, 6, 7])
     );
+    expect(coordinator.getClauses('selection')).toContainEqual(additive);
   });
 
   test('cross-space clauses map before intersection; missing mark evidence stays unknown', () => {
@@ -181,5 +187,18 @@ describe('KeyRelationGraph', () => {
     expect(() =>
       coordinator.pick('selection', {viewId: 'other', keySpace: 'rows', markRelation: missing}, [1])
     ).toThrow();
+    // A delayed gesture from a writer that no longer owns the coordinator is discarded before
+    // its relation is validated.
+    coordinator.setWriter('narrative');
+    const clauses = coordinator.getClauses('selection');
+    expect(
+      coordinator.pick(
+        'selection',
+        {viewId: 'other', keySpace: 'rows', markRelation: missing},
+        [1],
+        {ifWriter: 'pointer'}
+      )
+    ).toBeUndefined();
+    expect(coordinator.getClauses('selection')).toEqual(clauses);
   });
 });

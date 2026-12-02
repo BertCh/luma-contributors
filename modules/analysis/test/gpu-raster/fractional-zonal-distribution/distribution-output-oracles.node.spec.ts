@@ -18,9 +18,9 @@ it('weighted zonal CPU moments use the independent reliability-weight denominato
   });
   // mean=5, M2=1*(2-5)^2+3*(6-5)^2=12; W=4, W2=10.
   // population=12/4=3; sample=12/(4-10/4)=8, effective n=16/10.
-  expectLiteralRows(result.populationVariances, [3], 0);
-  expectLiteralRows(result.sampleVariances, [8], 0);
-  expectLiteralRows(result.weightSums, [4], 0);
-  expectLiteralRows(result.squaredWeightSums, [10], 0);
+  expectLiteralRows(result.populationVariance, [3], 0);
+  expectLiteralRows(result.sampleVariance, [8], 0);
+  expectLiteralRows(result.weightSum, [4], 0);
+  expectLiteralRows(result.squaredWeightSum, [10], 0);
   expectLiteralRows(result.quantileValidity, [1, 0], 0);
 });

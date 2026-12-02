@@ -73,7 +73,7 @@ async function runMultiScaleRelief(
       parameters: settings.importToGraph(graph),
       output: {
         relief: importGraphBuffer(graph, 'relief', reliefBuffer, 'float32', PIXEL_COUNT),
-        outputValidity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
+        validity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
       }
     })
   );
@@ -238,7 +238,7 @@ for (const separable of [false, true]) {
       parameters: settings.importToGraph(graph),
       output: {
         relief: importGraphBuffer(graph, 'relief', reliefBuffer, 'float32', PIXEL_COUNT),
-        outputValidity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
+        validity: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', PIXEL_COUNT)
       }
     });
     // Lower only the declaration-time limit: each scalar plane fits, the table does not.

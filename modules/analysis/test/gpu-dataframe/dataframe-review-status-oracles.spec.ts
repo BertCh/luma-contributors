@@ -105,7 +105,7 @@ for (const subject of ['envelope', 'periods', 'keys', 'cube'] as const) {
             cellCount: 1,
             periodCount: 1,
             output: {
-              counts: fixture.view('uint32', new Uint32Array(1)).view,
+              validCount: fixture.view('uint32', new Uint32Array(1)).view,
               status: {invalidCount}
             }
           })
@@ -182,12 +182,12 @@ it('R3 compact group count, column count and unique count tails clear on replay'
           {
             values: values.view,
             statistics: ['count', 'uniqueCount'],
-            output: {counts: columnCounts.view, uniqueCounts: uniqueCounts.view}
+            output: {validCount: columnCounts.view, uniqueCount: uniqueCounts.view}
           }
         ],
         output: {
           keys: fixture.view('uint32', new Uint32Array(3)).view,
-          counts: counts.view,
+          rowCount: counts.view,
           status: {
             count: fixture.view('uint32', new Uint32Array(1)).view,
             overflow: fixture.view('uint32', new Uint32Array(1)).view

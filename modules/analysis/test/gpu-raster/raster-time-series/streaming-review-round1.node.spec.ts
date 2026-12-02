@@ -260,13 +260,13 @@ it('B5 distinguishes iteration exhaustion from an unusable calibration', () => {
     complete: false,
     invalidInput: false,
     calibrationUnavailable: false,
-    iterationLimit: true
+    iterationLimitReached: true
   });
   expect(decodeGPURasterStandardizedIndexStatus([2])).toEqual({
     complete: false,
     invalidInput: false,
     calibrationUnavailable: true,
-    iterationLimit: false
+    iterationLimitReached: false
   });
 });
 

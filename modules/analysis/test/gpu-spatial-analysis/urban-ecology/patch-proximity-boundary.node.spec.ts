@@ -91,6 +91,27 @@ it('reference proximity audits finite literals and preflights its dense nested s
   }
 });
 
+it('reference proximity rejects classMetrics before allocating and accepts metrics on retry', () => {
+  const {device, graph, props} = context(2);
+  try {
+    const metrics = createTransientView(graph, 'metrics', 'float32x4', 2);
+    const unsupportedOutput = {metrics, classMetrics: metrics};
+    const reference = {...props, mode: 'reference' as const};
+    const state = graph as unknown as {nodes: unknown[]; buffers: Map<string, unknown>};
+    const before = state.buffers.size;
+    expect(() => addPatchProximityRecipe(graph, {...reference, output: unsupportedOutput})).toThrow(
+      /patch-proximity.*output\.classMetrics is unsupported/
+    );
+    expect(state.nodes).toHaveLength(0);
+    expect(state.buffers.size).toBe(before);
+    expect(addPatchProximityRecipe(graph, {...reference, output: {metrics}}).outputs.metrics).toBe(
+      metrics
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
 it.each([
   'boundary',
   'reference'

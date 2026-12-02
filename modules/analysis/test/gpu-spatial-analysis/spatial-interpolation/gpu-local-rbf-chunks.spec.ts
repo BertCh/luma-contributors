@@ -136,3 +136,52 @@ it('preserves distinct port offsets and padding across 31/32/33-row dispatches',
   for (let row = 0; row < 96; row++)
     expect(chunked.values[row * 4]).toBeCloseTo([1, 2, 3, 1.75, 1.5, 2][row % 6], 5);
 });
+
+it.each([
+  false,
+  true
+])('rejects malformed CSR rows against a logically empty view (chunked=%s)', async chunked => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createPaddedQueryFixture(device);
+  const {graph, input, output} = fixture;
+  const lengths = chunked ? [1, 2] : [3];
+  const queries = lengths.map((length, index) =>
+    input(`queries-${index}`, 'float32x2', new Float32Array(length * 2))
+  );
+  const values = lengths.map((length, index) => output(`values-${index}`, 'float32x4', length));
+  const statuses = lengths.map((length, index) => output(`statuses-${index}`, 'uint32', length));
+  const physicalWord = input('physical-neighbor', 'uint32', Uint32Array.of(0));
+  graph.add(
+    new GPULocalRBF({
+      positions: input('positions', 'float32x2', Float32Array.of(0, 0)),
+      values: input('observations', 'float32', Float32Array.of(7)),
+      queries: chunked ? createVectorView('queries', 'float32x2', queries) : queries[0],
+      neighborhoods: graph.createDataView(physicalWord.buffer, {
+        format: 'uint32',
+        length: 0,
+        byteOffset: physicalWord.byteOffset
+      }),
+      neighborhoodOffsets: input('offsets', 'uint32', Uint32Array.of(0, 0, 1, 0)),
+      kernel: 'gaussian',
+      degree: -1,
+      neighborCount: 1,
+      output: {
+        values: chunked ? createVectorView('values', 'float32x4', values) : values[0],
+        status: chunked ? createVectorView('statuses', 'uint32', statuses) : statuses[0]
+      }
+    })
+  );
+  const compiled = graph.compile();
+  try {
+    const result = await fixture.submitTwice(compiled, async () => ({
+      values: await fixture.readRows(values),
+      statuses: await fixture.readRows(statuses)
+    }));
+    expect(result.statuses).toEqual([1, 1, 1]);
+    expect(result.values).toEqual([NaN, 0, 0, 0, NaN, 0, 0, 0, NaN, 0, 0, 0]);
+  } finally {
+    compiled.destroy();
+    fixture.destroy();
+  }
+});

@@ -301,7 +301,7 @@ export const entries: CatalogEntry[] = [
       makeOutput('labels', UINT, 'Cluster of each pixel; `0xffffffff` for invalid pixels.'),
       makeOutput('centroids', FLOAT, 'Cluster centres, `cluster * dimensions + band`.'),
       makeOutput('counts', UINT, 'Pixels in each cluster.'),
-      makeOutput('status', UINT, '`[executedIterations, changedLabels, converged]`.')
+      makeOutput('status', UINT, '`[iterationCount, changedLabels, converged]`.')
     ],
     example: makeExample({
       symbols: ['GPURasterEmbeddingKMeans'],

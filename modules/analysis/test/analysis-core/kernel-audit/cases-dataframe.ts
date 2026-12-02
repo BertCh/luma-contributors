@@ -239,7 +239,7 @@ const SCALAR_SCALE_CASES: KernelAuditCase[] = [
       graph.add(
         new GPUScalarScale({
           values: view('float32', ROWS),
-          validity: view('uint32', ROWS),
+          mask: view('uint32', ROWS),
           domain: view('float32', 2),
           range: view('float32', 2),
           parameters: view('float32', GPU_SCALAR_SCALE_PARAMETER_LENGTH),
@@ -1166,20 +1166,20 @@ function groupStatisticsColumn(
     values: view('float32', rows),
     statistics: ALL_GROUP_STATISTICS,
     output: {
-      counts: view('uint32', capacity),
-      sums: view('uint32x2', capacity),
-      sumValues: view('float32', capacity),
-      means: view('float32', capacity),
-      minimums: view('float32', capacity),
-      maximums: view('float32', capacity),
-      variances: view('float32', capacity),
-      standardDeviations: view('float32', capacity),
+      validCount: view('uint32', capacity),
+      fixedPointSum: view('uint32x2', capacity),
+      sum: view('float32', capacity),
+      mean: view('float32', capacity),
+      minimum: view('float32', capacity),
+      maximum: view('float32', capacity),
+      variance: view('float32', capacity),
+      standardDeviation: view('float32', capacity),
       skewness: view('float32', capacity),
       kurtosis: view('float32', capacity),
-      medians: view('float32', capacity),
+      median: view('float32', capacity),
       quantiles: view('float32', capacity * percentileCount),
       modes: view('float32', capacity),
-      uniqueCounts: view('uint32', capacity),
+      uniqueCount: view('uint32', capacity),
       zScores: view('float32', rows)
     }
   };
@@ -1202,7 +1202,7 @@ const GROUP_STATISTICS_CASES: KernelAuditCase[] = [
             sumScale: 1024,
             output: {
               keys: view('uint32', capacity),
-              counts: view('uint32', capacity),
+              rowCount: view('uint32', capacity),
               status: {
                 count: view('uint32', 1),
                 overflow: view('uint32', 1),
@@ -1227,7 +1227,7 @@ const GROUP_STATISTICS_CASES: KernelAuditCase[] = [
           probabilities: view('float32', 5),
           output: {
             keys: view('uint32x2', capacity),
-            counts: view('uint32', capacity),
+            rowCount: view('uint32', capacity),
             status: {
               count: view('uint32', 1),
               overflow: view('uint32', 1),
@@ -1252,7 +1252,7 @@ const GROUP_STATISTICS_CASES: KernelAuditCase[] = [
           probabilities: view('float32', 5),
           output: {
             keys: view('uint32', keyCount),
-            counts: view('uint32', keyCount),
+            rowCount: view('uint32', keyCount),
             status: {count: view('uint32', 1), overflow: view('uint32', 1)}
           }
         })
@@ -1269,7 +1269,7 @@ const GROUP_STATISTICS_CASES: KernelAuditCase[] = [
           columns: [],
           output: {
             keys: view('uint32', 16),
-            counts: view('uint32', 16),
+            rowCount: view('uint32', 16),
             status: {count: view('uint32', 1), overflow: view('uint32', 1)}
           }
         })
@@ -1290,26 +1290,26 @@ const GROUP_STATISTICS_CASES: KernelAuditCase[] = [
               values: view('float32', rows),
               statistics: ALL_GROUP_STATISTICS.filter(statistic => statistic !== 'percentiles'),
               output: {
-                counts: view('uint32', capacity),
-                sums: view('uint32x2', capacity),
-                sumValues: view('float32', capacity),
-                means: view('float32', capacity),
-                minimums: view('float32', capacity),
-                maximums: view('float32', capacity),
-                variances: view('float32', capacity),
-                standardDeviations: view('float32', capacity),
+                validCount: view('uint32', capacity),
+                fixedPointSum: view('uint32x2', capacity),
+                sum: view('float32', capacity),
+                mean: view('float32', capacity),
+                minimum: view('float32', capacity),
+                maximum: view('float32', capacity),
+                variance: view('float32', capacity),
+                standardDeviation: view('float32', capacity),
                 skewness: view('float32', capacity),
                 kurtosis: view('float32', capacity),
-                medians: view('float32', capacity),
+                median: view('float32', capacity),
                 modes: view('float32', capacity),
-                uniqueCounts: view('uint32', capacity),
+                uniqueCount: view('uint32', capacity),
                 zScores: view('float32', rows)
               }
             }
           ],
           output: {
             keys: view('uint32x2', capacity),
-            counts: view('uint32', capacity),
+            rowCount: view('uint32', capacity),
             status: {
               count: view('uint32', 1),
               overflow: view('uint32', 1),
@@ -1335,26 +1335,26 @@ const GROUP_STATISTICS_CASES: KernelAuditCase[] = [
               values: view('float32', rows),
               statistics: ALL_GROUP_STATISTICS.filter(statistic => statistic !== 'percentiles'),
               output: {
-                counts: view('uint32', capacity),
-                sums: view('uint32x2', capacity),
-                sumValues: view('float32', capacity),
-                means: view('float32', capacity),
-                minimums: view('float32', capacity),
-                maximums: view('float32', capacity),
-                variances: view('float32', capacity),
-                standardDeviations: view('float32', capacity),
+                validCount: view('uint32', capacity),
+                fixedPointSum: view('uint32x2', capacity),
+                sum: view('float32', capacity),
+                mean: view('float32', capacity),
+                minimum: view('float32', capacity),
+                maximum: view('float32', capacity),
+                variance: view('float32', capacity),
+                standardDeviation: view('float32', capacity),
                 skewness: view('float32', capacity),
                 kurtosis: view('float32', capacity),
-                medians: view('float32', capacity),
+                median: view('float32', capacity),
                 modes: view('float32', capacity),
-                uniqueCounts: view('uint32', capacity),
+                uniqueCount: view('uint32', capacity),
                 zScores: view('float32', rows)
               }
             }
           ],
           output: {
             keys: view('uint32x2', capacity),
-            counts: view('uint32', capacity),
+            rowCount: view('uint32', capacity),
             status: {
               count: view('uint32', 1),
               overflow: view('uint32', 1),
@@ -1381,14 +1381,14 @@ const GROUP_STATISTICS_CASES: KernelAuditCase[] = [
               statistics: ['percentiles', 'median'],
               output: {
                 quantiles: view('float32', capacity * percentileCount),
-                medians: view('float32', capacity)
+                median: view('float32', capacity)
               }
             }
           ],
           probabilities: view('float32', percentileCount),
           output: {
             keys: view('uint32', capacity),
-            counts: view('uint32', capacity),
+            rowCount: view('uint32', capacity),
             status: {count: view('uint32', 1), overflow: view('uint32', 1)}
           }
         })
@@ -1991,9 +1991,9 @@ function temporalReduction(
     cellCount,
     bucketCount,
     output: {
-      counts: view('uint32', slots),
-      minimums: view('float32', slots),
-      maximums: view('float32', slots),
+      validCount: view('uint32', slots),
+      minimum: view('float32', slots),
+      maximum: view('float32', slots),
       first: view('float32', slots),
       last: view('float32', slots),
       occupiedSlots: compactOutput(view, capacity)

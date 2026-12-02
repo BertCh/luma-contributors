@@ -219,7 +219,7 @@ type KrigingRunResult = {
   values: number[];
   variance: number[];
   invalidCount: number;
-  uncertainCount: number;
+  unresolvedCount: number;
   crossValidationPrediction?: number[];
   crossValidationVariance?: number[];
 };
@@ -281,7 +281,7 @@ async function runKriging(device: Device, options: KrigingRunOptions): Promise<K
         variance: importGraphBuffer(graph, 'variance-out', varianceOut, 'float32', cellCount),
         status: {
           invalidCount: importGraphBuffer(graph, 'invalid-out', invalidOut, 'uint32', 1),
-          uncertainCount: importGraphBuffer(graph, 'uncertain-out', uncertainOut, 'uint32', 1)
+          unresolvedCount: importGraphBuffer(graph, 'uncertain-out', uncertainOut, 'uint32', 1)
         },
         ...(options.crossValidation
           ? {
@@ -310,7 +310,7 @@ async function runKriging(device: Device, options: KrigingRunOptions): Promise<K
     values: await readFloat32(valuesOut, cellCount),
     variance: await readFloat32(varianceOut, cellCount),
     invalidCount: (await readUint32(invalidOut, 1))[0],
-    uncertainCount: (await readUint32(uncertainOut, 1))[0],
+    unresolvedCount: (await readUint32(uncertainOut, 1))[0],
     ...(options.crossValidation
       ? {
           crossValidationPrediction: await readFloat32(predictionOut, sampleCount),
@@ -381,7 +381,7 @@ it('GPUKriging coalesces samples at identical positions and averages exact hits'
   // The cell on rows 0 and 10 returns their mean with zero variance.
   expect(result.variance[reference.exactHitCell]).toBe(0);
   expect(result.invalidCount).toBe(0);
-  expect(result.uncertainCount).toBe(0);
+  expect(result.unresolvedCount).toBe(0);
 });
 
 it('GPUKriging rejects ill-conditioned systems as nodata and counts them', async () => {
@@ -409,7 +409,7 @@ it('GPUKriging rejects ill-conditioned systems as nodata and counts them', async
   });
   expect(rejected.values.every(Number.isNaN)).toBe(true);
   expect(rejected.variance.every(Number.isNaN)).toBe(true);
-  expect(rejected.uncertainCount).toBe(reference.width * reference.height);
+  expect(rejected.unresolvedCount).toBe(reference.width * reference.height);
   expect(rejected.invalidCount).toBe(0);
 
   const accepted = await runKriging(device, {
@@ -423,7 +423,7 @@ it('GPUKriging rejects ill-conditioned systems as nodata and counts them', async
     reference.wellConditioned.expectedVariance,
     'well conditioned'
   );
-  expect(accepted.uncertainCount).toBe(0);
+  expect(accepted.unresolvedCount).toBe(0);
   expect(accepted.invalidCount).toBe(0);
 });
 
@@ -447,7 +447,7 @@ it('GPUKriging counts nodata cells without enough neighbors as invalid, not unce
   });
   expect(result.values.every(Number.isNaN)).toBe(true);
   expect(result.invalidCount).toBe(width * height);
-  expect(result.uncertainCount).toBe(0);
+  expect(result.unresolvedCount).toBe(0);
 });
 
 it('GPUKriging folds a sample mask without exceeding eight storage buffers', async () => {
@@ -587,7 +587,7 @@ it('GPUKriging great-circle mode matches haversine ordinary kriging at 47 N', as
       ).toBeLessThanOrEqual(5e-3);
     }
     expect(result.invalidCount).toBe(0);
-    expect(result.uncertainCount).toBe(0);
+    expect(result.unresolvedCount).toBe(0);
     if (crossValidation) {
       // The leave-one-out metric is the same great-circle metric: every row is estimated.
       expect(result.crossValidationPrediction!.every(Number.isFinite)).toBe(true);
@@ -624,7 +624,7 @@ it('PTS-117 characterizes raster kriging seam clipping at the supported minimum 
       });
       expect(result.values).toHaveLength(1);
       expect(result.variance).toHaveLength(1);
-      expect(result.uncertainCount).toBe(0);
+      expect(result.unresolvedCount).toBe(0);
       expect(result.invalidCount).toBe(seam ? 1 : 0);
       if (seam) {
         expect(Number.isNaN(result.values[0])).toBe(true);
@@ -668,7 +668,7 @@ it('PTS-117 wraps raster kriging seam sides and translated controls', async () =
       });
       expect(result.values).toHaveLength(1);
       expect(result.variance).toHaveLength(1);
-      expect(result.uncertainCount).toBe(0);
+      expect(result.unresolvedCount).toBe(0);
       expect(result.invalidCount).toBe(0);
       {
         expect(Number.isFinite(result.values[0])).toBe(true);

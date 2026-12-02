@@ -43,6 +43,7 @@ it('WP4 round2 independent fixture provenance, versions and byte limits', () => 
 
 for (const scene of licCases) {
   it(`LIC CPU-mirror diagnostic versus independent fixture (not GPU evidence): ${scene.name}`, () => {
+    const {settings, grid} = decodeSavedLICSettings(scene.settings, scene.width, scene.height);
     const result = convolveLineIntegralOnCPU(
       {
         width: scene.fieldWidth,
@@ -52,7 +53,7 @@ for (const scene of licCases) {
       scene.width,
       scene.height,
       scene.stepCount,
-      getGPULineIntegralConvolutionParameterValues(decodeSavedLICSettings(scene.settings)),
+      getGPULineIntegralConvolutionParameterValues(settings, grid),
       scene.settings.seed!
     );
     compareRasterParity(

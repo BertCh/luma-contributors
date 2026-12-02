@@ -22,9 +22,9 @@ async function runCube(
   requireTestDevice(device);
   const rig = new ValueCubeRig(device);
   const binCount = cellCount * periodCount;
-  const counts = rig.output('uint32', binCount);
-  const sums = rig.output('float32', binCount);
-  const means = rig.output('float32', binCount);
+  const validCount = rig.output('uint32', binCount);
+  const sum = rig.output('float32', binCount);
+  const mean = rig.output('float32', binCount);
   const invalidCount = rig.output('uint32', 1);
   rig.run(
     new GPUValueCube({
@@ -48,13 +48,13 @@ async function runCube(
             'uint32'
           )
         : undefined,
-      output: {counts, sums, means, status: {invalidCount}}
+      output: {validCount, sum, mean, status: {invalidCount}}
     })
   );
   const result = {
-    counts: await rig.readUint(counts),
-    sums: await rig.readFloat(sums),
-    means: await rig.readFloat(means),
+    validCount: await rig.readUint(validCount),
+    sum: await rig.readFloat(sum),
+    mean: await rig.readFloat(mean),
     invalidCount: (await rig.readUint(invalidCount))[0]
   };
   rig.destroy();
@@ -86,18 +86,18 @@ describe('GPUValueCube', () => {
     });
     const expected = computeValueCubeOracle(events, cellCount, periodCount);
     expect(expected.invalidCount).toBeGreaterThan(100);
-    expect(new Set(expected.counts).size).toBeGreaterThan(10);
+    expect(new Set(expected.validCount).size).toBeGreaterThan(10);
     const actual = await runCube(events, cellCount, periodCount, {withMask: true});
-    expect(actual.counts).toEqual(expected.counts);
-    expect(bitsOf(actual.sums)).toEqual(bitsOf(expected.sums));
+    expect(actual.validCount).toEqual(expected.validCount);
+    expect(bitsOf(actual.sum)).toEqual(bitsOf(expected.sum));
     // The independent integer-ratio oracle and production publication both round once.
-    expect(bitsOf(actual.means)).toEqual(bitsOf(expected.means));
+    expect(bitsOf(actual.mean)).toEqual(bitsOf(expected.mean));
     expect(actual.invalidCount).toBe(expected.invalidCount);
     // An empty bin has sum 0 and mean NaN, the missing marker of GPUEmergingHotSpots.
-    const emptyBin = expected.counts.indexOf(0);
+    const emptyBin = expected.validCount.indexOf(0);
     if (emptyBin >= 0) {
-      expect(actual.sums[emptyBin]).toBe(0);
-      expect(actual.means[emptyBin]).toBeNaN();
+      expect(actual.sum[emptyBin]).toBe(0);
+      expect(actual.mean[emptyBin]).toBeNaN();
     }
   });
 
@@ -126,9 +126,9 @@ describe('GPUValueCube', () => {
     // The naive float32 sum is wrong, so equality below is a real test of the accumulator.
     expect(floatSum).not.toBe(exact);
     const actual = await runCube(events, 1, 1, {withMask: false});
-    expect(actual.sums[0]).toBe(exact);
-    expect(actual.counts[0]).toBe(events.length);
-    expect(Math.abs(actual.means[0] / (exact / events.length) - 1)).toBeLessThan(4e-7);
+    expect(actual.sum[0]).toBe(exact);
+    expect(actual.validCount[0]).toBe(events.length);
+    expect(Math.abs(actual.mean[0] / (exact / events.length) - 1)).toBeLessThan(4e-7);
   });
 
   it('review DPC-109: keeps a finite mean when a bin sum is past the float32 range', async () => {
@@ -143,12 +143,12 @@ describe('GPUValueCube', () => {
       {cell: 1, period: 0, value: 3 * 2 ** 120, selected: true}
     ];
     const actual = await runCube(events, 2, 1, {withMask: false});
-    expect(actual.counts).toEqual([4, 2]);
-    expect(actual.sums[0]).toBe(Infinity);
-    expect(Number.isFinite(actual.means[0]), `mean ${actual.means[0]}`).toBe(true);
-    expect(actual.means[0]).toBe(9.999999680285692e37);
-    expect(actual.sums[1]).toBe(2 ** 122);
-    expect(actual.means[1]).toBe(2 ** 121);
+    expect(actual.validCount).toEqual([4, 2]);
+    expect(actual.sum[0]).toBe(Infinity);
+    expect(Number.isFinite(actual.mean[0]), `mean ${actual.mean[0]}`).toBe(true);
+    expect(actual.mean[0]).toBe(9.999999680285692e37);
+    expect(actual.sum[1]).toBe(2 ** 122);
+    expect(actual.mean[1]).toBe(2 ** 121);
   });
 
   it('reproduces the same cube when rows are reordered', async () => {
@@ -162,8 +162,8 @@ describe('GPUValueCube', () => {
     const reversed = [...events].reverse();
     const first = await runCube(events, 5, 4, {withMask: false});
     const second = await runCube(reversed, 5, 4, {withMask: false});
-    expect(bitsOf(second.sums)).toEqual(bitsOf(first.sums));
-    expect(second.counts).toEqual(first.counts);
+    expect(bitsOf(second.sum)).toEqual(bitsOf(first.sum));
+    expect(second.validCount).toEqual(first.validCount);
   });
 });
 
@@ -178,7 +178,7 @@ it('CMP-12 event rows retain Monday and Tuesday occupancy despite equal all-peri
       3,
       {withMask: false}
     );
-    expect(result.counts).toEqual(period === 1 ? [1, 0, 0, 0, 1, 0] : [1, 0, 0, 0, 0, 1]);
+    expect(result.validCount).toEqual(period === 1 ? [1, 0, 0, 0, 1, 0] : [1, 0, 0, 0, 0, 1]);
   }
 });
 
@@ -194,9 +194,9 @@ it('W2-03 seven maximum values retain finite cube means and independent infinite
     2,
     {withMask: false}
   );
-  expect(result.counts).toEqual([7, 0]);
-  expect(result.means).toEqual([3.4028234663852886e38, NaN]);
-  expect(result.sums).toEqual([Infinity, 0]);
+  expect(result.validCount).toEqual([7, 0]);
+  expect(result.mean).toEqual([3.4028234663852886e38, NaN]);
+  expect(result.sum).toEqual([Infinity, 0]);
 });
 
 it('UDF-06 per-bin scale retains two independent occupied singleton bins', async () => {
@@ -214,7 +214,7 @@ it('UDF-06 per-bin scale retains two independent occupied singleton bins', async
         cells: rig.input(Uint32Array.of(0, 0), 'uint32'),
         periods: rig.input(Uint32Array.of(0, 1), 'uint32'),
         values: rig.input(Float32Array.of(1, 2 ** 100), 'float32'),
-        output: {sums, means}
+        output: {sum: sums, mean: means}
       })
     );
     expect(await rig.readFloat(sums)).toEqual([1, 2 ** 100]);
@@ -250,7 +250,7 @@ it('W2-03 production cube publication retains signed exact totals at count 16777
     cells: createTransientView(rig.graph, 'synthetic-cells', 'uint32', count),
     periods: createTransientView(rig.graph, 'synthetic-periods', 'uint32', count),
     values: createTransientView(rig.graph, 'synthetic-values', 'float32', count),
-    output: {means}
+    output: {mean: means}
   });
   const finish = cube.getCommandNodes(rig.graph).find(node => node.id === 'value-cube-means')!;
   try {
@@ -306,5 +306,5 @@ it('W3-01 cube subnormal mean has independently rounded word 0x00400001', async 
     {withMask: false}
   );
   // 12582914 / 3 = 4194304 + 2/3 subnormal units.
-  expect(bitsOf(result.means)).toEqual([0x00400001]);
+  expect(bitsOf(result.mean)).toEqual([0x00400001]);
 });

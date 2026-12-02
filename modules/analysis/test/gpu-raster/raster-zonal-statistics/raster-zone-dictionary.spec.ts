@@ -43,7 +43,7 @@ it('publishes source IDs 100 and 900 separately from denseZoneRows 0 and 1', asy
       zoneCapacity: 2,
       zoneDictionary: importGraphBuffer(graph, 'dictionary', dictionary, 'uint32', 2),
       output: {
-        sums: importGraphBuffer(graph, 'sums', sums, 'float32', 2),
+        sum: importGraphBuffer(graph, 'sums', sums, 'float32', 2),
         sourceZoneIds: importGraphBuffer(graph, 'source-ids', sourceZoneIds, 'uint32', 2),
         denseZoneRows: importGraphBuffer(graph, 'dense-rows', denseZoneRows, 'uint32', 2),
         status: {invalidCount: importGraphBuffer(graph, 'invalid', invalidCount, 'uint32', 1)}
@@ -117,8 +117,8 @@ it('aggregates sparse numeric zone IDs and publishes the exact ID-to-dense mappi
           ignoredZone,
           zoneDictionary: importGraphBuffer(graph, 'dictionary', dictionary, 'uint32', 3),
           output: {
-            cellCounts: importGraphBuffer(graph, 'counts', cellCounts, 'uint32', 3),
-            sums: importGraphBuffer(graph, 'sums', sums, 'float32', 3),
+            cellCount: importGraphBuffer(graph, 'counts', cellCounts, 'uint32', 3),
+            sum: importGraphBuffer(graph, 'sums', sums, 'float32', 3),
             sourceZoneIds: importGraphBuffer(graph, 'source-ids', sourceZoneIds, 'uint32', 3),
             denseZoneRows: importGraphBuffer(graph, 'dense-rows', denseZoneRows, 'uint32', 3),
             status: {invalidCount: importGraphBuffer(graph, 'invalid', invalidCount, 'uint32', 1)}

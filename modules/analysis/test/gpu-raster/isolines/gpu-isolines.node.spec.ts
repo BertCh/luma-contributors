@@ -48,11 +48,17 @@ function createRandomScene(seed: number, width: number, height: number): Isoline
 }
 
 it('getGPUIsolinesParameterValues packs and validates', () => {
-  const grid = makeGPURasterMetadata({width: 4, height: 5});
-  const values = getGPUIsolinesParameterValues({levelCount: 3, extent: [10, 20, 18, 30]}, grid);
+  const grid = makeGPURasterMetadata({
+    width: 4,
+    height: 5,
+    cellSize: 2,
+    origin: [10, 20],
+    rowDirection: 'north'
+  });
+  const values = getGPUIsolinesParameterValues({levelCount: 3}, grid);
   expect(values.length).toBe(GPU_ISOLINES_PARAMETER_LENGTH);
-  expect(Array.from(values)).toEqual([3, 10, 20, 2, 2, 0, 0, 0]);
-  const settings = {levelCount: 1, extent: [0, 0, 1, 1]} as const;
+  expect(Array.from(values)).toEqual([3, 10, 20, 2, 0, 0, 2, 0, 0, 0.5, 0]);
+  const settings = {levelCount: 1};
   const square = makeGPURasterMetadata({width: 4, height: 4});
   expect(() =>
     getGPUIsolinesParameterValues(settings, makeGPURasterMetadata({width: 1, height: 4}))
@@ -60,13 +66,11 @@ it('getGPUIsolinesParameterValues packs and validates', () => {
   expect(() => getGPUIsolinesParameterValues({...settings, levelCount: -1}, square)).toThrow(
     /levelCount/
   );
-  expect(() => getGPUIsolinesParameterValues({...settings, extent: [0, 0, 0, 1]}, square)).toThrow(
-    /extent/
-  );
-  // y-down extent
-  expect(() => getGPUIsolinesParameterValues({...settings, extent: [0, 1, 1, 0]}, square)).toThrow(
-    /extent/
-  );
+  expect(() =>
+    getGPUIsolinesParameterValues(settings, {...square, affine: [0, 0, 0, 0, 1, 1]})
+  ).toThrow(/affine.*invertible/);
+  const northUp = getGPUIsolinesParameterValues(settings, square);
+  expect(Array.from(northUp)).toEqual([1, 0, 0, 1, 0, 0, -1, 0, 0, 0.5, 1]);
   expect(() => getGPUIsolinesParameterValues(settings, square, new Float32Array(2))).toThrow(
     /target/
   );

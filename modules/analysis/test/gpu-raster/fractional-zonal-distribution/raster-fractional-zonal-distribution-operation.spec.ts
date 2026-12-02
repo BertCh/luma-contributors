@@ -17,15 +17,15 @@ import {
   DISTRIBUTION_PROPS
 } from './raster-fractional-zonal-distribution-operation-fixture';
 
-it('W5-13 GPU operation writes the inherited means destination captured at construction', async () => {
+it('W5-13 GPU operation writes the inherited mean destination captured at construction', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   let destination = 'average';
   let reads = 0;
   const output = {...DISTRIBUTION_PROPS.output};
-  Reflect.deleteProperty(output, 'means');
+  Reflect.deleteProperty(output, 'mean');
   Object.setPrototypeOf(output, {
-    get means() {
+    get mean() {
       reads++;
       return destination;
     }
@@ -34,7 +34,7 @@ it('W5-13 GPU operation writes the inherited means destination captured at const
     ...DISTRIBUTION_PROPS,
     output
   });
-  expect(operation.outputs['means']?.value).toBe('average');
+  expect(operation.outputs['mean']?.value).toBe('average');
   destination = 'replaced';
   const result = await runOperationGraph(device, {
     inputs: createDistributionGraphInputs(),
@@ -167,15 +167,19 @@ for (const quantileMethod of ['exactextract', 'inverse-cdf'] as const) {
   }
 }
 
-for (const scenario of ['rounded-nodata', 'asymmetric-weights'] as const) {
+for (const scenario of ['rounded-nodata', 'asymmetric-weights', 'cancelled-weight'] as const) {
   it(`compares every distribution output for ${scenario}`, async () => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
     const input =
       scenario === 'rounded-nodata'
         ? createUnitDistributionInput(new Float32Array([0.1, 2]), new Float32Array([0, 0.5, 1]))
-        : createUnitDistributionInput(new Float32Array([0, 10, 20]), new Float32Array([0.5]));
+        : scenario === 'cancelled-weight'
+          ? createUnitDistributionInput(Float32Array.of(0, 1), Float32Array.of(0.5))
+          : createUnitDistributionInput(new Float32Array([0, 10, 20]), new Float32Array([0.5]));
     if (scenario === 'rounded-nodata') input.input.noDataValue = 0.1;
+    else if (scenario === 'cancelled-weight')
+      input.observationWeights = Float32Array.of(1, 2 ** -26);
     else input.observationWeights = new Float32Array([1, 1, 2]);
     const props = {
       ...DISTRIBUTION_PROPS,
@@ -219,6 +223,11 @@ for (const scenario of ['rounded-nodata', 'asymmetric-weights'] as const) {
         expect(Array.from(result['validArea'])).toEqual([1]);
         expect(Array.from(result['status'])).toEqual([8]);
         expect(Array.from(result['quantiles'])).toEqual([2, 2, 2]);
+      } else if (scenario === 'cancelled-weight') {
+        expect(result['sampleVariances'][0]).toBeCloseTo(0.5, 6);
+        expect(result['status'][0]).toBe(0);
+        expect(result['weightSums'][0]).toBe(1);
+        expect(result['squaredWeightSums'][0]).toBe(1);
       } else expect(Math.abs(result['quantiles'][0] - 12)).toBeLessThanOrEqual(2e-5);
     }
   });

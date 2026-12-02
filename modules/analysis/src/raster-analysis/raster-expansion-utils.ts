@@ -198,7 +198,7 @@ export function createRasterJacobiLoopNodes<Parameters>(
       gateId: `${id}-gate`,
       operation,
       state,
-      maxIterations: props.roundCount,
+      maximumIterations: props.roundCount,
       groupSize: RASTER_JACOBI_GROUP_SIZE,
       createRound: round => props.createRound(round, state.status)
     }),

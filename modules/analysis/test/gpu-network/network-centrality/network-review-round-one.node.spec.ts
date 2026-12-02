@@ -21,10 +21,7 @@ import {prepareGPUNetworkFlowDemands} from '../../../src/gpu-network/network-opt
 import {GPUKShortestPaths} from '../../../src/gpu-network/k-shortest-paths/gpu-k-shortest-paths';
 import {setupKShortestPaths} from '../k-shortest-paths/k-shortest-paths-test-utils';
 import {constructNetworkOperationContributor} from '../../utils/network-operation-test-utils';
-import {
-  createNullWebGPUDevice,
-  getGPUCommandNodeKernelSources
-} from '../../utils/gpu-contributor-test-utils';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 it('B1 decodes the exact Node Buffer range and foreign-realm summary', () => {
   const storage = NodeBuffer.alloc(32);
@@ -143,19 +140,22 @@ it('B4 applies the two-facility minimum for dispersion preflight', () => {
     getNetworkFacilitySearchLimits({operation: 'p-dispersion', facilityCount: 2, demandCount: 1})
   ).toMatchObject({candidateCount: 4, supported: true});
 });
-it('B6 writes only the four declared empty-batch status ports', () => {
-  const {props, graph} = setupKShortestPaths({queryCount: 0});
+it('B6 rejects extra status ports and writes the four declared ports for an empty batch', () => {
+  const {props, graph, contributor} = setupKShortestPaths({queryCount: 0});
   try {
     const myApplicationFlag = createTransientView(graph, 'application', 'uint32', 1);
     const status = {...props.output.status, myApplicationFlag};
-    const contributor = new GPUKShortestPaths({...props, output: {...props.output, status}});
+    expect(() => new GPUKShortestPaths({...props, output: {...props.output, status}})).toThrow(
+      'k-shortest-paths output.status.myApplicationFlag has no writer'
+    );
     const nodes = contributor.getCommandNodes(graph);
     expect(nodes).toHaveLength(4);
-    expect(
-      getGPUCommandNodeKernelSources(nodes)
-        .map(kernel => kernel.id)
-        .join(' ')
-    ).not.toContain('myApplicationFlag');
+    const destinations = nodes.flatMap(node =>
+      (node.resources ?? []).flatMap(resource =>
+        'buffer' in resource && resource.usage === 'storage-read-write' ? [resource.buffer] : []
+      )
+    );
+    expect(new Set(destinations)).toEqual(new Set(Object.values(props.output.status)));
   } finally {
     graph.device.destroy();
   }

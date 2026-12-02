@@ -7,6 +7,7 @@ import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/in
 import type {GPUIsolinesTile} from '../../../src/raster-analysis/isolines/isolines-tile';
 import {getGPUIsolinesParameterValues} from '../../../src/raster-analysis/isolines/isolines-parameters';
 import fixtures from './fixtures/isolines-tiles.json';
+import {makeContourTestGrid} from './isolines-oracle';
 
 export const tileFixtures = fixtures.cases;
 export type IsolinesTileFixture = (typeof tileFixtures)[number];
@@ -22,10 +23,9 @@ export function getWholeScene(fixture: IsolinesTileFixture) {
     parameters: getGPUIsolinesParameterValues(
       {
         levelCount: fixture.levels.length,
-        extent: fixture.extent as [number, number, number, number],
         localOrigin: fixture.origin as [number, number]
       },
-      grid
+      makeContourTestGrid(grid, fixture.extent as [number, number, number, number])
     )
   };
 }
@@ -143,10 +143,14 @@ export function getLargeOffsetScene(
     parameters: getGPUIsolinesParameterValues(
       {
         levelCount: 1,
-        extent: [0, 0, domainWidth, domainHeight],
         localOrigin: axis === 'column' ? [originSample, 0] : [0, originSample]
       },
-      makeGPURasterMetadata({width: domainWidth, height: domainHeight})
+      makeContourTestGrid(makeGPURasterMetadata({width: domainWidth, height: domainHeight}), [
+        0,
+        0,
+        domainWidth,
+        domainHeight
+      ])
     )
   };
 }

@@ -82,7 +82,7 @@ it('accepts separate zonal reductions sharing an alignment prefix and ignores an
           storage: {kind: 'buffer', values: view('float32')}
         },
         zoneCapacity: 1,
-        output: {cellCounts: counts, sums}
+        output: {cellCount: counts, sum: sums}
       })
     )
   ).not.toThrow();

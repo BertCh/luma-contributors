@@ -69,7 +69,7 @@ export default defineOperationRun({
         cellCapacity: capacity,
         output: {
           cells: cells.view,
-          counts: counts.view,
+          rowCount: counts.view,
           status: {
             count: cellCount.view,
             requiredCount: requiredCount.view,

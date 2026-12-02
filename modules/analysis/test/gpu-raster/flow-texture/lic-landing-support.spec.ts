@@ -4,7 +4,10 @@
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {GPULineIntegralConvolution} from '../../../src/raster-analysis/flow-texture/gpu-line-integral-convolution';
-import {getGPULineIntegralConvolutionParameterValues} from '../../../src/raster-analysis/flow-texture/line-integral-convolution-parameters';
+import {
+  getGPULineIntegralConvolutionParameterValues,
+  GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH
+} from '../../../src/raster-analysis/flow-texture/line-integral-convolution-parameters';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {
   createWGSLKernelNode,
@@ -25,6 +28,13 @@ for (const fieldWidth of [1, 2]) {
       recordWGSLKernelNodes(harness.graph);
       const values = harness.output('values', 'float32', 2);
       const originX = cellWidth === 1 ? 0 : 2;
+      const grid = makeGPURasterMetadata({
+        width: 2,
+        height: 1,
+        origin: [originX, 0],
+        cellSize: [cellWidth, 1],
+        rowDirection: 'north'
+      });
       const nodes = new GPULineIntegralConvolution({
         id: 'landing',
         velocities: harness.input(
@@ -37,17 +47,16 @@ for (const fieldWidth of [1, 2]) {
         ),
         fieldWidth,
         fieldHeight: 1,
-        grid: makeGPURasterMetadata({width: 2, height: 1}),
+        grid,
         stepCount: 1,
         parameters: harness.input(
           'parameters',
-          getGPULineIntegralConvolutionParameterValues({
-            fieldPlacement: {origin: [originX, 0], cellSize: [cellWidth, 1]},
-            outputPlacement: {origin: [originX, 0], cellSize: [cellWidth, 1]},
-            stepLength: 0.75
-          }),
+          getGPULineIntegralConvolutionParameterValues(
+            {fieldPlacement: {origin: [originX, 0], cellSize: [cellWidth, 1]}, stepLength: 0.75},
+            grid
+          ),
           'float32',
-          12
+          GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH
         ),
         uint32Parameters: harness.input('words', new Uint32Array(4), 'uint32', 4),
         output: {values: values.view}
@@ -82,23 +91,26 @@ it('B2 LIC excludes a supported landing whose speed is below minimumSpeed', asyn
   requireTestDevice(device);
   const harness = new GraphHarness(device, 'lic-threshold');
   const values = harness.output('values', 'float32', 4);
+  const grid = makeGPURasterMetadata({width: 4, height: 1, rowDirection: 'north'});
   harness.graph.add(
     new GPULineIntegralConvolution({
       velocities: harness.input('field', Float32Array.of(1, 0, 1, 0, 0, 0, 0, 0), 'float32x2', 4),
       fieldWidth: 4,
       fieldHeight: 1,
-      grid: makeGPURasterMetadata({width: 4, height: 1}),
+      grid,
       stepCount: 1,
       parameters: harness.input(
         'parameters',
-        getGPULineIntegralConvolutionParameterValues({
-          fieldPlacement: {origin: [0, 0], cellSize: [1, 1]},
-          outputPlacement: {origin: [0, 0], cellSize: [1, 1]},
-          stepLength: 1.375,
-          minimumSpeed: 0.75
-        }),
+        getGPULineIntegralConvolutionParameterValues(
+          {
+            fieldPlacement: {origin: [0, 0], cellSize: [1, 1]},
+            stepLength: 1.375,
+            minimumSpeed: 0.75
+          },
+          grid
+        ),
         'float32',
-        12
+        GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH
       ),
       uint32Parameters: harness.input('words', Uint32Array.of(17, 0, 0, 0), 'uint32', 4),
       output: {values: values.view}

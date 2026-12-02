@@ -3,11 +3,11 @@
 An interactive WebGPU atlas of luma.gl's experimental spatial-analysis contributors.
 
 - Public site: <https://bertch.github.io/luma.gl/>
-- Local development: `yarn workspace luma.gl-examples-deck-spatial-analysis-showcase start`
-- Production build: `yarn workspace luma.gl-examples-deck-spatial-analysis-showcase build:pages`
+- Local development: `yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase start`
+- Production build: `yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase build:pages`
 
-The `map-contributors` branch deploys the production build to GitHub Pages. The Pages build uses
-`/luma.gl/` as its Vite base path; local development continues to use `/`.
+The standalone showcase's `build:pages` script sets the Vite base to `/luma.gl/`. Local
+development uses `/`.
 
 ## Authoring and verification
 
@@ -18,9 +18,9 @@ Scenes and datasets are discovered by filename; new stories do not require a reg
 From the repository root:
 
 ```sh
-yarn workspace luma.gl-examples-deck-spatial-analysis-showcase typecheck
-yarn workspace luma.gl-examples-deck-spatial-analysis-showcase check
-yarn workspace luma.gl-examples-deck-spatial-analysis-showcase build
+yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase typecheck
+yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase check
+yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase build
 node scripts/report-showcase-coverage.mjs --format=markdown
 ```
 
@@ -39,17 +39,55 @@ GPU execution and numerical correctness require separate browser and reference c
 The reference and oracle JSON that the `scripts/check-*.mjs` checks read is in
 [reference/](./reference/README.md).
 
-To inspect the sprint stories against a running local server:
+## Chromium smoke checks
+
+Run these pairs from the repository root with Chromium installed through Playwright and a WebGPU
+adapter available. Start the server in one terminal and run `check:smoke` in a second terminal.
+
+### Showcase on localhost
 
 ```sh
-node examples/deck/spatial-analysis-showcase/scripts/check-sprint-scenes.mjs --help
+yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase start --host 127.0.0.1
+yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase check:smoke
 ```
 
-Use a stable production preview for a multi-story browser sweep while other work is editing source
-files. Vite hot reload can interrupt graph compilation and invalidate a readiness check.
-Pass `--all` to discover every story from the served atlas, or `--scenes=` for a focused set.
-Add `--mobile` to capture and check each story at 390 pixels wide. The JSON report is updated after
-each scene so an interrupted long sweep retains its completed results.
+### Showcase at its Pages path
+
+```sh
+yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase build:pages
+yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase serve --host 127.0.0.1 --port 5312 --strictPort --base /luma.gl/
+yarn workspace luma-contributors-examples-deck-spatial-analysis-showcase check:smoke --base /luma.gl/ --output /tmp/spatial-analysis-showcase-pages-check
+```
+
+Use a stable production preview for a multi-story sweep when sources are changing. Vite hot reload
+can interrupt graph compilation and invalidate a readiness check. Pass `--all` to discover every
+story from the served atlas, `--scenes=<ids>` for a focused set, or `--mobile` to also check at 390
+pixels wide. The JSON report is updated after each scene.
+
+### Explorer on localhost
+
+```sh
+yarn workspace luma-contributors-examples-deck-spatial-analysis-explorer start --host 127.0.0.1 --port 5313 --strictPort --no-open
+yarn workspace luma-contributors-examples-deck-spatial-analysis-explorer check:smoke
+```
+
+### Explorer at a Pages-style path
+
+The [website deploy script](../../../website/scripts/deploy-pages.mjs) derives `/luma-contributors/`
+from the origin repository for the separate website build. The standalone explorer has no deployment
+path configured. This preview uses the website's project path to exercise the explorer under a
+subpath. Use the same base for the build, preview and check.
+
+```sh
+yarn workspace luma-contributors-examples-deck-spatial-analysis-explorer build --base /luma-contributors/
+yarn workspace luma-contributors-examples-deck-spatial-analysis-explorer serve --host 127.0.0.1 --port 5313 --strictPort --no-open --base /luma-contributors/
+yarn workspace luma-contributors-examples-deck-spatial-analysis-explorer check:smoke --base /luma-contributors/ --output /tmp/spatial-analysis-explorer-pages-check
+```
+
+The explorer check waits for the Validity mode's GPU readback and expects 19 valid polygons from
+the synthetic fixture. Playwright substitutes an empty style for the external basemap so the result
+is independent of that service. Both checkers accept `--url` for another server, `--base` for a site
+path, and `--output` for the report location. Run either with `--help` for its full options.
 
 `scripts/check-atlas-navigation.mjs` exercises search persistence, loading races, keyboard navigation
 and narrow layouts. `scripts/capture-story-previews.mjs` refreshes featured cards from actual maps,

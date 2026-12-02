@@ -405,7 +405,7 @@ graph.add(new GPUTemporalReduction({
   cellIds, timestamps, values: speeds,
   parameters: bucketParameters.importToGraph(graph),
   cellCount: 3 * rowCount, bucketCount: 128,
-  output: {counts, minimums, maximums, first, last, occupiedSlots: {ids, status: {count, overflow}}}
+  output: {validCount: counts, minimum: minimums, maximum: maximums, first, last, occupiedSlots: {ids, status: {count, overflow}}}
 }));
 const compiled = await graph.compileAsync();  // once
 // A bucket width is a buffer write: ${state.bucketDays} days = ${Math.ceil(366 / state.bucketDays)} buckets.

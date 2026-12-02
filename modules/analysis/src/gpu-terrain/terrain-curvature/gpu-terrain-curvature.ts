@@ -199,16 +199,16 @@ export type GPUTerrainCurvatureOutput =
          */
         ringCurvature?: GraphDataView<'float32'>;
         /** Optional per-pixel 1 where every requested output is valid, else 0. */
-        outputValidity?: GraphDataView<'uint32'>;
+        validity?: GraphDataView<'uint32'>;
       },
-      'ringCurvature' | 'outputValidity'
+      'ringCurvature' | 'validity'
     >
   | {
       curvatures: TerrainAtLeastOne<
         Partial<Record<GPUTerrainCurvatureKind, GraphDataView<'float32'>>>
       >;
       ringCurvature?: GraphDataView<'float32'>;
-      outputValidity?: GraphDataView<'uint32'>;
+      validity?: GraphDataView<'uint32'>;
     };
 
 /**
@@ -313,7 +313,7 @@ export class GPUTerrainCurvature implements GPUCommandNodeProducer, GPURasterHal
     const curvatureViews = kinds
       .map(kind => output.curvatures?.[kind as GPUTerrainCurvatureKind])
       .filter(view => view !== undefined);
-    if (curvatureViews.length === 0 && !output.ringCurvature && !output.outputValidity) {
+    if (curvatureViews.length === 0 && !output.ringCurvature && !output.validity) {
       throw new Error(`${id} requires at least one output`);
     }
     for (const [name, view] of [
@@ -327,10 +327,10 @@ export class GPUTerrainCurvature implements GPUCommandNodeProducer, GPURasterHal
         }
       }
     }
-    if (output.outputValidity) {
-      validateSinglePackedView(output.outputValidity, ['uint32'], `${id} output.outputValidity`);
-      if (output.outputValidity.length !== pixelCount) {
-        throw new Error(`${id} output.outputValidity must contain one value per pixel`);
+    if (output.validity) {
+      validateSinglePackedView(output.validity, ['uint32'], `${id} output.validity`);
+      if (output.validity.length !== pixelCount) {
+        throw new Error(`${id} output.validity must contain one value per pixel`);
       }
     }
     validateRasterParameters(id, props.parameters, GPU_TERRAIN_CURVATURE_PARAMETER_LENGTH);
@@ -358,7 +358,7 @@ export class GPUTerrainCurvature implements GPUCommandNodeProducer, GPURasterHal
     }
     validateRasterBuffersDistinct(
       id,
-      [...curvatureViews, output.ringCurvature, output.outputValidity],
+      [...curvatureViews, output.ringCurvature, output.validity],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
     const methodHalo =
@@ -382,7 +382,7 @@ export class GPUTerrainCurvature implements GPUCommandNodeProducer, GPURasterHal
       props.parameters,
       ...CURVATURE_KINDS.map(kind => output.curvatures?.[kind]),
       output.ringCurvature,
-      output.outputValidity
+      output.validity
     ]);
     const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
     const slots: OutputSlot[] = [];
@@ -391,7 +391,7 @@ export class GPUTerrainCurvature implements GPUCommandNodeProducer, GPURasterHal
       if (view) slots.push({kind: 'curvature', curvature, view});
     }
     if (output.ringCurvature) slots.push({kind: 'ring', view: output.ringCurvature});
-    if (output.outputValidity) slots.push({kind: 'validity', view: output.outputValidity});
+    if (output.validity) slots.push({kind: 'validity', view: output.validity});
     const hasWindowOutput = slots.some(slot => slot.kind === 'curvature');
     const hasRingOutput = Boolean(output.ringCurvature);
 

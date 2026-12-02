@@ -524,7 +524,7 @@ it('GPUTerrainHorizon validates unorm16, anisotropic, and negative-openness opti
       positiveOpenness: createTransientView(graph, 'all-positive', 'float32', 30),
       negativeOpenness: createTransientView(graph, 'all-negative', 'float32', 30),
       anisotropicSkyViewFactor: createTransientView(graph, 'all-anisotropic', 'float32', 30),
-      outputValidity: createTransientView(graph, 'all-validity', 'uint32', 30),
+      validity: createTransientView(graph, 'all-validity', 'uint32', 30),
       horizon: createTransientView(graph, 'all-horizon', 'uint32', 105)
     }
   );

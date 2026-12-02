@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
   computeRankMarkovOnCPU,
@@ -82,4 +83,41 @@ it('validates arrays, CPU construction and deferred GPU contributor construction
     )
   ).toThrow(/rowCount/);
   expect(() => new CPURankMarkovOperation({...PROPS, rowCount: 65})).not.toThrow();
+});
+
+it('passes inherited status destinations to the validated GPU operation', () => {
+  const output = {ranks: 'ranks', counts: 'counts', steadyStates: 'steady'};
+  const inherited = Object.create({converged: 'ok'}) as {converged: string};
+  const operation = new CPURankMarkovOperation({...PROPS, output: {...output, status: inherited}});
+  expect(operation.outputs['ok']).toBeDefined();
+  const withComplete = Object.create({converged: 'ok', complete: 'cert'}) as typeof inherited;
+  expect(
+    () => new CPURankMarkovOperation({...PROPS, output: {...output, status: withComplete}})
+  ).toThrow(/output\.status\.complete has no writer/);
+});
+
+it('keeps the convergence output for inherited, own non-enumerable and own enumerable status', async () => {
+  // Reviewer fixture (W1 item 1): two rows, two periods; base registered `ok` and returned [1].
+  const props = {id: 'rank-status', values: 'values', rowCount: 2, periodCount: 2};
+  const fields = {ranks: 'ranks', counts: 'counts', steadyStates: 'steady'};
+  const status = {converged: 'ok'};
+  const inherited = Object.assign(Object.create({status}), fields);
+  const nonEnumerable = Object.defineProperty({...fields}, 'status', {
+    value: status,
+    enumerable: false
+  });
+  const enumerable = {...fields, status};
+  for (const output of [inherited, nonEnumerable, enumerable]) {
+    const operation = new CPURankMarkovOperation({...props, output});
+    expect(Object.keys(operation.outputs)).toContain('ok');
+    const values = Float32Array.of(2, 1, 1, 2);
+    const input: GPUCPUVector = {
+      format: 'float32',
+      length: values.length,
+      chunks: [{values, length: values.length}],
+      pack: () => values
+    };
+    const result = await operation.execute({inputs: {values: input}});
+    expect(Array.from(result['ok'] as ArrayLike<number>)).toEqual([1]);
+  }
 });

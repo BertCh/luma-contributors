@@ -42,6 +42,98 @@ import {
 
 const OPERATION = 'GPUTerrainHydrologicIndices';
 
+const HYDROLOGIC_INDICES_WGSL = /* wgsl */ `
+fn getContourWidth(ground: vec2<f32>) -> f32 {
+  if (ground.x > 0.0 && ground.y > 0.0 && isFiniteValue(ground.x) && isFiniteValue(ground.y)) {
+    let column = frexp(ground.x);
+    let row = frexp(ground.y);
+    let exponent = column.exp + row.exp;
+    // The significand product is in [0.25, 1). Scale before multiplying when
+    // the product could overflow or fall below the normal float32 range.
+    if (exponent > 128 || exponent < -124) {
+      let halfExponent = exponent >> 1u;
+      let remainder = exponent - 2 * halfExponent;
+      let significand = ldexp(column.fract * row.fract, remainder);
+      return ldexp(sqrt(significand), halfExponent);
+    }
+  }
+  return sqrt(ground.x * ground.y);
+}
+
+fn getWetnessIndex(area: f32, contourWidth: f32, tangent: f32) -> f32 {
+  if (contourWidth > 0.0 && isFiniteValue(contourWidth)) {
+    // Resolve these limits before division can round a positive area to zero.
+    if (area <= 0.0) { return -getInfinity(); }
+    if (tangent == 0.0) { return getInfinity(); }
+    if (tangent > 0.0 && isFiniteValue(tangent)) {
+      let exponent = frexp(area).exp - frexp(contourWidth).exp;
+      // Avoid forming specific catchment area if it could overflow or flush to zero.
+      if (exponent >= 128 || exponent <= -126) {
+        return log(area) - log(contourWidth) - log(tangent);
+      }
+    }
+  }
+  let catchment = area / contourWidth;
+  // WGSL leaves division by zero and log(0) unspecified, so write the limits explicitly.
+  if (catchment <= 0.0) { return -getInfinity(); }
+  if (tangent > 0.0) {
+    if (isFiniteValue(catchment) && isFiniteValue(tangent)) {
+      let exponent = frexp(catchment).exp - frexp(tangent).exp;
+      // The significand ratio is in (0.5, 2). Avoid forming a quotient that could
+      // overflow or be flushed to zero as a subnormal.
+      if (exponent >= 128 || exponent <= -126) {
+        return log(catchment) - log(tangent);
+      }
+    }
+    return log(catchment / tangent);
+  }
+  return getInfinity();
+}
+
+struct StreamPowerOperand {
+  significand: f32,
+  exponent: i32,
+}
+
+fn splitStreamPowerOperand(value: f32) -> StreamPowerOperand {
+  let bits = bitcast<u32>(value);
+  let magnitude = bits & 0x7fffffffu;
+  if (magnitude < 0x00800000u) {
+    // Decode a nonzero subnormal as an integer multiple of 2^-149.
+    let signedMagnitude = select(f32(magnitude), -f32(magnitude), (bits & 0x80000000u) != 0u);
+    let parts = frexp(signedMagnitude);
+    return StreamPowerOperand(parts.fract, parts.exp - 149i);
+  }
+  let parts = frexp(value);
+  return StreamPowerOperand(parts.fract, parts.exp);
+}
+
+fn getStreamPowerIndex(area: f32, contourWidth: f32, tangent: f32, catchment: f32) -> f32 {
+  // The kernel already checked that area is finite. Check for zero by bits so nonzero
+  // subnormals have a chance to reach the scaled path if the device retains them.
+  let widthBits = bitcast<u32>(contourWidth);
+  if ((bitcast<u32>(area) & 0x7fffffffu) != 0u && widthBits > 0u && widthBits < 0x7f800000u &&
+      isFiniteValue(tangent)) {
+    let areaParts = splitStreamPowerOperand(area);
+    let widthParts = splitStreamPowerOperand(contourWidth);
+    let catchmentExponent = areaParts.exponent - widthParts.exponent;
+    // A significand ratio at least one raises the normalized exponent by one.
+    let normalizedExponent = catchmentExponent +
+      select(0, 1, abs(areaParts.significand) >= widthParts.significand);
+    if (normalizedExponent > 128 || normalizedExponent <= -126) {
+      // Preserve the sign of zero even if the rounded catchment is infinite.
+      if ((bitcast<u32>(tangent) & 0x7fffffffu) == 0u) { return area * tangent; }
+      let slope = splitStreamPowerOperand(tangent);
+      let power = frexp((areaParts.significand / widthParts.significand) * slope.significand);
+      let exponent = catchmentExponent + slope.exponent + power.exp;
+      if (exponent > 128) { return select(-getInfinity(), getInfinity(), areaParts.significand > 0.0); }
+      return ldexp(power.fract, exponent);
+    }
+  }
+  return catchment * tangent;
+}
+`;
+
 /** Number of float32 values read from `GPUTerrainHydrologicIndicesProps.parameters`. */
 export const GPU_TERRAIN_HYDROLOGIC_INDICES_PARAMETER_LENGTH = 8;
 
@@ -177,6 +269,11 @@ type GPUTerrainHydrologicIndicesSnapshot = Readonly<
  * - Contour width `b = sqrt(groundX * groundY)` at the cell's row, so `b` is the cell size on
  *   square projected grids (the TauDEM and Whitebox convention) and the equal-area side otherwise.
  * - `a = A / b`, wetness `ln(a / tan(beta))`, stream power `a * tan(beta)`.
+ *   Contour width scales the product for extreme cell sizes. Wetness uses a difference of logs
+ *   when either positive finite quotient could overflow or underflow float32. Nonpositive
+ *   catchment gives `-Infinity` wetness, and positive catchment at zero slope gives `+Infinity`.
+ *   Stream power scales the operands when their catchment quotient falls outside the normal
+ *   float32 range and the operands are finite and normal.
  *
  * Invalid cells and cells with a non-finite `A` get NaN. Implementations differ mainly in the
  * slope: Whitebox and SAGA usually take a 3x3 (Horn or Zevenbergen-Thorne) slope raster and
@@ -266,7 +363,7 @@ export class GPUTerrainHydrologicIndices implements GPUCommandNodeProducer {
       descentTangent: 'tangent',
       specificCatchmentArea: 'catchment',
       wetnessIndex: 'wetness',
-      streamPowerIndex: 'catchment * tangent'
+      streamPowerIndex: 'getStreamPowerIndex(area, contourWidth, tangent, catchment)'
     };
     const indices = createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-indices`,
@@ -274,11 +371,11 @@ export class GPUTerrainHydrologicIndices implements GPUCommandNodeProducer {
       variant: 'indices',
       bindings,
       invocationCount: width * height,
-      declarations: getRasterGridWGSL({
+      declarations: `${getRasterGridWGSL({
         width,
         height,
         cellSizeMode: props.cellSizeMode ?? 'uniform'
-      }),
+      })}\n${HYDROLOGIC_INDICES_WGSL}`,
       body: `let row = index / GRID_WIDTH;
   let center = elevation[elevationOffset + index];
   let area = accumulation[accumulationOffset + index];
@@ -298,14 +395,9 @@ export class GPUTerrainHydrologicIndices implements GPUCommandNodeProducer {
   if (!(minimumSlope >= 0.0) || !isFiniteValue(minimumSlope)) { minimumSlope = 0.0; }
   let tangent = max(steepest, minimumSlope);
   let ground = getGroundCellSizeAtRowCoordinate(f32(row) + 0.5);
-  let catchment = area / sqrt(ground.x * ground.y);
-  // WGSL leaves division by zero and log(0) unspecified, so the limits are written explicitly.
-  var wetness = getInfinity();
-  if (catchment <= 0.0) {
-    wetness = -getInfinity();
-  } else if (tangent > 0.0) {
-    wetness = log(catchment / tangent);
-  }
+  let contourWidth = getContourWidth(ground);
+  let catchment = area / contourWidth;
+  let wetness = getWetnessIndex(area, contourWidth, tangent);
   ${write(name => values[name])}`
     });
     return [...source.nodes, indices];

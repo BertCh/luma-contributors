@@ -473,7 +473,7 @@ graph.add(new GPUTemporalReduction({
   cellIds, timestamps: seconds, values: ones, mask: eventMask,
   parameters: bucketParameters,          // [origin, width] = [0, 7 * 86400]
   cellCount, bucketCount: 52,
-  output: {counts, minimums, maximums, first, last, occupiedSlots}
+  output: {validCount: counts, minimum: minimums, maximum: maximums, first, last, occupiedSlots}
 }));
 const emerging = new GPUEmergingHotSpots({
   values: counts, ${state.neighborhood === 'lattice' ? 'gridWidth, gridHeight, maximumRadius: 4' : 'weights, selfWeight: 1'},

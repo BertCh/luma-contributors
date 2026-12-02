@@ -35,7 +35,7 @@ it('GPUTerrainSpikeRepair schedules canonicalisation, graph, components and repa
       },
       output: {
         values: createTransientView(graph, `values-${instance}`, 'float32', 30),
-        outputValidity: createTransientView(graph, `validity-${instance}`, 'uint32', 30),
+        validity: createTransientView(graph, `validity-${instance}`, 'uint32', 30),
         ...outputOverrides
       },
       ...overrides
@@ -91,7 +91,7 @@ it('GPUTerrainSpikeRepair validates its properties', () => {
       },
       output: {
         values: createTransientView(graph, `values-${instance}`, 'float32', 30),
-        outputValidity: createTransientView(graph, `validity-${instance}`, 'uint32', 30),
+        validity: createTransientView(graph, `validity-${instance}`, 'uint32', 30),
         ...outputOverrides
       },
       ...overrides
@@ -110,6 +110,17 @@ it('GPUTerrainSpikeRepair validates its properties', () => {
   expect(() => create({maximumComponentFraction: 0.255})).toThrow(/maximumComponentFraction/);
   expect(() => create({maximumComponentIterations: 0})).toThrow(/maximumComponentIterations/);
   expect(() => create({maximumComponentIterations: 2000})).toThrow(/maximumComponentIterations/);
+  const values = createTransientView(graph, 'required-values', 'float32', 30);
+  const validity = createTransientView(graph, 'required-validity', 'uint32', 30);
+  const legacyOutput = {values, outputValidity: validity};
+  // @ts-expect-error Exercise a JavaScript caller using the previous validity key.
+  expect(() => create({output: legacyOutput})).toThrow(
+    'terrain-spike-repair output.outputValidity has no writer; supported fields: values, validity'
+  );
+  // @ts-expect-error Exercise a JavaScript caller omitting values.
+  expect(() => create({output: {validity}})).toThrow(
+    /^terrain-spike-repair output\.values is required/
+  );
   expect(() => create({}, {values: createTransientView(graph, 'short', 'float32', 29)})).toThrow(
     /one value per pixel/
   );
@@ -148,7 +159,7 @@ it('GPUTerrainSpikeRepair validates its properties', () => {
       },
       output: {
         values: createTransientView(otherGraph, 'foreign-values', 'float32', 4),
-        outputValidity: createTransientView(otherGraph, 'foreign-validity', 'uint32', 4)
+        validity: createTransientView(otherGraph, 'foreign-validity', 'uint32', 4)
       }
     }).getCommandNodes(graph)
   ).toThrow(/belong to the target graph/);
@@ -166,7 +177,7 @@ it('review C-09: unconverged labelling marks the repaired outputs instead of cop
     },
     output: {
       values: createTransientView(graph, 'values', 'float32', 30),
-      outputValidity: createTransientView(graph, 'validity', 'uint32', 30)
+      validity: createTransientView(graph, 'validity', 'uint32', 30)
     },
     maximumComponentIterations: 1
   }).getCommandNodes(graph);
@@ -196,7 +207,7 @@ it('review A §7.4: a second graph is rejected under the contributor id', () => 
     },
     output: {
       values: createTransientView(first, 'values', 'float32', 30),
-      outputValidity: createTransientView(first, 'validity', 'uint32', 30)
+      validity: createTransientView(first, 'validity', 'uint32', 30)
     }
   });
   // The props' views belong to the first graph, so owned buffers can never be shared by two.

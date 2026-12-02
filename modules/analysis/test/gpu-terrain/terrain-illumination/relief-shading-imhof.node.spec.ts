@@ -83,7 +83,7 @@ it('GPUReliefShading uses the hillshade pass for Imhof and validates curvature',
       hillshade: view('curved-hillshade'),
       relief: view('curved-relief'),
       color: createTransientView(graph, 'curved-color', 'uint32', width * height),
-      outputValidity: createTransientView(graph, 'curved-validity', 'uint32', width * height)
+      validity: createTransientView(graph, 'curved-validity', 'uint32', width * height)
     }
   }).getCommandNodes(graph);
   // The detail pre-kernel is the only extra node.

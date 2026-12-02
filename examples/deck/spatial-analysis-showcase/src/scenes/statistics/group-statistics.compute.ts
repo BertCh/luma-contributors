@@ -391,9 +391,9 @@ export async function createGroupStatistics(
             values: hour,
             statistics: ['mean', 'median', 'standardDeviation', 'percentiles', 'mode'],
             output: {
-              means: slots.view(SLOT.hourMean, 'float32', ZONE_COUNT),
-              medians: slots.view(SLOT.hourMedian, 'float32', ZONE_COUNT),
-              standardDeviations: slots.view(SLOT.hourSd, 'float32', ZONE_COUNT),
+              mean: slots.view(SLOT.hourMean, 'float32', ZONE_COUNT),
+              median: slots.view(SLOT.hourMedian, 'float32', ZONE_COUNT),
+              standardDeviation: slots.view(SLOT.hourSd, 'float32', ZONE_COUNT),
               quantiles: slots.view(SLOT.hourPercentiles, 'float32', ZONE_COUNT * PERCENTILE_COUNT),
               modes: slots.view(SLOT.hourMode, 'float32', ZONE_COUNT)
             }
@@ -402,8 +402,8 @@ export async function createGroupStatistics(
             values: grade,
             statistics: ['sum', 'mean'],
             output: {
-              sumValues: slots.view(SLOT.gradeSum, 'float32', ZONE_COUNT),
-              means: slots.view(SLOT.gradeMean, 'float32', ZONE_COUNT)
+              sum: slots.view(SLOT.gradeSum, 'float32', ZONE_COUNT),
+              mean: slots.view(SLOT.gradeMean, 'float32', ZONE_COUNT)
             }
           },
           {
@@ -411,18 +411,18 @@ export async function createGroupStatistics(
             statistics: ['mode', 'uniqueCount'],
             output: {
               modes: slots.view(SLOT.categoryMode, 'float32', ZONE_COUNT),
-              uniqueCounts: slots.view(SLOT.categoryUnique, 'uint32', ZONE_COUNT)
+              uniqueCount: slots.view(SLOT.categoryUnique, 'uint32', ZONE_COUNT)
             }
           },
           {
             values: bind.float(speciesBuffer, observationCount),
             statistics: ['uniqueCount'],
-            output: {uniqueCounts: slots.view(SLOT.speciesUnique, 'uint32', ZONE_COUNT)}
+            output: {uniqueCount: slots.view(SLOT.speciesUnique, 'uint32', ZONE_COUNT)}
           }
         ],
         output: {
           keys: bind.word(outputKeysBuffer, ZONE_COUNT),
-          counts: slots.view(SLOT.counts, 'uint32', ZONE_COUNT),
+          rowCount: slots.view(SLOT.counts, 'uint32', ZONE_COUNT),
           status: {
             count: bind.word(outputCountBuffer, 1),
             overflow: bind.word(outputOverflowBuffer, 1)
@@ -442,12 +442,12 @@ export async function createGroupStatistics(
           {
             values: bind.float(introducedBuffer, observationCount),
             statistics: ['mean'],
-            output: {means: slots.view(SLOT.introducedMean, 'float32', ZONE_COUNT)}
+            output: {mean: slots.view(SLOT.introducedMean, 'float32', ZONE_COUNT)}
           }
         ],
         output: {
           keys: bind.word(introducedOutputKeysBuffer, ZONE_COUNT),
-          counts: bind.word(introducedOutputCountsBuffer, ZONE_COUNT),
+          rowCount: bind.word(introducedOutputCountsBuffer, ZONE_COUNT),
           status: {
             count: bind.word(introducedOutputCountBuffer, 1),
             overflow: bind.word(introducedOutputOverflowBuffer, 1)

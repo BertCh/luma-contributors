@@ -41,7 +41,7 @@ const PERIODIC_SHIFT: readonly [number, number] = [4, -3];
 const MASKED_SHIFT: readonly [number, number] = [3, 2];
 const DATES = ['before', 'after'] as const;
 const REPROJECTION_METHODS = ['nearest', 'bilinear'] as const;
-const NODATA_POLICIES = ['strict', 'renormalize'] as const;
+const NODATA_POLICIES = ['propagate', 'renormalize'] as const;
 
 export type GridAlignmentOptions = {
   experiment: 'periodic' | 'masked-linear';

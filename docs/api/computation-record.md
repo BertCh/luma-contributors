@@ -363,16 +363,18 @@ empty axes, refs, decisions, and choices. Sources with the same id are merged; d
 text for one id throws. Matching refs merge defined fields while preserving the first ref’s pipeline
 metadata; adding text never replaces its entry point or constants. An entry without text does not
 erase retained text, and bare graphs retain the metadata supplied through top-level source refs.
+Record construction copies the declared `backend`, `variant`, `vendor`, `architecture`, and
+`description` fields from the adapter and drops extra fields.
 
 `getGPUComputationRunId` returns deterministic `run-<8 hex>` comparison/permalink identity from
-ordered graph and node ids, all adapter fields, dataset version, seed, `parameters`, choice
+ordered graph and node ids, those five adapter fields, dataset version, seed, `parameters`, choice
 stage/name/value triples, `implementationRevision`, and `dependencyRevision`. Parameter key insertion
 order does not matter. Supply all per-frame scalar settings in `parameters` and identify changed input data with
 `datasetVersion`; buffers are not read or hashed. The default implementation revision is
 `analysis-2026-11-18-review-1`; callers should pass their application/source revision and change it after
 correctness fixes. The library default must advance when library fixes invalidate old comparisons.
 New captures also record `dependencyRevision`, defaulting to the concrete integration target
-`@luma.gl/graph@10.0.0-alpha.16` from `dev-docs/release-package.md`. This is a source-controlled
+`@luma.gl/graph@10.0.0` from `dev-docs/release-package.md`. This is a source-controlled
 revision, not a runtime dependency lookup or the accepted peer range. It does not detect a supported
 peer upgrade in the capturing application: changing only the resolved graph package does not
 automatically change this default or its hash. Supply `dependencyRevision` for the actual capturing

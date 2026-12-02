@@ -125,23 +125,77 @@ export type {
   GPUFleetDwellZoneTableViews
 } from './fleet-dwell-recipe';
 
-export * from './zonal-distribution-recipe';
+export {addZonalDistributionRecipe} from './zonal-distribution-recipe';
+export type {
+  GPUZonalDistributionOutput,
+  GPUZonalDistributionRecipeProps,
+  GPUZonalDistributionRecipeResult,
+  GPUZonalDistributionSource
+} from './zonal-distribution-recipe';
 
-export * from './interpolation-diagnostics-recipe';
+export {addInterpolationDiagnosticsRecipe} from './interpolation-diagnostics-recipe';
+export type {
+  GPUInterpolationDiagnosticsOutput,
+  GPUInterpolationDiagnosticsRecipeIntermediates,
+  GPUInterpolationDiagnosticsRecipeProps
+} from './interpolation-diagnostics-recipe';
 
-export * from './raster-summary-recipes';
+export {
+  addExposureByZoneRecipe,
+  addRasterZonalDistributionRecipe,
+  addRegionalRasterChangeRecipe
+} from './raster-summary-recipes';
+export type {
+  GPUExposureByZoneRecipeProps,
+  GPURasterZonalDistributionRecipeProps,
+  GPURegionalRasterChangeRecipeProps
+} from './raster-summary-recipes';
 
-export * from './surface-preparation-recipe';
+export {addSurfacePreparationRecipe} from './surface-preparation-recipe';
+export type {
+  GPUSurfacePreparationOutput,
+  GPUSurfacePreparationRecipeIntermediates,
+  GPUSurfacePreparationRecipeProps
+} from './surface-preparation-recipe';
 
-export * from './drainage-network-recipe';
+export {addDrainageNetworkRecipe} from './drainage-network-recipe';
+export type {GPUDrainageNetworkRecipeProps} from './drainage-network-recipe';
 
-export * from './local-variability-recipe';
-export * from './cell-flow-topology-recipe';
+export {addLocalVariabilityRecipe} from './local-variability-recipe';
+export type {
+  GPULocalVariabilityRecipeOutputs,
+  GPULocalVariabilityRecipeProps,
+  GPULocalVariabilityRecipeResult
+} from './local-variability-recipe';
+export {addCellFlowTopologyRecipe} from './cell-flow-topology-recipe';
+export type {
+  GPUCellFlowTopologyOutput,
+  GPUCellFlowTopologyRecipeProps
+} from './cell-flow-topology-recipe';
 
-export * from './dasymetric-redistribution-recipe';
+export {addDasymetricRedistributionRecipe} from './dasymetric-redistribution-recipe';
+export type {
+  GPUDasymetricRedistributionOutput,
+  GPUDasymetricRedistributionRecipeProps
+} from './dasymetric-redistribution-recipe';
 
-export * from '../spatial-autocorrelation/gpu-quantile-lisa';
-export * from './rate-mapping-recipes';
+export {
+  GPUQuantileLISA,
+  GPU_QUANTILE_LISA_CLASS
+} from '../spatial-autocorrelation/gpu-quantile-lisa';
+export type {
+  GPUQuantileLISAOutput,
+  GPUQuantileLISAProps,
+  GPUQuantileLISAVariable
+} from '../spatial-autocorrelation/gpu-quantile-lisa';
+export {
+  addExcessRiskRecipe,
+  addSpatialRateRecipe
+} from './rate-mapping-recipes';
+export type {
+  GPUExcessRiskRecipeProps,
+  GPUSpatialRateRecipeProps
+} from './rate-mapping-recipes';
 export {
   addContiguityOrderCorrelogramRecipe,
   GPU_CONTIGUITY_ORDER_CORRELOGRAM_COLUMNS

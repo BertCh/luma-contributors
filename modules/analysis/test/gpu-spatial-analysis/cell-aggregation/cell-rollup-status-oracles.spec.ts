@@ -29,12 +29,12 @@ for (const capacity of [1, 3]) {
         'uint32x2',
         Uint32Array.of(0xffffffff, 0x4820ffff, 0xffffffff, 0x4821ffff, 0xffffffff, 0x4824ffff)
       ),
-      counts: input('source-counts', 'uint32', Uint32Array.of(2, 1, 3)),
+      rowCount: input('source-counts', 'uint32', Uint32Array.of(2, 1, 3)),
       status: {count, overflow, candidateOverflow}
     };
     const destination: GPUCellTable = {
       cells: output('cells', 'uint32x2', capacity),
-      counts: output('counts', 'uint32', capacity),
+      rowCount: output('counts', 'uint32', capacity),
       status: {
         count: output('count', 'uint32', 1),
         requiredCount: output('required', 'uint32', 1),
@@ -78,7 +78,7 @@ for (const capacity of [1, 3]) {
             destination.status.overflow,
             destination.status.candidateOverflow!
           ]),
-          counts: await fixture.read(destination.counts)
+          counts: await fixture.read(destination.rowCount)
         }));
         expect(result.status).toEqual(frame.status);
         expect(result.counts).toEqual(frame.counts);

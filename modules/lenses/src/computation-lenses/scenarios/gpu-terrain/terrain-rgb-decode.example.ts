@@ -25,7 +25,7 @@ export async function runExample(device: Device, input: TerrainRGBDecodeExampleI
       grid, // 32 × 32 cells of 20 m
       encoding: 'terrarium',
       input: {buffer: terrariumRGBA},
-      output: {values: decodedElevation, outputValidity: decodedValidity}
+      output: {values: decodedElevation, validity: decodedValidity}
     })
   );
   // #endregion example

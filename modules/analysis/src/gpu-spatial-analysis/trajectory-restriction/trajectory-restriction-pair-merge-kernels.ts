@@ -10,7 +10,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getEffectiveMaximumGapWGSL} from '../trajectory-analysis/trajectory-common';
-import type {GPUTrajectoryRestrictionResolvedProps} from './gpu-trajectory-restriction';
+import type {GPUTrajectoryRestrictionProps} from './gpu-trajectory-restriction';
 import {
   getRestrictionTimeSource,
   type RestrictionTimeTable
@@ -47,7 +47,7 @@ export type RestrictionPairSource = {
 export function createTrajectoryPairwiseMergeNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUTrajectoryRestrictionResolvedProps,
+  props: GPUTrajectoryRestrictionProps,
   source: RestrictionPairSource,
   timeTable?: RestrictionTimeTable
 ): GPUCommandNode<Parameters>[] {
@@ -57,7 +57,7 @@ export function createTrajectoryPairwiseMergeNodes<Parameters>(
   const closedEnd = props.timeBoundary !== 'open' && props.timeBoundary !== 'left-closed';
   const closedGeometry = props.geometryBoundary !== 'open';
   const time = getRestrictionTimeSource(props, timeTable);
-  const trackCount = props.offsets.length - 1;
+  const trackCount = props.trackOffsets.length - 1;
   // The pair list (compiled in or from GPU views) is resolved into a table of track ranges
   // `[startA, endA, startB, endB]` first, so the merge kernel stays inside the storage binding
   // limit. 0xffffffff in the first word marks an inactive row, 0xfffffffe a track out of range.
@@ -69,7 +69,7 @@ export function createTrajectoryPairwiseMergeNodes<Parameters>(
       variant: `pairwise-resolve-pairs${source.staticPairs ? '-static' : ''}${source.count ? '-counted' : ''}`,
       invocationCount: source.capacity,
       bindings: [
-        {name: 'offsets', view: props.offsets, type: 'u32', access: 'read'},
+        {name: 'offsets', view: props.trackOffsets, type: 'u32', access: 'read'},
         ...(source.staticPairs
           ? []
           : [

@@ -126,8 +126,8 @@ it('GPUTrajectoryRestriction crosses a 128-vertex ring through two of its vertic
     const result = await harness.run(
       new GPUTrajectoryRestriction({
         positions: harness.input('float32x2', Float32Array.of(-20, 0, 20, 0)),
-        times: harness.input('float32', Float32Array.of(0, 40)),
-        offsets: harness.input('uint32', Uint32Array.of(0, 2)),
+        timestamps: harness.input('float32', Float32Array.of(0, 40)),
+        trackOffsets: harness.input('uint32', Uint32Array.of(0, 2)),
         parameters: harness.input(
           'float32',
           Float32Array.from([0, 40, 0, 0, 0, 0, 0, ...ring.flat()])
@@ -183,8 +183,8 @@ it('GPUTrajectoryRestriction decides the polygon boundary exactly, not within a 
       const result = await harness.run(
         new GPUTrajectoryRestriction({
           positions: harness.input('float32x2', Float32Array.from(testCase.track.flat())),
-          times: harness.input('float32', Float32Array.of(0, 10)),
-          offsets: harness.input('uint32', Uint32Array.of(0, 2)),
+          timestamps: harness.input('float32', Float32Array.of(0, 10)),
+          trackOffsets: harness.input('uint32', Uint32Array.of(0, 2)),
           parameters: harness.input(
             'float32',
             Float32Array.from([0, 10, 0, 0, 0, 0, 0, ...testCase.ring.flat()])
@@ -266,8 +266,8 @@ async function runSingleSegment(
   const result = await harness.run(
     new GPUTrajectoryRestriction({
       positions: harness.input('float32x2', Float32Array.from(track.flat())),
-      times: harness.input('float32', Float32Array.of(0, 10)),
-      offsets: harness.input('uint32', Uint32Array.of(0, 2)),
+      timestamps: harness.input('float32', Float32Array.of(0, 10)),
+      trackOffsets: harness.input('uint32', Uint32Array.of(0, 2)),
       parameters: harness.input(
         'float32',
         Float32Array.from([0, 10, 0, 0, 0, 0, 0, ...ring.flat()])

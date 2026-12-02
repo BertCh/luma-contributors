@@ -15,6 +15,10 @@ import {
   getPrivateMemoryBytes,
   CORE_PRIVATE_MEMORY_LIMIT_BYTES
 } from '../../utils/gpu-contributor-test-utils';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import fixture from '../../oracles/fixtures/fractional-zonal-distribution.json';
 
 function createProps(capacity = 8, zoneCount = 2, probabilityCount = 3) {
@@ -40,12 +44,12 @@ function createProps(capacity = 8, zoneCount = 2, probabilityCount = 3) {
     },
     probabilities: view('float32', probabilityCount),
     output: {
-      means: view('float32', zoneCount),
-      populationVariances: view('float32', zoneCount),
-      sampleVariances: view('float32', zoneCount),
+      mean: view('float32', zoneCount),
+      populationVariance: view('float32', zoneCount),
+      sampleVariance: view('float32', zoneCount),
       effectiveSampleSizes: view('float32', zoneCount),
-      weightSums: view('float32', zoneCount),
-      squaredWeightSums: view('float32', zoneCount),
+      weightSum: view('float32', zoneCount),
+      squaredWeightSum: view('float32', zoneCount),
       coveredArea: view('float32', zoneCount),
       validArea: view('float32', zoneCount),
       quantiles: view('float32', zoneCount * probabilityCount),
@@ -140,11 +144,11 @@ it('review B4 probabilities format rejection is independent of quantile output s
 });
 
 for (const placement of ['inherited', 'non-enumerable'] as const) {
-  for (const port of ['means', 'fractions', 'count'] as const) {
+  for (const port of ['mean', 'fractions', 'count'] as const) {
     it(`review B2 rejects a wrong-format ${placement} direct ${port} view`, () => {
       const {props, view} = createProps();
       const map =
-        port === 'means'
+        port === 'mean'
           ? props.output
           : port === 'fractions'
             ? props.coverage
@@ -153,7 +157,7 @@ for (const placement of ['inherited', 'non-enumerable'] as const) {
       Reflect.deleteProperty(map, port);
       const descriptor = {
         get: () =>
-          view(port === 'fractions' || port === 'means' ? 'uint32' : 'float32', original.length),
+          view(port === 'fractions' || port === 'mean' ? 'uint32' : 'float32', original.length),
         enumerable: false
       };
       if (placement === 'inherited')
@@ -168,19 +172,19 @@ for (const placement of ['inherited', 'non-enumerable'] as const) {
 
 it('review B2 captures direct inherited output and coverage views once through dispatch', () => {
   const {graph, props, view} = createProps();
-  const originalMeans = props.output.means;
+  const originalMeans = props.output.mean;
   const originalFractions = props.coverage.fractions;
   const originalCount = props.coverage.status.count;
   let means = originalMeans;
   let fractions = originalFractions;
   let count = originalCount;
-  const reads = {means: 0, fractions: 0, count: 0};
-  Reflect.deleteProperty(props.output, 'means');
+  const reads = {mean: 0, fractions: 0, count: 0};
+  Reflect.deleteProperty(props.output, 'mean');
   Reflect.deleteProperty(props.coverage, 'fractions');
   Reflect.deleteProperty(props.coverage.status, 'count');
   Object.setPrototypeOf(props.output, {
-    get means() {
-      reads.means++;
+    get mean() {
+      reads.mean++;
       return means;
     }
   });
@@ -201,10 +205,88 @@ it('review B2 captures direct inherited output and coverage views once through d
   fractions = view('float32', 8);
   count = view('uint32', 1);
   expect(contributor.getCommandNodes(graph).length).toBeGreaterThan(0);
-  expect(contributor.props.output.means).toBe(originalMeans);
+  expect(contributor.props.output.mean).toBe(originalMeans);
   expect(contributor.props.coverage.fractions).toBe(originalFractions);
   expect(contributor.props.coverage.status.count).toBe(originalCount);
-  expect(reads).toEqual({means: 1, fractions: 1, count: 1});
+  expect(reads).toEqual({mean: 1, fractions: 1, count: 1});
+});
+
+it('uses the affine captured at construction when lowering fixed cell areas', () => {
+  const {graph, props, inputValues} = createProps();
+  const affine: [number, number, number, number, number, number] = [2, 0, 0, 0, 3, 0];
+  Reflect.deleteProperty(props.grid, 'affine');
+  Object.setPrototypeOf(props.grid, {affine});
+  const contributor = new GPURasterFractionalZonalDistribution(props);
+  affine[0] = 5;
+  props.grid.width = 1;
+  const kernels = getParsedKernelSources(contributor.getCommandNodes(graph));
+  expect(kernels.get(`${contributor.id}-gather`)).toContain('bitcast<u32>(f32(6))');
+  expect(contributor.props.grid.width).toBe(8);
+  expect(
+    contributor.props.input.storage.kind === 'buffer' && contributor.props.input.storage.values
+  ).toBe(inputValues);
+});
+
+it('keeps ordinary fractional variance words and recovers the cancelled divisor', () => {
+  const {graph, props} = createProps(2, 1, 1);
+  const nodes = new GPURasterFractionalZonalDistribution(props).getCommandNodes(graph);
+  const moments = nodes.find(node => node.id.endsWith('-moments'));
+  if (moments?.type !== 'compute') throw new Error('Expected the distribution moments kernel');
+  const getBinding = (name: string) => {
+    const index = moments.kernel!.bindings.findIndex(binding => binding.name === name);
+    return (moments.resources![index] as {buffer: GraphDataView}).buffer;
+  };
+  const summary = getBinding('summary');
+  const floatWord = (value: number) => new Uint32Array(Float32Array.of(value).buffer)[0];
+  for (const [secondValue, secondWeight] of [
+    [5, 4],
+    [5, 2 ** -12],
+    [5, 5 * 2 ** -25],
+    [5, 2 ** -26],
+    [2 ** -18, 2 ** -120]
+  ]) {
+    const memory = createCPUGraphMemory();
+    memory.write(
+      getBinding('records'),
+      Uint32Array.of(
+        0,
+        0,
+        floatWord(0),
+        floatWord(1),
+        1,
+        floatWord(1),
+        floatWord(1),
+        0,
+        1,
+        floatWord(secondValue),
+        floatWord(1),
+        1,
+        floatWord(secondWeight),
+        floatWord(1)
+      )
+    );
+    memory.write(getBinding('indices'), Uint32Array.of(0, 1));
+    memory.write(getBinding('offsets'), Uint32Array.of(0, 2));
+    memory.write(getBinding('control'), Uint32Array.of(2, 1, 0));
+    memory.write(getBinding('zoneValidity'), Uint32Array.of(1));
+    memory.write(getBinding('centeredValues'), Float32Array.of(0, secondValue));
+    executeCommandNodesOnCPU([moments], memory);
+    const results = memory.readFloat32(summary);
+    expect(results[8]).toBe(1);
+    expect(results[9]).toBe(0);
+    if (secondWeight === 4) {
+      // The old centered mean is 4, M2 is 20, and W and W2 are 5 and 17.
+      const oldDenominator = Math.fround(5 - Math.fround(17 / 5));
+      expect(memory.readUint32(summary)[2]).toBe(floatWord(20 / oldDenominator));
+    } else if (secondWeight === 2 ** -120) {
+      expect(memory.readUint32(summary)[2]).toBe(floatWord(2 ** -37));
+      expect(results[1]).toBe(0);
+    } else {
+      expect(results[2]).toBeCloseTo(12.5, 4);
+      expect(results[4]).toBe(Math.fround(1 + secondWeight));
+      expect(results[5]).toBe(Math.fround(1 + secondWeight * secondWeight));
+    }
+  }
 });
 
 for (const [capacity, zoneCount, probabilityCount] of [
@@ -240,14 +322,14 @@ it('RS01 rejects mismatched result shapes, aliases, and unsupported bounds', () 
     () =>
       new GPURasterFractionalZonalDistribution({
         ...props,
-        output: {...props.output, means: props.output.populationVariances}
+        output: {...props.output, mean: props.output.populationVariance}
       })
   ).toThrow();
   expect(
     () =>
       new GPURasterFractionalZonalDistribution({
         ...props,
-        output: {...props.output, weightSums: inputValues}
+        output: {...props.output, weightSum: inputValues}
       })
   ).toThrow();
   expect(
@@ -297,7 +379,7 @@ it('RS01 independent weighting kernels stay within storage and memory budgets', 
 });
 
 it('rejects overlapping views of one imported buffer, including the per-zone status', () => {
-  for (const name of ['means', 'status'] as const) {
+  for (const name of ['mean', 'status'] as const) {
     const {graph, props} = createProps();
     const buffer = graph.device.createBuffer({byteLength: 256, usage: Buffer.STORAGE});
     const first = importGraphBuffer(graph, 'first-output', buffer, props.output[name].format, 2);
@@ -323,7 +405,7 @@ it('rejects writable overlap with a read-only view of the same imported buffer',
       new GPURasterFractionalZonalDistribution({
         ...props,
         probabilities,
-        output: {...props.output, means}
+        output: {...props.output, mean: means}
       })
   ).toThrow(/(?:logical|aligned binding).*overlap/);
   buffer.destroy();
@@ -426,7 +508,7 @@ it('rejects an uncontained empty binding before declaring resources', () => {
   const means = graph.createDataView(buffer, {format: 'float32', byteOffset: 256, length: 0});
   const contributor = new GPURasterFractionalZonalDistribution({
     ...props,
-    output: {...props.output, means}
+    output: {...props.output, mean: means}
   });
   const resources = vi.spyOn(graph, 'createTransientBuffer');
   const views = vi.spyOn(graph, 'createDataView');

@@ -75,7 +75,7 @@ function getIsolineCrossings(
     parameters[1],
     parameters[2],
     parameters[3],
-    parameters[4]
+    parameters[6]
   ];
   const referenceCellWidth = (extent[2] - extent[0]) / width;
   const referenceCellHeight = (extent[3] - extent[1]) / height;
@@ -121,15 +121,15 @@ function getMaximumError(crossings: readonly Crossing[], origin: readonly [numbe
 
 describe('localOrigin packing', () => {
   it('subtracts the local origin in float64 before rounding and keeps the default', () => {
-    const grid = makeGPURasterMetadata({width: WIDTH, height: HEIGHT});
-    const settings = {levelCount: 1, extent: EXTENT};
+    const grid = EXTENT_GRID;
+    const settings = {levelCount: 1};
     const absolute = getGPUIsolinesParameterValues(settings, grid);
     const local = getGPUIsolinesParameterValues({...settings, localOrigin: LOCAL_ORIGIN}, grid);
     expect(absolute[1]).toBe(f(MIN_X));
     expect(absolute[2]).toBe(f(MIN_Y));
     expect([local[1], local[2]]).toEqual([0, 0]);
     // Cell sizes come from the float64 extent either way.
-    expect([local[3], local[4]]).toEqual([absolute[3], absolute[4]]);
+    expect([local[3], local[6]]).toEqual([absolute[3], absolute[6]]);
     const shifted = getGPUIsolinesParameterValues(
       {...settings, localOrigin: [500000, 4600000]},
       grid
@@ -137,15 +137,15 @@ describe('localOrigin packing', () => {
     expect([shifted[1], shifted[2]]).toEqual([f(MIN_X - 500000), f(MIN_Y - 4600000)]);
 
     const bands = getGPUIsobandsParameterValues(
-      {breakCount: 2, extent: EXTENT, localOrigin: [500000, 4600000]},
+      {breakCount: 2, localOrigin: [500000, 4600000]},
       grid
     );
-    expect(Array.from(bands.subarray(4, 10))).toEqual([
+    expect(Array.from(bands.subarray(3, 9))).toEqual([
       f(MIN_X - 500000),
       f(MIN_Y - 4600000),
-      f(EXTENT[2] - 500000),
-      f(EXTENT[3] - 4600000),
       f(CELL),
+      0,
+      0,
       f(CELL)
     ]);
 
@@ -168,15 +168,12 @@ describe('localOrigin packing', () => {
 
   it('rejects a non-finite local origin', () => {
     const grid = makeGPURasterMetadata({width: 4, height: 4});
-    const settings = {levelCount: 1, extent: [0, 0, 1, 1] as const};
+    const settings = {levelCount: 1};
     expect(() => getGPUIsolinesParameterValues({...settings, localOrigin: [NaN, 0]}, grid)).toThrow(
       /localOrigin/
     );
     expect(() =>
-      getGPUIsobandsParameterValues(
-        {breakCount: 1, extent: [0, 0, 1, 1], localOrigin: [0, Infinity]},
-        grid
-      )
+      getGPUIsobandsParameterValues({breakCount: 1, localOrigin: [0, Infinity]}, grid)
     ).toThrow(/localOrigin/);
     expect(() => getGPURasterSamplingParameterValues({localOrigin: [Infinity, 0]}, grid)).toThrow(
       /localOrigin/
@@ -192,8 +189,8 @@ describe('UTM-scale vertex placement against a float64 reference', () => {
   const levels = [-3.25, 0.5, 4, 11.75, 19];
 
   it('places isoline vertices to sub-decimetre with localOrigin at the raster corner', () => {
-    const grid = makeGPURasterMetadata({width: WIDTH, height: HEIGHT});
-    const settings = {levelCount: levels.length, extent: EXTENT};
+    const grid = EXTENT_GRID;
+    const settings = {levelCount: levels.length};
     const local = getGPUIsolinesParameterValues({...settings, localOrigin: LOCAL_ORIGIN}, grid);
     const absolute = getGPUIsolinesParameterValues(settings, grid);
     let localError = 0;
@@ -221,8 +218,14 @@ describe('UTM-scale vertex placement against a float64 reference', () => {
     const extent = [MIN_X, MIN_Y, MIN_X + width * cell, MIN_Y + height * cell] as const;
     const tileValues = createSmoothValues(width, height);
     const parameters = getGPUIsolinesParameterValues(
-      {levelCount: 1, extent, localOrigin: LOCAL_ORIGIN},
-      makeGPURasterMetadata({width, height})
+      {levelCount: 1, localOrigin: LOCAL_ORIGIN},
+      makeGPURasterMetadata({
+        width,
+        height,
+        cellSize: cell,
+        origin: LOCAL_ORIGIN,
+        rowDirection: 'north'
+      })
     );
     let worstRatio = 0;
     for (const level of levels) {
@@ -248,12 +251,12 @@ describe('UTM-scale vertex placement against a float64 reference', () => {
   it('places isoband vertices to sub-decimetre with localOrigin at the raster corner', () => {
     const lo = 0.5;
     const hi = 11.75;
-    const grid = makeGPURasterMetadata({width: WIDTH, height: HEIGHT});
+    const grid = EXTENT_GRID;
     const parameters = getGPUIsobandsParameterValues(
-      {breakCount: 2, extent: EXTENT, localOrigin: LOCAL_ORIGIN},
+      {breakCount: 2, localOrigin: LOCAL_ORIGIN},
       grid
     );
-    const absoluteParameters = getGPUIsobandsParameterValues({breakCount: 2, extent: EXTENT}, grid);
+    const absoluteParameters = getGPUIsobandsParameterValues({breakCount: 2}, grid);
     const edgeStart = [0, 1, 3, 0];
     const edgeEnd = [1, 2, 2, 3];
     const cornerOffsets = [

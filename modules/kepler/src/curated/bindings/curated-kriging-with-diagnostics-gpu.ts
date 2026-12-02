@@ -178,10 +178,13 @@ export async function computeCuratedKrigingGpu(
     // then read them with the other publication outputs; no status is read inside a contributor.
     const statuses = recipe.status.stages.flatMap(({stage, status}) =>
       Object.entries(status).map(([name, source]) => {
-        const output = session.output(`${stage}-${name}`, 'uint32', 1);
+        // Keep the existing GPU resource ID for the renamed kriging status port.
+        const resourceName =
+          stage === 'kriging' && name === 'unresolvedCount' ? 'uncertainCount' : name;
+        const output = session.output(`${stage}-${resourceName}`, 'uint32', 1);
         session.graph.add(
           createWGSLKernelNode(session.graph, {
-            id: `${BINDING_ID}-publish-${stage}-${name}`,
+            id: `${BINDING_ID}-publish-${stage}-${resourceName}`,
             operation: BINDING_ID,
             invocationCount: 1,
             bindings: [
@@ -230,9 +233,7 @@ export async function computeCuratedKrigingGpu(
       field: {
         values: Float64Array.from(cellValues, value => value * valueScale + valueOrigin),
         variances: Float64Array.from(cellVariances, value => value * varianceScale),
-        // Keep the legacy field for callers; publication uses the producer-named counts.
-        singularCount: status['kriging.uncertainCount'],
-        uncertainCount: status['kriging.uncertainCount'],
+        unresolvedCount: status['kriging.unresolvedCount'],
         invalidCount: status['kriging.invalidCount']
       },
       leaveOneOut: {
@@ -247,7 +248,7 @@ export async function computeCuratedKrigingGpu(
         rootMeanSquareError: rootSquaredError[0] * valueScale,
         gpuStandardizedCount: standardizedValidationCount,
         gpuInvalidCellCount: status['kriging.invalidCount'],
-        gpuUncertainCellCount: status['kriging.uncertainCount'],
+        gpuUnresolvedCellCount: status['kriging.unresolvedCount'],
         gpuInvalidValidationCount: status['validation-summary.invalidCount']
       }
     };

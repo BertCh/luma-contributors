@@ -111,10 +111,13 @@ for (const independent of [false, true]) {
     const expectedGaps = independent ? [null, 2, 2, 60, null] : [null, 1, 1, 1, 1, null, 120, null];
     const expectedSourceRows = independent ? [0, 1, 2, 3, 4] : [2, 7, 4, 0, 6, 5, 1, 3];
     const mismatches: string[] = [];
-    for (const speedOutlierMode of ['step', 'point-centred'] as const) {
+    // `undefined` omits the parameter so the binding's own default (point-centred, decision D2) runs.
+    for (const requestedMode of [undefined, 'step', 'point-centred'] as const) {
+      const {speedOutlierMode: _resolvedMode, ...withoutMode} = resolved.parameters;
+      const speedOutlierMode = requestedMode ?? 'point-centred';
       const result = await runCatalogOperationAsync(
         CURATED_TRACK_QUALITY_BINDING,
-        {...resolved.parameters, speedOutlierMode},
+        requestedMode ? {...withoutMode, speedOutlierMode: requestedMode} : withoutMode,
         {tracks: collection},
         {device}
       );
@@ -135,7 +138,7 @@ for (const independent of [false, true]) {
             Math.abs(Number(values[row]) - expected[row]) > 1e-4 + Math.abs(expected[row]) * 1e-5
           )
             mismatches.push(
-              `${speedOutlierMode} ${name}[${row}]: ${values[row]} != ${expected[row]}`
+              `${requestedMode ?? 'default'} ${name}[${row}]: ${values[row]} != ${expected[row]}`
             );
       };
       close('step_speed', fixes.columns['step_speed'], expectedSpeeds);
@@ -164,7 +167,7 @@ for (const independent of [false, true]) {
       ] as const)
         if (JSON.stringify(actual) !== JSON.stringify(expected))
           mismatches.push(
-            `${speedOutlierMode} ${name}: ${JSON.stringify(actual)} != ${JSON.stringify(expected)}`
+            `${requestedMode ?? 'default'} ${name}: ${JSON.stringify(actual)} != ${JSON.stringify(expected)}`
           );
       for (let row = 0; row < fixes.rowCount; row++) {
         const source = collection.features[expectedSourceRows[row]];

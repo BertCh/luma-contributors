@@ -7,7 +7,11 @@ import {
   GPUTrackSimilarity,
   GPUTrackSimilaritySearch
 } from '../../../src/gpu-spatial-analysis/track-similarity';
-import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+import * as trackSimilarity from '../../../src/gpu-spatial-analysis/track-similarity';
+import {
+  createNullWebGPUDevice,
+  getGPUCommandNodeKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU
@@ -76,6 +80,122 @@ function scene(pairCount = 1) {
     status
   };
 }
+
+it('uses the same captured great-circle radius in search bounds and exact DTW', () => {
+  const {
+    device,
+    graph,
+    positions,
+    offsets,
+    first,
+    second,
+    threshold,
+    value,
+    bound,
+    matched,
+    status
+  } = scene();
+  try {
+    const spatialContext = {
+      coordinateSpace: 'longitude-latitude' as const,
+      metric: 'great-circle' as const,
+      sphereRadius: 100
+    };
+    const search = new GPUTrackSimilaritySearch({
+      linesA: {kind: 'lines', positions, lineOffsets: offsets},
+      pairA: first,
+      pairB: second,
+      metric: 'dynamic-time-warping',
+      spatialContext,
+      threshold,
+      output: {distance: value, lowerBound: bound, matched, status}
+    });
+    spatialContext.sphereRadius = 1000;
+    const kernels = getGPUCommandNodeKernelSources(
+      search
+        .getCommandNodes(graph)
+        .filter(node => node.id.endsWith('-bound') || node.id.endsWith('-dynamic-time-warping'))
+    );
+    expect(kernels).toHaveLength(2);
+    for (const kernel of kernels) {
+      expect(kernel.source, kernel.id).toMatch(/SPHERE_RADIUS\s*:\s*f32\s*=\s*100\s*;/);
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('uses the captured ERP gap point when lowering the direct contributor', () => {
+  const {device, graph, positions, offsets, first, second, value} = scene();
+  try {
+    const editDistanceGapPoint: [number, number] = [0, 0];
+    const contributor = new GPUTrackSimilarity({
+      linesA: {kind: 'lines', positions, lineOffsets: offsets},
+      pairA: first,
+      pairB: second,
+      editDistanceGapPoint,
+      output: {editDistanceWithRealPenalty: value}
+    });
+    editDistanceGapPoint[0] = 10;
+    const [kernel] = getGPUCommandNodeKernelSources(
+      contributor
+        .getCommandNodes(graph)
+        .filter(node => node.id.endsWith('-edit-distance-with-real-penalty'))
+    );
+    expect(kernel.source).toMatch(/GAP_POINT\s*:\s*vec2<f32>\s*=\s*vec2<f32>\(0\.0, 0\.0\)/);
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  0, 1
+])('rejects an invalid DTW radius at construction with survivor capacity %i', survivorCapacity => {
+  const {
+    device,
+    graph,
+    positions,
+    offsets,
+    first,
+    second,
+    threshold,
+    value,
+    bound,
+    matched,
+    status
+  } = scene();
+  try {
+    const props = {
+      linesA: {kind: 'lines' as const, positions, lineOffsets: offsets},
+      pairA: first,
+      pairB: second,
+      metric: 'dynamic-time-warping' as const,
+      survivorCapacity,
+      threshold,
+      output: {distance: value, lowerBound: bound, matched, status}
+    };
+    const {buffers} = graph as unknown as {buffers: Map<string, unknown>};
+    const existingBuffers = [...buffers.keys()];
+    expect(
+      () => new GPUTrackSimilaritySearch({...props, dynamicTimeWarpingBandRadius: -1})
+    ).toThrow(/track-similarity-search.*dynamicTimeWarpingBandRadius.*\[0, 1073741824\]/);
+    expect([...buffers.keys()]).toEqual(existingBuffers);
+
+    const valid = new GPUTrackSimilaritySearch({...props, dynamicTimeWarpingBandRadius: 0});
+    expect(valid.getCommandNodes(graph).map(node => node.id)).toContain(
+      'track-similarity-search-finish'
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('exports the pair-specific decoder for base track-similarity status', () => {
+  expect(trackSimilarity.decodeGPUTrackSimilarityPairStatus(Uint32Array.of(1))[0].emptyTrack).toBe(
+    true
+  );
+  expect(trackSimilarity).not.toHaveProperty('decodeGPUTrackSimilarityStatus');
+});
 
 it('validates metrics and structured layout errors at construction', () => {
   const fixture = scene();

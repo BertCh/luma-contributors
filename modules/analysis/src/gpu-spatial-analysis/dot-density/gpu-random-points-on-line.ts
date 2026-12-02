@@ -32,7 +32,7 @@ import {
 import {getDotSlotCountLimit} from './dot-density-constants';
 import {GPU_DOT_DENSITY_PARAMETER_LENGTH} from './dot-density-parameters';
 import {PHILOX_PURPOSES, PHILOX_WGSL} from '../../analysis-core/kernels/philox-random';
-import {IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {IS_FINITE_BITS_WGSL, IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getReadPointWGSL} from '../shared/spatial-wgsl-point-helpers';
 
 import {
@@ -40,9 +40,13 @@ import {
   validateGraphChunkBindingRanges
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateDotSamplingLogicalOutputs} from './dot-density-sampling';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {SCALED_PLANAR_DISTANCE_WGSL} from '../../analysis-core/kernels/scaled-planar-distance-wgsl';
+import {getWeightsPortKeys} from '../spatial-weights/weights-construction-snapshot';
 
 const OPERATION = 'GPURandomPointsOnLine';
 const NONE = '0xffffffffu';
+const STATUS_FIELDS = ['count', 'overflow', 'candidateOverflow', 'requiredCount'] as const;
 
 // Uniform line sampling weights segments by length.
 const SPATIAL_CONTEXT_SUPPORT = Object.freeze({
@@ -101,8 +105,9 @@ export type GPURandomPointsOnLineProps = GPULineGeometryFields & {
  * is by line, then rank, with offsets from an exclusive prefix scan, and capacity, count and
  * overflow semantics are those of {@link GPURandomPointsInPolygon}.
  *
- * Precision: lengths and interpolation are f32 in the input coordinates (planar, not geodesic);
- * use extent-relative coordinates for long lines far from the origin.
+ * Precision: lengths and interpolation use float32 significands in planar input coordinates.
+ * A line with subnormal segment lengths keeps separate exponents for arc lengths through sampling.
+ * Use extent-relative coordinates for long lines far from the origin.
  */
 export class GPURandomPointsOnLine implements GPUCommandNodeProducer {
   /** Prefix for graph node and transient IDs. */
@@ -115,14 +120,59 @@ export class GPURandomPointsOnLine implements GPUCommandNodeProducer {
   readonly lineCount: number;
 
   constructor(props: GPURandomPointsOnLineProps) {
-    this.id = props.id ?? 'random-points-on-line';
-    this.props = props;
-    const {id} = this;
+    const captured = captureConstructionFields(props, [
+      'id',
+      'positions',
+      'lineOffsets',
+      'counts',
+      'parameters',
+      'spatialContext',
+      'output'
+    ]);
+    const id = captured.id ?? 'random-points-on-line';
+    const outputFields = captureConstructionFields(captured.output, [
+      'positions',
+      'points',
+      'fractions'
+    ]);
+    const hasPointsMap = outputFields.points !== null && typeof outputFields.points === 'object';
+    const points = hasPointsMap
+      ? captureConstructionFields(outputFields.points, ['ids', 'status'])
+      : outputFields.points;
+    const status = points?.status;
+    const hasStatusMap = status && typeof status === 'object';
+    if (hasStatusMap) {
+      for (const field of getWeightsPortKeys(status)) {
+        if (STATUS_FIELDS.some(supported => supported === field)) continue;
+        validateRequirement(
+          id,
+          (status as Record<PropertyKey, unknown>)[field] === undefined,
+          `output.points.status.${String(field)} is unsupported; use count, overflow, candidateOverflow or requiredCount`
+        );
+      }
+    }
+    props = {
+      ...captured,
+      output: Object.freeze({
+        ...outputFields,
+        points: hasPointsMap
+          ? Object.freeze({
+              ...points,
+              status: hasStatusMap ? captureConstructionFields(status, STATUS_FIELDS) : status
+            })
+          : points
+      })
+    };
+    this.id = id;
     this.spatialContext = resolveGPUSpatialContext(
       id,
       props.spatialContext,
       SPATIAL_CONTEXT_SUPPORT
     );
+    this.props = Object.freeze({
+      ...props,
+      spatialContext: props.spatialContext && this.spatialContext
+    });
     const {output} = props;
     validateSinglePackedView(props.positions, ['float32x2'], `${id} positions`);
     validateSinglePackedView(props.lineOffsets, ['uint32'], `${id} lineOffsets`);
@@ -141,7 +191,7 @@ export class GPURandomPointsOnLine implements GPUCommandNodeProducer {
       );
     }
     validateSinglePackedView(output.positions, ['float32x2'], `${id} output.positions`);
-    validateCompactOutput(id, output.points);
+    validateCompactOutput(id, output.points, 'output.points');
     const capacity = output.positions.length;
     validateRequirement(
       id,
@@ -189,7 +239,7 @@ export class GPURandomPointsOnLine implements GPUCommandNodeProducer {
       ])
     );
     for (const [name, byteLength] of [
-      ['line prefix scratch', Math.max(props.positions.length, lineCount, 1) * 4],
+      ['line prefix scratch', Math.max(props.positions.length, 1) * 8],
       ['point slot scratch', output.positions.length * 8]
     ] as const)
       validateGPUStorageBindingByteLength(
@@ -201,12 +251,11 @@ export class GPURandomPointsOnLine implements GPUCommandNodeProducer {
       );
     const capacity = output.positions.length;
     const limit = getDotSlotCountLimit(lineCount, capacity);
-    const lengths = createTransientView(graph, `${id}-lengths`, 'float32', lineCount);
-    // Arc length at every vertex (0 at each line's first vertex), summed in vertex order.
+    // Each record carries a length and an exponent, with a sentinel for ordinary f32 lengths.
     const arcLengths = createTransientView(
       graph,
       `${id}-arc-lengths`,
-      'float32',
+      'float32x2',
       Math.max(props.positions.length, 1)
     );
     const lineCounts = createTransientView(graph, `${id}-line-counts`, 'uint32', lineCount);
@@ -214,11 +263,49 @@ export class GPURandomPointsOnLine implements GPUCommandNodeProducer {
     const clampFlag = createTransientView(graph, `${id}-clamped`, 'uint32', 1);
     const total = createTransientView(graph, `${id}-total`, 'uint32', 1);
     const pointSlots = createTransientView(graph, `${id}-point-slots`, 'uint32', capacity * 2);
-    const segmentLength = /* wgsl */ `
+    const lineDistance = /* wgsl */ `
 ${getReadPointWGSL('readVertex', 'positions')}
-fn segmentLength(vertex: u32) -> f32 {
-  let delta = readVertex(vertex + 1u) - readVertex(vertex);
-  return sqrt(delta.x * delta.x + delta.y * delta.y);
+${IS_FINITE_BITS_WGSL}
+${SCALED_PLANAR_DISTANCE_WGSL}
+
+// This exponent is outside the range of a nonzero distance between float32 vertices.
+const RAW_LINE_EXPONENT: i32 = -256;
+// A frexp significand of 0.5 at exponent -125 is the smallest normal float32.
+const MINIMUM_NORMAL_LINE_EXPONENT: i32 = -125;
+
+fn rawLineDistance(value: f32) -> PlanarDistanceValue {
+  return PlanarDistanceValue(value, RAW_LINE_EXPONENT);
+}
+
+fn normalizeLineDistance(value: PlanarDistanceValue) -> PlanarDistanceValue {
+  if (value.exponent == RAW_LINE_EXPONENT) {
+    return getPlanarDistanceValue(value.significand, 0);
+  }
+  return value;
+}
+
+fn segmentDistance(vertex: u32) -> PlanarDistanceValue {
+  let start = readVertex(vertex);
+  let end = readVertex(vertex + 1u);
+  let delta = end - start;
+  let exponent = (bitcast<u32>(max(abs(delta.x), abs(delta.y))) >> 23u) & 0xffu;
+  // Fast path with headroom for the sum of two squares (largest component in [2^-62, 2^63)).
+  if (exponent >= 65u && exponent < 190u && isFiniteBits(delta.x) && isFiniteBits(delta.y)) {
+    return rawLineDistance(sqrt(delta.x * delta.x + delta.y * delta.y));
+  }
+  if (!isFiniteBits(start.x) || !isFiniteBits(start.y) || !isFiniteBits(end.x) || !isFiniteBits(end.y)) {
+    return rawLineDistance(sqrt(delta.x * delta.x + delta.y * delta.y));
+  }
+  if (bitcast<u32>(start.x) == bitcast<u32>(end.x) &&
+      bitcast<u32>(start.y) == bitcast<u32>(end.y)) {
+    return rawLineDistance(0.0);
+  }
+  // Read the endpoints again in scaled form. The direct difference may have flushed to zero.
+  let distance = getPlanarDistanceVectorLength(getPlanarDistanceVector(end, start));
+  if (distance.exponent < MINIMUM_NORMAL_LINE_EXPONENT) {
+    return distance;
+  }
+  return rawLineDistance(convertPlanarDistanceValue(distance));
 }`;
 
     const nodes: GPUCommandNode<Parameters>[] = [
@@ -229,24 +316,36 @@ fn segmentLength(vertex: u32) -> f32 {
         bindings: [
           {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
           {name: 'inputLineOffsets', view: props.lineOffsets, type: 'u32', access: 'read'},
-          {name: 'lengths', view: lengths, type: 'f32', access: 'read_write'},
           {name: 'arcLengths', view: arcLengths, type: 'f32', access: 'read_write'}
         ],
         invocationCount: lineCount,
-        declarations: segmentLength,
+        declarations: `${lineDistance}
+fn writeArcLength(vertex: u32, distance: PlanarDistanceValue) {
+  let base = arcLengthsOffset + 2u * vertex;
+  arcLengths[base] = distance.significand;
+  arcLengths[base + 1u] = f32(distance.exponent);
+}`,
         // The running sum is kept per vertex so that sampling can binary-search the arc length
         // instead of re-walking the line for every point.
         body: `let first = inputLineOffsets[inputLineOffsetsOffset + index];
   let last = inputLineOffsets[inputLineOffsetsOffset + index + 1u];
-  var total = 0.0;
-  if (last > first) {
-    arcLengths[arcLengthsOffset + first] = 0.0;
-  }
+  if (last <= first) { return; }
+  var total = rawLineDistance(0.0);
   for (var vertex = first; vertex + 1u < last; vertex = vertex + 1u) {
-    total = total + segmentLength(vertex);
-    arcLengths[arcLengthsOffset + vertex + 1u] = total;
+    writeArcLength(vertex, total);
+    let distance = segmentDistance(vertex);
+    if (!isFiniteBits(distance.significand)) {
+      total = distance;
+      break;
+    }
+    if (total.exponent == RAW_LINE_EXPONENT && distance.exponent == RAW_LINE_EXPONENT) {
+      total.significand += distance.significand;
+      if (!isFiniteBits(total.significand)) { break; }
+    } else {
+      total = addPlanarDistanceValues(normalizeLineDistance(total), normalizeLineDistance(distance));
+    }
   }
-  lengths[lengthsOffset + index] = total;`
+  writeArcLength(last - 1u, total);`
       }),
       createFillNode<Parameters>(graph, {
         id: `${id}-clear-clamped`,
@@ -261,15 +360,23 @@ fn segmentLength(vertex: u32) -> f32 {
         variant: 'counts',
         bindings: [
           {name: 'sourceCounts', view: props.counts, type: 'u32', access: 'read'},
-          {name: 'lengths', view: lengths, type: 'f32', access: 'read'},
+          {name: 'inputLineOffsets', view: props.lineOffsets, type: 'u32', access: 'read'},
+          {name: 'arcLengths', view: arcLengths, type: 'f32', access: 'read'},
           {name: 'lineCounts', view: lineCounts, type: 'u32', access: 'read_write'},
           {name: 'clampFlag', view: clampFlag, type: 'atomic<u32>', access: 'read_write'}
         ],
         invocationCount: lineCount,
         declarations: `const LINE_LIMIT: u32 = ${limit}u;
 ${IS_FINITE_FLOAT_WGSL}`,
-        body: `let lineLength = lengths[lengthsOffset + index];
-  var count = select(0u, sourceCounts[sourceCountsOffset + index], isFiniteFloat(lineLength) && lineLength > 0.0);
+        body: `let first = inputLineOffsets[inputLineOffsetsOffset + index];
+  let last = inputLineOffsets[inputLineOffsetsOffset + index + 1u];
+  var count = 0u;
+  if (last > first) {
+    let base = arcLengthsOffset + 2u * (last - 1u);
+    let lineLength = arcLengths[base];
+    let finiteLength = isFiniteFloat(lineLength) && arcLengths[base + 1u] <= 128.0;
+    count = select(0u, sourceCounts[sourceCountsOffset + index], finiteLength && lineLength > 0.0);
+  }
   if (count > LINE_LIMIT) {
     count = LINE_LIMIT;
     atomicStore(&clampFlag[clampFlagOffset], 1u);
@@ -337,7 +444,6 @@ ${IS_FINITE_FLOAT_WGSL}`,
         bindings: [
           {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
           {name: 'inputLineOffsets', view: props.lineOffsets, type: 'u32', access: 'read'},
-          {name: 'lengths', view: lengths, type: 'f32', access: 'read'},
           {name: 'arcLengths', view: arcLengths, type: 'f32', access: 'read'},
           {name: 'pointSlots', view: pointSlots, type: 'u32', access: 'read'},
           {name: 'parameters', view: props.parameters, type: 'u32', access: 'read'},
@@ -347,7 +453,26 @@ ${IS_FINITE_FLOAT_WGSL}`,
             : [])
         ] as never,
         invocationCount: capacity,
-        declarations: `${PHILOX_WGSL}${segmentLength}`,
+        declarations: `${PHILOX_WGSL}${lineDistance}
+
+fn readArcLength(vertex: u32) -> PlanarDistanceValue {
+  let base = arcLengthsOffset + 2u * vertex;
+  return PlanarDistanceValue(arcLengths[base], i32(arcLengths[base + 1u]));
+}
+
+fn getRemainingArcLength(arcTarget: PlanarDistanceValue, prefix: PlanarDistanceValue) -> PlanarDistanceValue {
+  return addPlanarDistanceValues(arcTarget, negatePlanarDistanceValue(normalizeLineDistance(prefix)));
+}
+
+fn arcLengthExceeds(prefix: PlanarDistanceValue, arcTarget: PlanarDistanceValue) -> bool {
+  if (arcTarget.exponent == RAW_LINE_EXPONENT) { return prefix.significand > arcTarget.significand; }
+  return getRemainingArcLength(arcTarget, prefix).significand < 0.0;
+}
+
+fn interpolateLineCoordinate(start: f32, end: f32, fraction: PlanarDistanceValue) -> f32 {
+  let offset = multiplyPlanarDistanceValues(getPlanarDistanceDifference(end, start), fraction);
+  return convertPlanarDistanceValue(addPlanarDistanceValues(getPlanarDistanceValue(start, 0), offset));
+}`,
         body: `var nanBits = 0x7fc00000u;
   var point = vec2<f32>(bitcast<f32>(nanBits));
   var fraction = bitcast<f32>(nanBits);
@@ -356,9 +481,15 @@ ${IS_FINITE_FLOAT_WGSL}`,
     let rank = pointSlots[pointSlotsOffset + 2u * index + 1u];
     let random = philox4x32(vec4<u32>(line, rank, 0u, 0u), vec2<u32>(parameters[parametersOffset], ${RANDOM_POINTS_ON_LINE_PURPOSE}u));
     fraction = philoxUnitFloat(random.x);
-    let arcTarget = fraction * lengths[lengthsOffset + line];
     let first = inputLineOffsets[inputLineOffsetsOffset + line];
     let last = inputLineOffsets[inputLineOffsetsOffset + line + 1u];
+    let lineLength = readArcLength(last - 1u);
+    var arcTarget = rawLineDistance(0.0);
+    if (lineLength.exponent == RAW_LINE_EXPONENT) {
+      arcTarget = rawLineDistance(fraction * lineLength.significand);
+    } else {
+      arcTarget = multiplyPlanarDistanceValues(getPlanarDistanceValue(fraction, 0), lineLength);
+    }
     // First segment whose cumulative end exceeds the target (arc lengths are non-decreasing); zero
     // length segments never qualify. No such segment means rounding put the target at or past the
     // summed length, so the point clamps to the final vertex.
@@ -366,15 +497,28 @@ ${IS_FINITE_FLOAT_WGSL}`,
     var high = last - 1u;
     while (low < high) {
       let middle = (low + high) / 2u;
-      if (arcLengths[arcLengthsOffset + middle + 1u] > arcTarget) {
+      if (arcLengthExceeds(readArcLength(middle + 1u), arcTarget)) {
         high = middle;
       } else {
         low = middle + 1u;
       }
     }
-    if (low + 1u < last && arcLengths[arcLengthsOffset + low + 1u] > arcTarget) {
-      let travelled = arcLengths[arcLengthsOffset + low];
-      point = mix(readVertex(low), readVertex(low + 1u), (arcTarget - travelled) / segmentLength(low));
+    if (low + 1u < last && arcLengthExceeds(readArcLength(low + 1u), arcTarget)) {
+      let travelled = readArcLength(low);
+      let distance = segmentDistance(low);
+      if (arcTarget.exponent == RAW_LINE_EXPONENT) {
+        let segmentFraction = (arcTarget.significand - travelled.significand) / distance.significand;
+        point = mix(readVertex(low), readVertex(low + 1u), segmentFraction);
+      } else {
+        let remaining = getRemainingArcLength(arcTarget, travelled);
+        let segment = normalizeLineDistance(distance);
+        let segmentFraction = getPlanarDistanceValue(remaining.significand / segment.significand,
+          remaining.exponent - segment.exponent);
+        let start = readVertex(low);
+        let end = readVertex(low + 1u);
+        point = vec2f(interpolateLineCoordinate(start.x, end.x, segmentFraction),
+          interpolateLineCoordinate(start.y, end.y, segmentFraction));
+      }
     } else {
       point = readVertex(last - 1u);
     }

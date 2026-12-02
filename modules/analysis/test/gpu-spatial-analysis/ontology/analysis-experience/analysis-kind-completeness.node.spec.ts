@@ -7,6 +7,7 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {describe, expect, expectTypeOf, it} from 'vitest';
+import * as analysisCatalog from '@luma-contributors/analysis/catalog';
 import {
   GPU_ANALYSIS_WEBSITE_HELPER_KINDS,
   getGPUAnalysisWebsiteDataTypes
@@ -277,10 +278,11 @@ describe('authoritative operator kind completeness', () => {
     expect(GPU_ANALYSIS_HANDLE_OPERATORS).toEqual(['GPUSpatialJoinPrepared']);
   });
 
-  it('uses the same frozen records for the raw catalogue, resolver and legacy supplement export', () => {
+  it('uses the same frozen records for the raw catalogue, resolver and internal supplement alias', () => {
     const catalogueByIdentity = new Map(
       catalogue.map(operator => [`${operator.package}:${operator.exportName}`, operator])
     );
+    expect(analysisCatalog).not.toHaveProperty('GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS');
     expect(GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS).toBe(GPU_ANALYSIS_OPERATOR_KIND_RECORDS);
     expect(Object.isFrozen(GPU_ANALYSIS_OPERATOR_KIND_RECORDS)).toBe(true);
     for (const [name, kinds] of Object.entries(GPU_ANALYSIS_OPERATOR_KIND_RECORDS)) {

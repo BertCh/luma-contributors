@@ -525,7 +525,7 @@ graph.add(new GPUTrackSimilarity({
 graph.add(new GPUTemporalReduction({
   cellIds: birdOfFix, timestamps, values: latitudeOfFix,
   parameters: bucketParameters.importToGraph(graph), cellCount: 31, bucketCount: 64,
-  output: {counts, minimums, maximums, first, last, occupiedSlots: {ids, status: {count, overflow}}}
+  output: {validCount: counts, minimum: minimums, maximum: maximums, first, last, occupiedSlots: {ids, status: {count, overflow}}}
 }));
 bucketParameters.write(getGPUTemporalReductionParameterValues(0, ${state.bucketDays * 86400}));   // origin, width (s)`,
 

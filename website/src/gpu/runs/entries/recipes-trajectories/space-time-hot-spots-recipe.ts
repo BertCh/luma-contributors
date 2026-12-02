@@ -12,6 +12,7 @@ import {
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {earthquakeEvents, getEventDots, getEventPosition} from './lib/earthquakes';
+import {addReadout} from './lib/readout';
 import {defineOperationRun} from '../../define-run';
 import {getRasterCell, getRasterCellCenter} from '../../pick';
 import {parameters} from './space-time-hot-spots-recipe.parameters';
@@ -70,8 +71,10 @@ export default defineOperationRun({
       }),
       output: {trendZ: trendZ.view, category: category.view}
     });
+    // The lattice defaults to an occupancy mask built from the events that met the cutoff.
+    const cellMask = addReadout(builder, 'cell-mask', recipe.intermediates.cellMask!);
     return {
-      outputs: {trendZ, dots: builder.upload('events', 'float32x2', dots)},
+      outputs: {trendZ, cellMask, dots: builder.upload('events', 'float32x2', dots)},
       update: current =>
         recipe.setSettings({radius: current.radius, temporalWindow: current.temporalWindow})
     };
@@ -87,13 +90,20 @@ export default defineOperationRun({
       const bounds = [0, 0, world.width, world.height] as const;
       const cell = getRasterCell(WIDTH, HEIGHT, bounds, pointer.x, pointer.y);
       const [centerX, centerY] = getRasterCellCenter(WIDTH, HEIGHT, bounds, cell.column, cell.row);
-      const trend = peek(outputs.trendZ);
+      const cellMask = peek(outputs.cellMask);
+      const trend = peek(outputs.trendZ)?.[cell.index];
+      let cellStatus = 'trend z ...';
+      if (cellMask?.[cell.index] === 0) {
+        cellStatus = 'No events meet the magnitude cutoff in this cell';
+      } else if (cellMask && trend !== undefined) {
+        cellStatus = Number.isFinite(trend) ? `trend z ${trend.toFixed(1)}` : 'Trend unavailable';
+      }
       return {
         glyphs: [
           {shape: 'ring', at: [centerX, centerY], radius: values.radius / HEIGHT},
           {shape: 'crosshair', at: [centerX, centerY]}
         ],
-        readout: `cell (${cell.column}, ${cell.row}) · trend z ${trend ? trend[cell.index].toFixed(1) : '...'} · radius ${values.radius}`
+        readout: `cell (${cell.column}, ${cell.row}) · ${cellStatus} · radius ${values.radius}`
       };
     }
   },

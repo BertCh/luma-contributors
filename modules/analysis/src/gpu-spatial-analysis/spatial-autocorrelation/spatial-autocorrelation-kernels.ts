@@ -15,7 +15,6 @@ import {createStatisticsKernelNode as createWGSLKernelNode} from '../spatial-wei
 import {SPATIAL_STATISTICS_COUNTS_WGSL} from '../spatial-weights/spatial-statistics-counts-wgsl';
 import {getGPUSpatialWeightsNeighborLoopWGSL} from '../spatial-weights/spatial-weights';
 import {
-  getGPUSpatialWeightsChunkDispatches,
   resolveGPUIslandPolicy,
   validateGPUSpatialWeightsOrChunks,
   type GPUChunkedSpatialWeights,
@@ -38,6 +37,7 @@ import {
   validateGPUStorageBindingByteLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getGPUSpatialWeightsOrChunksViews} from '../spatial-weights/gpu-chunked-spatial-weights';
+import {validateWeightsOverflowEvidence} from '../spatial-weights/spatial-weights-loss';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateGraphChunkGroupKernelSupport} from '../../analysis-core/kernels/graph-chunk-groups';
 import {createSpatialStatisticsRowNode} from '../spatial-weights/spatial-statistics-row-dispatch';
@@ -46,6 +46,7 @@ import {
   type GPUFloat32OrUint32Values,
   validateFloat32OrUint32Values
 } from '../spatial-weights/float32-values';
+import {getGPUSpatialWeightsChunkDispatches} from '../spatial-weights/gpu-chunked-spatial-weights';
 
 /** Rows reduced by one workgroup in the first level of the deterministic global sums. */
 const BLOCK_ROWS = 4096;
@@ -130,16 +131,25 @@ export function resolveSpatialAutocorrelationMinimumNeighbors(
  * @internal
  */
 export function validateSpatialAutocorrelationInputs(
-  props: SpatialAutocorrelationInputProps
+  props: SpatialAutocorrelationInputProps,
+  compareRequiredCount = false
 ): number {
-  const {id} = props;
-  const rows = validateGPUSpatialWeightsOrChunks(id, props.weights);
-  if ('chunks' in props.weights) {
-    for (const [index, chunk] of props.weights.chunks.entries()) {
+  const {id, weights} = props;
+  const rows = validateGPUSpatialWeightsOrChunks(id, weights);
+  if (compareRequiredCount) {
+    validateWeightsStoppingEvidence(id, 'weights.status', weights.status);
+  } else {
+    validateWeightsOverflowEvidence(id, weights);
+  }
+  if ('chunks' in weights) {
+    for (const [index, chunk] of weights.chunks.entries()) {
+      const path = `weights.chunks[${index}].weights.status`;
+      const status = chunk.weights.status;
+      if (compareRequiredCount) validateWeightsStoppingEvidence(id, path, status);
       validateRequirement(
         id,
-        !chunk.weights.status?.overflow && !chunk.weights.status?.candidateOverflow,
-        `weights.chunks[${index}].weights.status loss flags must be aggregated on the outer weights.status port`
+        !status?.overflow && !status?.candidateOverflow,
+        `${path} loss flags must be aggregated on the outer weights.status port`
       );
     }
   }
@@ -196,6 +206,20 @@ export function validateSpatialAutocorrelationInputs(
     );
   }
   return rows;
+}
+
+function validateWeightsStoppingEvidence(
+  id: string,
+  path: string,
+  status: GPUSpatialWeights['status']
+): void {
+  for (const field of ['converged', 'iterationLimitReached', 'unresolvedCount'] as const) {
+    validateRequirement(
+      id,
+      status?.[field] === undefined,
+      `${path}.${field} cannot be qualified; verify the CSR is complete, then omit this view and retain overflow and candidateOverflow`
+    );
+  }
 }
 
 /** Checks every packed binding and row-proportional moment scratch before any declarations. @internal */

@@ -46,6 +46,7 @@ import {
   getPointCloudAbsoluteTransform,
   getPointCloudLocalTransform
 } from './pointcloud-local-origin';
+import {POINT_CLOUD_NORM_COMPARISON_WGSL} from './pointcloud-norm-comparison-wgsl';
 
 import {
   getPointCloudRuntimeKernelNodes,
@@ -130,7 +131,7 @@ export function getGPUPointCloudICPParameterValues(
     );
   }
   const initialTransform = getPointCloudICPInitialTransform(identifier, {
-    initialTransform: settings.initialTransform,
+    initialTransform: capturePointCloudICPInitialTransform(settings.initialTransform),
     origin
   });
   return new Float32Array([
@@ -219,6 +220,20 @@ export const GPU_POINT_CLOUD_ICP_STATUS_EIGENSOLVE_EXHAUSTED = 4;
 
 const IDENTITY_TRANSFORM = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
+function capturePointCloudICPInitialTransform(
+  initialTransform?: readonly number[]
+): readonly number[] | undefined {
+  if (initialTransform == null) return undefined;
+  // Materialize missing indices so every() validates all 16 words, including the translation.
+  return Object.freeze(
+    initialTransform.length === 16
+      ? Array.from({length: 16}, (_, index) =>
+          Object.hasOwn(initialTransform, index) ? initialTransform[index] : NaN
+        )
+      : []
+  );
+}
+
 function getPointCloudICPInitialTransform(
   identifier: string,
   props: Pick<GPUPointCloudICPProps, 'initialTransform' | 'origin'>
@@ -226,8 +241,9 @@ function getPointCloudICPInitialTransform(
   const initial = props.initialTransform ?? IDENTITY_TRANSFORM;
   validateRequirement(
     identifier,
-    initial.length === 16 && initial.every(value => Number.isFinite(Math.fround(value))),
-    'initialTransform must hold 16 finite numbers'
+    initial.length === 16 &&
+      initial.every(value => Number.isFinite(value) && Number.isFinite(Math.fround(value))),
+    'initialTransform must hold 16 finite float32 numbers'
   );
   validateRequirement(
     identifier,
@@ -320,17 +336,35 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
   /** Initial transform in the local frame of `origin` (identity origin when omitted). */
   private readonly localInitialTransform: readonly number[];
   constructor(inputProps: GPUPointCloudICPProps) {
-    this.props = inputProps;
     const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     this.id = captured.id ?? 'gpu-pointcloud-icp';
-    const normalized = {
+    const grid =
+      captured.targetGrid &&
+      captureConstructionFields(captured.targetGrid, ['origin', 'cellSize', 'dimensions']);
+    const props = Object.freeze({
       ...captured,
-      robust:
-        captured.robust && typeof captured.robust === 'object'
-          ? captureConstructionFields(captured.robust, ['method', 'scale'])
-          : captured.robust
-    };
-    validateGraphPorts(this.id, normalized, {
+      ...(grid && {
+        targetGrid: Object.freeze({
+          ...grid,
+          origin: Array.isArray(grid.origin)
+            ? (Object.freeze(grid.origin.slice()) as PointCloudGrid['origin'])
+            : grid.origin,
+          dimensions: Array.isArray(grid.dimensions)
+            ? (Object.freeze(grid.dimensions.slice()) as PointCloudGrid['dimensions'])
+            : grid.dimensions
+        })
+      }),
+      ...(captured.origin && {origin: Object.freeze([...captured.origin] as const)}),
+      ...(captured.initialTransform != null && {
+        initialTransform: capturePointCloudICPInitialTransform(captured.initialTransform)
+      }),
+      ...(captured.robust &&
+        typeof captured.robust === 'object' && {
+          robust: captureConstructionFields(captured.robust, ['method', 'scale'])
+        }),
+      output: captured.output && captureConstructionFields(captured.output, OUTPUT_FIELDS)
+    });
+    validateGraphPorts(this.id, props, {
       source: {required: true, viewType: 'data', formats: ['float32x3']},
       target: {required: true, viewType: 'data', formats: ['float32x3']},
       targetNormals: {required: false, viewType: 'data', formats: ['float32x3']},
@@ -339,15 +373,6 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
       'output.history': {required: true, viewType: 'data', formats: ['float32x3']},
       'output.inlierMask': {required: true, viewType: 'data', formats: ['uint32']},
       'output.status': {required: true, viewType: 'data', formats: ['uint32']}
-    });
-    validateRequirement(
-      this.id,
-      normalized.output !== undefined && normalized.output !== null,
-      'output must be given'
-    );
-    const props = Object.freeze({
-      ...normalized,
-      output: captureConstructionFields(normalized.output, OUTPUT_FIELDS)
     });
     this.props = props;
     validatePointCloudPackedViews(
@@ -547,6 +572,12 @@ let translation = vec3f(readState(12u),readState(13u),readState(14u));`;
       ? createPointCloudGridIndex(graph, `${this.id}-target-index`, target, this.props.targetGrid)
       : undefined;
     if (indexed) nodes.push(...indexed.nodes);
+    const maximumDistance = parameters
+      ? 'readParameters(0u)'
+      : getWGSLFloatLiteral(this.props.maximumDistance);
+    const maximumDistanceSquared = parameters
+      ? 'readParameters(1u)'
+      : getWGSLFloatLiteral(this.props.maximumDistance ** 2);
     let candidateStart = `for (var candidate=0u;candidate<${target.length}u;candidate++){`;
     let candidateEnd = '}';
     if (indexed && this.props.targetGrid) {
@@ -554,8 +585,8 @@ let translation = vec3f(readState(12u),readState(13u),readState(14u));`;
       // Clamp in floating point before integer conversion; large radius/cell ratios and
       // queries outside the grid must not overflow signed cell coordinates.
       candidateStart = `let displacement=position-vec3f(${grid.origin.map(getWGSLFloatLiteral).join(',')});
-let lower=vec3i(clamp(floor(getPointCloudQuotient3(displacement-vec3f(${parameters ? 'readParameters(0u)' : getWGSLFloatLiteral(this.props.maximumDistance)}),${getWGSLFloatLiteral(grid.cellSize)}))-vec3f(1.0),vec3f(0.0),vec3f(${grid.dimensions.join(',')})));
-let upper=vec3i(clamp(floor(getPointCloudQuotient3(displacement+vec3f(${parameters ? 'readParameters(0u)' : getWGSLFloatLiteral(this.props.maximumDistance)}),${getWGSLFloatLiteral(grid.cellSize)}))+vec3f(1.0),vec3f(-1.0),vec3f(${grid.dimensions.map(value => value - 1).join(',')})));
+let lower=vec3i(clamp(floor(getPointCloudQuotient3(displacement-vec3f(maximumDistance),${getWGSLFloatLiteral(grid.cellSize)}))-vec3f(1.0),vec3f(0.0),vec3f(${grid.dimensions.join(',')})));
+let upper=vec3i(clamp(floor(getPointCloudQuotient3(displacement+vec3f(maximumDistance),${getWGSLFloatLiteral(grid.cellSize)}))+vec3f(1.0),vec3f(-1.0),vec3f(${grid.dimensions.map(value => value - 1).join(',')})));
 for(var depth=lower.z;depth<=upper.z;depth++){for(var row=lower.y;row<=upper.y;row++){for(var column=lower.x;column<=upper.x;column++){
 let cell=(u32(depth)*${grid.dimensions[1]}u+u32(row))*${grid.dimensions[0]}u+u32(column);
 for(var slot=readOffsets(cell);slot<readOffsets(cell+1u);slot++){let candidate=readSortedIndices(slot);`;
@@ -582,13 +613,30 @@ for(var slot=readOffsets(cell);slot<readOffsets(cell+1u);slot++){let candidate=r
         // masks are published once at the end. Both paths fit eight bindings with an index and
         // runtime parameters.
         outputs: {weights, ...(matchIds ? {matchIds} : {matches})},
+        declarations: POINT_CLOUD_NORM_COMPARISON_WGSL,
         body: `${loadTransform}
 let position = rotation * readSource(index) + translation;
-var nearest=vec3f(0.0);var nearestId=0xffffffffu;var distanceSquared:f32=${parameters ? 'readParameters(1u)' : Math.fround(this.props.maximumDistance ** 2)};
-if(all(abs(position)<=vec3f(3.402823e38))){
+let maximumDistance = ${maximumDistance};
+let maximumDistanceSquared = ${maximumDistanceSquared};
+var nearest=vec3f(0.0);var nearestId=0xffffffffu;var distanceSquared=maximumDistanceSquared;
+if(all((bitcast<vec3u>(position) & vec3u(0x7f800000u)) != vec3u(0x7f800000u))){
  ${candidateStart}
- let point=readTargetPositions(candidate);let difference=point-position;let distance=dot(difference,difference);
- if(distance<=distanceSquared&&(distance<distanceSquared||candidate<nearestId)){nearestId=candidate;nearest=point;distanceSquared=distance;}
+ let point = readTargetPositions(candidate);
+ let difference = point - position;
+ if (!all((bitcast<vec3u>(difference) & vec3u(0x7fffffffu)) < vec3u(0x7f800000u))) { continue; }
+ let distance = dot(difference, difference);
+ if (pointCloudNormKeysSeparated(distance, maximumDistanceSquared)) {
+   if (distance > maximumDistanceSquared) { continue; }
+ } else if (comparePointCloudNorms(point, position, vec3f(maximumDistance, 0.0, 0.0), vec3f(0.0)) > 0) { continue; }
+ if (nearestId != 0xffffffffu) {
+   if (pointCloudNormKeysSeparated(distance, distanceSquared)) {
+     if (distance > distanceSquared) { continue; }
+   } else {
+     let comparison = comparePointCloudNorms(point, position, nearest, position);
+     if (comparison > 0 || (comparison == 0 && candidate >= nearestId)) { continue; }
+   }
+ }
+ nearestId = candidate; nearest = point; distanceSquared = distance;
  ${candidateEnd}
 }
 let weight=select(0.0,${weightExpression},nearestId!=0xffffffffu);

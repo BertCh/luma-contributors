@@ -41,14 +41,16 @@ export async function runExample(device: Device, input: LineIntegralConvolutionE
     length: GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH
   });
   // #region example
-  const [west, cell, pixel] = [field.affine[2], field.affine[0], grid.affine[0]];
+  const [west, cell] = [field.affine[2], field.affine[0]];
   const south = field.affine[5] - field.height * cell; // field rows start at the south edge
   parameters.write(
-    getGPULineIntegralConvolutionParameterValues({
-      fieldPlacement: {origin: [west, south], cellSize: [cell, cell]}, // degrees
-      outputPlacement: {origin: [west, south], cellSize: [pixel, pixel]},
-      stepLength: 0.5 // output pixels per step
-    })
+    getGPULineIntegralConvolutionParameterValues(
+      {
+        fieldPlacement: {origin: [west, south], cellSize: [cell, cell]}, // degrees
+        stepLength: 0.5 // output pixels per step
+      },
+      grid
+    )
   );
   words.write(getGPULineIntegralConvolutionUint32ParameterValues({seed: 7})); // noise seed
   graph.add(

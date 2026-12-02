@@ -10,6 +10,7 @@ import type {
   GPUCommandNodeProducer
 } from '@luma.gl/graph/gpu-core';
 import {validatePackedView} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createRasterTimeSeriesKernelNode,
   planRasterTimeSeriesChunks,
@@ -122,8 +123,27 @@ export class GPURasterGeometricMedianComposite<
 {
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
+  readonly props: GPURasterGeometricMedianCompositeProps<Rows>;
   private readonly chunkProps: readonly GPURasterGeometricMedianCompositeProps<Rows>[];
-  constructor(readonly props: GPURasterGeometricMedianCompositeProps<Rows>) {
+  constructor(input: GPURasterGeometricMedianCompositeProps<Rows>) {
+    const captured = captureConstructionFields(input, [
+      'id',
+      'cellCount',
+      'sliceCount',
+      'bandCount',
+      'iterationCount',
+      'values',
+      'mask',
+      'parameters',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      output:
+        captured.output &&
+        captureConstructionFields(captured.output, ['composite', 'status', 'lastStep'])
+    });
+    this.props = props;
     const id = props.id ?? 'raster-geometric-median-composite';
     this.id = id;
     validateGraphPorts(id, props, {
@@ -134,9 +154,6 @@ export class GPURasterGeometricMedianComposite<
       'output.status': {required: true, viewType: 'either', formats: ['uint32']},
       'output.lastStep': {required: false, viewType: 'either', formats: ['float32']}
     });
-    // Capture constructor options/maps while preserving graph resource identities.
-    props = {...props, output: {...props.output}};
-    this.props = props;
     validateCapacity(id, 'cellCount', props.cellCount);
     validateCapacity(id, 'sliceCount', props.sliceCount, 1, MAXIMUM_GEOMETRIC_MEDIAN_SLICE_COUNT);
     validateCapacity(id, 'bandCount', props.bandCount, 1, MAXIMUM_GEOMETRIC_MEDIAN_BAND_COUNT);
@@ -247,9 +264,27 @@ fn isObservationValid(cell: u32, slice: u32) -> bool {
     if (!finite(values[valuesOffset + source * ${bands}u + band])) { return false; }
   }
   return true;
+}
+fn differenceNorm(differences: array<f32, ${bands}>, maximum: f32) -> f32 {
+  // Up to 16 bands. These bounds keep the direct squared norm normal and finite.
+  if (maximum >= 0x1p-63 && maximum <= 0x1p60) {
+    var squared = 0.0;
+    for (var band = 0u; band < ${bands}u; band++) {
+      squared += differences[band] * differences[band];
+    }
+    return sqrt(squared);
+  }
+  let scale = select(0x1p-90, 0x1p90, maximum < 1.0);
+  var scaledSquares = 0.0;
+  for (var band = 0u; band < ${bands}u; band++) {
+    let scaled = differences[band] * scale;
+    scaledSquares += scaled * scaled;
+  }
+  return sqrt(scaledSquares) / scale;
 }`,
         body: `let distanceEpsilon = parameters[parametersOffset];
 var estimate: array<f32, ${bands}>;
+var seedExponents: array<i32, ${bands}>;
 var numerator: array<f32, ${bands}>;
 var validCount = 0u;
 var firstSlice = 0u;
@@ -258,34 +293,98 @@ for (var slice = 0u; slice < ${slices}u; slice++) {
   if (validCount == 0u) { firstSlice = slice; }
   validCount++;
   for (var band = 0u; band < ${bands}u; band++) {
-    estimate[band] += values[valuesOffset + (index * ${slices}u + slice) * ${bands}u + band] - values[valuesOffset + (index * ${slices}u + firstSlice) * ${bands}u + band];
+    let value = values[valuesOffset + (index * ${slices}u + slice) * ${bands}u + band];
+    let origin = values[valuesOffset + (index * ${slices}u + firstSlice) * ${bands}u + band];
+    // Even 256 differences of observations bounded by 2^118 sum to at most 2^127.
+    // On larger inputs keep the centered seed sum in a runtime-scaled coordinate system.
+    if (abs(value) > 0x1p118) {
+      let exponent = frexp(abs(value)).exp;
+      if (exponent > seedExponents[band]) {
+        estimate[band] = ldexp(estimate[band], seedExponents[band] - exponent);
+        seedExponents[band] = exponent;
+      }
+    }
+    let exponent = seedExponents[band];
+    if (exponent == 0i) {
+      estimate[band] += value - origin;
+    } else {
+      estimate[band] += ldexp(value, -exponent) - ldexp(origin, -exponent);
+    }
   }
 }
 var step = 0.0;
 if (validCount > 0u) {
-  for (var band = 0u; band < ${bands}u; band++) { estimate[band] = values[valuesOffset + (index * ${slices}u + firstSlice) * ${bands}u + band] + estimate[band] / f32(validCount); }
+  for (var band = 0u; band < ${bands}u; band++) {
+    let origin = values[valuesOffset + (index * ${slices}u + firstSlice) * ${bands}u + band];
+    let exponent = seedExponents[band];
+    if (exponent == 0i) {
+      estimate[band] = origin + estimate[band] / f32(validCount);
+    } else {
+      let scaledMean = ldexp(origin, -exponent) + estimate[band] / f32(validCount);
+      estimate[band] = ldexp(scaledMean, exponent);
+    }
+  }
   for (var iteration = 0u; validCount > 1u && iteration < ${iterationCount}u; iteration++) {
     var weightSum = 0.0;
+    var weightScale = 1.0;
     for (var band = 0u; band < ${bands}u; band++) { numerator[band] = 0.0; }
     for (var slice = 0u; slice < ${slices}u; slice++) {
       if (!isObservationValid(index, slice)) { continue; }
       let base = (index * ${slices}u + slice) * ${bands}u;
-      var squared = 0.0;
+      var differences: array<f32, ${bands}>;
+      var maximumDifference = 0.0;
       for (var band = 0u; band < ${bands}u; band++) {
         let difference = values[valuesOffset + base + band] - estimate[band];
-        squared += difference * difference;
+        differences[band] = difference;
+        maximumDifference = max(maximumDifference, abs(difference));
       }
-      let weight = 1.0 / max(sqrt(squared), distanceEpsilon);
-      weightSum += weight;
-      for (var band = 0u; band < ${bands}u; band++) { numerator[band] += weight * (values[valuesOffset + base + band] - estimate[band]); }
+      let norm = differenceNorm(differences, maximumDifference);
+      let distance = max(norm, distanceEpsilon);
+      // Even when every reciprocal fits, their sum can overflow. Scale the running
+      // accumulators before adding the first weight that could violate this bound.
+      if (weightScale == 1.0 && distance < f32(validCount) * 0x1p-126) {
+        weightScale = 0x1p-32;
+        weightSum *= weightScale;
+        for (var band = 0u; band < ${bands}u; band++) { numerator[band] *= weightScale; }
+      }
+      if (weightScale == 1.0) {
+        let weight = 1.0 / distance;
+        weightSum += weight;
+        for (var band = 0u; band < ${bands}u; band++) { numerator[band] += weight * differences[band]; }
+      } else {
+        // Move the divisor into range for division. Form each direction component
+        // before applying the common weight scale so a tiny weight can still move a large value.
+        let distanceScale = select(0x1p-32, 0x1p32, distance < 1.0);
+        var scaledDistance = distance * distanceScale;
+        // Recover a subnormal denominator from its bits before float operations can flush it.
+        let distanceBits = max(bitcast<u32>(norm), bitcast<u32>(distanceEpsilon));
+        if (distanceBits < 0x00800000u) {
+          scaledDistance = f32(distanceBits) * 0x1p-117;
+        }
+        weightSum += (weightScale * distanceScale) / scaledDistance;
+        for (var band = 0u; band < ${bands}u; band++) {
+          numerator[band] += ((differences[band] * distanceScale) / scaledDistance) * weightScale;
+        }
+      }
     }
-    var squaredStep = 0.0;
+    ${
+      output.lastStep
+        ? `var displacement: array<f32, ${bands}>;
+    var maximumDisplacement = 0.0;`
+        : ''
+    }
     for (var band = 0u; band < ${bands}u; band++) {
       let next = estimate[band] + numerator[band] / weightSum;
-      squaredStep += (next - estimate[band]) * (next - estimate[band]);
+      ${
+        output.lastStep
+          ? `let difference = next - estimate[band];
+      displacement[band] = difference;
+      maximumDisplacement = max(maximumDisplacement, abs(difference));`
+          : ''
+      }
       estimate[band] = next;
     }
-    step = sqrt(squaredStep);
+    ${output.lastStep ? 'step = differenceNorm(displacement, maximumDisplacement);' : ''}
   }
 }
 status[statusOffset + index] = select(0u, 1u, validCount == 0u);

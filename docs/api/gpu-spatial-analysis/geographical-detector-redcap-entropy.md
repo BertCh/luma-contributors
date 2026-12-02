@@ -1,4 +1,6 @@
-# Geographical detector, REDCAP, spatial entropy and the contiguity-order correlogram
+# Geographical detector, constrained single linkage, spatial entropy and the contiguity-order correlogram
+
+<a id="geographical-detector-redcap-spatial-entropy-and-the-contiguity-order-correlogram"></a>
 
 STX-08, first group. Import from `@luma-contributors/analysis/gpu-spatial-analysis`. Each method names its reference and what was
 run against it. Where a reference package could not be installed, a binary64 CPU evaluation of the published definition stands in, and the section says so.
@@ -48,6 +50,11 @@ F and its derived probability are NaN rather than a false exactly-perfect zero t
 The small-signal regression has `SSB=2^-25`, `SSW=8`, `F=2.2351741790771484e-8` and
 p about 0.9998855591. An extreme seven-stratum regression has `F=2^127` and p about
 9.0780105121473e-20, despite its overflowing unscaled SS ratio.
+When the absolute weighted mean sum in `nonCentrality` reaches `2^64`, the GPU scales one factor
+and the observation count by the same power of two before forming their ratio. This keeps a
+representable correction finite even when the unscaled square overflows. For strata
+`[0.5h,1.5h]` and `[2.5h,3.5h]` at `h=2^62`, q is about 0.8, F is 8 and noncentrality is about 1.6.
+
 Stratum-mean partials merge in parallel groups above 4,096 tiles, keeping the final summary
 loop bounded. Up to 4,096 tiles retain the original accumulation order. The sparse-label
 regression also exercises 4,097 tiles with just eight observations.
@@ -94,18 +101,22 @@ Reference: `geodetector` 0.2.0 (MIT) `q_statistic` and `q_significance_test`, wh
 
 {/* lens:GPUGeographicalDetector */}
 
-## REDCAP single linkage: `GPURedcapSingleLinkage`
+<a id="redcap-single-linkage-gpuredcapsinglelinkage"></a>
 
-Contiguity-constrained single-linkage clustering, cut at a region count that is a per-frame parameter. It is the tree of first-order
-single-linkage REDCAP (Guo 2008) with a different partition step, so it does not return the REDCAP regions: REDCAP partitions the tree by removing,
-at each step, the edge whose removal lowers the within-region sum of squared deviations the most, which for this tree is what
-`GPUSpatialWeightsMinimumSpanningTree` followed by `GPUSkaterRegions` computes; this class removes the heaviest edges. On a path with values
-`[0, 1, 2.1, 3.3, 4.6, 6.0]` and two regions it returns `{0..4}, {5}` (within-region sum of squares 13.26) where the SSD partition is
-`{0, 1, 2}, {3, 4, 5}` (5.85). Single linkage chains, so expect single outlying rows to be split off first. Use SKATER when REDCAP regions are
-wanted. The minimum spanning tree of the contiguity graph under squared Euclidean dissimilarity of the standardised attributes holds every
-single-linkage merge, so removing its `k - c` heaviest edges (`c` trees in the forest) leaves `k` contiguous regions. It composes
-`GPUSpatialWeightsMinimumSpanningTree` (edges and dissimilarities), a stable `GPUSort` on `(cost, edge slot)`, a masked copy of the weights and the weak
-components of what remains (`createMaskedWeakComponentNodes`). Region `k` refines region `k - 1`.
+## Constrained single-linkage regions `GPUConstrainedSingleLinkageRegions`
+
+The contributor cuts the `k - c` heaviest edges of the contiguity-constrained single-linkage tree,
+where `k` is the per-frame region count and `c` is the number of trees in the forest.
+`GPUSpatialWeightsMinimumSpanningTree` builds the tree with squared Euclidean dissimilarity
+between standardised attributes. A stable `GPUSort` orders edges by `(cost, edge slot)`.
+The contributor masks cut edges and labels the remaining weak components
+(`createMaskedWeakComponentNodes`). The partition at `k` refines the partition at `k - 1`.
+
+First-order single-linkage REDCAP (Guo 2008) chooses cuts by the reduction in within-region
+sum of squared deviations (SSD). Compose `GPUSpatialWeightsMinimumSpanningTree` with
+`GPUSkaterRegions` for that partition. On the path with values `[0, 1, 2.1, 3.3, 4.6, 6.0]`
+and two regions, the heaviest-edge cut yields `{0..4}, {5}` (SSD 13.26). The SSD-based cut
+yields `{0, 1, 2}, {3, 4, 5}` (5.85). Single linkage tends to peel off outlying rows.
 
 The SSD distinction is covered by `redcap-audit-b.oracle.py`, which exhaustively evaluates all
 five cuts of that path after float32 input rounding. With two additional islands and a target of
@@ -116,7 +127,7 @@ The node oracle checks the direct contributor, lowered GPU operation, CPU functi
 operation against those independent values. This verifies the SSD objective and the composition;
 it does not verify the unavailable Guo primary paper or supply the other linkage tree builders.
 
-`parameters` holds the region count (`getGPURedcapSingleLinkageParameterValues`). Outputs: `labels` (the smallest row index of each region),
+`parameters` holds the region count (`getGPUConstrainedSingleLinkageRegionsParameterValues`). Outputs: `labels` (the smallest row index of each region),
 and optionally `regionCount` and `status` with `converged`, `iterationLimitReached` and `invalidCount` (the tree's non-finite entry count; an edge that touches a non-finite row costs `+Infinity`
 and is cut first). The independent optional `status.iterationCount` receives the number of executed
 label-propagation rounds: always `componentIterations`, because all scheduled rounds run even after
@@ -132,18 +143,18 @@ every label is `0xffffffff`, `regionCount` is 0, and both convergence/iteration-
 The executed iteration count and the attribute invalid count retain their own meanings. When the
 producer restores complete weights and clears the loss flag, the next submission publishes the
 ordinary partition again; a partial forest is never presented as a valid region assignment.
-REDCAP passes the original CSR and both supplied loss words directly to its minimum-spanning-tree
-stage. That stage suppresses its tree flags and edge count on the GPU; REDCAP also suppresses the
-dependent partition outputs. Clean status words produce the same partition as weights without
+The contributor passes the original CSR and both supplied loss words directly to its minimum-spanning-tree
+stage. That stage suppresses its tree flags and edge count on the GPU, and the contributor suppresses
+the dependent partition outputs. Clean status words produce the same partition as weights without
 status, and changing either word requires no graph recompilation.
 Supply the producer's final `overflow` with any `requiredCount`. For producers reporting
 `complete`, `converged`, `iterationLimitReached` or `unresolvedCount`, verify completeness
-before construction and omit those views from the REDCAP input.
-REDCAP snapshots its declared weights, loss views and output maps before validation. Replacing
+before construction and omit those views from the contributor input.
+The contributor snapshots its declared weights, loss views and output maps before validation. Replacing
 the caller's maps after construction cannot disconnect a validated loss port; change buffer
 contents to resubmit with the same bindings.
 
-{/* lens:GPURedcapSingleLinkage */}
+{/* lens:GPUConstrainedSingleLinkageRegions */}
 
 Limits and non-goals:
 
@@ -155,7 +166,7 @@ Limits and non-goals:
 - Ties among edge costs are broken by the lower edge slot; other libraries tie-break differently, so compare on distinct costs.
 - float32: costs are float32 squared distances, so two edges whose true costs differ by about one part in `1e7` can swap order.
 
-Reference: no REDCAP package was run. The reference is the constrained single-linkage definition,
+The reference is the constrained single-linkage definition,
 evaluated in binary64 with SciPy (minimum spanning forest, heaviest-edge removal, connected
 components). For a connected graph with distinct costs, this agrees with
 `sklearn.cluster.AgglomerativeClustering(linkage='single', connectivity=W)` on the same
@@ -172,15 +183,17 @@ remain three regions here, while scikit-learn joins them into one. Therefore tha
 equivalence requires connected inputs and matching numerical edge ordering. Existing SciPy fixtures also include a 7 by 7 and
 a 9 by 5 lattice and a two-component graph, at region counts from 1 to above the row count.
 
-{/* parameters: GPURedcapSingleLinkage generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+<a id="gpuredcapsinglelinkage-parameters"></a>
 
-### `GPURedcapSingleLinkage` parameters
+{/* parameters: GPUConstrainedSingleLinkageRegions generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
-Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPURedcapSingleLinkage`.
+### `GPUConstrainedSingleLinkageRegions` parameters
 
-- Packer: `getGPURedcapSingleLinkageParameterValues(settings)`, writes `GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH` (1) `uint32` values.
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUConstrainedSingleLinkageRegions`.
 
-Parameter-buffer settings packed by `getGPURedcapSingleLinkageParameterValues`:
+- Packer: `getGPUConstrainedSingleLinkageRegionsParameterValues(settings)`, writes `GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH` (1) `uint32` values.
+
+Parameter-buffer settings packed by `getGPUConstrainedSingleLinkageRegionsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

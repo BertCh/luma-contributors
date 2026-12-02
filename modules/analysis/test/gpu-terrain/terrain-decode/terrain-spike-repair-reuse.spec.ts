@@ -47,7 +47,7 @@ it('spike repair rebuilds connectivity and resets component and seam state on a 
     elevation,
     output: {
       values: importGraphBuffer(graph, 'values', buffers.values, 'float32', 25),
-      outputValidity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', 25),
+      validity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', 25),
       labels: importGraphBuffer(graph, 'labels', buffers.labels, 'uint32', 25),
       statistics: importGraphBuffer(graph, 'statistics', buffers.statistics, 'uint32', 5),
       status: {

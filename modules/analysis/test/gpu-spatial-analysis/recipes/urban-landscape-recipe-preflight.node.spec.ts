@@ -400,8 +400,7 @@ const FIXTURES: Record<string, Fixture> = {
       ['lengths', 'float32'],
       ['morphology', 'float32x4'],
       ['components', 'uint32'],
-      ['complete', 'uint32'],
-      ['structurePerimeters', 'float32']
+      ['complete', 'uint32']
     ]
   },
   'building adjacency with structures': {
@@ -617,6 +616,13 @@ const DESTINATIONS = [
   ['building tessellation local', 'samplingStatus', 'uint32x4', 1, 'status.sampling'],
   ['street profiles', 'profiles', 'float32x4', 2, 'outputs.profiles'],
   ['building adjacency', 'pairs', 'float32x4', 4, 'outputs.pairs'],
+  [
+    'building adjacency with structures',
+    'structurePerimeters',
+    'float32',
+    2,
+    'structures.perimeters'
+  ],
   ['landscape metrics', 'landscape', 'float32x4', 1, 'outputs.landscape'],
   ['patch proximity reference', 'metrics', 'float32x4', 2, 'outputs.metrics'],
   ['patch proximity boundary', 'metrics', 'float32x4', 2, 'outputs.metrics'],

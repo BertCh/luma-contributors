@@ -224,7 +224,7 @@ const SYNTHETIC_ANALYSIS: KeplerCuratedAnalysis = {
           role: 'weight',
           label: 'Weight',
           accepts: ['number'],
-          required: {whenParameter: 'mode', equals: ['weighted']}
+          required: {parameter: 'mode', equals: ['weighted']}
         }
       ]
     }
@@ -1612,7 +1612,7 @@ function withStatisticRequiredValue(
                 ? {
                     ...role,
                     required: {
-                      whenParameter: 'statistic',
+                      parameter: 'statistic',
                       equals: ['sum', 'mean', 'minimum', 'maximum']
                     }
                   }
@@ -1742,7 +1742,7 @@ function withSharedValue(analysis: KeplerCuratedAnalysis): KeplerCuratedAnalysis
                 label: 'Value (optional)',
                 accepts: ['number', 'integer'],
                 measurement: ['count', 'amount'],
-                required: {whenParameter: 'statistic', equals: ['sum', 'mean']}
+                required: {parameter: 'statistic', equals: ['sum', 'mean']}
               }
             ]
           }
@@ -2488,7 +2488,7 @@ it('requires a mapped role when either of two different parameter conditions hol
               ...role,
               required: {
                 anyOf: [
-                  {whenParameter: 'mode', equals: ['weighted']},
+                  {parameter: 'mode', equals: ['weighted']},
                   {parameter: 'useWeight', equals: [true]}
                 ]
               }

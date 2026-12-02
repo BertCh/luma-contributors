@@ -55,12 +55,24 @@ function setOutput(output: Record<string, unknown>, key: OutputKey, view: unknow
 }
 
 const UINT32_OUTPUTS: OutputKey[] = [
-  'counts',
-  'valueCounts',
+  'pointCount',
+  'validCount',
   'overflow',
   'uncertainCount',
   'pointFeatureRows'
 ];
+
+const OUTPUT_RESOURCE_NAMES: Partial<Record<OutputKey, string>> = {
+  pointCount: 'counts',
+  validCount: 'valueCounts',
+  sum: 'sums',
+  weightSum: 'weightSums',
+  mean: 'means',
+  minimum: 'minima',
+  maximum: 'maxima',
+  variance: 'variances',
+  standardDeviation: 'standardDeviations'
+};
 
 type Fixture = {
   graph: GPUCommandGraph;
@@ -136,7 +148,7 @@ function createPolygonFixture(device: Device, options: FixtureOptions): Fixture 
       key,
       importGraphBuffer(
         graph,
-        `out-${key}`,
+        `out-${OUTPUT_RESOURCE_NAMES[key] ?? key}`,
         buffer,
         UINT32_OUTPUTS.includes(key) ? 'uint32' : 'float32',
         length
@@ -318,13 +330,13 @@ function getOracleRows(scene: RandomScene) {
 }
 
 const ALL_OUTPUTS: OutputKey[] = [
-  'counts',
-  'valueCounts',
-  'sums',
-  'weightSums',
-  'means',
-  'minima',
-  'maxima',
+  'pointCount',
+  'validCount',
+  'sum',
+  'weightSum',
+  'mean',
+  'minimum',
+  'maximum',
   'densities',
   'featureAreas',
   'pointFeatureRows',
@@ -337,25 +349,20 @@ async function expectMatchesOracle(
   options: {weighted: boolean; areas: number[]; rows: number[]; sumTolerance?: number}
 ): Promise<void> {
   const tolerance = options.sumTolerance ?? 2e-5;
-  expect(await fixture.readUint('counts')).toEqual(oracle.counts);
-  expect(await fixture.readUint('valueCounts')).toEqual(oracle.valueCounts);
-  expectRows(await fixture.readFloat('sums'), oracle.sums, tolerance, oracle.absoluteSums);
+  expect(await fixture.readUint('pointCount')).toEqual(oracle.pointCount);
+  expect(await fixture.readUint('validCount')).toEqual(oracle.validCount);
+  expectRows(await fixture.readFloat('sum'), oracle.sum, tolerance, oracle.absoluteSums);
   if (options.weighted) {
-    expectRows(
-      await fixture.readFloat('weightSums'),
-      oracle.weightSums,
-      tolerance,
-      oracle.weightSums
-    );
+    expectRows(await fixture.readFloat('weightSum'), oracle.weightSum, tolerance, oracle.weightSum);
   }
   const meanScales = oracle.absoluteSums.map(
     (absoluteSum, row) =>
       absoluteSum /
-      Math.max(options.weighted ? oracle.weightSums[row] : oracle.valueCounts[row], 1e-30)
+      Math.max(options.weighted ? oracle.weightSum[row] : oracle.validCount[row], 1e-30)
   );
-  expectRows(await fixture.readFloat('means'), oracle.means, tolerance, meanScales);
-  expect(await fixture.readFloat('minima')).toEqual(oracle.minima.map(value => value));
-  expect(await fixture.readFloat('maxima')).toEqual(oracle.maxima.map(value => value));
+  expectRows(await fixture.readFloat('mean'), oracle.mean, tolerance, meanScales);
+  expect(await fixture.readFloat('minimum')).toEqual(oracle.minimum.map(value => value));
+  expect(await fixture.readFloat('maximum')).toEqual(oracle.maximum.map(value => value));
   expectRows(await fixture.readFloat('densities'), oracle.densities, 1e-6);
   expectRows(await fixture.readFloat('featureAreas'), options.areas, 1e-6);
   expect(await fixture.readUint('pointFeatureRows')).toEqual(options.rows);
@@ -374,7 +381,7 @@ for (const sumOrder of ['atomic', 'sorted'] as const) {
         ...scene,
         weights: weighted ? scene.weights : undefined,
         sumOrder,
-        outputKeys: weighted ? ALL_OUTPUTS : ALL_OUTPUTS.filter(key => key !== 'weightSums')
+        outputKeys: weighted ? ALL_OUTPUTS : ALL_OUTPUTS.filter(key => key !== 'weightSum')
       });
       fixture.run();
       const oracle = computeZonalStatistics({
@@ -384,8 +391,8 @@ for (const sumOrder of ['atomic', 'sorted'] as const) {
         weights: weighted ? scene.weights : undefined,
         areas
       });
-      expect(oracle.counts).toEqual(joined.counts);
-      expect(oracle.counts.some(count => count > 50)).toBe(true);
+      expect(oracle.pointCount).toEqual(joined.counts);
+      expect(oracle.pointCount.some(count => count > 50)).toBe(true);
       await expectMatchesOracle(fixture, oracle, {weighted, areas, rows: joined.featureRows});
       fixture.destroy();
     });
@@ -403,11 +410,11 @@ it('GPUZonalStatistics counts boundary points once under the half-open default a
     const fixture = createPolygonFixture(device, {
       ...scene,
       boundaryRule,
-      outputKeys: ['counts', 'pointFeatureRows', 'overflow']
+      outputKeys: ['pointCount', 'pointFeatureRows', 'overflow']
     });
     fixture.run();
     expect(await fixture.readUint('pointFeatureRows')).toEqual(joined.featureRows);
-    expect(await fixture.readUint('counts')).toEqual(joined.counts);
+    expect(await fixture.readUint('pointCount')).toEqual(joined.counts);
     fixture.destroy();
   }
   const halfOpen = joinPointsInPolygons(scene.points, scene.features, 'half-open');
@@ -422,20 +429,20 @@ it('GPUZonalStatistics sorted sums are bitwise reproducible and match atomic sum
   const scene = createRandomScene(23, 12, 3000);
   const options = {
     ...scene,
-    outputKeys: ['sums', 'weightSums', 'means', 'counts'] as OutputKey[]
+    outputKeys: ['sum', 'weightSum', 'mean', 'pointCount'] as OutputKey[]
   };
   const sorted = createPolygonFixture(device, {...options, sumOrder: 'sorted'});
   sorted.run();
-  const firstSums = await sorted.readUint('sums');
-  const firstWeightSums = await sorted.readUint('weightSums');
-  const firstMeans = await sorted.readUint('means');
+  const firstSums = await sorted.readUint('sum');
+  const firstWeightSums = await sorted.readUint('weightSum');
+  const firstMeans = await sorted.readUint('mean');
   for (let repeat = 0; repeat < 3; repeat++) {
     // Scribble over the outputs to prove they are rewritten, then encode the same graph again.
-    sorted.outputs.sums!.write(new Uint32Array(12).fill(0x3f800000));
+    sorted.outputs.sum!.write(new Uint32Array(12).fill(0x3f800000));
     sorted.run();
-    expect(await sorted.readUint('sums')).toEqual(firstSums);
-    expect(await sorted.readUint('weightSums')).toEqual(firstWeightSums);
-    expect(await sorted.readUint('means')).toEqual(firstMeans);
+    expect(await sorted.readUint('sum')).toEqual(firstSums);
+    expect(await sorted.readUint('weightSum')).toEqual(firstWeightSums);
+    expect(await sorted.readUint('mean')).toEqual(firstMeans);
   }
   const atomic = createPolygonFixture(device, {...options, sumOrder: 'atomic'});
   atomic.run();
@@ -445,9 +452,9 @@ it('GPUZonalStatistics sorted sums are bitwise reproducible and match atomic sum
     values: scene.values,
     weights: scene.weights
   });
-  expectRows(await sorted.readFloat('sums'), oracle.sums, 2e-5, oracle.absoluteSums);
-  expectRows(await atomic.readFloat('sums'), oracle.sums, 2e-5, oracle.absoluteSums);
-  expectRows(await sorted.readFloat('weightSums'), oracle.weightSums, 2e-5, oracle.weightSums);
+  expectRows(await sorted.readFloat('sum'), oracle.sum, 2e-5, oracle.absoluteSums);
+  expectRows(await atomic.readFloat('sum'), oracle.sum, 2e-5, oracle.absoluteSums);
+  expectRows(await sorted.readFloat('weightSum'), oracle.weightSum, 2e-5, oracle.weightSum);
   sorted.destroy();
   atomic.destroy();
 });
@@ -474,11 +481,11 @@ for (const statistic of [
       areas
     });
     const statistics = {
-      count: oracle.counts,
-      sum: oracle.sums,
-      mean: oracle.means,
-      minimum: oracle.minima,
-      maximum: oracle.maxima,
+      count: oracle.pointCount,
+      sum: oracle.sum,
+      mean: oracle.mean,
+      minimum: oracle.minimum,
+      maximum: oracle.maximum,
       density: oracle.densities
     };
     const fixture = createPolygonFixture(device, {
@@ -487,7 +494,7 @@ for (const statistic of [
       extentStatistic: statistic
     });
     fixture.run();
-    const expected = computeExtent(statistics[statistic], oracle.counts);
+    const expected = computeExtent(statistics[statistic], oracle.pointCount);
     const actual = await fixture.readFloat('extent');
     if (['count', 'minimum', 'maximum'].includes(statistic)) {
       expect(actual).toEqual(expected);
@@ -559,25 +566,25 @@ it('GPUZonalStatistics handles empty features, all-NaN values, and empty extents
   ];
   const values = [2, 4, Number.NaN, Number.NEGATIVE_INFINITY, 8, 100];
   const outputKeys: OutputKey[] = [
-    'counts',
-    'valueCounts',
-    'sums',
-    'means',
-    'minima',
-    'maxima',
+    'pointCount',
+    'validCount',
+    'sum',
+    'mean',
+    'minimum',
+    'maximum',
     'densities'
   ];
   const fixture = createPolygonFixture(device, {points, values, outputKeys});
   fixture.run();
-  expect(await fixture.readUint('counts')).toEqual([2, 2, 1, 0]);
-  expect(await fixture.readUint('valueCounts')).toEqual([2, 0, 1, 0]);
-  expect(await fixture.readFloat('sums')).toEqual([6, 0, 8, 0]);
-  const means = await fixture.readFloat('means');
+  expect(await fixture.readUint('pointCount')).toEqual([2, 2, 1, 0]);
+  expect(await fixture.readUint('validCount')).toEqual([2, 0, 1, 0]);
+  expect(await fixture.readFloat('sum')).toEqual([6, 0, 8, 0]);
+  const means = await fixture.readFloat('mean');
   expect(means[0]).toBe(3);
   expect(means[1]).toBeNaN();
   expect(means[2]).toBe(8);
   expect(means[3]).toBeNaN();
-  const minima = await fixture.readFloat('minima');
+  const minima = await fixture.readFloat('minimum');
   expect([minima[0], minima[2]]).toEqual([2, 8]);
   expect(minima[1]).toBeNaN();
   expect(minima[3]).toBeNaN();
@@ -596,13 +603,13 @@ it('GPUZonalStatistics handles empty features, all-NaN values, and empty extents
         [60, 60]
       ],
       values: [1, 2],
-      outputKeys: ['extent', 'counts'],
+      outputKeys: ['extent', 'pointCount'],
       extentStatistic
     });
     empty.outputs.extent!.write(new Float32Array([7, 9]));
     empty.run();
     expect(await empty.readFloat('extent')).toEqual([0, 0]);
-    expect(await empty.readUint('counts')).toEqual([0, 0, 0, 0]);
+    expect(await empty.readUint('pointCount')).toEqual([0, 0, 0, 0]);
     empty.destroy();
   }
   // Points are assigned but every value is NaN: the minimum extent has no qualifying feature.
@@ -624,7 +631,7 @@ it('GPUZonalStatistics reports join overflow when candidateCapacity is too small
   const fixture = createPolygonFixture(device, {
     ...scene,
     candidateCapacity: 8,
-    outputKeys: ['counts', 'overflow']
+    outputKeys: ['pointCount', 'overflow']
   });
   fixture.run();
   expect(await fixture.readUint('overflow')).toEqual([1]);
@@ -638,11 +645,11 @@ it('GPUZonalStatistics counts near-collinear points and reports zero uncertain p
   const fixture = createPolygonFixture(device, {
     features: UNCERTAINTY_FEATURES,
     points: UNCERTAINTY_POINTS,
-    outputKeys: ['counts', 'pointFeatureRows', 'overflow', 'uncertainCount']
+    outputKeys: ['pointCount', 'pointFeatureRows', 'overflow', 'uncertainCount']
   });
   fixture.run();
   expect(await fixture.readUint('pointFeatureRows')).toEqual(oracle.featureRows);
-  expect(await fixture.readUint('counts')).toEqual(oracle.counts);
+  expect(await fixture.readUint('pointCount')).toEqual(oracle.counts);
   expect(await fixture.readUint('overflow')).toEqual([0]);
   expect(await fixture.readUint('uncertainCount')).toEqual([0]);
   fixture.destroy();
@@ -654,12 +661,12 @@ it('GPUZonalStatistics writes zero uncertainCount for feature rows', async () =>
   const fixture = createRowsFixture(device, {
     rows: [0, 1, 1, GPU_SPATIAL_JOIN_NO_FEATURE],
     featureCount: 2,
-    outputKeys: ['counts', 'uncertainCount']
+    outputKeys: ['pointCount', 'uncertainCount']
   });
   // Poison the output so the test proves the contributor writes it.
   fixture.outputs.uncertainCount!.write(new Uint32Array([7]));
   fixture.run();
-  expect(await readUint32(fixture.outputs.counts!, 2)).toEqual([1, 2]);
+  expect(await readUint32(fixture.outputs.pointCount!, 2)).toEqual([1, 2]);
   expect(await readUint32(fixture.outputs.uncertainCount!, 1)).toEqual([0]);
   fixture.destroy();
 });
@@ -672,10 +679,10 @@ it('GPUZonalStatistics updates per frame without recompiling', async () => {
     const fixture = createPolygonFixture(device, {
       ...scene,
       sumOrder,
-      outputKeys: ['counts', 'sums', 'weightSums', 'minima', 'maxima']
+      outputKeys: ['pointCount', 'sum', 'weightSum', 'minimum', 'maximum']
     });
     fixture.run();
-    const first = await fixture.readFloat('sums');
+    const first = await fixture.readFloat('sum');
 
     const changed = createRandomScene(42, 12, 1000);
     // Keep the polygons; replace points, values, and weights.
@@ -689,12 +696,12 @@ it('GPUZonalStatistics updates per frame without recompiling', async () => {
       values: changed.values,
       weights: changed.weights
     });
-    expect(await fixture.readUint('counts')).toEqual(oracle.counts);
-    const sums = await fixture.readFloat('sums');
+    expect(await fixture.readUint('pointCount')).toEqual(oracle.pointCount);
+    const sums = await fixture.readFloat('sum');
     expect(sums).not.toEqual(first);
-    expectRows(sums, oracle.sums, 2e-5, oracle.absoluteSums);
-    expect(await fixture.readFloat('minima')).toEqual(oracle.minima);
-    expect(await fixture.readFloat('maxima')).toEqual(oracle.maxima);
+    expectRows(sums, oracle.sum, 2e-5, oracle.absoluteSums);
+    expect(await fixture.readFloat('minimum')).toEqual(oracle.minimum);
+    expect(await fixture.readFloat('maximum')).toEqual(oracle.maximum);
     fixture.destroy();
   }
 });
@@ -751,7 +758,7 @@ function createRowsFixture(
       key,
       importGraphBuffer(
         graph,
-        `out-${key}`,
+        `out-${OUTPUT_RESOURCE_NAMES[key] ?? key}`,
         buffer,
         UINT32_OUTPUTS.includes(key) ? 'uint32' : 'float32',
         length
@@ -827,13 +834,13 @@ it('GPUZonalStatistics accepts chunked feature rows with differently chunked val
     rowChunks: [500, 0, 700, 300],
     valueChunks: [1000, 250, 250],
     outputKeys: [
-      'counts',
-      'valueCounts',
-      'sums',
-      'weightSums',
-      'means',
-      'minima',
-      'maxima',
+      'pointCount',
+      'validCount',
+      'sum',
+      'weightSum',
+      'mean',
+      'minimum',
+      'maximum',
       'densities',
       'overflow'
     ]
@@ -843,17 +850,17 @@ it('GPUZonalStatistics accepts chunked feature rows with differently chunked val
     float
       ? readFloat32(fixture.outputs[key]!, featureCount)
       : readUint32(fixture.outputs[key]!, featureCount);
-  expect(await read('counts', false)).toEqual(oracle.counts);
-  expect(await read('valueCounts', false)).toEqual(oracle.valueCounts);
-  expectRows(await read('sums', true), oracle.sums, 2e-5, oracle.absoluteSums);
-  expectRows(await read('weightSums', true), oracle.weightSums, 2e-5, oracle.weightSums);
-  expect(await read('minima', true)).toEqual(oracle.minima);
-  expect(await read('maxima', true)).toEqual(oracle.maxima);
+  expect(await read('pointCount', false)).toEqual(oracle.pointCount);
+  expect(await read('validCount', false)).toEqual(oracle.validCount);
+  expectRows(await read('sum', true), oracle.sum, 2e-5, oracle.absoluteSums);
+  expectRows(await read('weightSum', true), oracle.weightSum, 2e-5, oracle.weightSum);
+  expect(await read('minimum', true)).toEqual(oracle.minimum);
+  expect(await read('maximum', true)).toEqual(oracle.maximum);
   expectRows(
-    await read('means', true),
-    oracle.means,
+    await read('mean', true),
+    oracle.mean,
     2e-5,
-    oracle.absoluteSums.map((sum, row) => sum / Math.max(oracle.weightSums[row], 1e-30))
+    oracle.absoluteSums.map((sum, row) => sum / Math.max(oracle.weightSum[row], 1e-30))
   );
   expectRows(await read('densities', true), oracle.densities, 1e-6);
   expect(oracle.densities[1]).toBeNaN();
@@ -879,25 +886,25 @@ it('GPUZonalStatistics sorted mode works with caller feature rows and many featu
     featureCount,
     values,
     sumOrder: 'sorted',
-    outputKeys: ['sums', 'means', 'counts']
+    outputKeys: ['sum', 'mean', 'pointCount']
   });
   fixture.run();
-  const sums = await readUint32(fixture.outputs.sums!, featureCount);
+  const sums = await readUint32(fixture.outputs.sum!, featureCount);
   expectRows(
-    await readFloat32(fixture.outputs.sums!, featureCount),
-    oracle.sums,
+    await readFloat32(fixture.outputs.sum!, featureCount),
+    oracle.sum,
     2e-5,
     oracle.absoluteSums
   );
   fixture.run();
-  expect(await readUint32(fixture.outputs.sums!, featureCount)).toEqual(sums);
+  expect(await readUint32(fixture.outputs.sum!, featureCount)).toEqual(sums);
   expectRows(
-    await readFloat32(fixture.outputs.means!, featureCount),
-    oracle.means,
+    await readFloat32(fixture.outputs.mean!, featureCount),
+    oracle.mean,
     2e-5,
-    oracle.absoluteSums.map((sum, row) => sum / Math.max(oracle.valueCounts[row], 1))
+    oracle.absoluteSums.map((sum, row) => sum / Math.max(oracle.validCount[row], 1))
   );
-  expect(await readUint32(fixture.outputs.counts!, featureCount)).toEqual(oracle.counts);
+  expect(await readUint32(fixture.outputs.pointCount!, featureCount)).toEqual(oracle.pointCount);
   fixture.destroy();
 });
 
@@ -919,9 +926,9 @@ it('GPUZonalStatistics handles zero points', async () => {
       return importGraphBuffer(graph, name, buffer, format, length);
     };
     const output = {
-      counts: input('counts', 'uint32', 3),
-      sums: input('sums', 'float32', 3),
-      means: input('means', 'float32', 3),
+      pointCount: input('counts', 'uint32', 3),
+      sum: input('sums', 'float32', 3),
+      mean: input('means', 'float32', 3),
       extent: input('extent', 'float32', 2)
     };
     graph.add(
@@ -981,7 +988,7 @@ for (const sumOrder of ['atomic', 'sorted'] as const) {
     it(`GPUZonalStatistics variances match numpy.cov (${sumOrder}, ${weighted ? 'weighted' : 'unweighted'})`, async () => {
       const device = await getWebGPUTestDevice();
       requireTestDevice(device);
-      const outputKeys: OutputKey[] = ['variances', 'standardDeviations', 'valueCounts'];
+      const outputKeys: OutputKey[] = ['variance', 'standardDeviation', 'validCount'];
       if (weighted) {
         outputKeys.push('weightedDensities');
       }
@@ -1002,11 +1009,11 @@ for (const sumOrder of ['atomic', 'sorted'] as const) {
         weights: weighted ? VARIANCE_WEIGHTS : undefined,
         areas: VARIANCE_AREAS
       });
-      const variances = await readFloat32(fixture.outputs.variances!, 5);
-      expectRows(variances, oracle.variances, 1e-4);
+      const variances = await readFloat32(fixture.outputs.variance!, 5);
+      expectRows(variances, oracle.variance, 1e-4);
       expectRows(
-        await readFloat32(fixture.outputs.standardDeviations!, 5),
-        oracle.standardDeviations,
+        await readFloat32(fixture.outputs.standardDeviation!, 5),
+        oracle.standardDeviation,
         1e-4
       );
       // Feature 3 has two equal values (variance 0, not NaN); feature 4 is empty (NaN).
@@ -1055,11 +1062,11 @@ for (const sumOrder of ['atomic', 'sorted'] as const) {
         values: LARGE_OFFSET_VALUES,
         weights: weighted ? LARGE_OFFSET_WEIGHTS : undefined,
         sumOrder,
-        outputKeys: ['variances', 'standardDeviations']
+        outputKeys: ['variance', 'standardDeviation']
       });
       fixture.run();
-      const variances = await readFloat32(fixture.outputs.variances!, 2);
-      const standardDeviations = await readFloat32(fixture.outputs.standardDeviations!, 2);
+      const variances = await readFloat32(fixture.outputs.variance!, 2);
+      const standardDeviations = await readFloat32(fixture.outputs.standardDeviation!, 2);
       for (const value of [...variances, ...standardDeviations]) {
         expect(Number.isFinite(value)).toBe(true);
       }
@@ -1081,12 +1088,12 @@ it('constant 1e7 has exact zero variance on the 17-feature atomic route (B4)', a
     featureCount: 17,
     values: new Array(500000).fill(10000000),
     sumOrder: 'atomic',
-    outputKeys: ['variances', 'standardDeviations']
+    outputKeys: ['variance', 'standardDeviation']
   });
   try {
     fixture.run();
-    const variances = await readFloat32(fixture.outputs.variances!, 17);
-    const deviations = await readFloat32(fixture.outputs.standardDeviations!, 17);
+    const variances = await readFloat32(fixture.outputs.variance!, 17);
+    const deviations = await readFloat32(fixture.outputs.standardDeviation!, 17);
     // Closed form: every observation equals the true mean, so every deviation is zero.
     expect(Number.isFinite(variances[0])).toBe(true);
     expect(Number.isFinite(deviations[0])).toBe(true);
@@ -1102,6 +1109,33 @@ it('constant 1e7 has exact zero variance on the 17-feature atomic route (B4)', a
 });
 
 for (const sumOrder of ['atomic', 'sorted'] as const) {
+  it(`retains positive reliability-weight variance across cancellation (${sumOrder})`, async () => {
+    const device = await getWebGPUTestDevice();
+    requireTestDevice(device);
+    const lightRowCount = 257;
+    const dominantWeight = 2 ** 30;
+    const lightRows = Array.from({length: lightRowCount}, () => 1);
+    const fixture = createRowsFixture(device, {
+      rows: [0, 1, ...lightRows, 0, 1, 2, 2],
+      featureCount: 3,
+      values: [0, 0, ...lightRows.map(() => 2), 2, NaN, 0, 2],
+      weights: [2 ** 25, dominantWeight, ...lightRows, 1, -1, 2 ** 25, 0],
+      sumOrder,
+      outputKeys: ['variance', 'standardDeviation']
+    });
+    try {
+      fixture.run();
+      const variances = await readFloat32(fixture.outputs.variance!, 3);
+      const deviations = await readFloat32(fixture.outputs.standardDeviation!, 3);
+      // One heavy row at 0 and n unit-weight rows at 2 give variance 4w / (2w + n - 1).
+      const multiLaneVariance = (4 * dominantWeight) / (2 * dominantWeight + lightRowCount - 1);
+      expectRows(variances, [2, multiLaneVariance, NaN], 1e-5);
+      expectRows(deviations, [Math.sqrt(2), Math.sqrt(multiLaneVariance), NaN], 1e-5);
+    } finally {
+      fixture.destroy();
+    }
+  });
+
   it(`signed weights retain negative variance and explicit NaN deviation (${sumOrder}, review note)`, async () => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
@@ -1111,15 +1145,15 @@ for (const sumOrder of ['atomic', 'sorted'] as const) {
       values: [0, 0, 0, 5],
       weights: [2, 2, 2, -1],
       sumOrder,
-      outputKeys: ['variances', 'standardDeviations']
+      outputKeys: ['variance', 'standardDeviation']
     });
     try {
       fixture.run();
       // Hand mean -1, SSD -30, V1=5, V2=13: -30/(5-13/5)=-12.5.
-      const [variance] = await readFloat32(fixture.outputs.variances!, 1);
+      const [variance] = await readFloat32(fixture.outputs.variance!, 1);
       expect(Number.isFinite(variance)).toBe(true);
       expect(variance).toBeCloseTo(-12.5, 5);
-      expect((await readFloat32(fixture.outputs.standardDeviations!, 1))[0]).toBeNaN();
+      expect((await readFloat32(fixture.outputs.standardDeviation!, 1))[0]).toBeNaN();
     } finally {
       fixture.destroy();
     }
@@ -1137,10 +1171,10 @@ it('zonal quotients retain finite weighted means and densities across extreme no
       weights: [scale, scale, scale, scale],
       areas: [2 * scale, 2 * scale],
       sumOrder: 'sorted',
-      outputKeys: ['means', 'weightedDensities']
+      outputKeys: ['mean', 'weightedDensities']
     });
     fixture.run();
-    expect(await readFloat32(fixture.outputs.means!, 2)).toEqual([0.5, 0.5]);
+    expect(await readFloat32(fixture.outputs.mean!, 2)).toEqual([0.5, 0.5]);
     const density = await readFloat32(fixture.outputs.weightedDensities!, 2);
     for (const value of density) expect(value).toBeCloseTo(1, 6);
     fixture.destroy();

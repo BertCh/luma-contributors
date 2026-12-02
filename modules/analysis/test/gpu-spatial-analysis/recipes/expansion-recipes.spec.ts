@@ -276,9 +276,13 @@ it('regional changes count common support and area without interpreting missing 
   }
 });
 
-it('surface preparation preserves observed values and records unresolved gaps separately', async () => {
+it.each([
+  false,
+  true
+])('surface preparation counts gaps before and after filtering (filter=%s)', async filter => {
   const fixture = await createFixture('expansion-surface');
   try {
+    const unresolved = fixture.output('unresolved-out', 'uint32', 1);
     const result = addSurfacePreparationRecipe(fixture.graph, {
       grid,
       input: {
@@ -290,17 +294,28 @@ it('surface preparation preserves observed values and records unresolved gaps se
         }
       },
       maximumDistance: 1,
-      method: 'nearest'
+      method: 'nearest',
+      filter: filter ? {radius: 1, noDataPolicy: 'propagate'} : undefined,
+      output: {unresolvedCount: unresolved.view}
     });
+    const fillLost = result.status.stages.find(({stage}) => stage === 'fill-nodata')?.status
+      .invalidCount;
+    const preparedLost = result.status.stages.find(({stage}) => stage === 'prepared-surface')
+      ?.status.invalidCount;
+    expect(preparedLost).toBe(unresolved.view);
+    expect(result.outputs.unresolvedCount).toBe(unresolved.view);
+    const fillCount = publish(fixture, 'fill-count-out', fillLost!);
+    const fillValues = publish(fixture, 'fill-values-out', result.intermediates.fillValues);
     const values = publish(fixture, 'values-out', result.outputs.values);
     const original = publish(fixture, 'original-out', result.outputs.originalValidity);
     const filled = publish(fixture, 'filled-out', result.outputs.filled);
-    const unresolved = publish(fixture, 'unresolved-out', result.outputs.unresolvedCount);
     fixture.run();
-    expect(await fixture.readFloat32(values, 4)).toEqual([2, 2, NaN, NaN]);
+    expect(await fixture.readFloat32(fillValues, 4)).toEqual([2, 2, NaN, NaN]);
+    expect(await fixture.readFloat32(values, 4)).toEqual([2, filter ? NaN : 2, NaN, NaN]);
     expect(await fixture.readUint32(original, 4)).toEqual([1, 0, 0, 0]);
     expect(await fixture.readUint32(filled, 4)).toEqual([0, 1, 0, 0]);
-    expect(await fixture.readUint32(unresolved, 1)).toEqual([2]);
+    expect(await fixture.readUint32(fillCount, 1)).toEqual([2]);
+    expect(await fixture.readUint32(unresolved, 1)).toEqual([filter ? 3 : 2]);
   } finally {
     fixture.destroy();
   }
@@ -345,7 +360,10 @@ it('track quality flags duplicate timestamps, gaps and speed independently', asy
   }
 });
 
-it('interpolation diagnostics leave one out and omit zero-variance standardized scores', async () => {
+it.each([
+  false,
+  true
+])('interpolation diagnostics counts invalid cells and validation rows (all masked=%s)', async masked => {
   const fixture = await createFixture('expansion-interpolation');
   try {
     const result = addInterpolationDiagnosticsRecipe(fixture.graph, {
@@ -357,6 +375,7 @@ it('interpolation diagnostics leave one out and omit zero-variance standardized 
           4
         ),
         values: fixture.input('values', new Float32Array([2, 2, 2, 2]), 'float32', 4),
+        mask: masked ? fixture.input('mask', new Uint32Array(4), 'uint32', 4) : undefined,
         grid,
         indexGridSize: [2, 1],
         indexBounds: [-1, -1, 4, 1],
@@ -379,10 +398,24 @@ it('interpolation diagnostics leave one out and omit zero-variance standardized 
     const bias = publish(fixture, 'bias-out', result.outputs.bias);
     const error = publish(fixture, 'error-out', result.outputs.rootMeanSquaredError);
     const standardized = publish(fixture, 'standardized-out', result.outputs.standardizedCount);
+    const validCount = publish(fixture, 'valid-out', result.outputs.validCount);
+    const invalidRaster = publish(
+      fixture,
+      'invalid-raster-out',
+      result.status.stages.find(({stage}) => stage === 'kriging')?.status.invalidCount!
+    );
+    const invalidValidation = publish(
+      fixture,
+      'invalid-validation-out',
+      result.status.stages.find(({stage}) => stage === 'validation-summary')?.status.invalidCount!
+    );
     fixture.run();
-    expect(await fixture.readFloat32(bias, 1)).toEqual([0]);
-    expect(await fixture.readFloat32(error, 1)).toEqual([0]);
+    expect(await fixture.readFloat32(bias, 1)).toEqual([masked ? NaN : 0]);
+    expect(await fixture.readFloat32(error, 1)).toEqual([masked ? NaN : 0]);
     expect(await fixture.readUint32(standardized, 1)).toEqual([0]);
+    expect(await fixture.readUint32(validCount, 1)).toEqual([masked ? 0 : 4]);
+    expect(await fixture.readUint32(invalidRaster, 1)).toEqual([masked ? 4 : 0]);
+    expect(await fixture.readUint32(invalidValidation, 1)).toEqual([masked ? 4 : 0]);
   } finally {
     fixture.destroy();
   }

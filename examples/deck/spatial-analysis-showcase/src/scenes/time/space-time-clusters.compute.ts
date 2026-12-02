@@ -608,9 +608,9 @@ export async function createSpaceTimeClusters(
         cellCount: zoneCount,
         bucketCount: BUCKET_COUNT,
         output: {
-          counts: v('cases', casesBuffer, 'uint32', cellCountBins),
-          minimums: v('min', reductionOutputs('min'), 'float32', cellCountBins),
-          maximums: v('max', reductionOutputs('max'), 'float32', cellCountBins),
+          validCount: v('cases', casesBuffer, 'uint32', cellCountBins),
+          minimum: v('min', reductionOutputs('min'), 'float32', cellCountBins),
+          maximum: v('max', reductionOutputs('max'), 'float32', cellCountBins),
           first: v('first', reductionOutputs('first'), 'float32', cellCountBins),
           last: v('last', reductionOutputs('last'), 'float32', cellCountBins),
           occupiedSlots: {

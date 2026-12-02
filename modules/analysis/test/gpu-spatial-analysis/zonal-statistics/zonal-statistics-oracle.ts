@@ -20,15 +20,15 @@ export type ZonalOracleInput = {
 
 /** Per-feature results computed in float64. */
 export type ZonalOracleResult = {
-  counts: number[];
-  valueCounts: number[];
-  sums: number[];
+  pointCount: number[];
+  validCount: number[];
+  sum: number[];
   /** Sum of the absolute contributions, the scale of float32 summation error. */
   absoluteSums: number[];
-  weightSums: number[];
-  means: number[];
-  minima: number[];
-  maxima: number[];
+  weightSum: number[];
+  mean: number[];
+  minimum: number[];
+  maximum: number[];
   densities: number[];
   /** Weight sum divided by area; NaN where the area is not positive. */
   weightedDensities: number[];
@@ -36,9 +36,9 @@ export type ZonalOracleResult = {
    * Unbiased variance with reliability weights, `sum w (v - m)^2 / (V1 - V2 / V1)` (unit weights
    * without `weights`, which is `ddof = 1`); NaN below two valid rows or a non-positive denominator.
    */
-  variances: number[];
+  variance: number[];
   /** Square root of `variances`. */
-  standardDeviations: number[];
+  standardDeviation: number[];
 };
 
 /** Returns whether `value` is a finite number. */
@@ -49,24 +49,24 @@ export function computeZonalStatistics(input: ZonalOracleInput): ZonalOracleResu
   const {featureRows, featureCount, values, weights, areas} = input;
   const zeros = () => new Array<number>(featureCount).fill(0);
   const result: ZonalOracleResult = {
-    counts: zeros(),
-    valueCounts: zeros(),
-    sums: zeros(),
+    pointCount: zeros(),
+    validCount: zeros(),
+    sum: zeros(),
     absoluteSums: zeros(),
-    weightSums: zeros(),
-    means: new Array<number>(featureCount).fill(Number.NaN),
-    minima: new Array<number>(featureCount).fill(Number.NaN),
-    maxima: new Array<number>(featureCount).fill(Number.NaN),
+    weightSum: zeros(),
+    mean: new Array<number>(featureCount).fill(Number.NaN),
+    minimum: new Array<number>(featureCount).fill(Number.NaN),
+    maximum: new Array<number>(featureCount).fill(Number.NaN),
     densities: new Array<number>(featureCount).fill(Number.NaN),
     weightedDensities: new Array<number>(featureCount).fill(Number.NaN),
-    variances: new Array<number>(featureCount).fill(Number.NaN),
-    standardDeviations: new Array<number>(featureCount).fill(Number.NaN)
+    variance: new Array<number>(featureCount).fill(Number.NaN),
+    standardDeviation: new Array<number>(featureCount).fill(Number.NaN)
   };
   for (const [pointIndex, row] of featureRows.entries()) {
     if (row >= featureCount) {
       continue;
     }
-    result.counts[row]++;
+    result.pointCount[row]++;
     if (!values) {
       continue;
     }
@@ -76,33 +76,33 @@ export function computeZonalStatistics(input: ZonalOracleInput): ZonalOracleResu
       continue;
     }
     const product = Math.fround(weight * value);
-    result.valueCounts[row]++;
+    result.validCount[row]++;
     if (isFiniteNumber(product)) {
-      result.sums[row] += product;
+      result.sum[row] += product;
       result.absoluteSums[row] += Math.abs(product);
     }
     if (weights) {
-      result.weightSums[row] += weight;
+      result.weightSum[row] += weight;
     }
-    result.minima[row] = Number.isNaN(result.minima[row])
+    result.minimum[row] = Number.isNaN(result.minimum[row])
       ? value
-      : Math.min(result.minima[row], value);
-    result.maxima[row] = Number.isNaN(result.maxima[row])
+      : Math.min(result.minimum[row], value);
+    result.maximum[row] = Number.isNaN(result.maximum[row])
       ? value
-      : Math.max(result.maxima[row], value);
+      : Math.max(result.maximum[row], value);
   }
   for (let row = 0; row < featureCount; row++) {
     if (weights) {
-      result.means[row] =
-        result.weightSums[row] === 0 ? Number.NaN : result.sums[row] / result.weightSums[row];
+      result.mean[row] =
+        result.weightSum[row] === 0 ? Number.NaN : result.sum[row] / result.weightSum[row];
     } else {
-      result.means[row] =
-        result.valueCounts[row] === 0 ? Number.NaN : result.sums[row] / result.valueCounts[row];
+      result.mean[row] =
+        result.validCount[row] === 0 ? Number.NaN : result.sum[row] / result.validCount[row];
     }
     const area = areas?.[row];
     if (area !== undefined && isFiniteNumber(area) && area > 0) {
-      result.densities[row] = result.counts[row] / area;
-      result.weightedDensities[row] = result.weightSums[row] / area;
+      result.densities[row] = result.pointCount[row] / area;
+      result.weightedDensities[row] = result.weightSum[row] / area;
     }
   }
   if (values) {
@@ -115,15 +115,15 @@ export function computeZonalStatistics(input: ZonalOracleInput): ZonalOracleResu
       if (row >= featureCount || !isFiniteNumber(value) || !isFiniteNumber(weight)) {
         continue;
       }
-      squaredDeviations[row] += weight * (value - result.means[row]) ** 2;
+      squaredDeviations[row] += weight * (value - result.mean[row]) ** 2;
       weightSquares[row] += weight * weight;
     }
     for (let row = 0; row < featureCount; row++) {
-      const totalWeight = weights ? result.weightSums[row] : result.valueCounts[row];
+      const totalWeight = weights ? result.weightSum[row] : result.validCount[row];
       const denominator = totalWeight === 0 ? 0 : totalWeight - weightSquares[row] / totalWeight;
-      if (result.valueCounts[row] >= 2 && denominator > 0) {
-        result.variances[row] = squaredDeviations[row] / denominator;
-        result.standardDeviations[row] = Math.sqrt(result.variances[row]);
+      if (result.validCount[row] >= 2 && denominator > 0) {
+        result.variance[row] = squaredDeviations[row] / denominator;
+        result.standardDeviation[row] = Math.sqrt(result.variance[row]);
       }
     }
   }

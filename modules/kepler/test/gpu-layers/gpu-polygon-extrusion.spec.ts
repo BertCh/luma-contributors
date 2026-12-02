@@ -24,6 +24,8 @@ import {expect, test, vi} from 'vitest';
 const WIDTH = 256;
 const HEIGHT = 128;
 
+type Position = [number, number, number];
+
 for (const vectorInputs of [false, true]) {
   test(`extruded rings preserve geometry, lighting and picking with ${vectorInputs ? 'vector' : 'constant'} inputs`, async () => {
     const device = await getWebGPUTestDevice();
@@ -35,7 +37,7 @@ for (const vectorInputs of [false, true]) {
         [longitude + halfWidth, latitude + halfHeight, 10],
         [longitude - halfWidth, latitude + halfHeight, 10],
         [longitude - halfWidth, latitude - halfHeight, 10]
-      ].map(point => point.map(Math.fround));
+      ].map(roundPosition);
     const shell = ring(0, 45, 0.0012, 0.0008);
     // Deliberately use the shell's winding for the hole; explicit orientation metadata corrects it.
     const hole = ring(0, 45, 0.0004, 0.00025);
@@ -70,16 +72,18 @@ for (const vectorInputs of [false, true]) {
       shininess: 32,
       specularColor: [0, 0, 0] as [number, number, number]
     };
-    const reference = new SolidPolygonLayer({
+    const reference = new SolidPolygonLayer<Position[][]>({
       id: 'native-extrusion',
       data: polygons,
       getPolygon: (polygon, {index}) =>
         polygon.map(path =>
-          path.map(([longitude, latitude, altitude]) => [
-            longitude,
-            latitude,
-            altitude + (vectorInputs && index !== 0 ? 30 : 20)
-          ])
+          path.map(
+            ([longitude, latitude, altitude]): Position => [
+              longitude,
+              latitude,
+              altitude + (vectorInputs && index !== 0 ? 30 : 20)
+            ]
+          )
         ),
       getElevation: (_polygon, {index}) => (vectorInputs && index !== 0 ? 60 : 100),
       getFillColor: (_polygon, {index}) =>
@@ -205,7 +209,7 @@ for (const {wireframe, filled} of [
       [0.0012, 45.0008, 10],
       [-0.0012, 45.0008, 10],
       [-0.0012, 44.9992, 10]
-    ].map(point => point.map(Math.fround));
+    ].map(roundPosition);
     const geometry = makeKeplerGeometryGPUVectors(
       device,
       prepareKeplerGeometrySource([{id: 'offset', rows: [{type: 'Polygon', coordinates: [ring]}]}])
@@ -226,11 +230,13 @@ for (const {wireframe, filled} of [
       shininess: 32,
       specularColor: [0, 0, 0] as [number, number, number]
     };
-    const native = new SolidPolygonLayer({
+    const native = new SolidPolygonLayer<Position[]>({
       id: 'native-offset',
       data: [ring],
       getPolygon: path =>
-        path.map(([longitude, latitude, altitude]) => [longitude, latitude, altitude + 30]),
+        path.map(
+          ([longitude, latitude, altitude]): Position => [longitude, latitude, altitude + 30]
+        ),
       getElevation: 50,
       elevationScale: 2,
       getFillColor: [200, 70, 50, 255],
@@ -311,6 +317,10 @@ for (const {wireframe, filled} of [
   }, 30000);
 }
 
+function roundPosition([longitude, latitude, altitude]: number[]): Position {
+  return [Math.fround(longitude), Math.fround(latitude), Math.fround(altitude)];
+}
+
 function makeVector<Format extends 'float32' | 'uint32' | 'unorm8x4'>(
   device: Device,
   format: Format,
@@ -318,6 +328,7 @@ function makeVector<Format extends 'float32' | 'uint32' | 'unorm8x4'>(
 ): GPUVector<Format> {
   return new GPUVector({
     type: 'data',
+    name: 'polygon-attribute',
     format,
     data: chunks.map(
       values =>

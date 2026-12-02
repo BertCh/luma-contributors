@@ -29,6 +29,7 @@ import {
   validateWeightsLossSources
 } from './spatial-weights-loss';
 import {
+  validateFiniteNumber,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
   validateRequirement,
@@ -218,15 +219,17 @@ export class GPUChunkedSpatialWeightsAlgebra implements GPUCommandNodeProducer {
         }
       }
     });
-    if (props.operation === 'selfWeight' && typeof props.selfWeight !== 'number') {
-      validateSinglePackedView(props.selfWeight, ['float32'], `${id} selfWeight`);
-      if (props.selfWeight.length !== rows) {
-        throw new Error(`${id} selfWeight view length must equal the row count`);
-      }
-    } else if (props.operation === 'selfWeight') {
-      const selfWeight = props.selfWeight as number;
-      if (!(Number.isFinite(selfWeight) && selfWeight >= 0)) {
-        throw new Error(`${id} selfWeight must be a non-negative finite number`);
+    if (props.operation === 'selfWeight') {
+      if (typeof props.selfWeight === 'number') {
+        validateFiniteNumber(id, 'selfWeight', props.selfWeight);
+        validateRequirement(id, props.selfWeight >= 0, 'selfWeight must be >= 0');
+      } else {
+        validateSinglePackedView(props.selfWeight, ['float32'], `${id} selfWeight`);
+        validateRequirement(
+          id,
+          props.selfWeight.length === rows,
+          'selfWeight view length must equal the row count'
+        );
       }
     }
     if (props.operation === 'subgraph') {

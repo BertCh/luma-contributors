@@ -88,10 +88,12 @@ it('six constructors reject extra top-level spread keys and accept their declare
     } as const;
     const group = {
       keys: view('uint32'),
-      columns: [{values: view('float32'), statistics: ['count'], output: {counts: view('uint32')}}],
+      columns: [
+        {values: view('float32'), statistics: ['count'], output: {validCount: view('uint32')}}
+      ],
       output: {
         keys: view('uint32'),
-        counts: view('uint32'),
+        rowCount: view('uint32'),
         status: {count: view('uint32'), overflow: view('uint32')}
       }
     } as const;
@@ -225,17 +227,17 @@ it('TSC-01 and S3 preserve packed/chunked calendar and independent group inferen
     ]);
     const output = () => ({
       keys: view('uint32', 1),
-      counts: view('uint32', 1),
+      rowCount: view('uint32', 1),
       status: {count: view('uint32', 1), overflow: view('uint32', 1)}
     });
     const chunkedColumns = new GPUGroupStatistics({
       keys,
-      columns: [{values: chunkedValues, statistics: ['mean'], output: {means: view('float32', 1)}}],
+      columns: [{values: chunkedValues, statistics: ['mean'], output: {mean: view('float32', 1)}}],
       output: output()
     });
     const chunkedGroups = new GPUGroupStatistics({
       keys: chunkedKeys,
-      columns: [{values, statistics: ['mean'], output: {means: view('float32', 1)}}],
+      columns: [{values, statistics: ['mean'], output: {mean: view('float32', 1)}}],
       output: output()
     });
     expectTypeOf(chunkedColumns.props.keys).toExtend<GraphDataView<'uint32'>>();

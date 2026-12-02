@@ -330,6 +330,7 @@ export type GPUSpatialAnalysisStatusKind =
   | 'unresolvedCount'
   | 'count'
   | 'matchedCount'
+  | 'includedCount'
   | 'requiredCount'
   | 'overflow'
   | 'candidateOverflow'

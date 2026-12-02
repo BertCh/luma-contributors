@@ -57,7 +57,7 @@ export function validateKeplerOperationDescriptor(
       for (const branch of condition.anyOf) validateActiveWhen(owner, branch);
       return;
     }
-    const parameterName = 'parameter' in condition ? condition.parameter : condition.whenParameter;
+    const parameterName = condition.parameter;
     const controller = parametersByName.get(parameterName);
     if (!controller) {
       report(`${owner} activeWhen names unknown parameter ${parameterName}`);

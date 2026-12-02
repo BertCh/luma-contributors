@@ -38,19 +38,21 @@ try{
  }
  await select('product','reprojected');
  for(const reference of source.records){
-  await select('reprojectDate',reference.date);await select('method',reference.method);await select('noDataPolicy',reference.policy);
+  const policy = reference.policy;
+  assert.ok(policy === 'propagate' || policy === 'renormalize', `${reference.date} ${reference.method} oracle policy ${policy}`);
+  await select('reprojectDate',reference.date);await select('method',reference.method);await select('noDataPolicy',policy);
   const text=await readout('reprojectionSupport');const match=text.match(/([\d,]+) \/ 4,096 destination cells valid.*selected cell ([\d.]+)/);assert.ok(match,text);
   const count=Number(match[1].replaceAll(',',''));const value=Number(match[2]);
   // Exact support-count agreement is deliberately audited separately: f32 CRS
   // projection can move an interpolation footprint across a validity boundary.
   closeTo(value,reference.probe,.002,`${reference.date} ${reference.method} selected reflectance`);
-  results.push({reprojection:true,date:reference.date,method:reference.method,policy:reference.policy,count,referenceCount:reference.validCount,countDifference:count-reference.validCount,selected:value,referenceSelected:reference.probe,text});
+  results.push({reprojection:true,date:reference.date,method:reference.method,policy,count,referenceCount:reference.validCount,countDifference:count-reference.validCount,selected:value,referenceSelected:reference.probe,text});
  }
  for(const date of ['before','after']){
   const subset=results.filter(result=>result.reprojection&&result.date===date);
   const item=(method,policy)=>subset.find(result=>result.method===method&&result.policy===policy);
-  assert.equal(item('nearest','strict').count,item('nearest','renormalize').count);
-  assert.ok(item('bilinear','strict').count<=item('bilinear','renormalize').count);
+  assert.equal(item('nearest','propagate').count,item('nearest','renormalize').count);
+  assert.ok(item('bilinear','propagate').count<=item('bilinear','renormalize').count);
  }
  assert.deepEqual(errors,[]);
  const diagnostic = await page.evaluate(() => globalThis.gridAlignmentDiagnostic ?? null);

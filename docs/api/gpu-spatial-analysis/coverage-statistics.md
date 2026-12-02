@@ -125,7 +125,7 @@ Row-normalized kernels and metadata declaring asymmetry or no self weights are r
 construction; use an unstandardized symmetric kernel with self weights. GPU validation checks
 CSR values, symmetry and the diagonal. Masked/incomplete observations have zero scores in both
 kernel dimensions; weights are never renormalized, and an island retains its diagonal term.
-Supplied nonzero `overflow`, `candidateOverflow`, `iterationLimitReached`, `iterationLimit`, `invalidInput`, `invalidCount`,
+Supplied nonzero `overflow`, `candidateOverflow`, `iterationLimitReached`, `invalidInput`, `invalidCount`,
 `uncertainCount` or `approximation`, or a supplied `converged = 0` or `complete = 0`, suppresses
 robust inference. `requiredCount` above the terminal CSR offset, supplied `count` or allocated
 neighbor capacity also suppresses inference, even without an overflow port; equality is accepted
@@ -207,12 +207,21 @@ The objective and variance divisor use `NT = N*T`. The published full Gaussian l
 The recorded spreg panel-error `logll` instead equals `logL - NT/2 * log(NT)` (an offset
 of approximately −92.90882426 at `NT=48`); do not silently compare these two normalizations.
 This panel-error convention is distinct from [panel-lag ML](#gpuspatialpanellagmaximumlikelihood),
-which retains that additional normalization. For unit effects,
-`getGPUSpatialPanelErrorMaximumLikelihoodModelResult(readback, {entityCount, predictorCount})`
-counts `k = N + predictorCount + 1` (absorbed entity intercepts, slopes and lambda), uses
-`df = NT - N - predictorCount - 1` and filtered RSS `NT * sigma2`. It preserves the absorbed
-NaN intercept, the published likelihood and unavailable AIC/Schwarz/AICc as `null`. This is not REML or a short-panel bias correction. It inherits the existing bounded
-trace-series search, boundary and approximation diagnostics. The absorbed intercept table row and
+which retains that additional normalization.
+
+`getGPUSpatialPanelErrorMaximumLikelihoodModelResult(readback, {entityCount, effects, predictorCount?, periodCount?})`
+requires the fitted `effects` mode and returns it with `absorbedEffectCount`. The count is `N` for
+`'unit'`, `T` for `'time'` and `N + T - 1` for `'twoWay'`. The reader uses
+`parameterCount = absorbedEffectCount + predictorCount + 1` (including lambda), residual degrees
+of freedom `NT - parameterCount` and filtered RSS `NT * sigma2`. It preserves the absorbed `NaN`
+intercept and the published likelihood, and returns `null` for AIC, Schwarz and AICc. A published
+row count must describe a balanced panel with at least two periods and agree with any supplied
+`periodCount`. When a failed fit withholds the row count, the reader preserves the status and `NaN`
+row count. It uses the optional `periodCount` for time and two-way effects in that case. Without it,
+both `absorbedEffectCount` and `parameterCount` are `NaN` for those modes.
+
+The estimator inherits the bounded trace-series search, boundary and approximation diagnostics.
+The absorbed intercept table row and
 information criteria are NaN. A predictor in the absorbed effect space is singular (fit status 1).
 For time/two-way effects the filtered regression also profiles period contrasts: cross-entity
 centering and a general spatial matrix do not commute. Omitting these contrasts gives the wrong
@@ -932,7 +941,9 @@ does not turn the selected coefficient into identification evidence.
 The selected summary is `[coefficient, deviance, maximumRelativeMarginError, iterations]`.
 Each candidate exposes deviance, error, iterations and status. Unconverged candidates are never
 selected as converged fits. If none succeeds, predictions are NaN with a failure status.
-Optional origin/destination residuals are observed minus predicted margins. A successful fit is
+Optional origin/destination residuals sum observed minus fitted flow per pair on each axis. The CPU
+twin computes each pair's difference using its float64 fitted prediction before summing, so a large
+exactly fitted pair contributes zero without erasing a smaller residual. A successful fit is
 conditional on the specified support and search domain; coefficient uncertainty is unavailable. Optional bounded-only `output.calibration` is `[lower, upper, width, converged]`. Status 4 retains the best finite fit but reports an exhausted coefficient search; inner IPF failure remains separate. The final two candidates are exposed in bounded mode. Direct spint GLM fixtures cover all four constraint modes with the same explicit support.
 
 The CPU twin honors explicit `maximumIterations` and `maximumCalibrationIterations` budgets.

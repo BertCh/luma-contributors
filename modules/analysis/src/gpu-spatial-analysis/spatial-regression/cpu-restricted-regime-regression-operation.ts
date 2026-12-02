@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  snapshotRestrictedRegimeKernelStatus,
-  snapshotRestrictedRegimeKernelInformation
-} from './restricted-regime-kernel-snapshot';
+import {snapshotRestrictedRegimeKernelStatus} from './restricted-regime-kernel-snapshot';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {
   validateCapacity,
@@ -17,6 +14,7 @@ import {
 } from '../../analysis-core/operations/cpu-operation-rows';
 import {
   GPURestrictedRegimeRegressionOperation,
+  snapshotRestrictedRegimeRegressionOperationProps,
   type RestrictedRegimeRegressionOperationProps
 } from './gpu-restricted-regime-regression-operation';
 import {
@@ -27,9 +25,12 @@ import {
 import {getCPUDyadicLeastSquaresResidualSquares} from './cpu-spatial-error-likelihood-polynomial';
 import {getChiSquareSurvival} from './ordinary-least-squares-statistics';
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
-import type {
-  RestrictedRegimeRobustOptions,
-  RestrictedRegimeRobustOutput
+import {
+  RESTRICTED_REGIME_KERNEL_FAILURE_KEYS,
+  RESTRICTED_REGIME_KERNEL_SUCCESS_KEYS,
+  type RestrictedRegimeKernelStatus,
+  type RestrictedRegimeRobustOptions,
+  type RestrictedRegimeRobustOutput
 } from './restricted-regime-robust';
 
 /** CPU arrays corresponding to the HAC kernel views, in the original observation row space. */
@@ -37,7 +38,7 @@ export type CPURestrictedRegimeKernel = {
   offsets: Uint32Array;
   neighbors: Uint32Array;
   weights: Float32Array;
-  status?: Partial<Record<string, Uint32Array>>;
+  status?: RestrictedRegimeKernelStatus<Uint32Array>;
   information?: GPUSpatialWeights['information'];
 };
 
@@ -135,6 +136,7 @@ export function computeRestrictedRegimeRegressionOnCPU(
   validateOptions(id, options);
   const {predictorCount, regimeCount, common} = options;
   const robust = options.robust;
+  let kernelStatus: RestrictedRegimeKernelStatus<Uint32Array> | undefined;
   const rowCount = input.response.length;
   if (robust) {
     validateRequirement(
@@ -160,12 +162,14 @@ export function computeRestrictedRegimeRegressionOnCPU(
         robust.kernelWeights.neighbors.length === robust.kernelWeights.weights.length,
         'robust.kernelWeights.weights length must equal neighbors length'
       );
-      for (const values of Object.values(robust.kernelWeights.status ?? {}))
+      const status = robust.kernelWeights.status;
+      kernelStatus = status && snapshotRestrictedRegimeKernelStatus(id, status);
+      for (const [name, values] of Object.entries(kernelStatus ?? {}))
         if (values)
           validateRequirement(
             id,
             values.length === 1,
-            'robust.kernelWeights.status ports must have length 1'
+            `robust.kernelWeights.status.${name} length must equal 1`
           );
     }
   }
@@ -373,30 +377,22 @@ export function computeRestrictedRegimeRegressionOnCPU(
     let invalidKernel = false;
     if (robust.type === 'hac') {
       const kernel = robust.kernelWeights;
-      invalidKernel = [
-        'overflow',
-        'candidateOverflow',
-        'iterationLimitReached',
-        'iterationLimit',
-        'invalidInput',
-        'invalidCount',
-        'unresolvedCount',
-        'approximation'
-      ].some(name => (kernel.status?.[name]?.[0] ?? 0) !== 0);
-      invalidKernel ||= Boolean(
-        (kernel.status?.['converged'] && kernel.status['converged'][0] === 0) ||
-          (kernel.status?.['complete'] && kernel.status['complete'][0] === 0)
+      invalidKernel = RESTRICTED_REGIME_KERNEL_FAILURE_KEYS.some(
+        name => (kernelStatus?.[name]?.[0] ?? 0) !== 0
+      );
+      invalidKernel ||= RESTRICTED_REGIME_KERNEL_SUCCESS_KEYS.some(
+        name => kernelStatus?.[name]?.[0] === 0
       );
       const retainedCount = kernel.offsets[rowCount];
       const accessibleCount = Math.min(
         retainedCount,
-        kernel.status?.['count']?.[0] ?? retainedCount,
+        kernelStatus?.count?.[0] ?? retainedCount,
         kernel.neighbors.length
       );
-      invalidKernel ||= (kernel.status?.['requiredCount']?.[0] ?? 0) > accessibleCount;
+      invalidKernel ||= (kernelStatus?.requiredCount?.[0] ?? 0) > accessibleCount;
       invalidKernel ||=
         retainedCount > accessibleCount ||
-        (kernel.status?.['count'] !== undefined && kernel.status['count'][0] !== retainedCount);
+        (kernelStatus?.count !== undefined && kernelStatus.count[0] !== retainedCount);
       invalidKernel ||=
         kernel.offsets[0] !== 0 ||
         kernel.offsets.some(
@@ -708,27 +704,9 @@ export function computeRestrictedRegimeRegressionOnCPU(
 
 /** CPU twin with float64 rank decisions and no shader-size limits. */
 export class CPURestrictedRegimeRegressionOperation extends GPUCPUOperation {
-  constructor(props: RestrictedRegimeRegressionOperationProps) {
-    props = {
-      ...props,
-      common: [...props.common],
-      output: {...props.output, robust: props.output.robust ? {...props.output.robust} : undefined},
-      robust: props.robust ? {...props.robust} : undefined
-    };
-    if (props.robust?.type === 'hac') {
-      const {offsets, neighbors, weights, status, information} = props.robust.kernelWeights;
-      props.robust = {
-        ...props.robust,
-        kernelWeights: {
-          offsets,
-          neighbors,
-          weights,
-          status: status && snapshotRestrictedRegimeKernelStatus(status),
-          information: snapshotRestrictedRegimeKernelInformation(information)
-        }
-      };
-    }
-    const id = props.id ?? 'restricted-regime-regression';
+  constructor(input: RestrictedRegimeRegressionOperationProps) {
+    const props = snapshotRestrictedRegimeRegressionOperationProps(input);
+    const {id} = props;
     if (props.robust?.type === 'hac')
       validateKernelInformation(id, props.robust.kernelWeights.information, props.rowCount);
     validateOptions(id, props);

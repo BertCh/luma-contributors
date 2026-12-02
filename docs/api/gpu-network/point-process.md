@@ -13,6 +13,12 @@ usable intensity and 0 when invalid data, an unsupported event, or incomplete ma
 prevents the estimate. Request the one-row `uint32` destination `output.status.invalidCount`
 to count zero-validity rows on the GPU. Omit `output.status` when neither diagnostic is requested.
 
+Each `excludedEventIds` word below `eventCount` excludes that event from the query's intensity.
+The sentinel `0xffffffff` includes all events, as does omitting the view. Any other word sets
+that query's intensity to NaN and validity to 0, contributing one to `output.status.invalidCount`
+when requested. Exclusion words affect only the query intensity and its validity. Kernel mass
+uses the supplied quadrature, and the matrix certificate covers distance support.
+
 A `GPUNetworkCostMatrix` stopped at `maximumIterations`, or built with a `costLimit` below
 `bandwidth`, leaves `+Infinity` inside the kernel support, which reads as disconnected. Pass the
 matrix `status.converged` as `costsComplete` and its `costLimit` view as `costLimit`.

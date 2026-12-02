@@ -6,6 +6,7 @@ import {Buffer} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
   GPUPointCloudNeighborhoods,
+  GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY,
   decodeGPUPointCloudNeighborhoodsStatus
 } from '../../src/pointcloud-analysis/operations/gpu-pointcloud-neighborhoods';
 import {
@@ -23,6 +24,10 @@ import {
   getGPUPointCloudStatisticalFilterParameterValues
 } from '../../src/pointcloud-analysis/operations/gpu-pointcloud-statistical-filter';
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {expectPointCloudReadback} from './pointcloud-readback-assertions';
 
 const device = createNullWebGPUDevice();
@@ -132,6 +137,39 @@ it('OUT-07 initializes missing distances from the exact maximum finite word', ()
     ).values()
   ].join('\n');
   expect(source).toContain('nearestDistances[slot] = bitcast<f32>(0x7f7fffffu)');
+});
+
+it('finds coincident neighborhoods at both finite endpoints and rejects nonfinite queries', () => {
+  const coordinates = [
+    0x7f7fffff, 0x7f7fffff, 0xff7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc00000
+  ];
+  const {graph, neighborhoods, view} = declaration(coordinates.length);
+  const status = view('uint32', coordinates.length);
+  const memory = createCPUGraphMemory();
+  memory.write(
+    neighborhoods.positions,
+    Uint32Array.from(coordinates.flatMap(word => [word, 0, 0]))
+  );
+  executeCommandNodesOnCPU(
+    new GPUPointCloudNeighborhoods({
+      ...neighborhoods,
+      output: {...neighborhoods.output, status}
+    }).getCommandNodes(graph),
+    memory
+  );
+
+  const invalidQuery = GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY;
+  const missingIndex = 0xffffffff;
+  expect(memory.readUint32(status)).toEqual(
+    Uint32Array.of(0, 0, 0, 0, invalidQuery, invalidQuery, invalidQuery)
+  );
+  expect(memory.readUint32(neighborhoods.output.counts)).toEqual(
+    Uint32Array.of(1, 1, 1, 1, 0, 0, 0)
+  );
+  expect(memory.readUint32(neighborhoods.output.indices)).toEqual(
+    Uint32Array.of(1, 0, 3, 2, missingIndex, missingIndex, missingIndex)
+  );
+  expect(memory.readFloat32(neighborhoods.output.squaredDistances, 4)).toEqual(new Float32Array(4));
 });
 
 it('FLT-14 resolves rounded cutoff and retained-list ties, including cooperative merge', () => {

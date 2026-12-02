@@ -49,9 +49,12 @@ test('point-weight configuration validates coordinate roles before mutation and 
     const bytes = session.registry.memoryUsage.totalBytes;
     analysis.configurePointWeights(settings);
     settings.k = 32;
-    analysis.settings.pointWeights!.longitudeColumn = 'missing';
+    const detachedWeights = analysis.settings.pointWeights;
+    if (!detachedWeights || detachedWeights.coordinateSpace === 'planar')
+      throw new Error('Expected geographic point weights');
+    detachedWeights.longitudeColumn = 'missing';
     expect(analysis.settings.pointWeights).toMatchObject({k: 1});
-    expect(analysis.settings.pointWeights?.longitudeColumn).toBe('longitude');
+    expect(analysis.settings.pointWeights).toHaveProperty('longitudeColumn', 'longitude');
     expect(analysis.resultColumn).toBe('analysis_spatial_rate');
     expect(session.registry.memoryUsage.totalBytes).toBe(bytes);
     const saved = analysis.serializeRecipe();
@@ -77,7 +80,7 @@ test('point-weight configuration validates coordinate roles before mutation and 
     const invalid = JSON.parse(saved);
     invalid.operation.weights.longitudeColumn = 'missing';
     expect(() => analysis.restoreRecipe(JSON.stringify(invalid))).toThrow('Float32');
-    expect(analysis.settings.pointWeights?.longitudeColumn).toBe('longitude');
+    expect(analysis.settings.pointWeights).toHaveProperty('longitudeColumn', 'longitude');
   } finally {
     await analysis.destroy(Promise.resolve());
     await session.destroy(Promise.resolve());

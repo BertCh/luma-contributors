@@ -219,7 +219,7 @@ it.each([
         }
       }
     });
-    const counts = publish(fixture, 'counts', result.outputs.counts);
+    const counts = publish(fixture, 'counts', result.outputs.validCount);
     const loss = publish(fixture, 'loss', result.status.candidateOverflow);
     for (const flag of [1, 0, 1, 0]) {
       candidate.buffer.write(Uint32Array.of(flag));
@@ -404,7 +404,7 @@ it('S1 invalid live timestamp row is reported and suppresses the cube', async ()
       }
     });
     const invalid = publish(fixture, 'invalid', result.status.invalidCount);
-    const counts = publish(fixture, 'counts', result.outputs.counts);
+    const counts = publish(fixture, 'counts', result.outputs.validCount);
     fixture.run();
     expect(await fixture.readUint32(invalid, 1)).toEqual([1]);
     expect(await fixture.readUint32(counts, 2)).toEqual([0, 0]);

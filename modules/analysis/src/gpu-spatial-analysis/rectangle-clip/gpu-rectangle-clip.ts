@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  resolveGeometryUint32StatusView,
-  validateGeometryRetainedViews
-} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryRetainedViews} from '../geometry-edit/geometry-storage-validation';
 import {
   createTransientView,
   GPUScan,
@@ -15,13 +12,17 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
-  validateGraphOutputsDisjointFromInputs,
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   validateCapacity,
   validateMaximumCount,
   validateRequirement,
   validateGPUStorageBindingByteLength,
   validateCommandNodeBudget,
-  validateSinglePackedView
+  validateSinglePackedView,
+  validateWritableBuffersDisjointFromReadOnly
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {
   GPUGeneratedGeometryPort,
@@ -125,25 +126,11 @@ export type GPURectangleClipPolygonFeatureStatus = {
   requiredCount?: GraphDataView<'uint32'>;
 };
 
-/** Canonical feature status, with the original fields retained as deprecated aliases. */
+/** Source rows and feature status for the clipped polygon geometry. */
 export type GPURectangleClipPolygonFeatures = {
   sourceRows: GraphDataView<'uint32'>;
-} & (
-  | {
-      status: GPURectangleClipPolygonFeatureStatus;
-      /** @deprecated Use status.count. If both are provided they must identify the same view. */
-      count?: GPURectangleClipPolygonFeatureStatus['count'];
-      /** @deprecated Use status.requiredCount. */
-      requiredCount?: GPURectangleClipPolygonFeatureStatus['requiredCount'];
-    }
-  | {
-      status?: undefined;
-      /** @deprecated Use status.count. */
-      count: GPURectangleClipPolygonFeatureStatus['count'];
-      /** @deprecated Use status.requiredCount. */
-      requiredCount?: GPURectangleClipPolygonFeatureStatus['requiredCount'];
-    }
-);
+  status: GPURectangleClipPolygonFeatureStatus;
+};
 
 /** Existing ring/line layout, with optional feature-level polygon publication. */
 export type GPURectangleClipOutput = Omit<
@@ -203,7 +190,8 @@ export type GPURectangleClipProps = (
    * and `polygonOffsets` describe the output rings unchanged; `sourceLineIndices`, `sourceRows` and
    * `measures` are not supported. For
    * `'lines'`, `lineOffsets.length - 1` is the output line capacity; `sourceLineIndices` gives each
-   * output line's input line.
+   * output line's input line. `vertexCount` and the terminal offset stop at the first line beyond
+   * line capacity, or at vertex capacity if reached first.
    */
   output: GPURectangleClipOutput;
 };
@@ -223,19 +211,18 @@ export type GPURectangleClipProps = (
  * each stage a count, scan and emit over the vertices of the previous stage, so a ring keeps its
  * position in `ringOffsets` (possibly with zero vertices). Concave polygons that leave and
  * re-enter the rectangle keep zero-width bridges along the clip edges, as always with
- * Sutherland-Hodgman: the filled area is exact, the outline may trace along the border. Rings are
- * clipped independently, so a polygon with holes keeps working under any hole rule.
+ * Sutherland-Hodgman: the bridges preserve the filled region while the outline may trace along
+ * the border. Rings are clipped independently, so a polygon with holes keeps working under any
+ * hole rule.
  *
  * Output is bounded by `output.positions.length` (all four stages share that capacity); when it
  * overflows, `overflow` is 1 and later vertices and lines are truncated while offsets stay
- * valid. Deterministic, no atomics. Precision: f32. Polygon intersections lie on the rectangle
- * edges exactly in the clipped coordinate (the bound itself is written) and within an f32 rounding
- * of the true crossing in the other; the crossing is interpolated from the lexicographically
- * smaller endpoint of the edge, so two polygons that share an edge get bit-identical clip points
- * and a clipped coverage still matches vertex for vertex. Line clip points are `a + (b - a) * t`
- * from the segment's own start: both coordinates are within an f32 rounding of the true crossing,
- * so the clipped coordinate can be one f32 step off the rectangle edge (about 1 in 100 random
- * segments), and a segment clipped from its two directions can differ by one step.
+ * valid. Deterministic, no atomics. Polygon intersections write the bound in the clipped axis
+ * and use float32 interpolation from the lexicographically smaller endpoint on the other axis,
+ * so either traversal direction evaluates a shared edge the same way. Line clip points use
+ * float32 `a + (b - a) * t` from the segment's own start and can round outside a bound.
+ * Wide coordinate spans can collapse crossings or lose precision. See the roadmap for
+ * the known float32 limits.
  */
 export class GPURectangleClip implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
@@ -247,20 +234,74 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
   /** Line offsets, or the polygon ring offsets, as read by the kernels. */
   readonly boundaryOffsets: GraphDataView<'uint32'>;
   readonly estimatedCommandNodeCount = MAXIMUM_COMMAND_NODE_COUNT;
-  /** Flat kernel bindings resolved once from canonical status and compatibility aliases. */
-  private readonly polygonFeatures?: {
-    sourceRows: GraphDataView<'uint32'>;
-    count: GraphDataView<'uint32'>;
-    requiredCount?: GraphDataView<'uint32'>;
-  };
 
-  constructor(props: GPURectangleClipProps) {
-    this.id = props.id ?? 'rectangle-clip';
+  constructor(requested: GPURectangleClipProps) {
+    const {output, ...common} = captureConstructionFields(requested, [
+      'id',
+      'spatialContext',
+      'positions',
+      'parameters',
+      'output'
+    ]);
+    this.id = common.id ?? 'rectangle-clip';
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
-      props.spatialContext,
+      common.spatialContext,
       SPATIAL_CONTEXT_SUPPORT
     );
+    const geometryType = requested.geometryType;
+    const geometry =
+      geometryType === 'polygons'
+        ? {
+            geometryType,
+            ...captureConstructionFields(requested, [
+              'featureOffsets',
+              'polygonOffsets',
+              'ringOffsets'
+            ])
+          }
+        : {geometryType, ...captureConstructionFields(requested, ['lineOffsets'])};
+    const {status, polygonFeatures, ...outputViews} = captureConstructionFields(output, [
+      'positions',
+      'lineOffsets',
+      'status',
+      'sourceLineIndices',
+      'sourceRows',
+      'measures',
+      'polygonFeatures'
+    ]);
+    const featureFields =
+      polygonFeatures && captureConstructionFields(polygonFeatures, ['sourceRows', 'status']);
+    validateRequirement(this.id, Boolean(status), 'output.status is required');
+    const outputSnapshot = Object.freeze({
+      ...outputViews,
+      status: captureWritableStatusFields(this.id, status, [
+        'count',
+        'requiredCount',
+        'overflow',
+        'vertexCount',
+        'requiredVertexCount'
+      ]),
+      polygonFeatures:
+        featureFields &&
+        Object.freeze({
+          sourceRows: featureFields.sourceRows,
+          status:
+            featureFields.status &&
+            captureWritableStatusFields(
+              this.id,
+              featureFields.status,
+              ['count', 'requiredCount'],
+              'output.polygonFeatures.status'
+            )
+        })
+    });
+    const props = Object.freeze({
+      ...common,
+      ...geometry,
+      ...(common.spatialContext ? {spatialContext: this.spatialContext} : {}),
+      output: outputSnapshot
+    });
     this.props = props;
     const {id} = this;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
@@ -281,6 +322,8 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
     if (props.geometryType === 'polygons') {
       validateSinglePackedView(props.featureOffsets, ['uint32'], `${id} featureOffsets`);
       validateSinglePackedView(props.polygonOffsets, ['uint32'], `${id} polygonOffsets`);
+      validateCapacity(id, 'featureOffsets.length', props.featureOffsets.length, 1);
+      validateCapacity(id, 'polygonOffsets.length', props.polygonOffsets.length, 1);
     }
     validateSinglePackedView(props.parameters, ['float32'], `${id} parameters`);
     if (props.parameters.length < GPU_RECTANGLE_CLIP_PARAMETER_LENGTH) {
@@ -288,6 +331,18 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
         `${id} parameters must hold ${GPU_RECTANGLE_CLIP_PARAMETER_LENGTH} float32 values`
       );
     }
+    validateRequirement(id, Boolean(props.output.lineOffsets), 'output.lineOffsets is required');
+    validateRequirement(
+      id,
+      props.output.lineOffsets.length >= 1,
+      'output.lineOffsets must contain at least one terminal row'
+    );
+    validateRequirement(id, Boolean(props.output.status.count), 'output.status.count is required');
+    validateRequirement(
+      id,
+      Boolean(props.output.status.overflow),
+      'output.status.overflow is required'
+    );
     validateLineGeometryOutput(id, props.output, props.output.lineOffsets.length - 1);
     validateMaximumCount(id, 'positions.length', props.positions.length, MAXIMUM_VERTEX_COUNT);
     validateMaximumCount(
@@ -303,35 +358,39 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
       'output.polygonFeatures requires geometryType polygons'
     );
     if (featureOutput && props.geometryType === 'polygons') {
-      const count = resolveGeometryUint32StatusView(
+      for (const name of ['count', 'requiredCount'] as const) {
+        validateRequirement(
+          id,
+          !polygonFeatures || !(name in polygonFeatures),
+          `output.polygonFeatures.${name} is unsupported; use output.polygonFeatures.status.${name}`
+        );
+      }
+      validateRequirement(
         id,
-        'output.polygonFeatures.status.count',
-        featureOutput.status?.count,
-        featureOutput.count
-      );
-      const requiredCount = resolveGeometryUint32StatusView(
-        id,
-        'output.polygonFeatures.status.requiredCount',
-        featureOutput.status?.requiredCount,
-        featureOutput.requiredCount
+        Boolean(featureOutput.sourceRows),
+        'output.polygonFeatures.sourceRows is required'
       );
       validateRequirement(
         id,
-        count !== undefined,
+        Boolean(featureOutput.status),
+        'output.polygonFeatures.status is required'
+      );
+      validateRequirement(
+        id,
+        Boolean(featureOutput.status.count),
         'output.polygonFeatures.status.count is required'
       );
-      this.polygonFeatures = {sourceRows: featureOutput.sourceRows, count, requiredCount};
-      const features = this.polygonFeatures;
-      validateCapacity(id, 'featureOffsets.length', props.featureOffsets.length, 1);
-      validateCapacity(id, 'polygonOffsets.length', props.polygonOffsets.length, 1);
-      for (const [name, view] of Object.entries(features)) {
+      for (const [field, view, length, description] of [
+        ['sourceRows', featureOutput.sourceRows, props.featureOffsets.length - 1, 'feature count'],
+        ['status.count', featureOutput.status.count, 1, 'one scalar'],
+        ['status.requiredCount', featureOutput.status.requiredCount, 1, 'one scalar']
+      ] as const) {
         if (!view) continue;
-        const field = name === 'sourceRows' ? name : `status.${name}`;
         validateSinglePackedView(view, ['uint32'], `${id} output.polygonFeatures.${field}`);
         validateRequirement(
           id,
-          view.length === (name === 'sourceRows' ? props.featureOffsets.length - 1 : 1),
-          `output.polygonFeatures.${field} length must match ${name === 'sourceRows' ? 'feature count' : 'one scalar'}`
+          view.length === length,
+          `output.polygonFeatures.${field} length must match ${description}`
         );
       }
     }
@@ -353,15 +412,24 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
       }
     }
     const inputs = [props.positions, this.boundaryOffsets, props.parameters];
-    // Line emission reads the original geometry. Polygon emission's last stage reads private
-    // intermediate geometry and caller parameters; status publication reads only private scratch.
-    validateGraphOutputsDisjointFromInputs(
-      id,
-      props.geometryType === 'lines'
-        ? [props.output.positions, props.output.lineOffsets, props.output.sourceLineIndices]
-        : [props.output.positions],
-      props.geometryType === 'lines' ? inputs : [props.parameters]
-    );
+    if (props.geometryType === 'lines') {
+      validateWritableBuffersDisjointFromReadOnly(
+        id,
+        {
+          'output.positions': props.output.positions,
+          'output.lineOffsets': props.output.lineOffsets,
+          'output.sourceLineIndices': props.output.sourceLineIndices
+        },
+        {positions: props.positions, lineOffsets: props.lineOffsets, parameters: props.parameters}
+      );
+    } else {
+      // The final emit reads caller parameters and scratch geometry. Final offsets read scratch.
+      validateWritableBuffersDisjointFromReadOnly(
+        id,
+        {'output.positions': props.output.positions},
+        {parameters: props.parameters}
+      );
+    }
     validateGeometryRetainedViews(
       id,
       [
@@ -375,7 +443,7 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
   /** Standard generated-polygon port, preserving empty features and the input hierarchy. */
   getPolygonOutput(): GPUGeneratedGeometryPort<GPUPackedGeometryPort<GPUPolygonGeometryPort>> {
     const {props, id} = this;
-    const features = this.polygonFeatures;
+    const features = props.output.polygonFeatures;
     if (props.geometryType !== 'polygons' || !features)
       throw new Error(`${id} getPolygonOutput requires output.polygonFeatures`);
     return {
@@ -389,8 +457,8 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
       sourceFeatureRows: features.sourceRows,
       status: {
         ...props.output.status,
-        count: features.count,
-        requiredCount: features.requiredCount,
+        count: features.status.count,
+        requiredCount: features.status.requiredCount,
         ringCount: props.output.status.count,
         requiredRingCount: props.output.status.requiredCount
       }
@@ -398,9 +466,14 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
   }
 
   private getOutputViews(): (GraphDataView | undefined)[] {
+    const features = this.props.output.polygonFeatures;
     return [
       ...getLineGeometryOutputViews(this.props.output),
-      ...Object.values(this.polygonFeatures ?? {}).filter(view => view && view.length > 0)
+      ...(features
+        ? [features.sourceRows, features.status.count, features.status.requiredCount].filter(
+            view => view && view.length > 0
+          )
+        : [])
     ];
   }
 
@@ -457,13 +530,12 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
         requiredVertexCount: output.status.requiredVertexCount
       });
     }
-    if (this.polygonFeatures)
+    const features = output.polygonFeatures;
+    if (features)
       validateDisjointWritableViews(id, {
-        count: this.polygonFeatures.count,
-        requiredCount: this.polygonFeatures.requiredCount,
-        sourceRows: this.polygonFeatures.sourceRows.length
-          ? this.polygonFeatures.sourceRows
-          : undefined
+        count: features.status.count,
+        requiredCount: features.status.requiredCount,
+        sourceRows: features.sourceRows.length ? features.sourceRows : undefined
       });
   }
 
@@ -500,39 +572,43 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
     }
     const nodes =
       props.geometryType === 'lines' ? this._getLineNodes(graph) : this._getPolygonNodes(graph);
-    const features = this.polygonFeatures;
+    const features = props.output.polygonFeatures;
     if (features) {
+      const {
+        sourceRows,
+        status: {count, requiredCount}
+      } = features;
       nodes.push(
         createWGSLKernelNode(graph, {
           id: `${id}-polygon-features`,
           operation: OPERATION,
-          invocationCount: Math.max(features.sourceRows.length, 1),
+          invocationCount: Math.max(sourceRows.length, 1),
           bindings: [
-            {name: 'count', view: features.count, type: 'u32', access: 'read_write'},
-            ...(features.sourceRows.length
+            {name: 'count', view: count, type: 'u32', access: 'read_write'},
+            ...(sourceRows.length
               ? [
                   {
                     name: 'sourceRows',
-                    view: features.sourceRows,
+                    view: sourceRows,
                     type: 'u32' as const,
                     access: 'read_write' as const
                   }
                 ]
               : []),
-            ...(features.requiredCount
+            ...(requiredCount
               ? [
                   {
                     name: 'requiredCount',
-                    view: features.requiredCount,
+                    view: requiredCount,
                     type: 'u32' as const,
                     access: 'read_write' as const
                   }
                 ]
               : [])
           ],
-          body: `${features.sourceRows.length ? 'sourceRows[sourceRowsOffset + index] = index;' : ''}
-if (index == 0u) { count[countOffset] = ${features.sourceRows.length}u;
-${features.requiredCount ? `requiredCount[requiredCountOffset] = ${features.sourceRows.length}u;` : ''}
+          body: `${sourceRows.length ? 'sourceRows[sourceRowsOffset + index] = index;' : ''}
+if (index == 0u) { count[countOffset] = ${sourceRows.length}u;
+${requiredCount ? `requiredCount[requiredCountOffset] = ${sourceRows.length}u;` : ''}
 }`
         })
       );
@@ -593,9 +669,7 @@ ${features.requiredCount ? `requiredCount[requiredCountOffset] = ${features.sour
         capacity,
         lineCapacity,
         starts,
-        counts,
         lineIndices,
-        startFlags,
         totals,
         overflow: output.status.overflow
       }),

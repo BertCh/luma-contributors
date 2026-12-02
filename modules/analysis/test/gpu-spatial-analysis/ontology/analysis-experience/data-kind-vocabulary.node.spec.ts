@@ -5,6 +5,7 @@
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {describe, expect, it} from 'vitest';
+import * as analysisCatalog from '@luma-contributors/analysis/catalog';
 import {getGPUAnalysisOperatorCatalog} from '../../../../src/gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog';
 import {
   GPU_ANALYSIS_CATALOG_INPUT_GEOMETRIES,
@@ -24,11 +25,13 @@ import {
 } from '../../../../src/gpu-spatial-analysis/ontology/analysis-experience/data-kind-vocabulary';
 import {
   GPU_ANALYSIS_HANDLE_OPERATORS,
+  GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS
+} from '../../../../src/gpu-spatial-analysis/ontology/analysis-experience/analysis-operator-kind-records';
+import {
   GPU_ANALYSIS_MAXIMUM_PATH_CANDIDATES,
   GPU_ANALYSIS_MAXIMUM_PATH_COUNT,
   GPU_ANALYSIS_MAXIMUM_PATH_COUNT_LIMIT,
   GPU_ANALYSIS_MAXIMUM_PATH_STEPS,
-  GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS,
   findGPUAnalysisOperatorPaths,
   getGPUAnalysisNextOperators,
   queryGPUAnalysisOperatorsByKind,
@@ -361,7 +364,8 @@ describe('operator kind supplements', () => {
     );
   });
 
-  it('cannot be corrupted through the exported table or its rows', () => {
+  it('keeps the internal supplement table, its rows and handle list frozen', () => {
+    expect(analysisCatalog).not.toHaveProperty('GPU_ANALYSIS_HANDLE_OPERATORS');
     expect(Object.isFrozen(GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS)).toBe(true);
     expect(Object.isFrozen(GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS['GPUKriging'])).toBe(true);
     expect(() =>
@@ -639,7 +643,7 @@ describe('operator kind supplements', () => {
     {
       name: 'GPUZonalStatistics',
       file: 'gpu-spatial-analysis/zonal-statistics/gpu-zonal-statistics.ts',
-      ports: ['features: GPUZonalStatisticsFeatures', "sums?: GraphDataView<'float32'>"],
+      ports: ['features: GPUZonalStatisticsFeatures', "sum?: GraphDataView<'float32'>"],
       inputs: ['points', 'polygons'],
       outputs: ['attributes']
     },

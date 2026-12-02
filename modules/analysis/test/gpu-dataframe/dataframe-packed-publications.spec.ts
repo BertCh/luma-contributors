@@ -67,9 +67,9 @@ it.each([
         cellCount: 1,
         periodCount: 1,
         output: {
-          counts: field('uint32', 0),
-          sums: field('float32', 256),
-          means: field('float32', 512)
+          validCount: field('uint32', 0),
+          sum: field('float32', 256),
+          mean: field('float32', 512)
         }
       })
     );
@@ -132,11 +132,11 @@ it.each([
         cellCount: 1,
         bucketCount: 1,
         output: {
-          counts: field('uint32', 0),
+          validCount: field('uint32', 0),
           first: field('float32', 256),
           last: field('float32', 512),
-          minimums: field('float32', 768),
-          maximums: field('float32', 1024),
+          minimum: field('float32', 768),
+          maximum: field('float32', 1024),
           occupiedSlots: {
             ids: field('uint32', 1280),
             status: {count: field('uint32', 1536), overflow: field('uint32', 1792)}

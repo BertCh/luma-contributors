@@ -210,7 +210,7 @@ it.each([
     const actualInside = await readUint32Rows(inside.buffer, byteOffset, values.length);
     const order = Array.from(values, (value, cell) => ({
       cell,
-      value: value > 0 && value < 3.4e38 ? value : 0
+      value: Number.isFinite(value) && value > 0 ? value : 0
     })).sort((first, second) => second.value - first.value || first.cell - second.cell);
     const total = order.reduce((sum, row) => sum + row.value, 0);
     expect((await readFloat32Rows(totalMass.buffer, byteOffset, 1))[0]).toBe(total);
@@ -220,6 +220,64 @@ it.each([
       preceding += value;
       expect(actualVolume[cell]).toBeCloseTo(value > 0 ? preceding / total : 1, 6);
     }
+  });
+});
+
+it.each([
+  {
+    name: 'largest finite density',
+    values: [3.4028234663852886e38, 1, Infinity, NaN, -1],
+    level: 0.5,
+    expectedInside: [1, 0, 0, 0, 0],
+    expectedVolumes: [1, 1, 1, 1, 1],
+    expectedTotal: 3.4028234663852886e38
+  },
+  {
+    name: 'full level with rounded-away mass',
+    values: [2 ** 24, 1, 0, 2 ** -149],
+    level: 1,
+    expectedInside: [1, 1, 0, 1],
+    expectedVolumes: [1, 1, 1, 1],
+    expectedTotal: 2 ** 24
+  },
+  {
+    name: 'overflowing total with a stable tie',
+    values: [2 ** 127, 2 ** 127],
+    level: 0.5,
+    expectedInside: [1, 0],
+    expectedVolumes: [0.5, 1],
+    expectedTotal: Infinity
+  }
+])('publishes hand-computed isopleths for $name', async fixture => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = new GraphHarness(device, 'isopleth-extreme-mass');
+  const {values, level, expectedInside, expectedVolumes, expectedTotal} = fixture;
+  const density = harness.input('density', Float32Array.from(values), 'float32', values.length);
+  const parameters = harness.input(
+    'parameters',
+    getGPUUtilizationVolumeIsoplethsParameterValues({level}),
+    'float32',
+    4
+  );
+  const volume = harness.output('volume', 'float32', values.length);
+  const inside = harness.output('inside', 'uint32', values.length);
+  const totalMass = harness.output('total-mass', 'float32', 1);
+  harness.graph.add(
+    new GPUUtilizationVolumeIsopleths({
+      density,
+      parameters,
+      output: {volume: volume.view, inside: inside.view, totalMass: totalMass.view}
+    })
+  );
+  await harness.run(async () => {
+    expect(Array.from(await readUint32Rows(inside.buffer, 0, values.length))).toEqual(
+      expectedInside
+    );
+    expect(Array.from(await readFloat32Rows(volume.buffer, 0, values.length))).toEqual(
+      expectedVolumes
+    );
+    expect((await readFloat32Rows(totalMass.buffer, 0, 1))[0]).toBe(expectedTotal);
   });
 });
 

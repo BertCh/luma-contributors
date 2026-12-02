@@ -570,7 +570,7 @@ ${TERRAIN_FLOW_TOUR_RESOLVED_WGSL}`;
       output.status?.iterationCount
     ]);
     const cellCount = width * height;
-    const maxIterations = props.maximumIterations ?? 64;
+    const maximumIterations = props.maximumIterations ?? 64;
     const state = createRasterIterationState(graph, `${id}-order`, OPERATION, cellCount, id);
     const tracing = getTerrainFlowTracingWGSL(width, height, props.directionEncoding);
     const nodes: GPUCommandNode<Parameters>[] = [
@@ -667,7 +667,7 @@ fn tryFinalize(cell: u32) -> bool {
         gateId: `${id}-order-gate`,
         operation: OPERATION,
         state,
-        maxIterations,
+        maximumIterations,
         createRound: ({nodeId, slotBinding, markChangedWGSL, condition, extraResources}) =>
           createWGSLKernelNode<Parameters>(graph, {
             id: nodeId,

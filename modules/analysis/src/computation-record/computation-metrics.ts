@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateCaptureRasterGeometry} from './capture-raster-validation';
+import {snapshotCapture, snapshotCaptureGeometry} from './capture-snapshot';
 import {
   GPU_COMPUTATION_METRICS_SCHEMA,
   GPU_COMPUTATION_CAPTURES_SCHEMA
 } from './computation-record-types';
 import type {
   GPUComputationMetrics,
+  GPUComputationCapture,
   GPUComputationCaptures,
   GPUComputationEncodingFlags,
   GPUComputationAdapter,
@@ -122,12 +125,18 @@ export function createGPUComputationCaptures(props: {
   stamps?: GPUComputationCaptures['stamps'];
   replays?: GPUComputationCaptures['replays'];
 }): GPUComputationCaptures {
+  const captureRasterPlacement = (capture: GPUComputationCapture): GPUComputationCapture => {
+    const raster = snapshotCaptureGeometry(capture.geometry, true);
+    if (!raster) return capture;
+    validateCaptureRasterGeometry(raster);
+    return snapshotCapture(capture, raster);
+  };
   return {
     schema: GPU_COMPUTATION_CAPTURES_SCHEMA,
     runId: props.runId,
     ...(props.executionId !== undefined && {executionId: props.executionId}),
-    snapshots: props.snapshots ?? [],
-    stamps: props.stamps ?? [],
-    replays: props.replays ?? []
+    snapshots: props.snapshots?.map(captureRasterPlacement) ?? [],
+    stamps: props.stamps?.map(captureRasterPlacement) ?? [],
+    replays: props.replays?.map(captureRasterPlacement) ?? []
   };
 }

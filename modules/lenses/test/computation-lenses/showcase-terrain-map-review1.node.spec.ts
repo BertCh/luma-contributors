@@ -305,10 +305,10 @@ it('S3 displayed wildfire rasterizer and zonal reducer share the actual loss vie
     fireCount: 1,
     slopeBand: makeGPURasterBand(floats('slope'), grid),
     incomplete,
-    cellCounts: words('cell-counts', 2),
-    valueCounts: words('value-counts', 2),
-    sums: floats('sums', 2),
-    maximums: floats('maximums', 2)
+    cellCount: words('cell-count', 2),
+    validCount: words('valid-count', 2),
+    sum: floats('sum', 2),
+    maximum: floats('maximum', 2)
   };
   try {
     expect(source).not.toContain("sumOrder: 'fast'");

@@ -85,7 +85,7 @@ const STATUS_UNCERTAIN = 2;
 /**
  * Caller-owned raster outputs of {@link GPUKriging}.
  *
- * `uncertainCount` and `invalidCount` are single `uint32` rows that the node zeroes and then
+ * `unresolvedCount` and `invalidCount` are single `uint32` rows that the node zeroes and then
  * increments once per output cell, so they describe the whole raster of the last encoding.
  */
 export type GPUKrigingOutput = {
@@ -100,7 +100,7 @@ export type GPUKrigingOutput = {
    * Optional ordinary kriging variance per cell, same layout, in squared value units. Zero at
    * exact hits, NaN at nodata cells. Tiny negative values within f32 rounding of the normalized
    * system (above `-KRIGING_NEGATIVE_VARIANCE_TOLERANCE` of the total sill) are clamped to zero;
-   * a larger negative variance makes the cell nodata and counts it in `uncertainCount`.
+   * a larger negative variance makes the cell nodata and counts it in `unresolvedCount`.
    */
   variance?: GraphDataView<'float32'>;
   /**
@@ -125,9 +125,9 @@ export type GPUKrigingOutput = {
     /**
      * Optional count of output cells made nodata because the kriging system was ill conditioned
      * (pivot ratio below `KRIGING_PIVOT_RATIO_TOLERANCE`) or its variance came out materially
-     * negative (`GPUUncertaintyStatusPort`).
+     * negative.
      */
-    uncertainCount?: GraphDataView<'uint32'>;
+    unresolvedCount?: GraphDataView<'uint32'>;
   };
 };
 
@@ -219,13 +219,13 @@ export type GPUKrigingProps = {
  * - An exact hit returns the mean of the samples at that position with variance 0. The nugget is
  *   treated as micro-scale variation (the predictor is exact at the data), not as measurement
  *   error; filtered kriging with a measurement-error nugget is not provided.
- * - The system is rejected (cell becomes NaN, counted in `uncertainCount`) when a pivot is at or
+ * - The system is rejected (cell becomes NaN, counted in `unresolvedCount`) when a pivot is at or
  *   below `KRIGING_RELATIVE_PIVOT_TOLERANCE` of the system scale, or when the smallest pivot is
  *   below `KRIGING_PIVOT_RATIO_TOLERANCE` of the largest (a condition estimate: the f32 solve
  *   would lose most digits of the weights). A Gaussian model with a near-zero nugget and
  *   closely spaced samples is the usual cause; add nugget or drop near-duplicate samples. The
  *   variance is clamped at zero only within `KRIGING_NEGATIVE_VARIANCE_TOLERANCE` of f32
- *   rounding; a larger negative variance also makes the cell NaN and counts it in `uncertainCount`.
+ *   rounding; a larger negative variance also makes the cell NaN and counts it in `unresolvedCount`.
  * - `invalidCount` counts cells that are NaN for lack of data or invalid settings.
  * - Optional leave-one-out cross-validation krigs every sample from its other neighbors with the
  *   same kernel code, for choosing the variogram or neighborhood.
@@ -269,7 +269,7 @@ export class GPUKriging implements GPUCommandNodeProducer {
         'values'
       ],
       ['values', 'variance', 'crossValidationPrediction', 'crossValidationVariance', 'status'],
-      ['invalidCount', 'uncertainCount']
+      ['invalidCount', 'unresolvedCount']
     );
     const {id} = this;
     validateRequirement(
@@ -337,7 +337,7 @@ export class GPUKriging implements GPUCommandNodeProducer {
         {
           write: {
             invalidCount: props.output.status?.invalidCount,
-            uncertainCount: props.output.status?.uncertainCount
+            unresolvedCount: props.output.status?.unresolvedCount
           }
         }
       ]
@@ -411,7 +411,7 @@ export class GPUKriging implements GPUCommandNodeProducer {
     }
     validateGPUStatusPort(id, {
       invalidCount: output.status?.invalidCount,
-      uncertainCount: output.status?.uncertainCount
+      unresolvedCount: output.status?.unresolvedCount
     });
     validateInterpolationOutputsDisjointFromInputs(
       id,
@@ -421,7 +421,7 @@ export class GPUKriging implements GPUCommandNodeProducer {
         output.crossValidationPrediction,
         output.crossValidationVariance,
         output.status?.invalidCount,
-        output.status?.uncertainCount
+        output.status?.unresolvedCount
       ],
       [props.positions, props.values, props.mask, props.parameters]
     );
@@ -468,7 +468,7 @@ export class GPUKriging implements GPUCommandNodeProducer {
       objectIds: sampleCount,
       indexStatus: 1,
       maskedValues: props.mask ? sampleCount : 0,
-      cellStatus: output.status?.invalidCount || output.status?.uncertainCount ? cellCount : 0
+      cellStatus: output.status?.invalidCount || output.status?.unresolvedCount ? cellCount : 0
     }))
       validateGPUStorageBindingByteLength(
         graph.device,
@@ -547,7 +547,7 @@ const ORIGIN: vec2f = ${this.separation.geographic ? 'vec2f(0.0)' : 'DOMAIN_MIN'
 ${GRID_COORDINATE_WGSL}
 ${getKrigingWGSL(this.separation)}`;
 
-    const hasStatus = Boolean(output.status?.invalidCount || output.status?.uncertainCount);
+    const hasStatus = Boolean(output.status?.invalidCount || output.status?.unresolvedCount);
     const cellStatus = hasStatus
       ? createTransientView(graph, `${id}-cell-status`, 'uint32', cellCount)
       : undefined;
@@ -651,7 +651,7 @@ ${sharedDeclarations}`,
     if (cellStatus) {
       for (const [name, view] of [
         ['invalid', output.status?.invalidCount],
-        ['uncertain', output.status?.uncertainCount]
+        ['uncertain', output.status?.unresolvedCount]
       ] as const) {
         if (view) {
           nodes.push(
@@ -683,11 +683,11 @@ ${sharedDeclarations}`,
                   } as const
                 ]
               : []),
-            ...(output.status?.uncertainCount
+            ...(output.status?.unresolvedCount
               ? [
                   {
                     name: 'uncertainCountOut',
-                    view: output.status?.uncertainCount,
+                    view: output.status?.unresolvedCount,
                     type: 'atomic<u32>',
                     access: 'read_write'
                   } as const
@@ -699,7 +699,7 @@ ${sharedDeclarations}`,
 const STATUS_UNCERTAIN: u32 = ${STATUS_UNCERTAIN}u;`,
           body: `let status = cellStatus[cellStatusOffset + index];
   ${output.status?.invalidCount ? 'if (status == STATUS_INVALID) { atomicAdd(&invalidCountOut[invalidCountOutOffset], 1u); }' : ''}
-  ${output.status?.uncertainCount ? 'if (status == STATUS_UNCERTAIN) { atomicAdd(&uncertainCountOut[uncertainCountOutOffset], 1u); }' : ''}`
+  ${output.status?.unresolvedCount ? 'if (status == STATUS_UNCERTAIN) { atomicAdd(&uncertainCountOut[uncertainCountOutOffset], 1u); }' : ''}`
         })
       );
     }

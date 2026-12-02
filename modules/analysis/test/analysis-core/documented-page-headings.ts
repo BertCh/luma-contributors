@@ -257,8 +257,8 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-spatial-analysis/gaussian-random-field.md': ['GPUGaussianRandomField'],
   'gpu-spatial-analysis/geographical-detector-redcap-entropy.md': [
     'GPUCategoryPairCounts',
+    'GPUConstrainedSingleLinkageRegions',
     'GPUGeographicalDetector',
-    'GPURedcapSingleLinkage',
     'GPUSpatialEntropy',
     'addContiguityOrderCorrelogramRecipe'
   ],

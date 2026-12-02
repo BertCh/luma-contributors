@@ -149,7 +149,7 @@ export default defineOperationRun<Inputs, Outputs, {table: RunBuffer}>({
         columns: [],
         output: {
           keys: groupKeys.view,
-          counts: groupCounts.view,
+          rowCount: groupCounts.view,
           status: {
             count: groupCount.view,
             overflow: groupOverflow.view

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 // Catalog group "categories-cells-tests": categorical association and entropy, the geographical
-// detector, change points, REDCAP regions, false discovery rate masks, Sinkhorn divergence, the
+// detector, change points, constrained single-linkage regions, false discovery rate masks, Sinkhorn divergence, the
 // contiguity-order correlogram and HEALPix cells.
 
 import type {CatalogEntry} from '../schema';
@@ -561,10 +561,10 @@ parametersBuffer.write(detector.getParameterValues({penalty: 0.2, minimumSegment
   },
   {
     id: 'redcap-single-linkage',
-    symbol: 'GPURedcapSingleLinkage',
+    symbol: 'GPUConstrainedSingleLinkageRegions',
     kind: 'class',
     importPath: IMPORT_PATH,
-    title: 'REDCAP single linkage',
+    title: 'Constrained single-linkage regions',
     summary: 'Builds contiguous regions by cutting the longest edges of a minimum spanning forest.',
     explanation:
       'Use it for regionalization: merge neighboring areas with similar attributes into the number of regions you ask for. The forest links contiguous rows by attribute distance and the cut sets regionCount.',
@@ -610,7 +610,7 @@ parametersBuffer.write(detector.getParameterValues({penalty: 0.2, minimumSegment
       },
       {
         name: 'output',
-        type: 'GPURedcapSingleLinkageOutput',
+        type: 'GPUConstrainedSingleLinkageRegionsOutput',
         required: true,
         description: 'Region labels, count and status.'
       }
@@ -634,14 +634,14 @@ parametersBuffer.write(detector.getParameterValues({penalty: 0.2, minimumSegment
     ],
     example: `${GRAPH_IMPORT}
 import {
-  getGPURedcapSingleLinkageParameterValues,
-  GPURedcapSingleLinkage
+  getGPUConstrainedSingleLinkageRegionsParameterValues,
+  GPUConstrainedSingleLinkageRegions
 } from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'redcap'});
 // attributes: poverty, unemployment and 65+ share per tract, 3 columns
 graph.add(
-  new GPURedcapSingleLinkage({
+  new GPUConstrainedSingleLinkageRegions({
     weights, // symmetric rook contiguity
     values: attributes,
     columnCount: 3,
@@ -649,7 +649,7 @@ graph.add(
     output: {labels, regionCount}
   })
 );
-parametersBuffer.write(getGPURedcapSingleLinkageParameterValues({regionCount: 8}));`,
+parametersBuffer.write(getGPUConstrainedSingleLinkageRegionsParameterValues({regionCount: 8}));`,
     preview: {kind: 'classification', seed: 3108, caption: 'Contiguous regions of similar tracts.'},
     related: ['skater-regions', 'ward-regions', 'spatial-weights-minimum-spanning-tree'],
     reference: 'api/gpu-spatial-analysis/geographical-detector-redcap-entropy',
@@ -1019,7 +1019,7 @@ device.submit();`,
     title: 'HEALPix cell aggregation',
     summary: 'Groups keyed points into HEALPix cells with row counts, sums, minima and maxima.',
     explanation:
-      'The step after GPUHealpixPointToCell. Distinct cells come out in key order, which is also the order along the HEALPix curve. Sums add in row order inside each cell, so results are bitwise reproducible.',
+      'The step after GPUHealpixPointToCell; pass its validity as the mask, because an invalid position gets the zero key, which is also a real nested cell. Distinct cells come out in key order, the order along the HEALPix curve. Sums use a fixed reduction tree in each cell (256 lanes, merged at strides 128 down to 1), not sequential row order, so results are bitwise reproducible.',
     dataTypes: {input: ['cells', 'points'], output: ['table', 'cells']},
     useCases: ['summarize', 'index'],
     domains: ['data-engineering', 'cartography'],
@@ -1066,33 +1066,48 @@ device.submit();`,
         type: 'GraphDataView<"uint32x2">',
         description: 'Distinct cell keys in ascending order.'
       },
-      {name: 'counts', type: 'GraphDataView<"uint32">', description: 'Rows per cell.'},
       {
-        name: 'sums',
+        name: 'rowCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'Input rows per cell after exclusions.'
+      },
+      {
+        name: 'sum',
         type: 'GraphDataView<"float32">',
         description: 'Optional per-cell sum of values.'
       },
       {
+        name: 'minimum',
+        type: 'GraphDataView<"float32">',
+        description: 'Optional per-cell minimum of values.'
+      },
+      {
+        name: 'maximum',
+        type: 'GraphDataView<"float32">',
+        description: 'Optional per-cell maximum of values.'
+      },
+      {
         name: 'status',
-        type: 'GPUCardinalityPort & GPUOverflowStatusPort',
-        description: 'Cell count, required count and overflow flag.'
+        type: 'GPUCardinalityPort & GPUOverflowStatusPort & {invalidCount?: GraphDataView<"uint32">}',
+        description: 'Cell count, required count, overflow flag and optional invalidCount.'
       }
     ],
     example: `${GRAPH_IMPORT}
 import {GPUHealpixCellAggregation, GPUHealpixPointToCell} from '${IMPORT_PATH}';
 
 const graph = new GPUCommandGraph(device, {id: 'healpix-table'});
-graph.add(new GPUHealpixPointToCell({order: 3, positions, output: {cells: keys}}));
+graph.add(new GPUHealpixPointToCell({order: 3, positions, output: {cells: keys, validity}}));
 graph.add(
   new GPUHealpixCellAggregation({
     order: 3,
     cells: keys,
+    mask: validity, // invalid positions get the zero key; the mask leaves them out
     values, // optional float32 column
     cellCapacity: 768,
-    output: {cells, counts, sums, status: {count, requiredCount, overflow}}
+    output: {cells, rowCount, sum, status: {count, requiredCount, overflow, invalidCount}}
   })
 );
-// cells[0 .. count) are the occupied cells; counts[i] their rows`,
+// cells[0 .. count) are the occupied cells; rowCount[i] counts included rows`,
     preview: {kind: 'cells', seed: 3113, caption: 'Points counted per equal-area cell.'},
     related: ['healpix-point-to-cell', 'cell-aggregation', 'healpix-dggs-json'],
     reference: 'api/gpu-spatial-analysis/healpix-cells-dggs-json',
@@ -1161,7 +1176,7 @@ graph.add(
     ],
     example: `import {createHealpixDGGSJSON} from '${IMPORT_PATH}';
 
-// keys and counts: the first \`count\` rows of GPUHealpixCellAggregation output.cells / counts,
+// keys and rowCount: the first \`count\` rows of GPUHealpixCellAggregation output.cells / rowCount,
 // read back; keys as bigint = (high << 32n) | low
 const ancestor = 4n; // base cell 4: cells outside the ancestral zone make the call throw
 const inside = keys.flatMap((key, row) => (key >> 6n === ancestor ? [row] : [])); // 2 * (3 - 0) bits
@@ -1170,7 +1185,7 @@ const document = createHealpixDGGSJSON({
   ancestorOrder: 0,
   ancestor,
   cells: inside.map(row => keys[row]),
-  properties: {count: {title: 'coastline vertices', values: inside.map(row => counts[row])}}
+  properties: {count: {title: 'coastline vertices', values: inside.map(row => rowCount[row])}}
 });
 // document.values.count[0].data has 4^3 entries; null where a cell is empty`,
     preview: {kind: 'cells', seed: 3114, caption: 'Cells below one ancestor, as a dense array.'},

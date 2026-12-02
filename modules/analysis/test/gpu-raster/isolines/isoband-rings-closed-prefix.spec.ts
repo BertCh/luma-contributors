@@ -8,6 +8,7 @@ import {getGPUIsobandsParameterValues} from '../../../src/raster-analysis/isolin
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {AnalysisRig} from '../../gpu-spatial-analysis/catchment-accessibility/rig';
+import {makeContourTestGrid} from './isolines-oracle';
 
 it('B1 a closed retained square cannot certify a truncated two-square boundary', async () => {
   const device = await getWebGPUTestDevice();
@@ -29,8 +30,8 @@ it('B1 a closed retained square cannot certify a truncated two-square boundary',
           breaks: rig.input(Float32Array.of(0.5), 'float32'),
           parameters: rig.input(
             getGPUIsobandsParameterValues(
-              {breakCount: 1, firstBand: 1, lastBand: 1, extent: [0, 0, 5, 2]},
-              grid
+              {breakCount: 1, firstBand: 1, lastBand: 1},
+              makeContourTestGrid(grid, [0, 0, 5, 2])
             ),
             'float32'
           ),

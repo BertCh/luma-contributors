@@ -386,12 +386,12 @@ export function computeSpatialInteractionOnCPU(
     if (result.status[0] === 0) {
       result.originResiduals.set(
         originPairs.map(pairs =>
-          pairs.reduce((sum, pair) => sum + input.flows[pair] - fit.predictions[pair], 0)
+          pairs.reduce((sum, pair) => sum + (input.flows[pair] - fit.predictions[pair]), 0)
         )
       );
       result.destinationResiduals.set(
         destinationPairs.map(pairs =>
-          pairs.reduce((sum, pair) => sum + input.flows[pair] - fit.predictions[pair], 0)
+          pairs.reduce((sum, pair) => sum + (input.flows[pair] - fit.predictions[pair]), 0)
         )
       );
     }

@@ -5,7 +5,11 @@
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
-import {createSaturatedScanTotalNodes} from '../../analysis-core/kernels/scan-total';
+import {
+  createSaturatedCountScanNodes,
+  createSaturatedScanTotalNodes,
+  SATURATED_SCAN_TOTAL
+} from '../../analysis-core/kernels/scan-total';
 import {
   createTransientView,
   GPUScan,
@@ -21,7 +25,9 @@ import {
 } from '../../gpu-spatial-analysis/spatial-weights/spatial-weights';
 import {
   validateCapacity,
+  validateFiniteNumber,
   validateGraphOutputsDisjointFromInputs,
+  validateMaximumCount,
   validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -32,11 +38,14 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
+import {isRootObjectPrototype} from '../../analysis-core/kernels/construction-snapshot';
 
 const OPERATION = 'GPUNetworkCostWeights';
 
 /** Workgroup size of the per-row count and fill kernels. Fixed, so slot order is fixed. */
 const ROW_WORKGROUP_SIZE = 256;
+// The count dispatch uses one workgroup per weights row plus one for the trailing scan word.
+const MAXIMUM_WEIGHTS_ROW_COUNT = Math.floor(0xffffffff / ROW_WORKGROUP_SIZE) - 1;
 
 /** Number of `float32` words in the per-frame parameter view of {@link GPUNetworkCostWeights}. */
 export const GPU_NETWORK_COST_WEIGHTS_PARAMETER_LENGTH = 4;
@@ -57,10 +66,11 @@ export type GPUNetworkCostWeightsDecay = 'none' | 'exponential' | 'power' | 'gau
 export type GPUNetworkCostWeightsSettings = {
   /**
    * Catchment cost: an entry becomes a neighbor when its cost is finite, non-negative and
-   * `<= costLimit`. `Infinity` keeps every reached entry (not allowed with `'gaussian'`).
+   * `<= costLimit`. `Infinity` keeps every reached entry. Gaussian decay requires a positive
+   * finite float32 cutoff.
    */
   costLimit: number;
-  /** Floor of the `'power'` decay so a zero cost stays finite, positive and finite. Defaults to 1. */
+  /** Floor of the `'power'` decay. Must encode as a positive finite float32. Defaults to 1. */
   minimumCost?: number;
 } & (
   | {decay?: 'none' | 'gaussian'; beta?: number}
@@ -83,8 +93,9 @@ const DECAY_CODES: Record<GPUNetworkCostWeightsDecay, number> = {
  * Packs {@link GPUNetworkCostWeightsSettings} into the `GPU_NETWORK_COST_WEIGHTS_PARAMETER_LENGTH`
  * `float32` words read by {@link GPUNetworkCostWeights}: cost limit, decay code, beta, minimum cost.
  *
- * @throws If `costLimit` is NaN or negative, `'gaussian'` has no finite positive `costLimit`, the
- * decay is unknown, a rate-dependent decay omits `beta`, `beta` is negative or not finite, or `minimumCost` is not positive and finite.
+ * @throws If `costLimit` is NaN or negative, the decay is unknown, a rate-dependent decay omits
+ * `beta`, `beta` is negative or not finite, or the Gaussian cutoff or power floor fails to encode
+ * as a positive finite float32.
  */
 export function getGPUNetworkCostWeightsParameterValues(
   settings: GPUNetworkCostWeightsSettings
@@ -105,21 +116,15 @@ export function getGPUNetworkCostWeightsParameterValues(
     Object.hasOwn(DECAY_CODES, decay),
     `decay must be 'none', 'exponential', 'power' or 'gaussian'; received ${String(decay)}`
   );
-  validateRequirement(
-    OPERATION,
-    decay !== 'gaussian' || (Number.isFinite(costLimit) && costLimit > 0),
-    `'gaussian' decay needs a finite positive costLimit; received ${costLimit}`
-  );
+  if (decay === 'gaussian') {
+    validateFiniteNumber(OPERATION, 'costLimit', costLimit, 2 ** -149);
+  }
   validateRequirement(
     OPERATION,
     beta !== undefined && Number.isFinite(beta) && Number.isFinite(Math.fround(beta)) && beta >= 0,
     `beta must be a non-negative finite number after float32 conversion for decay '${decay}'; received ${String(suppliedBeta)}; write beta: 0 for constant weights`
   );
-  validateRequirement(
-    OPERATION,
-    Number.isFinite(minimumCost) && minimumCost > 0,
-    `minimumCost must be a positive finite number; received ${minimumCost}`
-  );
+  validateFiniteNumber(OPERATION, 'minimumCost', minimumCost, 2 ** -149);
   return Float32Array.from([costLimit, DECAY_CODES[decay], beta!, minimumCost]);
 }
 
@@ -136,11 +141,11 @@ export type GPUNetworkCostWeightsOutput = {
   weights: GraphDataView<'float32'>;
   /** Optional network cost `c` per slot, aligned with `neighbors`. */
   distances?: GraphDataView<'float32'>;
-  /** Optional GPU-written status words. */
+  /** Optional GPU-written status words. Accepts `overflow`, `requiredCount` and `complete`. */
   status?: {
     /** Optional one-row flag: 1 when the in-range entries exceed the slot capacity. */
     overflow?: GraphDataView<'uint32'>;
-    /** Optional one-row exact (unclamped) number of in-range entries. */
+    /** Optional one-row number of in-range entries before truncation, saturated at `0xffffffff`. */
     requiredCount?: GraphDataView<'uint32'>;
     /**
      * Optional one-row flag: 1 when `costsComplete` is nonzero, no in-range entry was dropped for
@@ -151,6 +156,12 @@ export type GPUNetworkCostWeightsOutput = {
     complete?: GraphDataView<'uint32'>;
   };
 };
+
+const COST_WEIGHTS_STATUS_FIELDS = [
+  'overflow',
+  'requiredCount',
+  'complete'
+] as const satisfies readonly (keyof NonNullable<GPUNetworkCostWeightsOutput['status']>)[];
 
 /**
  * Properties for {@link GPUNetworkCostWeights}.
@@ -218,13 +229,13 @@ export type GPUNetworkCostWeightsProps = {
  * its own demand location), and a decay may give a slot weight 0 (`'gaussian'` at `costLimit`),
  * which weights consumers skip.
  *
- * Capacity: `output.neighbors.length` slots. `rowCount x columnCount` (or locations) slots always
- * suffice. Slots past the capacity are dropped and the offsets are clamped, so a reader always sees
- * a consistent (possibly truncated) CSR; `output.status.overflow` and `output.status.requiredCount` report it, for the grow loop
- * of `getGPUSpatialWeightsCapacity`.
+ * Capacity: `output.neighbors.length` slots. Slots past the capacity are dropped and the offsets
+ * are clamped, so a reader always sees a consistent CSR prefix. `output.status.overflow` reports
+ * truncation, and `output.status.requiredCount` counts entries before truncation, saturated at
+ * `0xffffffff`.
  *
- * Passes: a per-row count (one workgroup per row), a `GPUScan` into `offsets`, a per-row ordered
- * fill and a finalize pass that clamps the offsets and writes the status.
+ * Passes: a per-row count, an exclusive scan into `offsets`, a per-row ordered fill and a finalize
+ * pass. The scan saturates offsets when the number of possible entries exceeds `0xffffffff`.
  */
 export class GPUNetworkCostWeights implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
@@ -250,7 +261,8 @@ export class GPUNetworkCostWeights implements GPUCommandNodeProducer {
    * Validates the matrix shape and output layout.
    *
    * @throws If a view has the wrong format or length, `rowCount` does not divide `costs.length`, the
-   * orientation is unknown, or an output shares a buffer with an input.
+   * orientation is unknown, the weights row count exceeds the count dispatch limit, or an output
+   * shares a buffer with an input.
    */
   constructor(originalProps: GPUNetworkCostWeightsProps) {
     const props = snapshotNetworkCostWeightsProps(originalProps);
@@ -292,6 +304,16 @@ export class GPUNetworkCostWeights implements GPUCommandNodeProducer {
     this.locationCount = props.columns?.length ?? this.columnCount;
     validateCapacity(id, 'columns length', this.locationCount);
     this.weightsRowCount = this.orientation === 'rows' ? this.rowCount : this.locationCount;
+    validateMaximumCount(
+      id,
+      this.orientation === 'rows'
+        ? 'rowCount'
+        : props.columns
+          ? 'columns.length'
+          : 'costs.length / rowCount',
+      this.weightsRowCount,
+      MAXIMUM_WEIGHTS_ROW_COUNT
+    );
 
     validateSinglePackedView(output.offsets, ['uint32'], `${id} output.offsets`);
     if (output.offsets.length !== this.weightsRowCount + 1) {
@@ -426,12 +448,27 @@ var<workgroup> partials: array<u32, ${size}>;`,
   }`
     });
 
-    const scanNodes = new GPUScan({
-      id: `${id}-offsets`,
-      input: counts,
-      output: output.offsets,
-      mode: 'exclusive'
-    }).getCommandNodes(graph);
+    const scanProps = {
+      id,
+      operation: OPERATION,
+      counts,
+      offsets: output.offsets,
+      rowCount: this.weightsRowCount,
+      total: scanTotal
+    };
+    // Mapped locations can repeat a matrix column, so the matrix length alone is not the bound.
+    const scanNodes =
+      this.rowCount * this.locationCount > SATURATED_SCAN_TOTAL
+        ? createSaturatedCountScanNodes(graph, {...scanProps, id: `${id}-offsets`})
+        : [
+            ...new GPUScan({
+              id: `${id}-offsets`,
+              input: counts,
+              output: output.offsets,
+              mode: 'exclusive'
+            }).getCommandNodes(graph),
+            ...createSaturatedScanTotalNodes(graph, scanProps)
+          ];
 
     const fillBindings: WGSLKernelBinding[] = [
       ...inputBindings,
@@ -481,9 +518,9 @@ fn getDecayWeight(cost: f32, costLimit: f32, decay: u32, beta: f32, minimumCost:
   let decay = u32(max(parameters[parametersOffset + 1u], 0.0));
   let beta = parameters[parametersOffset + 2u];
   let minimumCost = parameters[parametersOffset + 3u];
-  var base = 0u;
+  var base = CAPACITY;
   if (isActiveRow) {
-    base = offsets[offsetsOffset + row];
+    base = min(offsets[offsetsOffset + row], CAPACITY);
   }
   for (var chunk = 0u; chunk < NEIGHBOR_SPACE; chunk += ${size}u) {
     let neighbor = chunk + localInvocationIndex;
@@ -503,13 +540,15 @@ fn getDecayWeight(cost: f32, costLimit: f32, decay: u32, beta: f32, minimumCost:
       prefix[localInvocationIndex] += addend;
       workgroupBarrier();
     }
-    let slot = base + prefix[localInvocationIndex] - 1u;
-    if (isIncluded && slot < CAPACITY) {
+    let remaining = CAPACITY - base;
+    let rank = prefix[localInvocationIndex];
+    if (isIncluded && rank <= remaining) {
+      let slot = base + (rank - 1u);
       neighbors[neighborsOffset + slot] = neighbor;
       weights[weightsOffset + slot] = getDecayWeight(cost, costLimit, decay, beta, minimumCost);
       ${output.distances ? 'distances[distancesOffset + slot] = cost;' : ''}
     }
-    base += prefix[${size - 1}u];
+    base += min(prefix[${size - 1}u], remaining);
     workgroupBarrier();
   }`
     });
@@ -553,7 +592,7 @@ fn getDecayWeight(cost: f32, costLimit: f32, decay: u32, beta: f32, minimumCost:
     const withinLimit = props.costLimit
       ? ' && parameters[parametersOffset] <= costLimit[costLimitOffset]'
       : '';
-    // Each invocation touches only its own offset, so clamping cannot race with reading the total.
+    // The saturated scan writes only the row bases. Publish the trailing offset from its total.
     const finalizeNode = createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-finalize`,
       operation: OPERATION,
@@ -562,30 +601,18 @@ fn getDecayWeight(cost: f32, costLimit: f32, decay: u32, beta: f32, minimumCost:
       invocationCount: this.weightsRowCount + 1,
       declarations: `const WEIGHTS_ROWS: u32 = ${this.weightsRowCount}u;
 const CAPACITY: u32 = ${this.capacity}u;`,
-      body: `let value = offsets[offsetsOffset + index];
-  if (index == WEIGHTS_ROWS) {
+      body: `if (index == WEIGHTS_ROWS) {
     let total = scanTotal[scanTotalOffset];
+    offsets[offsetsOffset + index] = min(total, CAPACITY);
     ${output.status?.overflow ? 'overflow[overflowOffset] = select(0u, 1u, total > CAPACITY);' : ''}
     ${output.status?.requiredCount ? 'requiredCount[requiredCountOffset] = total;' : ''}
     ${complete ? `complete[completeOffset] = select(0u, 1u, costsComplete[costsCompleteOffset] != 0u && total <= CAPACITY${withinLimit});` : ''}
-  }
-  offsets[offsetsOffset + index] = min(value, CAPACITY);`
+  } else {
+    offsets[offsetsOffset + index] = min(offsets[offsetsOffset + index], CAPACITY);
+  }`
     });
 
-    return [
-      countNode,
-      ...scanNodes,
-      ...createSaturatedScanTotalNodes<Parameters>(graph, {
-        id: id,
-        operation: OPERATION,
-        counts: counts,
-        offsets: output.offsets,
-        rowCount: this.weightsRowCount,
-        total: scanTotal
-      }),
-      fillNode,
-      finalizeNode
-    ];
+    return [countNode, ...scanNodes, fillNode, finalizeNode];
   }
 
   /** Shape constants and the entry-cost and in-range helpers shared by the count and fill kernels. */
@@ -653,13 +680,32 @@ function snapshotNetworkCostWeightsProps(originalProps: GPUNetworkCostWeightsPro
     'distances',
     'status'
   ]);
+  const {status} = outputSnapshot;
+  for (
+    let statusRecord: object | null = status ?? null;
+    statusRecord;
+    statusRecord = Object.getPrototypeOf(statusRecord)
+  ) {
+    for (const key of Reflect.ownKeys(statusRecord)) {
+      // Ignore ordinary Object methods and the constructor on a class status prototype.
+      if (
+        statusRecord !== status &&
+        (isRootObjectPrototype(statusRecord) || key === 'constructor') &&
+        !Object.prototype.propertyIsEnumerable.call(statusRecord, key)
+      )
+        continue;
+      validateRequirement(
+        captured.id ?? 'network-cost-weights',
+        COST_WEIGHTS_STATUS_FIELDS.some(field => field === key),
+        `output.status.${String(key)} must be a supported field (${COST_WEIGHTS_STATUS_FIELDS.join(', ')})`
+      );
+    }
+  }
   return Object.freeze({
     ...captured,
     output: Object.freeze({
       ...outputSnapshot,
-      status:
-        outputSnapshot.status &&
-        captureConstructionFields(outputSnapshot.status, ['overflow', 'requiredCount', 'complete'])
+      status: status && captureConstructionFields(status, COST_WEIGHTS_STATUS_FIELDS)
     })
   });
 }

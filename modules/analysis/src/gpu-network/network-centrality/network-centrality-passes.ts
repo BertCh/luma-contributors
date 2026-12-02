@@ -309,40 +309,68 @@ const NODE_COUNT: u32 = ${props.nodeCount}u;
 const LANE_COUNT: u32 = ${props.laneCount}u;
 const ROW_COUNT: u32 = ${props.rowCount}u;
 var<workgroup> reachedPartial: array<u32, ${CLOSENESS_WORKGROUP_SIZE}>;
-var<workgroup> costPartial: array<f32, ${CLOSENESS_WORKGROUP_SIZE}>;
-var<workgroup> harmonicPartial: array<f32, ${CLOSENESS_WORKGROUP_SIZE}>;`,
+var<workgroup> harmonicPartial: array<f32, ${CLOSENESS_WORKGROUP_SIZE}>;
+${
+  props.closeness
+    ? `// Two unscaled operands at or below 2^125 sum to at most 2^126,
+// inside WGSL's denominator range for accurate f32 division.
+// A pivot has at most 2^24 costs. Scaling by 2^-32 leaves headroom for their sum.
+const COST_SUM_THRESHOLD: f32 = 0x1p125f;
+const COST_SUM_SCALE: f32 = 0x1p-32f;
+struct ClosenessCostSum {
+  value: f32,
+  scaled: bool,
+}
+var<workgroup> costPartial: array<ClosenessCostSum, ${CLOSENESS_WORKGROUP_SIZE}>;
+
+fn addClosenessCosts(left: ClosenessCostSum, right: ClosenessCostSum) -> ClosenessCostSum {
+  if (!left.scaled && !right.scaled && max(left.value, right.value) <= COST_SUM_THRESHOLD) {
+    return ClosenessCostSum(left.value + right.value, false);
+  }
+  let leftScaled = select(left.value * COST_SUM_SCALE, left.value, left.scaled);
+  let rightScaled = select(right.value * COST_SUM_SCALE, right.value, right.scaled);
+  return ClosenessCostSum(leftScaled + rightScaled, true);
+}`
+    : ''
+}`,
     body: `let lane = index / ${CLOSENESS_WORKGROUP_SIZE}u;
   var reached = 0u;
-  var costSum = 0.0;
+  ${props.closeness ? 'var costSum = ClosenessCostSum(0.0, false);' : ''}
   var harmonicSum = 0.0;
   if (lane < LANE_COUNT) {
     for (var node = localInvocationIndex; node < NODE_COUNT; node += ${CLOSENESS_WORKGROUP_SIZE}u) {
       let cost = costs[costsOffset + lane * NODE_COUNT + node];
       if (bitcast<u32>(cost) < INFINITY_BITS) {
         reached++;
-        costSum += cost;
+        ${props.closeness ? 'costSum = addClosenessCosts(costSum, ClosenessCostSum(cost, false));' : ''}
         if (cost > 0.0) { harmonicSum += 1.0 / cost; }
       }
     }
   }
   reachedPartial[localInvocationIndex] = reached;
-  costPartial[localInvocationIndex] = costSum;
+  ${props.closeness ? 'costPartial[localInvocationIndex] = costSum;' : ''}
   harmonicPartial[localInvocationIndex] = harmonicSum;
   workgroupBarrier();
   for (var stride = ${CLOSENESS_WORKGROUP_SIZE / 2}u; stride > 0u; stride >>= 1u) {
     if (localInvocationIndex < stride) {
       reachedPartial[localInvocationIndex] += reachedPartial[localInvocationIndex + stride];
-      costPartial[localInvocationIndex] += costPartial[localInvocationIndex + stride];
+      ${
+        props.closeness
+          ? 'costPartial[localInvocationIndex] = addClosenessCosts(costPartial[localInvocationIndex], costPartial[localInvocationIndex + stride]);'
+          : ''
+      }
       harmonicPartial[localInvocationIndex] += harmonicPartial[localInvocationIndex + stride];
     }
     workgroupBarrier();
   }
   let row = batchInfo[batchInfoOffset] + lane;
   if (localInvocationIndex == 0u && lane < LANE_COUNT && row < ROW_COUNT) {
-    let totalCost = costPartial[0];
     ${
       props.closeness
-        ? `closeness[closenessOffset + row] = select(0.0, (f32(reachedPartial[0]) - 1.0) / totalCost, totalCost > 0.0);`
+        ? `let totalCost = costPartial[0];
+    let reachedOthers = f32(reachedPartial[0]) - 1.0;
+    let numerator = select(reachedOthers, reachedOthers * COST_SUM_SCALE, totalCost.scaled);
+    closeness[closenessOffset + row] = select(0.0, numerator / totalCost.value, totalCost.value > 0.0);`
         : ''
     }
     ${props.harmonicCloseness ? 'harmonicCloseness[harmonicClosenessOffset + row] = harmonicPartial[0];' : ''}
@@ -380,8 +408,8 @@ export function createCentralityResetNode<Parameters>(
       getFrontierResetInvocationCount(sigmaPhase),
       getFrontierResetInvocationCount(deltaPhase)
     ),
-    body: `${getFrontierResetSource(sigmaPhase, {limit: `${sigmaPhase.maxRounds}u`})}
-  ${getFrontierResetSource(deltaPhase, {limit: `${deltaPhase.maxRounds}u`})}
+    body: `${getFrontierResetSource(sigmaPhase, {limit: `${sigmaPhase.maximumIterations}u`})}
+  ${getFrontierResetSource(deltaPhase, {limit: `${deltaPhase.maximumIterations}u`})}
   if (index < ${state.nodeCount}u) {
     queuedRound[queuedRoundOffset + index] = 0u;
   }`

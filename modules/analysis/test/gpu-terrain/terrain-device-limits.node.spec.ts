@@ -39,7 +39,7 @@ function declareSpikeRepair(device: Device) {
     elevation: createBand(graph, 'elevation', CELL_COUNT),
     output: {
       values: createTransientView(graph, 'values', 'float32', CELL_COUNT),
-      outputValidity: createTransientView(graph, 'validity', 'uint32', CELL_COUNT)
+      validity: createTransientView(graph, 'validity', 'uint32', CELL_COUNT)
     }
   }).getCommandNodes(graph);
 }
@@ -50,7 +50,7 @@ function declareTopographicPosition(device: Device) {
     grid: GRID,
     elevation: createBand(graph, 'elevation', CELL_COUNT),
     scales: [{radius: 5}],
-    output: {outputValidity: createTransientView(graph, 'validity', 'uint32', CELL_COUNT)}
+    output: {validity: createTransientView(graph, 'validity', 'uint32', CELL_COUNT)}
   }).getCommandNodes(graph);
 }
 

@@ -44,7 +44,7 @@ export function createRecipeCellReviewProps(
         resolution: 2,
         table: {
           cells: harness.output('tableCells', 'uint32x2', 1),
-          counts: harness.output('tableCounts', 'uint32', 1),
+          rowCount: harness.output('tableCounts', 'uint32', 1),
           status: {
             count: harness.output('tableCount', 'uint32', 1),
             overflow: harness.output('tableOverflow', 'uint32', 1),

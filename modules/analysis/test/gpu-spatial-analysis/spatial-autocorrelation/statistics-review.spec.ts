@@ -46,7 +46,10 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
-import {GPUEmpiricalBayesRates} from '../../../src/gpu-spatial-analysis/rate-smoothing/index';
+import {
+  GPU_EMPIRICAL_BAYES_SUMMARY,
+  GPUEmpiricalBayesRates
+} from '../../../src/gpu-spatial-analysis/rate-smoothing/index';
 import {GPUSpatialEntropy} from '../../../src/gpu-spatial-analysis/spatial-entropy/index';
 import {
   GPUSegregation,
@@ -545,13 +548,18 @@ it('empirical-Bayes exact counts and invalid status match independent included-r
         events: rig.input(events, 'float32'),
         populations: rig.input(populations, 'float32'),
         mask: rig.input(mask, 'uint32'),
-        output: {count: count.view, status: {invalidCount: invalid.view}, summary: summary.view}
+        output: {
+          includedCount: count.view,
+          status: {invalidCount: invalid.view},
+          summary: summary.view
+        }
       })
     );
     expect(await count.readUint32()).toEqual([2]);
     expect(await invalid.readUint32()).toEqual([2]);
     const expected = computeEmpiricalBayesOracle({events, populations, mask});
     const actual = await summary.readFloat32();
+    expect(actual[GPU_EMPIRICAL_BAYES_SUMMARY.count]).toBe(2);
     expect(actual[3]).toBeCloseTo(expected.pooledRate, 6);
     expect(actual[5]).toBeCloseTo(expected.priorVariance, 6);
   } finally {

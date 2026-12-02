@@ -415,7 +415,7 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
         : undefined;
     const labels = output.assignments;
     const phase: FrontierPhase = {
-      maxRounds: labelIterations,
+      maximumIterations: labelIterations,
       stampBase: 0,
       controlWordOffset: 0,
       dispatchSlotOffset: 0
@@ -426,7 +426,7 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
     const tieLayout = getFrontierPhaseLayout(this.maximumTieIterations);
     const tiePhase: FrontierPhase | undefined = output.predecessors
       ? {
-          maxRounds: this.maximumTieIterations,
+          maximumIterations: this.maximumTieIterations,
           stampBase: getFrontierPhaseMaximumStamp(phase),
           controlWordOffset: layout.controlWordCount,
           dispatchSlotOffset: layout.dispatchSlotCount
@@ -462,7 +462,7 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
       createServiceAreasLabelInitializeNode<Parameters>(graph, {
         id: `${id}-label-initialize`,
         nodeCount,
-        maxIterations: labelIterations,
+        maximumIterations: labelIterations,
         state,
         phase,
         labels,

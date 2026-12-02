@@ -154,6 +154,45 @@ it('lattice distance scales update without changing topology, masks or capacity 
   }
 });
 
+it('lattice emits both directed distances at extreme runtime cell widths', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = new WeightsRig(device);
+  const parameters = new GPUParameterBuffer(device, {
+    id: 'extreme-cell-size',
+    format: 'float32',
+    length: 2,
+    values: getGPULatticeWeightsParameterValues()
+  });
+  const output = rig.weightsOutput(2, 2, true);
+  const overflow = rig.output('uint32', 1);
+  rig.graph.add(
+    new GPULatticeWeights({
+      width: 2,
+      height: 1,
+      criterion: 'rook',
+      cellSize: parameters.importToGraph(rig.graph),
+      output: {...output.spatialWeights, status: {overflow: overflow.view}}
+    })
+  );
+  const compiled = rig.graph.compile();
+  try {
+    for (const width of [2 ** -80, 2, 2 ** 80]) {
+      parameters.write(getGPULatticeWeightsParameterValues({cellSize: [width, 1]}));
+      submitGraph(device, compiled, undefined);
+      const actual = await output.read();
+      expect(actual.offsets).toEqual([0, 1, 2]);
+      expect(actual.neighbors).toEqual([1, 0]);
+      expect(actual.distances).toEqual([width, width]);
+      expect(await readUint32(overflow.buffer, 1)).toEqual([0]);
+    }
+  } finally {
+    compiled.destroy();
+    parameters.destroy();
+    rig.destroy();
+  }
+});
+
 it('summary rereads offset symmetry tolerances without recompiling whole or chunked weights', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

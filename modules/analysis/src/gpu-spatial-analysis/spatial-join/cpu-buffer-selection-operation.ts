@@ -30,10 +30,16 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 /** CPU operation descriptors accept the same radius as the pure CPU and GPU contributors. */
 export type CPUBufferSelectionOperationProps = BufferSelectionOperationProps;
 
-/** Planar point-reference inputs; feature source IDs do not affect nearest row identities. */
+type CPUBufferSelectionPoints = CPUSpatialJoinGeometry & {kind: 'points'};
+
+/** Packed planar queries and references. Feature source IDs do not affect nearest row identities. */
 export type CPUBufferSelectionInput = {
-  points: CPUSpatialJoinGeometry;
-  features: CPUSpatialJoinGeometry | {kind: 'segments'; starts: Float32Array; ends: Float32Array};
+  /** Single or multipart point queries. */
+  points: CPUBufferSelectionPoints;
+  /** Individual point rows or explicit segment endpoints. */
+  features:
+    | (CPUBufferSelectionPoints & {featureOffsets?: never})
+    | {kind: 'segments'; starts: Float32Array; ends: Float32Array};
   /** Inclusive planar radius in coordinate units. */
   radius: number;
 };
@@ -42,6 +48,21 @@ export type CPUBufferSelectionOptions = Pick<
   BufferSelectionOperationProps,
   'candidateCapacity' | 'leafCapacity' | 'matchCapacity'
 >;
+/** Point-aligned outputs, compact IDs and capacity diagnostics from CPU buffer selection. */
+export type CPUBufferSelectionResult = {
+  outputMask: Uint32Array;
+  distances: Float32Array;
+  nearestFeatureRows: Uint32Array;
+  candidateTruncated: Uint32Array;
+  ids: Uint32Array;
+  count: Uint32Array;
+  requiredCount: Uint32Array;
+  matchOverflow: Uint32Array;
+  matchCandidateOverflow: Uint32Array;
+  overflow: Uint32Array;
+  candidateOverflow: Uint32Array;
+  drawInstanceCount: Uint32Array;
+};
 /**
  * Selects a feature when any point part is within the inclusive distance of a reference point.
  * What differs from the GPU contributor:
@@ -53,7 +74,7 @@ export type CPUBufferSelectionOptions = Pick<
 export function computeBufferSelectionOnCPU(
   input: CPUBufferSelectionInput,
   options: CPUBufferSelectionOptions
-): Record<keyof BufferSelectionOperationProps['output'], Uint32Array | Float32Array> {
+): CPUBufferSelectionResult {
   const id = 'CPUBufferSelection';
   validateRequirement(id, input.radius !== undefined, 'radius is required');
   const offsets = getCPUPointJoinOffsets(id, input.points);
@@ -197,29 +218,32 @@ export function createCPUBufferSelectionOperation(input: CPUBufferSelectionOpera
     output: input.output
   });
   return createPointJoinCPUOperation(operation, inputs => {
-    const distance = getCPUOperationFloat32Rows(operation.id, inputs, 'distance');
-    validateRequirement(operation.id, distance.length === 1, 'distance needs one float32 row');
-    const featureArrays =
-      features.kind === 'segments'
-        ? {
-            kind: 'segments' as const,
-            starts: getCPUOperationFloat32Rows(operation.id, inputs, 'featureStarts', 'float32x2'),
-            ends: getCPUOperationFloat32Rows(operation.id, inputs, 'featureEnds', 'float32x2')
-          }
-        : readPointJoinGeometry(operation.id, 'features', features, inputs);
-    if (features.kind === 'segments')
+    const radiusRows = getCPUOperationFloat32Rows(operation.id, inputs, 'radius');
+    validateRequirement(operation.id, radiusRows.length === 1, 'radius needs one float32 row');
+    let featureArrays: CPUBufferSelectionInput['features'];
+    if (features.kind === 'segments') {
+      const starts = getCPUOperationFloat32Rows(operation.id, inputs, 'featureStarts', 'float32x2');
+      const ends = getCPUOperationFloat32Rows(operation.id, inputs, 'featureEnds', 'float32x2');
       validateRequirement(
         operation.id,
-        featureArrays.kind === 'segments' &&
-          featureArrays.starts.length === features.starts.length * 2 &&
-          featureArrays.ends.length === features.ends.length * 2,
+        starts.length === features.starts.length * 2 && ends.length === features.ends.length * 2,
         'featureStarts and featureEnds must match declared lengths'
       );
+      featureArrays = {kind: 'segments', starts, ends};
+    } else {
+      // Operation construction already checks that reference points are individual rows.
+      featureArrays = {
+        ...readPointJoinGeometry(operation.id, 'features', features, inputs),
+        kind: 'points',
+        featureOffsets: undefined
+      };
+    }
+    const pointArrays = readPointJoinGeometry(operation.id, 'points', points, inputs);
     return computeBufferSelectionOnCPU(
       {
-        points: readPointJoinGeometry(operation.id, 'points', points, inputs),
+        points: {...pointArrays, kind: 'points'},
         features: featureArrays,
-        radius: distance[0]
+        radius: radiusRows[0]
       },
       options
     );

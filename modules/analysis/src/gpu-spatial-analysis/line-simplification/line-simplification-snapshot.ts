@@ -3,6 +3,7 @@
 
 import {
   captureConstructionFields,
+  isRootObjectPrototype,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -72,7 +73,7 @@ function snapshotOutput(
       );
     for (
       let descriptor = status;
-      descriptor && descriptor !== Object.prototype;
+      descriptor && !isRootObjectPrototype(descriptor);
       descriptor = Object.getPrototypeOf(descriptor)
     ) {
       for (const name of Reflect.ownKeys(descriptor)) {

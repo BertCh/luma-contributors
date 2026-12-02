@@ -40,10 +40,10 @@ outputs owned by the caller.
 
 `noDataPolicy: 'ignore'` (default) drops a pair when either band is invalid.
 `'propagate'` makes every float result undefined if any footprint position is invalid.
-The accepted policies are `'ignore'`, `'propagate'` and the deprecated spelling `'strict'`,
-which is an alias of `'propagate'`. Unknown policy, border or covariance-normalization values
-reject at construction; borders accept `'nodata'` (default), `'clamp'` or `'reflect'`, and
-normalization accepts `'sample'` (default) or `'population'`.
+Unsupported policy, border or covariance-normalization values reject at construction. Borders
+accept `'nodata'` (default), `'clamp'` or `'reflect'`, and normalization accepts `'sample'`
+(default) or `'population'`. The contributor captures its grid, band metadata and output
+bindings at construction. The bound views retain their identity and their contents remain per-frame.
 `propagateCenterNoData: true` additionally invalidates results when either center observation is
 invalid; the default is false. `pairedCount` is always the number of participating valid pairs,
 even when propagation or insufficient support makes all metrics undefined.
@@ -58,7 +58,7 @@ while leaving paired count 2. In contrast, `GPURasterRankFilter` always keeps a 
 invalid, even with its `'ignore'` policy. The filter preserves center validity as a policy and
 selects a quantile from sorted neighbors. Only the optional `changed` output compares the selected
 result with the center.
-Rank accepts `'propagate'` (default), deprecated `'strict'` (same meaning), or `'ignore'`,
+Rank accepts `'propagate'` (default) or `'ignore'`,
 and borders `'clamp'` (default) or `'nodata'`. Radius and required halo are measured in pixels;
 `pairedCount` counts paired observations, including repeated border samples.
 

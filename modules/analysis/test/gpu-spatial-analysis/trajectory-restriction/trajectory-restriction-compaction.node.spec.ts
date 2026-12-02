@@ -36,8 +36,8 @@ function createFixture(mergeIntervals: boolean, capacity: number) {
   };
   const contributor = new GPUTrajectoryRestriction({
     positions: view('float32x2', 132),
-    times: view('float32', 132),
-    offsets: view('uint32', 3),
+    timestamps: view('float32', 132),
+    trackOffsets: view('uint32', 3),
     parameters: view('float32', 7),
     intervalsPerSegment: 2,
     mergeIntervals,
@@ -58,7 +58,7 @@ for (const merge of [false, true]) {
     it(`stable compaction across a workgroup: merge=${merge}, capacity=${capacity}`, () => {
       const {graph, output, contributor} = createFixture(merge, capacity);
       const memory = createCPUGraphMemory();
-      memory.write(contributor.props.offsets, Uint32Array.of(0, 130, 132));
+      memory.write(contributor.props.trackOffsets, Uint32Array.of(0, 130, 132));
       const intervals = new Float32Array(528).fill(NaN);
       const positions = new Float32Array(1056).fill(NaN);
       const status = new Uint32Array(264);
@@ -152,7 +152,7 @@ for (const merge of [false, true]) {
 it('preserves the legacy cursor and latest end source for reversed ranges, then clears an empty resubmission', () => {
   const {graph, output, contributor} = createFixture(true, 6);
   const memory = createCPUGraphMemory();
-  memory.write(contributor.props.offsets, Uint32Array.of(1, 0, 132));
+  memory.write(contributor.props.trackOffsets, Uint32Array.of(1, 0, 132));
   const intervals = new Float32Array(528).fill(NaN);
   const positions = new Float32Array(1056).fill(NaN);
   const status = new Uint32Array(264);
@@ -195,11 +195,11 @@ it('B3 clears geometry presence and loss when track ranges shrink between submis
   const {graph, output, contributor} = createFixture(false, 6);
   const memory = createCPUGraphMemory();
   memory.write(contributor.props.positions, new Float32Array(264));
-  memory.write(contributor.props.times, Float32Array.of(0, 1, 2));
+  memory.write(contributor.props.timestamps, Float32Array.of(0, 1, 2));
   memory.write(contributor.props.parameters, Float32Array.of(0, 3, -1, -1, 1, 1, 0));
   const nodes = contributor.getCommandNodes(graph);
   for (const count of [3, 1, 0]) {
-    memory.write(contributor.props.offsets, Uint32Array.of(0, count, count));
+    memory.write(contributor.props.trackOffsets, Uint32Array.of(0, count, count));
     executeCommandNodesOnCPU(nodes, memory);
     expect(Array.from(memory.readUint32(output.compactSummary))).toEqual([count, count, 0]);
     expect(Array.from(memory.readUint32(output.compactStatus).slice(count))).toEqual(

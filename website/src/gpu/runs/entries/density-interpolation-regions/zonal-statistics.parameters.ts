@@ -13,7 +13,7 @@ export const parameters: GpuSceneParameter[] = [
     max: 5,
     step: 1,
     default: 1,
-    options: ['counts', 'means', 'minima', 'maxima', 'standardDeviations', 'sums']
+    options: ['pointCount', 'mean', 'minimum', 'maximum', 'standardDeviation', 'sum']
   },
   {id: 'pointCount', label: 'Data: workplace blocks', min: 100, max: 1528, step: 1, default: 1000}
 ];

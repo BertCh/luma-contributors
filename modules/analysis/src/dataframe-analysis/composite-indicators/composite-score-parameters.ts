@@ -25,15 +25,6 @@ export const GPU_COMPOSITE_SCORE_PRINCIPAL_COMPONENT_SUMMARY = {
 /** Number of float32 elements in the `principalComponentSummary` output. */
 export const GPU_COMPOSITE_SCORE_PRINCIPAL_COMPONENT_SUMMARY_LENGTH = 3;
 
-/**
- * Step count of the power iteration that earlier versions used for the first principal
- * component.
- *
- * @deprecated Not used. The first component is a closed form for two indicators and a Jacobi
- * eigen decomposition otherwise; the export stays so that importers keep compiling.
- */
-export const GPU_COMPOSITE_SCORE_POWER_ITERATIONS = 64;
-
 /** Largest number of Jacobi sweeps of the eigen decomposition of the correlation matrix. */
 export const GPU_COMPOSITE_SCORE_JACOBI_MAXIMUM_SWEEPS = 24;
 

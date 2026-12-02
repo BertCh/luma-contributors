@@ -52,6 +52,7 @@ export function getLineIntegralConvolutionWeight(
  * @param stepCount Steps per direction `L`.
  * @param parameters Float parameters from `getGPULineIntegralConvolutionParameterValues`.
  * @param seed Noise seed.
+ * @param pixelInterpretation Output grid pixel interpretation.
  */
 export function convolveLineIntegralOnCPU(
   field: FieldRaster,
@@ -59,7 +60,8 @@ export function convolveLineIntegralOnCPU(
   height: number,
   stepCount: number,
   parameters: ArrayLike<number>,
-  seed: number
+  seed: number,
+  pixelInterpretation: 'area' | 'point' = 'area'
 ): LineIntegralConvolutionCPUResult {
   const fround = Math.fround;
   const originX = fround(parameters[4]);
@@ -71,13 +73,74 @@ export function convolveLineIntegralOnCPU(
     fround(parameters[2]),
     fround(parameters[3])
   ];
-  const cellWidth = fround(parameters[6]);
-  const cellHeight = fround(parameters[7]);
+  const columnX = parameters[6];
+  const rowY = parameters[7];
+  const rowX = parameters[12];
+  const columnY = parameters[13];
+  const determinant = parameters[14];
+  const scaledInverse = parameters[15] === 1;
+  const axisAligned = rowX === 0 && columnY === 0;
+  const pixelOffset = pixelInterpretation === 'point' ? 0.5 : 0;
   const stepLength = fround(parameters[8]);
+  type DirectionComponent = {fraction: number; exponent: number};
+  const getDirectionComponent = (value: number, exponent = 0): DirectionComponent => {
+    if (value === 0) return {fraction: 0, exponent: -512};
+    const power = Math.floor(Math.log2(Math.abs(value))) + 1;
+    return {fraction: value * 2 ** -power, exponent: exponent + power};
+  };
+  const divideDirectionComponent = (flow: DirectionComponent, axis: DirectionComponent) =>
+    getDirectionComponent(fround(flow.fraction / axis.fraction), flow.exponent - axis.exponent);
+  const scaleDirectionComponent = (component: DirectionComponent, exponent: number) =>
+    fround(component.fraction * 2 ** (component.exponent - exponent));
+  const getAdjugateComponent = (
+    firstFlow: DirectionComponent,
+    firstAxis: DirectionComponent,
+    secondFlow: DirectionComponent,
+    secondAxis: DirectionComponent
+  ) => {
+    const first = getDirectionComponent(
+      fround(firstFlow.fraction * firstAxis.fraction),
+      firstFlow.exponent + firstAxis.exponent
+    );
+    const second = getDirectionComponent(
+      fround(secondFlow.fraction * secondAxis.fraction),
+      secondFlow.exponent + secondAxis.exponent
+    );
+    const exponent = Math.max(first.exponent, second.exponent);
+    return getDirectionComponent(
+      fround(scaleDirectionComponent(first, exponent) - scaleDirectionComponent(second, exponent)),
+      exponent
+    );
+  };
   // Convert the world direction to output cells, then normalize to stepLength pixels.
   const getStepVector = (direction: [number, number]): [number, number] => {
-    const pixelX = fround(direction[0] / cellWidth);
-    const pixelY = fround(direction[1] / cellHeight);
+    if (scaledInverse) {
+      const flowX = getDirectionComponent(direction[0]);
+      const flowY = getDirectionComponent(direction[1]);
+      const columnAxis = getDirectionComponent(columnX);
+      const rowAxis = getDirectionComponent(rowY);
+      const column = axisAligned
+        ? divideDirectionComponent(flowX, columnAxis)
+        : getAdjugateComponent(flowX, rowAxis, flowY, getDirectionComponent(rowX));
+      const row = axisAligned
+        ? divideDirectionComponent(flowY, rowAxis)
+        : getAdjugateComponent(flowY, columnAxis, flowX, getDirectionComponent(columnY));
+      if (column.fraction === 0 && row.fraction === 0) return [0, 0];
+      const exponent = Math.max(column.exponent, row.exponent);
+      const determinantSign = axisAligned ? 1 : determinant;
+      const pixelX = determinantSign * scaleDirectionComponent(column, exponent);
+      const pixelY = determinantSign * scaleDirectionComponent(row, exponent);
+      const stepScale = fround(stepLength / getSpeed([pixelX, pixelY]));
+      return [fround(stepScale * pixelX), fround(stepScale * pixelY)];
+    }
+    const pixelX = axisAligned
+      ? fround(direction[0] / columnX)
+      : fround(fround(fround(direction[0] * rowY) - fround(direction[1] * rowX)) / determinant);
+    const pixelY = axisAligned
+      ? fround(direction[1] / rowY)
+      : fround(
+          fround(fround(direction[1] * columnX) - fround(direction[0] * columnY)) / determinant
+        );
     const scale = fround(stepLength / getSpeed([pixelX, pixelY]));
     return [fround(scale * pixelX), fround(scale * pixelY)];
   };
@@ -96,8 +159,16 @@ export function convolveLineIntegralOnCPU(
     fround(
       Math.sqrt(fround(fround(velocity[0] * velocity[0]) + fround(velocity[1] * velocity[1])))
     );
-  const samplePixel = (x: number, y: number): [number, number] | undefined =>
-    sampleFieldOnCPU(field, fround(x * cellWidth), fround(y * cellHeight), fieldExtent);
+  const samplePixel = (x: number, y: number): [number, number] | undefined => {
+    const column = fround(x - pixelOffset);
+    const row = fround(y - pixelOffset);
+    return sampleFieldOnCPU(
+      field,
+      fround(fround(column * columnX) + fround(row * rowX)),
+      fround(fround(column * columnY) + fround(row * rowY)),
+      fieldExtent
+    );
+  };
   const getDirection = (x: number, y: number, sign: number): [number, number] | undefined => {
     const sample = samplePixel(x, y);
     if (!sample) {
@@ -109,7 +180,9 @@ export function convolveLineIntegralOnCPU(
     if (!(speed > 0) || speed < minimumSpeed) {
       return undefined;
     }
-    return [fround((sign * sample[0]) / speed), fround((sign * sample[1]) / speed)];
+    return scaledInverse
+      ? [sign * sample[0], sign * sample[1]]
+      : [fround((sign * sample[0]) / speed), fround((sign * sample[1]) / speed)];
   };
   for (let row = 0; row < height; row++) {
     for (let column = 0; column < width; column++) {

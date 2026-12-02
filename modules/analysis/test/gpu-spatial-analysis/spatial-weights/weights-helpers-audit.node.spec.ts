@@ -42,7 +42,6 @@ import {
   ORDINARY_COUNT_VALUES,
   ORDINARY_COUNT_BITS
 } from './weights-helpers-audit-fixtures';
-import {resolveStatisticsPopulationCount} from '../../../src/gpu-spatial-analysis/spatial-weights/spatial-statistics-population-output';
 import {createRowAuditNode, ROW_NEIGHBORS, ROW_RESULT} from './weights-helpers-audit-fixtures';
 import {validateSpatialStatisticsWritableDispatches} from '../../../src/gpu-spatial-analysis/spatial-weights/spatial-statistics-writable-dispatches';
 import {
@@ -1045,24 +1044,6 @@ it('row dispatch preserves global rows, chunk origin, aligned prefixes and logic
     });
     // Eight global rows 3..10; two neighbor-prefix words do not count as capacity.
     expect(Array.from(output)).toEqual(ROW_RESULT);
-  } finally {
-    device.destroy();
-  }
-});
-
-it('population count resolves either spelling to exactly the supplied view and refuses ambiguous aliases', () => {
-  const device = createNullWebGPUDevice();
-  try {
-    const graph = new GPUCommandGraph(device);
-    for (let index = 0; index < 8; index++) {
-      const view = createTransientView(graph, `population-${index}`, 'uint32', 1);
-      expect(resolveStatisticsPopulationCount('audit', {includedCount: view})).toBe(view);
-      expect(resolveStatisticsPopulationCount('audit', {count: view})).toBe(view);
-      expect(() =>
-        resolveStatisticsPopulationCount('audit', {count: view, includedCount: view})
-      ).toThrow(/provide only one/);
-    }
-    expect(resolveStatisticsPopulationCount('audit', {})).toBeUndefined();
   } finally {
     device.destroy();
   }

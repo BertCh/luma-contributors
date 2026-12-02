@@ -13,7 +13,7 @@
     "value": "5/5"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-spatial-analysis.segregation</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{theil}{h_i}=\\frac{\\term{population}{t_i}\\,(\\term{diversity}{E}-\\term{entropy}{E_i})}{E\\,\\term{total}{T}},\\qquad H=\\sum_i h_i</pre><p class=\"lens-ascii\">h_i = t_i (E - E_i) / (E T), H = sum_i h_i. E = sum_m P_m ln(1 / P_m) is the diversity of all residents, E_i the same for tract i, t_i its population, T the total. Undefined (NaN) when E = 0 or the total is 0.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-local\" data-value=\"theil\">h_i · output · localTheil</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-terms\" data-value=\"population\">t_i · input · unitPopulation</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-terms\" data-value=\"diversity\">E · intermediate · diversity</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-terms\" data-value=\"entropy\">E_i · intermediate · entropy</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-local\" data-value=\"total\">T · intermediate · populationTotal</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-spatial-analysis.segregation</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{theil}{h_i}=\\frac{\\term{population}{t_i}\\,(\\term{diversity}{E}-\\term{entropy}{E_i})}{E\\,\\term{total}{T}},\\qquad H=\\sum_i h_i</pre><p class=\"lens-ascii\">h_i = t_i (E - E_i) / (E T), H = sum_i h_i. E = sum_m P_m ln(1 / P_m) is the diversity of all residents, E_i the same for tract i, t_i its population, T the total. Undefined (NaN) when E = 0 or the total is 0.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-local\" data-value=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-local\" data-symbol-id=\"theil\">h_i · output · localTheil</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-terms\" data-value=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-terms\" data-symbol-id=\"population\">t_i · input · unitPopulation</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-terms\" data-value=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-terms\" data-symbol-id=\"diversity\">E · intermediate · diversity</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-terms\" data-value=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-terms\" data-symbol-id=\"entropy\">E_i · intermediate · entropy</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-local\" data-value=\"gpu-spatial-analysis-segregation-compiled:segregation-scale-0-local\" data-symbol-id=\"total\">T · intermediate · populationTotal</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -77,12 +77,12 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:30.261Z",
-    "runId": "run-6fd6f879",
+    "date": "2026-12-02T09:40:47.861Z",
+    "runId": "run-49d70e0f",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-6fd6f879",
+    "runId": "run-49d70e0f",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

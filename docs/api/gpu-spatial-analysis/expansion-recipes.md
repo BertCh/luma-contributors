@@ -173,8 +173,10 @@ near-maximum residual scale. All-invalid validation sets return zero valid count
 all-zero residuals return zero metrics. Reduction rounding can differ from the former streaming
 means (absolute tolerance `1e-6` plus `2e-6` times the maximum residual
 magnitude). Work remains O(sampleCount), with hierarchical reductions instead of a serial sample
-scan. Separate invalid/uncertain raster statuses and invalid validation counts remain visible. No
-variogram fitting, automatic model selection or residual significance is implied.
+scan. The `kriging` stage reports `status.invalidCount` for unsupported cells and
+`status.unresolvedCount` for cells whose solve or variance failed the numerical checks. The
+`validation-summary` stage reports `status.invalidCount` for validation rows. No variogram fitting,
+automatic model selection or residual significance is implied.
 
 ## Facility scenario evaluation
 
@@ -182,21 +184,30 @@ Independent output buffers must be physically distinct, including when different
 import one buffer. In particular, `nearestCosts` cannot alias `accessibility`; correcting the outputs
 allows a retry with the same recipe ID before any caller nodes or resources have been added.
 
-`addFacilityScenarioRecipe` reads a complete, reusable facility-major cost matrix, demand, supply,
-a live facility mask and network-accessibility parameters. Outputs are gravity accessibility,
-nearest selected facility/cost per demand row, covered/uncovered demand, and invalid-demand count.
+`addFacilityScenarioRecipe` reads demand, supply, a live facility mask, network-accessibility
+parameters, and exactly one cost input. Use `matrix: costMatrix.result` for a `GPUNetworkCostMatrix`
+with facilities in rows, demand locations in columns, `direction: 'target-to-start'`, and a
+`converged` view. The recipe also reads any `sourceComplete` and `costLimit` evidence. Use raw
+`costs` only when the caller can certify that the demand-to-facility costs are complete for the
+scoring threshold. Both paths use facility-major order, `facility * demandCount + demand`.
+
+Outputs include gravity accessibility, nearest facility and cost per demand row, `coveredDemand`,
+`uncoveredDemand`, and `invalidDemandCount`. Matrix input also publishes `complete` and
+`unknownDemand`. `complete` certifies accessibility and coverage totals when routing converged,
+any supplied source completeness certifies the matrix, and the routing horizon covers the scoring
+threshold. `unknownDemand` sums valid demand whose coverage cannot be determined. For example, if
+all open facilities are unreached and the scoring threshold exceeds the routing horizon, demand
+remains unknown. With every facility closed, all valid demand is confirmed uncovered even if the
+routing certificate is zero. Nearest costs are then `+Infinity` and facility IDs are `0xffffffff`.
+
 Equal nearest costs choose the lowest facility row. Nonfinite or negative demand is omitted and
-counted; unreachable valid demand remains uncovered. An empty selected set leaves every nearest
-cost infinite and facility ID `0xffffffff`. Covered/uncovered demand and invalid counts use parallel
-row contributions and published reductions. Demand totals use float32 tree sums; acceptance tolerance
-is `1e-6 + 2e-6 * abs(total)` against a float64 sum.
+counted. Demand totals use float32 tree sums with acceptance tolerance `1e-6 + 2e-6 * abs(total)`
+against a float64 sum.
 
 Run the recipe once per scenario with a distinct ID and the same matrix/demand to compare results.
-Changing masks or scoring parameters does not rerun routing. The caller must ensure the matrix's
-routing search completed and its horizon covers the scoring threshold. Evaluation does not select
-facilities or impose capacities; use the separately documented bounded allocation contributor for
-those objectives. Nearest-cost outputs can feed the zonal distribution recipe for travel-cost
-quantiles, with unreachable demand counted separately.
+Masks and scoring parameters can change independently of routing. Use the bounded allocation
+contributor to select facilities or impose capacities. Nearest-cost outputs can feed the zonal
+distribution recipe for travel-cost quantiles, with unreachable demand counted separately.
 
 ## Retaining raster and drainage terminals
 
@@ -359,9 +370,10 @@ maximum gap in trajectory units. The recipe forwards `trajectory.temporalContext
 metrics, preserving the declared unit, epoch and encoding; a declaration inconsistent with the
 timestamp views is rejected before graph resources or nodes are declared, allowing a corrected
 retry on the same graph. Raw flags use bits 1 invalid position, 2 nonpositive/nonfinite time step,
-4 excessive/nonfinite step speed, 8 time gap and 16 invalid threshold. First observations
-have no step checks but still report an invalid timestamp;
-rows outside the track-offset domain carry `0xffffffff`. Per-track counts count flagged observations.
+4 excessive speed, 8 time gap and 16 invalid threshold. The speed test also fails for a nonfinite
+speed when elapsed time is finite and positive. First observations still report an invalid
+timestamp and can have a point-centred speed flag based on the outgoing step. Rows outside the
+track-offset domain carry `0xffffffff`. Per-track counts count flagged observations.
 
 Optional `similarity` compares the raw tracks to explicit reference pairs using Hausdorff, Frechet,
 DTW and LCSS. Its densification and dynamic-programming limits remain explicit, and `pairStatus`
@@ -374,7 +386,11 @@ not silently become flags on a resampled track.
 
 For same-graph acceleration, add a `GPUNetworkCostTable` with `output.builtCostLimit` and `output.status.complete` destinations to the graph. Pass `table.outputTable` as `mapMatching.routeTable` to carry the captured build cutoff and completion word into the matching stage.
 
-By default bit 4 is the step-speed test, so the valid fix after an outlier is flagged too; set `speedOutlierMode: 'point-centred'` to flag a fix only when the speed test fails on both of its adjacent steps (see [network movement coverage](../gpu-network/network-movement-coverage.md)).
+Bit 4 defaults to `speedOutlierMode: 'point-centred'`. An interior fix is flagged when both adjacent
+steps fail the speed test. An endpoint is flagged when its only step fails and the next step inward
+is absent or passes. Set `speedOutlierMode: 'step'` to flag each failing step's destination when
+auditing arriving segments. See [network movement coverage](../gpu-network/network-movement-coverage.md)
+for the two-fix ambiguity and single-pass limit.
 
 ## Local variability comparison
 
@@ -390,11 +406,11 @@ for residual-power, island, bandwidth and inference contracts.
 It returns incoming/outgoing cell totals, canonical directed edges, neighboring-cell edge flows,
 shared-boundary geometry and pair validity. It retains the original arbitrary pair table. Self and
 nonneighbor pairs contribute to cell totals but do not become H3 edges. Each direct-scan invocation
-examines at most `GPU_CELL_FLOW_TOPOLOGY_MAXIMUM_PAIRS_PER_PASS = 4096` pairs per pass, per cell or
-directed-edge slot. Larger tables run ordered passes carrying the prior float32 accumulator; there
-is no total pair cutoff or discarded tail. Work remains O(cells x pairs), including six edge-slot
-scans per cell, so preaggregating pairs reduces the cost when appropriate. Aligned pair subviews
-let all full passes of a scan share one shader; initialization runs separately. Each accumulator adds
+examines at most 4,096 pairs per pass, per cell or directed-edge slot. Larger tables run ordered
+passes carrying the prior float32 accumulator; there is no total pair cutoff or discarded tail.
+Work remains O(cells x pairs), including six edge-slot scans per cell, so preaggregating pairs
+reduces the cost when appropriate. Aligned pair subviews let all full passes of a scan share one
+shader; initialization runs separately. Each accumulator adds
 valid rows in original input order with sequential float32 rounding. Summing cell totals regroups
 those additions: outgoing, incoming and valid-pair sums need not be exactly equal. For example,
 `16777216 + 1 + 1` rounds sequentially to `16777216`, whereas grouping the ones first gives

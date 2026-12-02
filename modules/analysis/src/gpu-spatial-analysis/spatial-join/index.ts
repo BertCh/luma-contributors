@@ -104,7 +104,8 @@ export type {GPUSpatialJoinGeometryReadback} from './spatial-join-geometry';
 export {computeBufferSelectionOnCPU} from './cpu-buffer-selection-operation';
 export type {
   CPUBufferSelectionInput,
-  CPUBufferSelectionOptions
+  CPUBufferSelectionOptions,
+  CPUBufferSelectionResult
 } from './cpu-buffer-selection-operation';
 export {
   computePointInPolygonJoinOnCPU,

@@ -8,7 +8,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {validateGraphViewsBelongToGraph} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   getRegressionBindings,
@@ -20,6 +20,166 @@ import type {GPUMultiscaleGeographicallyWeightedRegression} from './gpu-multisca
 export const MGWR_INFERENCE_MAXIMUM_ROW_COUNT = 128;
 /** Full-inference n³ × (p+1) × maximumIterations limit, enforced at construction. @internal */
 export const MGWR_INFERENCE_MAXIMUM_WORK = 268435456;
+
+const INFERENCE_FLOAT_RANGE_WGSL = /* wgsl */ `
+// At most 128 squares of terms below 2^60 sum to less than 2^127.
+const INFERENCE_MAXIMUM_NATIVE_TERM_BITS: u32 = 0x5d800000u;
+// Use scaling for small sums. At 2^-94, even 128 subnormal terms are below half an ULP.
+const INFERENCE_MINIMUM_NATIVE_SUM_BITS: u32 = 0x10800000u;
+
+struct InferenceMagnitude {
+  significand: f32,
+  exponent: i32,
+}
+
+// Decode positive, finite, nonzero float32 words without arithmetic on subnormals.
+fn normalizeInferenceMagnitude(magnitude: u32) -> InferenceMagnitude {
+  let biasedExponent = magnitude >> 23u;
+  if (biasedExponent != 0u) {
+    return InferenceMagnitude(bitcast<f32>(0x3f800000u | (magnitude & 0x007fffffu)),
+      i32(biasedExponent) - 127);
+  }
+  let leading = firstLeadingBit(magnitude);
+  let fraction = (magnitude << (23u - leading)) & 0x007fffffu;
+  return InferenceMagnitude(bitcast<f32>(0x3f800000u | fraction), i32(leading) - 149);
+}
+
+// Shift the exponent in bits so the compiler cannot move the scaling past a square.
+fn scaleInferenceOperand(value: f32, scaleExponent: i32) -> f32 {
+  let bits = bitcast<u32>(value);
+  let magnitude = bits & 0x7fffffffu;
+  if (magnitude == 0u || magnitude >= 0x7f800000u) { return value; }
+  let normalized = normalizeInferenceMagnitude(magnitude);
+  let exponent = normalized.exponent - scaleExponent + 127;
+  if (exponent <= 0) { return 0.0; }
+  return bitcast<f32>((bits & 0x80000000u) | (u32(exponent) << 23u) |
+    (bitcast<u32>(normalized.significand) & 0x007fffffu));
+}
+
+fn inferenceInfinity() -> f32 {
+  var bits = 0x7f800000u;
+  return bitcast<f32>(bits);
+}
+
+// Restore a power of two, rounding directly to subnormal words when necessary.
+fn restoreInferenceMagnitude(value: f32, scaleExponent: i32) -> f32 {
+  let bits = bitcast<u32>(value);
+  let restoredExponent = i32(bits >> 23u) + scaleExponent;
+  if (restoredExponent >= 255) { return inferenceInfinity(); }
+  if (restoredExponent > 0) {
+    return bitcast<f32>((u32(restoredExponent) << 23u) | (bits & 0x007fffffu));
+  }
+  if (restoredExponent < -23) { return 0.0; }
+  let shift = u32(1 - restoredExponent);
+  let significand = 0x00800000u | (bits & 0x007fffffu);
+  let units = significand >> shift;
+  let remainder = significand & ((1u << shift) - 1u);
+  let midpoint = 1u << (shift - 1u);
+  let roundUp = remainder > midpoint || (remainder == midpoint && (units & 1u) != 0u);
+  let roundedUnits = u32(units + select(0u, 1u, roundUp));
+  return bitcast<f32>(roundedUnits);
+}`;
+
+const INFERENCE_VARIANCE_WGSL = /* wgsl */ `
+// Use units of 2^-299: every squared residual and every float32 variance midpoint
+// multiplied by a positive float32 degree count is an integer in these units.
+// 18 words cover 128 residual squares even with a difference of opposite extrema.
+const INFERENCE_SQUARE_WORDS: u32 = 18u;
+
+fn inferenceSignificand(magnitude: u32) -> u32 {
+  return (magnitude & 0x007fffffu) | select(0u, 0x00800000u, magnitude >= 0x00800000u);
+}
+
+// A finite magnitude equals its integer significand times 2^(shift - 149).
+fn inferenceShift(magnitude: u32) -> u32 {
+  return max(1u, magnitude >> 23u) - 1u;
+}
+
+fn multiplyInferenceSignificands(left: u32, right: u32) -> vec2u {
+  let leftLow = left & 0xffffu;
+  let rightLow = right & 0xffffu;
+  let leftHigh = left >> 16u;
+  let rightHigh = right >> 16u;
+  let low = leftLow * rightLow;
+  let cross = leftHigh * rightLow + leftLow * rightHigh;
+  let middle = (low >> 16u) + (cross & 0xffffu);
+  return vec2u((low & 0xffffu) | (middle << 16u),
+    leftHigh * rightHigh + (cross >> 16u) + (middle >> 16u));
+}
+
+fn shiftInferenceProduct(product: vec2u, shift: u32) -> vec3u {
+  if (shift == 0u) { return vec3u(product.x, product.y, 0u); }
+  return vec3u(product.x << shift, (product.y << shift) | (product.x >> (32u - shift)),
+    product.y >> (32u - shift));
+}
+
+fn accumulateInferenceProduct(
+  squares: ptr<function, array<u32, 18>>,
+  product: vec2u, shift: u32, subtract: bool
+) {
+  if (product.x == 0u && product.y == 0u) { return; }
+  let parts = shiftInferenceProduct(product, shift % 32u);
+  let firstWord = shift / 32u;
+  var carry = 0u;
+  for (var word = firstWord; word < INFERENCE_SQUARE_WORDS; word++) {
+    if (word >= firstWord + 3u && carry == 0u) { break; }
+    var part = 0u;
+    if (word < firstWord + 3u) { part = parts[word - firstWord]; }
+    let previous = (*squares)[word] | 0u;
+    if (subtract) {
+      let difference = previous - part;
+      (*squares)[word] = difference - carry;
+      carry = select(0u, 1u, previous < part || difference < carry);
+    } else {
+      let sum = previous + part;
+      (*squares)[word] = sum + carry;
+      carry = select(0u, 1u, sum < previous || sum + carry < sum);
+    }
+  }
+}
+
+fn accumulateInferenceResidual(squares: ptr<function, array<u32, 18>>, observed: u32, fitted: u32) {
+  let observedMagnitude = observed & 0x7fffffffu;
+  let fittedMagnitude = fitted & 0x7fffffffu;
+  let left = inferenceSignificand(observedMagnitude);
+  let right = inferenceSignificand(fittedMagnitude);
+  let leftShift = inferenceShift(observedMagnitude);
+  let rightShift = inferenceShift(fittedMagnitude);
+  // Expand (observed - fitted)^2 exactly, including differences with a wide exponent gap.
+  accumulateInferenceProduct(squares, multiplyInferenceSignificands(left, left), 2u * leftShift + 1u, false);
+  accumulateInferenceProduct(squares, multiplyInferenceSignificands(right, right), 2u * rightShift + 1u, false);
+  let sameSign = ((observed ^ fitted) & 0x80000000u) == 0u;
+  accumulateInferenceProduct(squares, multiplyInferenceSignificands(left, right), leftShift + rightShift + 2u, sameSign);
+}
+
+fn inferenceRoundsAbove(
+  squares: ptr<function, array<u32, 18>>, lower: u32, degrees: u32
+) -> bool {
+  // Compare with the exact midpoint between lower and its successor (including infinity).
+  let midpoint = 2u * inferenceSignificand(lower) + 1u;
+  let shift = inferenceShift(lower) + inferenceShift(degrees);
+  let parts = shiftInferenceProduct(
+    multiplyInferenceSignificands(midpoint, inferenceSignificand(degrees)), shift % 32u);
+  let firstWord = shift / 32u;
+  for (var position = INFERENCE_SQUARE_WORDS; position > 0u; position--) {
+    let word = position - 1u;
+    var threshold = 0u;
+    if (word >= firstWord && word < firstWord + 3u) { threshold = parts[word - firstWord]; }
+    if ((*squares)[word] != threshold) { return (*squares)[word] > threshold; }
+  }
+  return (lower & 1u) != 0u;
+}
+
+fn roundInferenceVariance(squares: ptr<function, array<u32, 18>>, degrees: u32) -> f32 {
+  var lower = 0u;
+  var upper = 0x7f800000u;
+  while (lower < upper) {
+    let candidate = lower + (upper - lower) / 2u;
+    if (inferenceRoundsAbove(squares, candidate, degrees)) { lower = candidate + 1u; }
+    else { upper = candidate; }
+  }
+  return bitcast<f32>(lower);
+}`;
 
 /** Propagate every response derivative through the actual selected backfit history. @internal */
 export function createMultiscaleInference<Parameters>(
@@ -85,26 +245,17 @@ destination[destinationOffset + base + ${column}u] = select(getNaN(),numerator /
           {name: 'summary', view: inference.output.summary, type: 'f32', access: 'read_write'},
           {name: 'status', view: inference.output.status, type: 'u32', access: 'read_write'}
         ],
-        declarations: `${GET_NAN_WGSL}\n${IS_FINITE_BITS_WGSL}
-// Rebase before subtraction so even opposite finite float32 extremes produce a finite
-// residual. The bit path prevents Metal from moving the scale past the subtraction or square.
-const INFERENCE_RESIDUAL_SHIFT: u32 = 70u;
-fn scaleInferenceResidualOperand(value: f32) -> f32 {
-  let bits = bitcast<u32>(value);
-  let magnitude = bits & 0x7fffffffu;
-  if (magnitude >= 0x7f800000u) { return value; }
-  // Operands whose scaled value would be subnormal cannot affect the large residual sum.
-  if (magnitude < ((INFERENCE_RESIDUAL_SHIFT + 1u) << 23u)) { return 0.0; }
-  return bitcast<f32>(bits - (INFERENCE_RESIDUAL_SHIFT << 23u));
-}`,
+        declarations: `${GET_NAN_WGSL}\n${IS_FINITE_VALUE_WGSL}\n${INFERENCE_FLOAT_RANGE_WGSL}\n${INFERENCE_VARIANCE_WGSL}`,
         body: `status[statusOffset] = 1u; for (var slot = 0u; slot < 4u; slot++) { summary[summaryOffset + slot] = getNaN(); } var trace = 0.0; var traceSquared = 0.0; var residualSquares = 0.0; var count = 0u;
-var scaleResiduals = false;
+var largeResiduals = false;
+var maximumResidualBits = 0u;
+var maximumTinyOperandBits = 0u;
 for (var focus = 0u; focus < ${rows}u; focus++) {
   let code = codes[codesOffset + focus];
   if (code == 1u) { continue; }
   if (code != 0u) { return; }
   count++;
-  if (!scaleResiduals) {
+  if (!largeResiduals) {
     let observed = response[responseOffset + focus];
     let predicted = fitted[fittedOffset + focus];
     let observedBits = bitcast<u32>(observed);
@@ -113,14 +264,20 @@ for (var focus = 0u; focus < ${rows}u; focus++) {
     let operandMagnitude = max(observedBits & 0x7fffffffu, predictedBits & 0x7fffffffu);
     if (oppositeSigns && operandMagnitude >= 0x7f000000u) {
       // A subtraction of opposite signs can exceed float32 at this magnitude (2^127).
-      scaleResiduals = true;
+      largeResiduals = true;
     } else {
       let residual = observed - predicted;
-      // At most 128 squares of residuals below 2^60 sum to less than 2^127.
-      if ((bitcast<u32>(residual) & 0x7fffffffu) >= 0x5d800000u) {
-        scaleResiduals = true;
+      let residualBits = bitcast<u32>(residual) & 0x7fffffffu;
+      if (residualBits >= INFERENCE_MAXIMUM_NATIVE_TERM_BITS) {
+        largeResiduals = true;
       } else {
         residualSquares += residual * residual;
+        maximumResidualBits = max(maximumResidualBits, residualBits);
+        // Even if subtraction flushes a subnormal, differing stored operands
+        // at this magnitude can be rebased and subtracted in the normal range.
+        if (observedBits != predictedBits && operandMagnitude < 0x0d800000u) {
+          maximumTinyOperandBits = max(maximumTinyOperandBits, operandMagnitude);
+        }
       }
     }
   }
@@ -128,35 +285,37 @@ for (var responseRow = 0u; responseRow < ${rows}u; responseRow++) { var influenc
 let degrees = f32(count) - ${inference.varianceConvention === 'smoother-df' ? '(2.0 * trace - traceSquared)' : 'trace'};
 var variance = getNaN();
 let degreesBits = bitcast<u32>(degrees);
-if (!scaleResiduals) {
+let residualSquareBits = bitcast<u32>(residualSquares);
+let varianceExponent = i32(residualSquareBits >> 23u) - i32(degreesBits >> 23u);
+let residualMagnitude = max(maximumResidualBits, maximumTinyOperandBits);
+let positiveDegrees = degreesBits > 0u && degreesBits < 0x7f800000u;
+if (!largeResiduals && (!positiveDegrees || residualMagnitude == 0u ||
+    (residualSquareBits >= INFERENCE_MINIMUM_NATIVE_SUM_BITS &&
+      degreesBits >= 0x00800000u && degreesBits < 0x7e800000u &&
+      varianceExponent >= -125 && varianceExponent <= 126))) {
   variance = residualSquares / degrees;
-} else if (degreesBits < 0x7f800000u) {
-  // With at most 128 rows, scaling both operands by 2^-70 keeps the sum below 2^125.
-  var scaledSquares = 0.0;
+} else if (positiveDegrees) {
+  // Use exact integer products only outside the ordinary float32 range.
+  var residualWords: array<u32, 18>;
+  var finiteResiduals = true;
   for (var focus = 0u; focus < ${rows}u; focus++) {
     if (codes[codesOffset + focus] != 0u) { continue; }
-    let scaledResidual = scaleInferenceResidualOperand(response[responseOffset + focus]) -
-      scaleInferenceResidualOperand(fitted[fittedOffset + focus]);
-    scaledSquares += scaledResidual * scaledResidual;
+    let observed = bitcast<u32>(response[responseOffset + focus]);
+    let fittedValue = bitcast<u32>(fitted[fittedOffset + focus]);
+    if (observed == fittedValue) { continue; }
+    let magnitude = max(observed & 0x7fffffffu, fittedValue & 0x7fffffffu);
+    if (magnitude >= 0x7f800000u) {
+      finiteResiduals = false;
+      variance = select(inferenceInfinity(), getNaN(), magnitude > 0x7f800000u);
+      break;
+    }
+    accumulateInferenceResidual(&residualWords, observed, fittedValue);
   }
-  if (isFiniteBits(scaledSquares) && scaledSquares > 0.0 && degreesBits < 0x00800000u) {
-    // Dividing a residual square of at least 2^120 by these degrees overflows. WGSL rejects
-    // a constant infinity, so the bit pattern is a runtime value.
-    var infinityBits = 0x7f800000u;
-    variance = bitcast<f32>(infinityBits);
-  } else if (isFiniteBits(scaledSquares) && scaledSquares > 0.0) {
-    // Divide by the significand to avoid a subnormal reciprocal on Metal. In this
-    // branch both the scaled quotient and any representable variance are normal.
-    let degreesSignificand = bitcast<f32>((degreesBits & 0x007fffffu) | 0x3f800000u);
-    let ratioBits = bitcast<u32>(scaledSquares / degreesSignificand);
-    let restoredExponent = i32(ratioBits >> 23u) - (i32(degreesBits >> 23u) - 127) +
-      2 * i32(INFERENCE_RESIDUAL_SHIFT);
-    let exponentBits = u32(min(restoredExponent, 255)) << 23u;
-    let fractionBits = ratioBits & 0x007fffffu;
-    variance = bitcast<f32>(exponentBits | select(fractionBits, 0u, restoredExponent >= 255));
-  }
+  if (finiteResiduals) { variance = roundInferenceVariance(&residualWords, degreesBits); }
+} else if (degreesBits == 0u) {
+  variance = inferenceInfinity();
 }
-summary[summaryOffset] = trace; summary[summaryOffset + 1u] = traceSquared; summary[summaryOffset + 2u] = variance; summary[summaryOffset + 3u] = degrees; status[statusOffset] = select(2u,0u,count > 0u && degrees > 0.0 && variance >= 0.0 && isFiniteBits(variance) && isFiniteBits(traceSquared));`
+summary[summaryOffset] = trace; summary[summaryOffset + 1u] = traceSquared; summary[summaryOffset + 2u] = variance; summary[summaryOffset + 3u] = degrees; status[statusOffset] = select(2u,0u,count > 0u && positiveDegrees && variance >= 0.0 && isFiniteValue(variance) && isFiniteValue(traceSquared));`
       }),
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-full-inference-publish`,
@@ -182,37 +341,47 @@ summary[summaryOffset] = trace; summary[summaryOffset + 1u] = traceSquared; summ
             access: 'read_write'
           }
         ],
-        declarations: GET_NAN_WGSL,
+        declarations: `${GET_NAN_WGSL}\n${INFERENCE_FLOAT_RANGE_WGSL}`,
         body: `let focus = index / ${columns}u; let column = index % ${columns}u; standardErrors[standardErrorsOffset + index] = getNaN(); if (focus == 0u) { effective[effectiveOffset + column] = getNaN(); } if (status[statusOffset] != 0u) { return; }
 if (codes[codesOffset + focus] == 0u) {
   var sum = 0.0;
+  var maximumDerivativeBits = 0u;
   for (var responseRow = 0u; responseRow < ${rows}u; responseRow++) {
     let derivative = smoother[smootherOffset + (focus * ${rows}u + responseRow) * ${columns}u + column];
-    sum += derivative * derivative;
+    let magnitude = bitcast<u32>(derivative) & 0x7fffffffu;
+    maximumDerivativeBits = max(maximumDerivativeBits, magnitude);
+    if (magnitude < INFERENCE_MAXIMUM_NATIVE_TERM_BITS) { sum += derivative * derivative; }
   }
   let variance = summary[summaryOffset + 2u];
-  let sumBits = bitcast<u32>(sum) & 0x7fffffffu;
-  let varianceBits = bitcast<u32>(variance) & 0x7fffffffu;
-  let exponentSum = (sumBits >> 23u) + (varianceBits >> 23u);
-  if (sumBits >= 0x7f800000u) {
-    standardErrors[standardErrorsOffset + index] = sqrt(sum);
-  } else if (exponentSum >= 381u) {
-    // A combined unbiased exponent of 127 (biased sum 381) leaves no exponent headroom, and
-    // Metal folds sqrt(sum) * sqrt(variance) back into sqrt(sum * variance). Both operands are
-    // normal and at least 1 here: take the root of the significand product and restore half the
-    // exponent with integer arithmetic, which the compiler cannot reassociate.
-    let exponentTotal = i32(exponentSum) - 254;
-    let oddExponent = u32(exponentTotal & 1);
-    let sumSignificand = bitcast<f32>((sumBits & 0x007fffffu) | 0x3f800000u);
-    let varianceSignificand = bitcast<f32>(((varianceBits & 0x007fffffu) | 0x3f800000u) + (oddExponent << 23u));
-    let rootBits = bitcast<u32>(sqrt(sumSignificand * varianceSignificand));
-    let restoredExponent = i32(rootBits >> 23u) + (exponentTotal - i32(oddExponent)) / 2;
-    var infinityBits = 0x7f800000u;
-    standardErrors[standardErrorsOffset + index] = bitcast<f32>(
-      select((rootBits & 0x007fffffu) | (u32(min(restoredExponent, 254)) << 23u), infinityBits, restoredExponent >= 255)
-    );
-  } else {
+  let varianceBits = bitcast<u32>(variance);
+  let sumBits = bitcast<u32>(sum);
+  let exponentTotal = i32(sumBits >> 23u) + i32(varianceBits >> 23u) - 254;
+  if (maximumDerivativeBits >= 0x7f800000u) {
+    standardErrors[standardErrorsOffset + index] = sqrt(bitcast<f32>(maximumDerivativeBits));
+  } else if (maximumDerivativeBits == 0u || varianceBits == 0u) {
+    standardErrors[standardErrorsOffset + index] = 0.0;
+  } else if (maximumDerivativeBits < INFERENCE_MAXIMUM_NATIVE_TERM_BITS &&
+      sumBits >= INFERENCE_MINIMUM_NATIVE_SUM_BITS &&
+      varianceBits >= 0x00800000u && exponentTotal >= -126 && exponentTotal <= 126) {
     standardErrors[standardErrorsOffset + index] = sqrt(max(0.0, sum * variance));
+  } else {
+    let scaleExponent = normalizeInferenceMagnitude(maximumDerivativeBits).exponent;
+    var scaledSquares = 0.0;
+    for (var responseRow = 0u; responseRow < ${rows}u; responseRow++) {
+      let derivative = smoother[smootherOffset + (focus * ${rows}u + responseRow) * ${columns}u + column];
+      let scaled = scaleInferenceOperand(derivative, scaleExponent);
+      scaledSquares += scaled * scaled;
+    }
+    // Apply the variance to the normalized sum and take the root before restoring the
+    // combined exponent. The coefficient variance itself need not fit in float32.
+    let normalizedSum = normalizeInferenceMagnitude(bitcast<u32>(scaledSquares));
+    let normalizedVariance = normalizeInferenceMagnitude(varianceBits);
+    let exponent = normalizedSum.exponent + normalizedVariance.exponent;
+    let oddExponent = exponent & 1;
+    let oddFactor = select(1.0, 2.0, oddExponent != 0);
+    let root = sqrt(normalizedSum.significand * normalizedVariance.significand * oddFactor);
+    standardErrors[standardErrorsOffset + index] = restoreInferenceMagnitude(root,
+      scaleExponent + (exponent - oddExponent) / 2);
   }
 }
 if (focus == 0u) { var count = 0.0; for (var row = 0u; row < ${rows}u; row++) { if (codes[codesOffset + row] != 0u) { continue; } var value = 1.0; if (column > 0u) { value = predictors[predictorsOffset + row * ${columns - 1}u + column - 1u]; } count += value * smoother[smootherOffset + (row * ${rows}u + row) * ${columns}u + column]; } effective[effectiveOffset + column] = count; }`

@@ -4,7 +4,7 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
-  GPU_CELL_GEOMETRY_VERTEX_COUNTS,
+  GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT,
   GPUCellGeometry
 } from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-geometry';
 import {GPUCellMeasures} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-measures';
@@ -77,7 +77,7 @@ for (const producer of [
                     graph,
                     `boundaries-${chunk}`,
                     'float32x2',
-                    length * GPU_CELL_GEOMETRY_VERTEX_COUNTS.h3
+                    length * GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT
                   )
                 )
               )

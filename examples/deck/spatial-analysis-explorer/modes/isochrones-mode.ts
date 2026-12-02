@@ -457,7 +457,7 @@ export const isochronesMode: SpatialAnalysisModeDefinition = {
             byFacility: true,
             table: {
               cells: importGraphBuffer(graph, 'table-cells', tableCells, 'uint32x2', nodeCount),
-              counts: importGraphBuffer(graph, 'table-counts', tableCounts, 'uint32', nodeCount),
+              rowCount: importGraphBuffer(graph, 'table-counts', tableCounts, 'uint32', nodeCount),
               status: {
                 count: importGraphBuffer(graph, 'table-count', tableCount, 'uint32', 1),
                 overflow: importGraphBuffer(graph, 'table-overflow', tableOverflow, 'uint32', 1)

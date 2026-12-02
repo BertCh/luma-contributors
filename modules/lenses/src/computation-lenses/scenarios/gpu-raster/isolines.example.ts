@@ -17,7 +17,7 @@ import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 export type IsolinesExampleInput = {
   graph: GPUCommandGraph;
   grid: GPURasterMetadata;
-  /** Elevation with row 0 at the southern edge, as GPUIsolines expects. */
+  /** Elevation in native grid row order. */
   dem: GraphDataView<'float32'>;
   levels: GraphDataView<'float32'>;
   segments: GraphDataView<'float32x4'>;
@@ -33,22 +33,21 @@ export async function runExample(device: Device, input: IsolinesExampleInput) {
   const {graph, grid, dem, levels, segments, segmentLevels, polylines} = input;
   const {count, overflow, polylineOverflow} = input;
   // #region example
-  const [west, north, cell] = [grid.affine[2], grid.affine[5], grid.affine[0]];
-  const south = north - grid.height * cell;
-  const extent = [west, south, west + grid.width * cell, north] as const; // UTM 10N metres
+  const west = grid.affine[2];
+  const south = grid.affine[5] + grid.height * grid.affine[4]; // UTM 10N metres
   const parameters = new GPUParameterBuffer(device, {
     id: 'isolines-parameters',
     format: 'float32',
     length: GPU_ISOLINES_PARAMETER_LENGTH,
     values: getGPUIsolinesParameterValues(
-      {levelCount: 7, extent, localOrigin: [west, south]}, // vertices relative to the corner
+      {levelCount: 7, localOrigin: [west, south]}, // vertices relative to the corner
       grid
     )
   });
   graph.add(
     new GPUIsolines({
       grid,
-      values: dem, // elevation in metres, row 0 at the southern edge
+      values: dem, // elevation in metres
       levels, // 1100, 1200, ... 1700 m
       parameters: parameters.importToGraph(graph),
       output: {segments, segmentLevels, polylines, status: {count, overflow, polylineOverflow}}

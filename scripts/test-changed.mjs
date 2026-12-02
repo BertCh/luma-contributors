@@ -21,7 +21,7 @@ import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {stripVTControlCharacters} from 'node:util';
-import {isCodeFile} from './test-selection/graph.mjs';
+import {equalExportSignatures, isCodeFile, listExportSignature} from './test-selection/graph.mjs';
 import {
   acquireHeadlessLock,
   CLEAR_STALE_LOCK_COMMAND,
@@ -389,8 +389,8 @@ function discoverChanges(root, options) {
   };
 }
 
-function addExportChanges(root, base, changed, listExportNames, trackedPaths) {
-  if (typeof listExportNames !== 'function') return changed;
+function addExportChanges(root, base, changed, readExportSignature, trackedPaths) {
+  if (typeof readExportSignature !== 'function') return changed;
   const explicit = base.mode === 'files';
   return changed.map(change => {
     const {path, status, previousPath, outsideRepository} = change;
@@ -417,9 +417,8 @@ function addExportChanges(root, base, changed, listExportNames, trackedPaths) {
       // A tracked file can have no entry in the baseline, for example a staged addition.
       oldText = '';
     }
-    const previousExportNames = [...new Set(listExportNames(oldText, previousPath ?? path))].sort(
-      comparePaths
-    );
+    const before = readExportSignature(oldText, previousPath ?? path);
+    const previousExportNames = [...before.keys()].sort(comparePaths);
     if (status === 'D') return {...change, exportsChanged: true, previousExportNames};
     let newText;
     try {
@@ -430,10 +429,7 @@ function addExportChanges(root, base, changed, listExportNames, trackedPaths) {
     } catch {
       return change;
     }
-    const newNames = new Set(listExportNames(newText, path));
-    const exportsChanged =
-      previousExportNames.length !== newNames.size ||
-      previousExportNames.some(name => !newNames.has(name));
+    const exportsChanged = !equalExportSignatures(before, readExportSignature(newText, path));
     return {...change, exportsChanged, previousExportNames};
   });
 }
@@ -560,7 +556,16 @@ async function loadSelector(root, {override, selectorPath, rulesPath}, base, cha
     !override || ((base.head || base.mode === 'files') && existsSync(graphPath))
       ? await import(pathToFileURL(graphPath).href)
       : {};
-  const {listExportNames} = graphModule;
+  let readExportSignature = graphModule.listExportSignature;
+  if (!readExportSignature && graphModule.listExportNames) {
+    // A selector override may still provide the names-only reader.
+    readExportSignature = (text, path) => {
+      const signature = listExportSignature(text, path);
+      return new Map(
+        graphModule.listExportNames(text, path).map(name => [name, signature.get(name) ?? 'static'])
+      );
+    };
+  }
 
   const selector = await import(pathToFileURL(selectorPath).href);
   const loadDependencyGraph = override
@@ -589,7 +594,7 @@ async function loadSelector(root, {override, selectorPath, rulesPath}, base, cha
   return {
     source: override ? 'override' : 'library',
     selectTests: selector.selectTests,
-    listExportNames,
+    readExportSignature,
     rules,
     graph
   };
@@ -780,13 +785,16 @@ export async function buildPlan(options, environment = process.env) {
       source,
       selectTests,
       graph,
-      listExportNames,
+      readExportSignature,
       rules = {}
     } = await loadSelector(root, selectionFiles, base, changed);
-    const readExportNames =
-      listExportNames ??
-      (trackedPaths ? (await import('./test-selection/graph.mjs')).listExportNames : undefined);
-    changed = addExportChanges(root, base, changed, readExportNames, trackedPaths);
+    changed = addExportChanges(
+      root,
+      base,
+      changed,
+      readExportSignature ?? (trackedPaths ? listExportSignature : undefined),
+      trackedPaths
+    );
     selectionSource = source;
     const slowFiles = new Set(PROJECTS.flatMap(project => [...getSlowFiles(root, project)]));
     selection = await selectTests({

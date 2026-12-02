@@ -11,7 +11,7 @@ export const parameters: GpuSceneParameter[] = [
     max: 5,
     step: 1,
     default: 0,
-    options: ['means', 'maximums', 'minimums', 'sums', 'standardDeviations', 'valueCounts']
+    options: ['mean', 'maximum', 'minimum', 'sum', 'standardDeviation', 'validCount']
   },
   {id: 'gridWidth', label: 'grid.width', min: 16, max: 120, step: 4, default: 48, unit: 'cells'}
 ];

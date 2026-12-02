@@ -187,7 +187,7 @@ it('COMMON-W3 RT-137 W3-03 raster loss suppresses joins and zonal reductions, th
           zoneCapacity: 1,
           producerOverflow,
           values: {id: `band-${index}`, format: 'float32', storage: {kind: 'buffer', values}},
-          output: {cellCounts: count.view, status: {incomplete: loss.view}}
+          output: {cellCount: count.view, status: {incomplete: loss.view}}
         })
       );
       return {count, loss};

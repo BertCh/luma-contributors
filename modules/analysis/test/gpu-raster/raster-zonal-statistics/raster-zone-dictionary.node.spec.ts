@@ -27,7 +27,7 @@ it('maps sparse uint32 zones without per-row shader variants and rejects malform
       zoneCapacity: 3,
       zoneDictionary: view('uint32', 3),
       output: {
-        cellCounts: view('uint32', 3),
+        cellCount: view('uint32', 3),
         sourceZoneIds: view('uint32', 3),
         denseZoneRows: view('uint32', 3),
         status: {invalidCount: view('uint32', 1)}
@@ -60,7 +60,7 @@ it('maps sparse uint32 zones without per-row shader variants and rejects malform
         zoneCapacity: 3,
         zoneDictionary: view('uint32', 2),
         output: {
-          cellCounts: view('uint32', 3),
+          cellCount: view('uint32', 3),
           sourceZoneIds: view('uint32', 3),
           denseZoneRows: view('uint32', 3),
           status: {invalidCount: view('uint32', 1)}
@@ -93,7 +93,7 @@ it('preflights nested sparse-zone analysis before mapping allocations and accept
       zoneCapacity: 3,
       zoneDictionary: graph.createDataView(dictionaryBuffer, {format: 'uint32', length: 3}),
       output: {
-        cellCounts: outputView(0, 3),
+        cellCount: outputView(0, 3),
         sourceZoneIds: outputView(12, 3),
         denseZoneRows: outputView(256, 3),
         status: {invalidCount: outputView(512, 1)}

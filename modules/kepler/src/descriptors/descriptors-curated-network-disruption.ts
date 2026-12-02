@@ -25,7 +25,7 @@ const NETWORK_FIELDS: readonly KeplerOperationFieldDescriptor[] = [
     label: 'Forward routing cost',
     accepts: ['number', 'integer'],
     measurement: ['amount'],
-    required: {whenParameter: 'costMode', equals: ['property']},
+    required: {parameter: 'costMode', equals: ['property']},
     parameter: 'forwardCostProperty'
   },
   {

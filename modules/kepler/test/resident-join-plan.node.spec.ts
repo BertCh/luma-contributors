@@ -30,16 +30,39 @@ const rightKeys = ['a', 'b', null, 'a', 'x', 'b', '', 'c'];
 const leftAmounts = [1, 2, 3, 4, 5, 6, 7, 8];
 const rightWeights = [10, 20, 30, 40, 50, 60, 70, 80];
 
-const fieldsFor = (key: string, value: string): DatasetOpsTable['fields'] => [
-  {name: key, type: 'string', analyzerType: 'STRING', fieldIdx: 0, id: key, format: ''},
-  {name: value, type: 'real', analyzerType: 'FLOAT', fieldIdx: 1, id: value, format: ''}
+const fieldsFor = (
+  key: string,
+  value: string,
+  keys: readonly unknown[],
+  values: readonly number[]
+): DatasetOpsTable['fields'] => [
+  {
+    name: key,
+    displayName: key,
+    type: 'string',
+    analyzerType: 'STRING',
+    fieldIdx: 0,
+    id: key,
+    format: '',
+    valueAccessor: ({index}) => keys[index]
+  },
+  {
+    name: value,
+    displayName: value,
+    type: 'real',
+    analyzerType: 'FLOAT',
+    fieldIdx: 1,
+    id: value,
+    format: '',
+    valueAccessor: ({index}) => values[index]
+  }
 ];
 function table(id: string, keys: unknown[], values: number[], key: string, value: string) {
   return {
     id,
     label: id === 'right' ? 'Right data' : 'Left data',
     color: [1, 2, 3],
-    fields: fieldsFor(key, value),
+    fields: fieldsFor(key, value, keys, values),
     dataContainer: new RowDataContainer({rows: keys.map((k, index) => [k, values[index]])})
   } as unknown as DatasetOpsTable;
 }
@@ -63,7 +86,10 @@ function metadata(
     label,
     revision: 1,
     rowCount,
-    fields: fieldsFor(key, value),
+    fields: [
+      {name: key, type: 'string', analyzerType: 'STRING'},
+      {name: value, type: 'real', analyzerType: 'FLOAT'}
+    ],
     columns: {[key]: {format: 'uint32'}, [value]: {format: 'float32'}},
     dictionaries: {[key]: {values: labels, ordered: false}},
     nullCounts: {}

@@ -463,7 +463,7 @@ async function runZonalStatistics(
       features: {...polygons, ...capacities},
       positions: points.positions,
       output: {
-        counts: counts.view,
+        pointCount: counts.view,
         candidateTruncated: truncated.view,
         status: {overflow: overflow.view, candidateOverflow: candidateOverflow.view}
       }
@@ -616,14 +616,14 @@ it('join consumers reject a candidateTruncated view of the wrong shape', async (
       new GPUZonalStatistics({
         features: {...polygons, candidateCapacity: 16},
         positions: points.positions,
-        output: {counts: counts.view, candidateTruncated: shortFlags}
+        output: {pointCount: counts.view, candidateTruncated: shortFlags}
       })
   ).toThrow(/^zonal-statistics output\.candidateTruncated needs one row per point \(4\)/);
   expect(
     () =>
       new GPUZonalStatistics({
         features: {kind: 'feature-rows', pointFeatureRows: pointRows, featureCount: 4},
-        output: {counts: counts.view, candidateTruncated: fixture.output('flags', 4).view}
+        output: {pointCount: counts.view, candidateTruncated: fixture.output('flags', 4).view}
       })
   ).toThrow(/^zonal-statistics output\.candidateTruncated needs features\.kind 'polygons'/);
   const distance = new GPUParameterBuffer(device, {

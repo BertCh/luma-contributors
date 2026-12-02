@@ -36,6 +36,7 @@ it('passes coverage validity and both readable loss views to zonal statistics', 
   const candidateOverflow = {id: 'coverage-capacity'};
   const precisionCullCount = {id: 'graph-owned-coverage-precision'};
   const incomplete = {id: 'zonal-incomplete'};
+  const opacityMeans = {id: 'opacity-means'};
   const opacity = {id: 'opacity'};
   const validity = {id: 'validity'};
   const grid = {width: 1, height: 1};
@@ -55,7 +56,7 @@ it('passes coverage validity and both readable loss views to zonal statistics', 
       grid,
       zones: {},
       zoneCapacity: 1,
-      opacityMeans: {},
+      opacityMeans,
       incomplete
     },
     {
@@ -81,7 +82,7 @@ it('passes coverage validity and both readable loss views to zonal statistics', 
     expect.objectContaining({
       values: makeBand.mock.results[0]?.value,
       incompleteSources: [candidateOverflow, precisionCullCount],
-      output: expect.objectContaining({status: {incomplete}})
+      output: {mean: opacityMeans, status: {incomplete}}
     })
   );
 });

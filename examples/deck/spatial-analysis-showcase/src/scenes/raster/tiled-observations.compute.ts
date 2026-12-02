@@ -783,7 +783,7 @@ export async function createTiledObservations(
       };
       const interpolationMethod = options.resampling === 'nearest' ? 'nearest' : 'bilinear';
       const interpolationNoDataPolicy =
-        options.resampling === 'bilinear-strict' ? 'strict' : 'renormalize';
+        options.resampling === 'bilinear-strict' ? 'propagate' : 'renormalize';
       graph.add(
         resources.track(
           new GPURasterTileReprojection({

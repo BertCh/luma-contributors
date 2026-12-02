@@ -128,6 +128,7 @@ for (const name of names.filter(name => name.includes('lic-modes'))) {
   );
   for (const scene of fixture.cases)
     it(`CPU mirror diagnostic, not GPU evidence: ${scene.name}`, () => {
+      const {settings, grid} = decodeSavedLICSettings(scene.settings, scene.width, scene.height);
       const actual = convolveLineIntegralOnCPU(
         {
           width: scene.fieldWidth,
@@ -137,7 +138,7 @@ for (const name of names.filter(name => name.includes('lic-modes'))) {
         scene.width,
         scene.height,
         scene.stepCount,
-        getGPULineIntegralConvolutionParameterValues(decodeSavedLICSettings(scene.settings)),
+        getGPULineIntegralConvolutionParameterValues(settings, grid),
         19
       );
       compareLICMode(scene, actual.values, 'CPU diagnostic/');

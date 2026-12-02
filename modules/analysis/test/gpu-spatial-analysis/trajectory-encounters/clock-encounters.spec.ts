@@ -317,3 +317,109 @@ it('addClockEncounters with Int64 word timestamps matches float32 timestamps', a
   expect(wordRun.partners).toEqual(floatRun.partners);
   device.destroy?.();
 });
+
+it('keeps source timestamps and pair results intact across two clock encodings', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  const buffers: Buffer[] = [];
+  const use = (buffer: Buffer) => {
+    buffers.push(buffer);
+    return buffer;
+  };
+  const values = Float32Array.of(10, 13, 10, 13);
+  const bucketTimesOffset = device.limits.minStorageBufferOffsetAlignment;
+  const timeBuffer = use(createOutputBuffer(device, bucketTimesOffset / 4 + 4));
+  timeBuffer.write(values);
+  const timestamps = importGraphBuffer(graph, 'times', timeBuffer, 'float32', 4);
+  const bucketTimes = graph.createDataView(timestamps.buffer, {
+    format: 'float32',
+    byteOffset: bucketTimesOffset,
+    length: 4
+  });
+  const countBuffer = use(createOutputBuffer(device, 1));
+  const bucketCountsBuffer = use(createOutputBuffer(device, 1));
+  const firstTimesBuffer = use(createOutputBuffer(device, 1));
+  const count = importGraphBuffer(graph, 'pair-count', countBuffer, 'uint32', 1);
+  const bucketCounts = importGraphBuffer(
+    graph,
+    'pair-bucket-counts',
+    bucketCountsBuffer,
+    'uint32',
+    1
+  );
+  const status = (name: string) =>
+    importGraphBuffer(graph, name, use(createOutputBuffer(device, 1)), 'uint32', 1);
+  const positions = importGraphBuffer(
+    graph,
+    'positions',
+    use(createInputBuffer(device, new Float32Array(8))),
+    'float32x2',
+    4
+  );
+  const trackOffsets = importGraphBuffer(
+    graph,
+    'offsets',
+    use(createInputBuffer(device, Uint32Array.of(0, 2, 4))),
+    'uint32',
+    3
+  );
+  const distance = importGraphBuffer(
+    graph,
+    'distance',
+    use(createInputBuffer(device, Float32Array.of(1))),
+    'float32',
+    1
+  );
+  const clock = new GPUParameterBuffer(device, {
+    id: 'reuse-clock',
+    format: 'float32',
+    length: GPU_TRAJECTORY_CLOCK_PARAMETER_LENGTH
+  });
+  try {
+    clock.write(getGPUTrajectoryClockParameterValues({start: 10, step: 1}));
+    const props = {
+      positions,
+      timestamps,
+      trackOffsets,
+      clock: clock.importToGraph(graph),
+      distance,
+      bucketCount: 4,
+      cellSize: 4,
+      hitCapacity: 32,
+      bounds: [-2, -2, 2, 2] as const,
+      output: {
+        pairs: {
+          ids: status('pair-ids'),
+          status: {count, overflow: status('pair-overflow')},
+          bucketCounts,
+          firstBuckets: status('first-buckets'),
+          firstTimes: importGraphBuffer(graph, 'first-times', firstTimesBuffer, 'float32', 1)
+        },
+        status: {candidateOverflow: status('candidate-overflow')}
+      }
+    };
+    expect(() =>
+      addClockEncounters(graph, {...props, output: {...props.output, bucketTimes: timestamps}})
+    ).toThrow(/bucketTimes.*timestamps|timestamps.*bucketTimes/);
+    addClockEncounters(graph, {...props, output: {...props.output, bucketTimes}});
+    const compiled = graph.compile();
+    try {
+      for (let encoding = 0; encoding < 2; encoding++) {
+        submitGraph(device, compiled, undefined);
+        expect(await readFloat32(timeBuffer, 4)).toEqual([10, 13, 10, 13]);
+        expect((await readFloat32(timeBuffer, bucketTimesOffset / 4 + 4)).slice(-4)).toEqual([
+          0, 1, 2, 3
+        ]);
+        expect(await readUint32(countBuffer, 1)).toEqual([1]);
+        expect(await readUint32(bucketCountsBuffer, 1)).toEqual([4]);
+        expect(await readFloat32(firstTimesBuffer, 1)).toEqual([0]);
+      }
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    clock.destroy();
+    for (const buffer of buffers) buffer.destroy();
+  }
+});

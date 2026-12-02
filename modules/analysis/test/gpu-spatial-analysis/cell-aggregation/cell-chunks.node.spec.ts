@@ -67,11 +67,11 @@ function createRows(graph: GPUCommandGraph, lengths = [3, 257, 771], withOffsets
 function createTable(graph: GPUCommandGraph, capacity = 16) {
   return {
     cells: createTransientView(graph, `cells-${serial++}`, 'uint32x2', capacity),
-    counts: createTransientView(graph, `counts-${serial++}`, 'uint32', capacity),
-    sums: createTransientView(graph, `sums-${serial++}`, 'uint32x2', capacity),
-    sumValues: createTransientView(graph, `sum-values-${serial++}`, 'float32', capacity),
-    minimums: createTransientView(graph, `minimums-${serial++}`, 'float32', capacity),
-    maximums: createTransientView(graph, `maximums-${serial++}`, 'float32', capacity),
+    rowCount: createTransientView(graph, `counts-${serial++}`, 'uint32', capacity),
+    fixedPointSum: createTransientView(graph, `sums-${serial++}`, 'uint32x2', capacity),
+    sum: createTransientView(graph, `sum-values-${serial++}`, 'float32', capacity),
+    minimum: createTransientView(graph, `minimums-${serial++}`, 'float32', capacity),
+    maximum: createTransientView(graph, `maximums-${serial++}`, 'float32', capacity),
     status: {
       count: createTransientView(graph, `count-${serial++}`, 'uint32', 1),
       overflow: createTransientView(graph, `overflow-${serial++}`, 'uint32', 1),
@@ -544,10 +544,10 @@ it('a pyramid checks late output bindings before level slots and missing columns
   const rows = createRows(graph);
   const first = createTable(graph);
   const {
-    sums: _sums,
-    minimums: _minimums,
-    maximums: _maximums,
-    sumValues: _sumValues,
+    fixedPointSum: _sums,
+    minimum: _minimums,
+    maximum: _maximums,
+    sum: _sumValues,
     ...withoutIntermediateColumns
   } = first;
   const last = createTable(graph);
@@ -660,14 +660,14 @@ it('aggregation fields, extra counts and separate pyramid levels cannot overlap'
   const table = createTable(graph);
   const props = {...rows, family: 'quadbin' as const, resolution: 26};
   expect(
-    () => new GPUCellAggregation({...props, output: {...table, counts: table.status.count}})
+    () => new GPUCellAggregation({...props, output: {...table, rowCount: table.status.count}})
   ).toThrow(/same length/);
-  const overlappingCounts = graph.createDataView(table.sums.buffer, {
+  const overlappingCounts = graph.createDataView(table.fixedPointSum.buffer, {
     format: 'uint32',
     length: table.cells.length
   });
   expect(
-    () => new GPUCellAggregation({...props, output: {...table, counts: overlappingCounts}})
+    () => new GPUCellAggregation({...props, output: {...table, rowCount: overlappingCounts}})
   ).toThrow(/must not overlap/);
   expect(() =>
     createCellAggregation({...props, output: table, extraCounts: [table.status.count]})

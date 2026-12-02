@@ -17,7 +17,11 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {CLOSEST_APPROACH_FIXTURE, computeClosestApproachOracle} from './closest-approach-oracle';
 import {getTimestampSourceWGSL} from '../../../src/gpu-spatial-analysis/trajectory-analysis/trajectory-common';
-import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createWGSLKernelNode,
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU
@@ -86,6 +90,169 @@ function createProps(
     ...overrides
   };
 }
+
+// Lead rule of 2026-12-02 (round 5): an unsupported accessor is ignored without being read, as at
+// bed78b077 (roadmap row "Accessor-mutating callers").
+it.each([
+  'own',
+  'inherited'
+] as const)('rejects %s complete destinations on both closest-approach status objects', kind => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    for (const pairStatus of [false, true]) {
+      const props = createProps(graph, 2, {id: 'closest-status'});
+      const status = pairStatus ? props.output.pairs.status : props.output.status;
+      const complete = createTransientView(graph, `complete-${pairStatus}`, 'uint32', 1);
+      const path = pairStatus ? 'output.pairs.status' : 'output.status';
+      if (kind === 'inherited') {
+        Object.setPrototypeOf(status, {complete});
+      } else {
+        Object.assign(status, {complete});
+      }
+      expect(() => new GPUTrajectoryClosestApproach(props)).toThrow(
+        `closest-status ${path}.complete has no writer`
+      );
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('ignores metadata strings on closest-approach status objects', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const props = createProps(new GPUCommandGraph(device), 2);
+    Object.assign(props.output.status, {complete: 'main status label'});
+    Object.assign(props.output.pairs.status, {complete: 'pair status label'});
+    const {output} = new GPUTrajectoryClosestApproach(props).props;
+    expect(output.status.entryOverflow).toBe(props.output.status.entryOverflow);
+    expect(output.pairs.status.count).toBe(props.output.pairs.status.count);
+    expect(output.status).not.toHaveProperty('complete');
+    expect(output.pairs.status).not.toHaveProperty('complete');
+  } finally {
+    device.destroy();
+  }
+});
+
+it('reports a missing closest-approach status object at construction', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const props = createProps(new GPUCommandGraph(device), 2, {id: 'closest-required'});
+    const {pairs, status} = props.output;
+    for (const [path, output] of [
+      ['output.pairs.status', {pairs: {...pairs, status: undefined!}, status}],
+      ['output.status', {pairs, status: undefined!}]
+    ] as const) {
+      expect(() => new GPUTrajectoryClosestApproach({...props, output})).toThrow(
+        expect.objectContaining({
+          name: 'AnalysisValidationError',
+          message: expect.stringContaining(`closest-required ${path} `)
+        })
+      );
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  ['outer', 'entryOverflow', true],
+  ['outer', 'hitOverflow', true],
+  ['outer', 'candidateOverflow', false],
+  ['pairs', 'count', true],
+  ['pairs', 'overflow', true],
+  ['pairs', 'candidateOverflow', false],
+  ['pairs', 'requiredCount', false]
+] as const)('requires a single uint32 row for %s status.%s', (group, field, required) => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const props = createProps(graph, 2, {id: 'closest-scalar'});
+    const {pairs, status} = props.output;
+    const path = group === 'pairs' ? 'output.pairs.status' : 'output.status';
+    const construct = (scalar: unknown) =>
+      new GPUTrajectoryClosestApproach({
+        ...props,
+        output:
+          group === 'pairs'
+            ? {status, pairs: {...pairs, status: {...pairs.status, [field]: scalar}}}
+            : {pairs, status: {...status, [field]: scalar}}
+      });
+    for (const scalar of [
+      createTransientView(graph, 'zero-rows', 'uint32', 0),
+      createTransientView(graph, 'two-rows', 'uint32', 2),
+      createTransientView(graph, 'float-row', 'float32', 1),
+      ...(required ? [undefined] : [])
+    ]) {
+      expect(() => construct(scalar)).toThrow(
+        expect.objectContaining({
+          name: 'AnalysisValidationError',
+          message: `closest-scalar ${path}.${field} must contain exactly one uint32 row`
+        })
+      );
+    }
+    const valid = createTransientView(graph, 'valid-row', 'uint32', 1);
+    expect(() => construct(valid).getCommandNodes(graph)).not.toThrow();
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  'count',
+  'overflow',
+  'candidateOverflow',
+  'requiredCount'
+] as const)('rejects the outer candidate flag sharing a publish buffer with pair %s', field => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const props = createProps(graph, 2, {id: 'closest-publish-alias'});
+    const packed = createTransientView(graph, 'candidate-and-pair-status', 'uint32', 65);
+    props.output.status.candidateOverflow = graph.createDataView(packed.buffer, {
+      format: 'uint32',
+      length: 1
+    });
+    props.output.pairs.status.candidateOverflow = createTransientView(
+      graph,
+      'pair-candidate',
+      'uint32',
+      1
+    );
+    props.output.pairs.status[field] = graph.createDataView(packed.buffer, {
+      format: 'uint32',
+      length: 1,
+      byteOffset: 256
+    });
+    expect(() => new GPUTrajectoryClosestApproach(props)).toThrow(
+      `closest-publish-alias output.pairs.status.${field} must not share a buffer with read-only output.status.candidateOverflow in one dispatch`
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('accepts adjacent outer and pair status words when publication does not read the outer flag', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const props = createProps(graph, 2);
+    const packed = createTransientView(graph, 'candidate-and-count', 'uint32', 2);
+    props.output.status.candidateOverflow = graph.createDataView(packed.buffer, {
+      format: 'uint32',
+      length: 1
+    });
+    props.output.pairs.status.count = graph.createDataView(packed.buffer, {
+      format: 'uint32',
+      length: 1,
+      byteOffset: 4
+    });
+    expect(() => new GPUTrajectoryClosestApproach(props).getCommandNodes(graph)).not.toThrow();
+  } finally {
+    device.destroy();
+  }
+});
 
 it('GPUTrajectoryClosestApproach declares parseable kernels within the core limits', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
@@ -221,4 +388,109 @@ it('GPUTrajectoryClosestApproach validates its distance frame', () => {
     () => new GPUTrajectoryClosestApproach({...props, spatialContext: DISTANCE_FRAME})
   ).not.toThrow();
   device.destroy();
+});
+
+it('rejects maximumGap with no logical rows over a valid backing word', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const backing = createTransientView(graph, 'gap-word', 'float32', 1);
+    const maximumGap = graph.createDataView(backing.buffer, {format: 'float32', length: 0});
+    expect(() => new GPUTrajectoryClosestApproach(createProps(graph, 2, {maximumGap}))).toThrow(
+      /maximumGap must contain at least one row/
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('reports entry overflow when the clamped x span crosses the signed limit', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const props = createProps(graph, 2, {
+      positions: createTransientView(graph, 'span-positions', 'float32x2', 4),
+      timestamps: createTransientView(graph, 'span-times', 'float32', 4),
+      cellSize: 1,
+      timeCellSize: 4,
+      mask: undefined
+    });
+    const nodes = new GPUTrajectoryClosestApproach(props).getCommandNodes(graph);
+    const memory = createCPUGraphMemory();
+    // The interpreter does not consistently wrap vector i32 arithmetic. Reproduce the old
+    // signed-subtraction defect explicitly, then check the corrected shader's status publication.
+    const extent = ((2 ** 30 - -(2 ** 30)) | 0) + 1;
+    expect(Math.fround(extent) * 2150 * 2).toBeLessThan(0);
+    memory.write(props.positions, Float32Array.of(-(2 ** 30), 0, 2 ** 30, 0, 0, 0, 0, 0));
+    memory.write(props.timestamps, Float32Array.of(0, 1, 0, 1));
+    memory.write(props.trackOffsets, Uint32Array.of(0, 2, 4));
+    memory.write(props.distance, Float32Array.of(1));
+    executeCommandNodesOnCPU(
+      nodes.filter(node =>
+        ['segments', 'status'].some(stage => node.id === `trajectory-closest-approach-${stage}`)
+      ),
+      memory
+    );
+    expect(memory.readUint32(props.output.status.entryOverflow)[0]).toBe(1);
+    expect(memory.readUint32(props.output.status.hitOverflow)[0]).toBe(0);
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  {endX: 4095.5, endY: 0.5, endTime: 2, expectedCount: 4096},
+  {endX: 4096.5, endY: 0.5, endTime: 2, expectedCount: 0},
+  {endX: 64.5, endY: 63.5, endTime: 2, expectedCount: 0},
+  {endX: 2047.5, endY: 0.5, endTime: 9, expectedCount: 0}
+])('checks and emits inclusive extents for $endX, $endY, $endTime', ({
+  endX,
+  endY,
+  endTime,
+  expectedCount
+}) => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    recordWGSLKernelNodes(graph);
+    const props = createProps(graph, 2, {
+      id: 'cell-limit',
+      positions: createTransientView(graph, 'limit-positions', 'float32x2', 3),
+      timestamps: createTransientView(graph, 'limit-times', 'float32', 3),
+      entryCapacity: 4096,
+      cellSize: 1,
+      timeCellSize: 4,
+      mask: undefined
+    });
+    const nodes = new GPUTrajectoryClosestApproach(props).getCommandNodes(graph);
+    const memory = createCPUGraphMemory();
+    memory.write(props.positions, Float32Array.of(0.5, 0.5, 0.5, 0.5, endX, endY));
+    memory.write(props.timestamps, Float32Array.of(0, 1, endTime));
+    memory.write(props.trackOffsets, Uint32Array.of(0, 1, 3));
+    memory.write(props.distance, Float32Array.of(0));
+    executeCommandNodesOnCPU(
+      nodes.filter(node => node.id === 'cell-limit-segments' || node.id === 'cell-limit-status'),
+      memory
+    );
+    const segments = getWGSLKernelNodeRecord(graph, 'cell-limit-segments')!;
+    const counts = segments.bindings.find(binding => binding.name === 'segmentCounts')!.view;
+    expect(Array.from(memory.readUint32(counts))).toEqual([0, expectedCount, 0]);
+    expect(memory.readUint32(props.output.status.entryOverflow)[0]).toBe(
+      expectedCount === 0 ? 1 : 0
+    );
+    if (expectedCount > 0) {
+      // The sole nonempty segment has an exclusive prefix of zero.
+      executeCommandNodesOnCPU(
+        nodes.filter(node => node.id === 'cell-limit-entries'),
+        memory
+      );
+      const entries = getWGSLKernelNodeRecord(graph, 'cell-limit-entries')!;
+      const records = entries.bindings.find(binding => binding.name === 'entryRecords')!.view;
+      const words = memory.readUint32(records);
+      expect(Array.from(words.slice(0, 4))).toEqual([1, 0, 0, 0]);
+      expect(Array.from(words.slice(-4))).toEqual([1, 4095, 0, 0]);
+    }
+  } finally {
+    device.destroy();
+  }
 });

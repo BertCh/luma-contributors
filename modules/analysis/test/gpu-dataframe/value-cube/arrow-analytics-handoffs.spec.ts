@@ -96,11 +96,11 @@ it('UDF-02 nullable Arrow measures retain COUNT(*) and independent finite group 
             )
           ),
           statistics: ['count', 'mean'] as const,
-          output: {counts: output.count.view, means: output.mean.view}
+          output: {validCount: output.count.view, mean: output.mean.view}
         })),
         output: {
           keys: outputKeys.view,
-          counts: groupCounts.view,
+          rowCount: groupCounts.view,
           status: {count: groupCount.view, overflow: overflow.view}
         }
       })

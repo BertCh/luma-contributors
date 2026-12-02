@@ -12,7 +12,10 @@ import {
 } from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {GPUIsolines} from '../../../src/raster-analysis/isolines/gpu-isolines';
-import {getGPUIsolinesParameterValues} from '../../../src/raster-analysis/isolines/isolines-parameters';
+import {
+  getGPUIsolinesParameterValues,
+  GPU_ISOLINES_PARAMETER_LENGTH
+} from '../../../src/raster-analysis/isolines/isolines-parameters';
 import {
   createInputBuffer,
   createOutputBuffer,
@@ -21,6 +24,7 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {
+  makeContourTestGrid,
   computeIsolinesOnCPU,
   getPolylineVertices,
   stitchIsolinesOnCPU,
@@ -53,7 +57,7 @@ function createHarness(device: Device, options: HarnessOptions) {
   const parameterBuffer = new GPUParameterBuffer(device, {
     id: 'isolines-parameters',
     format: 'float32',
-    length: 8
+    length: GPU_ISOLINES_PARAMETER_LENGTH
   });
   const buffers = {
     segments: createOutputBuffer(device, 4 * capacity),
@@ -166,10 +170,9 @@ function createHarness(device: Device, options: HarnessOptions) {
         getGPUIsolinesParameterValues(
           {
             levelCount,
-            extent: scene.extent,
             localOrigin
           },
-          grid
+          makeContourTestGrid(grid, scene.extent)
         )
       );
       submitGraph(device, compiled, undefined);

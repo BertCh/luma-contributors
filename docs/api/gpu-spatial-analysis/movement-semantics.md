@@ -92,6 +92,9 @@ Compact candidate-status words on trajectory metrics stops and trajectory segmen
 too. They must be separate from input `trackOffsets` and the other output words; publication
 must never alter the trajectory used by the next submission.
 
+Planar trajectory metrics rescale very large or very small step displacements before squaring the
+components. This avoids overflow or underflow in the squared length when computing distance and speed.
+
 Unlike a per-step speed test, one parked stop stays one stop under GPS jitter: the window restarts
 only when a fix leaves `distanceThreshold` of its anchor. The cost is `N * min(maximumSearchRows,
 L)` distance tests for stays of `L` rows, so 1 Hz data parked for a long time needs a cap of at least
@@ -329,6 +332,10 @@ strictly, using the exact product of the encoded duration and bound, without a r
 quotient or product. A requested `output.predictedModes` on a supplied-`modes` run receives
 `0xffffffff` in every capacity row; the supplied IDs still determine the split.
 
+Modal split accepts an optional irregular `temporalContext` that matches its timestamp format.
+Use `float32-relative` for `float32`, or `int64-words` for `uint32x2`. Both operation forms
+default to `timestampFormat: 'float32'`.
+
 {/* lens:GPUModalSplit */}
 
 ## Cleaning
@@ -341,8 +348,10 @@ more than the limit into it and falls by more than the limit after the step out 
 accelerations on either side of the two fast steps; the one between them is near zero), so a
 sustained jump flags no row. At a track end the missing side is waived. A single pass; two
 consecutive displaced fixes are not caught (the step between them is slow), unlike
-`movingpandas.OutlierCleaner`, which compares each fix to the last kept one. `addTrackQualityRecipe` applies the same rule with `speedOutlierMode: 'point-centred'`;
-its default remains `'step'`.
+`movingpandas.OutlierCleaner`, which compares each fix to the last kept one. `addTrackQualityRecipe`
+also defaults to `speedOutlierMode: 'point-centred'`. Its endpoint rule checks the sole step and
+suppresses the endpoint flag if the next step inward also fails. Use `speedOutlierMode: 'step'` to
+audit arriving segments. See [network movement coverage](../gpu-network/network-movement-coverage.md).
 
 {/* lens:GPUTrajectoryOutlierFlags */}
 
@@ -368,7 +377,8 @@ Parameter-buffer settings packed by `getGPUTrajectoryOutlierFlagsParameterValues
 Hampel filter per track (the `hampel` package used by PTRAIL): a value is an outlier when
 `|value - median| > numberOfSigmas * 1.4826 * MAD` over a window centred on it; outliers become the
 window median, and rows within half a window of a track end pass through unchanged. Compile-time
-`windowSize`, at most 129.
+`windowSize` is at most 129. The contributor captures the `filtered`, `flags`, and `outlierCount`
+views at construction. Their buffer contents can change between submissions.
 
 {/* lens:GPUTrajectoryHampel */}
 
@@ -398,6 +408,15 @@ repeats the first row of the next segment, so `rowIds` can reference a row twice
 least two rows. The output is `segmentOffsets`, `segmentTracks` and `rowIds`
 with optional copied `positions` and `timestamps`, so a split feeds the next contributor without
 readback.
+
+The GPU and CPU split publish the longest prefix of whole segments that fits the segment and row
+capacities, in track and row order. `status.count` is the number of retained segments, and
+`segmentOffsets[status.count]` is the number of retained rows, including zero for an empty prefix.
+Use that terminal offset as the exclusive end of `rowIds` and the optional copied geometry.
+`status.requiredCount` reports the segment count before truncation. `status.overflow` is 1 if
+either capacity prevents retaining all segments. For three two-row segments, capacities of two
+segments and six rows give live offsets `[0, 2, 4]`. Capacities of three segments and three rows
+give `[0, 2]`. Both report `requiredCount = 3` and `overflow = 1`.
 
 {/* lens:GPUTrajectorySplit */}
 
@@ -566,7 +585,8 @@ capacity row, including the inactive tail; those sentinels describe the absence 
 `finishRows` (`time: 'start' | 'finish'`), then masks rows beyond `stops.status.count`. The original
 timestamp unit and `temporalContext` must agree with the fixed periods. Cell keys join to one
 fixed dictionary; `GPUKeyLookup.output.rightRows` feeds `GPUValueCube.cells`, and values of one
-produce `GPUValueCube.output.counts` in `cell * periodCount + period` order. Dictionary order
+produce `GPUValueCube.output.validCount` in `cell * periodCount + period` order. The recipe
+returns that view as `outputs.validCount`. Dictionary order
 must also match the spatial weights' row order. Allocate at least one row each for
 `stops.centroids`, `stops.startRows` and `stops.finishRows`, even when `stops.status.count`
 is zero: zero-capacity stop inputs are currently rejected during declaration. A zero live

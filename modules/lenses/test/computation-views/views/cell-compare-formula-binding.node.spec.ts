@@ -25,8 +25,8 @@ it('binds cell comparison decoding to the signed full-width difference in a fres
   const graph = new GPUCommandGraph(device, {id: 'fresh-cell-compare'});
   const createTable = (name: string): GPUCellTable => ({
     cells: createTransientView(graph, `${name}-cells`, 'uint32x2', 1),
-    counts: createTransientView(graph, `${name}-counts`, 'uint32', 1),
-    sums: createTransientView(graph, `${name}-sums`, 'uint32x2', 1),
+    rowCount: createTransientView(graph, `${name}-counts`, 'uint32', 1),
+    fixedPointSum: createTransientView(graph, `${name}-sums`, 'uint32x2', 1),
     status: {
       count: createTransientView(graph, `${name}-count`, 'uint32', 1),
       overflow: createTransientView(graph, `${name}-overflow`, 'uint32', 1),

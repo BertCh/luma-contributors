@@ -153,17 +153,37 @@ describe('GPUVecchiaSpaceTimeLogLikelihood', () => {
       Math.log(truth.spatial.range * 1.7),
       Math.log(truth.temporal.range * 0.5)
     ];
-    const gpuFit = await maximizeVecchiaLogLikelihood({
+    let evaluationCount = 0;
+    const evaluateOnGPU = async (point: readonly number[]) => {
+      evaluationCount++;
+      const model = toModel(point);
+      return (
+        await harness.evaluate(
+          getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, undefined, TIME_SCALE)
+        )
+      ).logLikelihood;
+    };
+    const initialFit = await maximizeVecchiaLogLikelihood({
       initial,
-      evaluate: async point => {
-        const model = toModel(point);
-        return (
-          await harness.evaluate(
-            getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, undefined, TIME_SCALE)
-          )
-        ).logLikelihood;
-      }
+      maximumEvaluations: 1,
+      evaluate: evaluateOnGPU
     });
+    expect(evaluationCount).toBe(1);
+    expect(initialFit.evaluationCount).toBe(1);
+    expect(initialFit.values).toEqual(initial);
+    expect(initialFit.iterationLimitReached).toBe(true);
+    expect(Number.isFinite(initialFit.logLikelihood)).toBe(true);
+    const simplexBudget = initial.length + 1;
+    const convergedFit = await maximizeVecchiaLogLikelihood({
+      initial,
+      maximumEvaluations: simplexBudget,
+      evaluate: () => evaluateOnGPU(initial)
+    });
+    expect(evaluationCount).toBe(1 + simplexBudget);
+    expect(convergedFit.evaluationCount).toBe(simplexBudget);
+    expect(convergedFit.converged).toBe(true);
+    expect(convergedFit.iterationLimitReached).toBe(false);
+    const gpuFit = await maximizeVecchiaLogLikelihood({initial, evaluate: evaluateOnGPU});
     const referenceFit = await maximizeVecchiaLogLikelihood({
       initial,
       evaluate: point =>

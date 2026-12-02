@@ -230,9 +230,9 @@ export async function createMigrationTiming(
       cellCount,
       bucketCount: BUCKET_COUNT,
       output: {
-        counts: view(temporalGraph, 'counts', counts, 'uint32', slotCount),
-        minimums: view(temporalGraph, 'min', minima, 'float32', slotCount),
-        maximums: view(temporalGraph, 'max', maxima, 'float32', slotCount),
+        validCount: view(temporalGraph, 'counts', counts, 'uint32', slotCount),
+        minimum: view(temporalGraph, 'min', minima, 'float32', slotCount),
+        maximum: view(temporalGraph, 'max', maxima, 'float32', slotCount),
         first: view(temporalGraph, 'first', firsts, 'float32', slotCount),
         last: view(temporalGraph, 'last', lasts, 'float32', slotCount),
         occupiedSlots: {

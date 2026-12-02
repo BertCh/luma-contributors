@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
+import {Buffer} from '@luma.gl/core';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {GPUGroupStatistics} from '../../../src/dataframe-analysis/group-statistics/gpu-group-statistics';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {ValueCubeRig} from '../value-cube/value-cube-rig';
+import {submitGraph} from '../../utils/gpu-contributor-test-utils';
 
 it('UDF-14 gathers the first right match and compacts each matched left row once', async () => {
   const device = await getWebGPUTestDevice();
@@ -87,12 +91,12 @@ it('UDF-06 unrelated right keys and groups retain singleton results with indepen
             {
               values: column,
               statistics: ['sum', 'mean'],
-              output: {sumValues: groupSums, means: groupMeans}
+              output: {sum: groupSums, mean: groupMeans}
             }
           ],
           output: {
             keys: rig.output('uint32', values.length),
-            counts: rig.output('uint32', values.length),
+            rowCount: rig.output('uint32', values.length),
             status: {count: rig.output('uint32', 1), overflow: rig.output('uint32', 1)}
           }
         })
@@ -130,10 +134,10 @@ it('W3-01 subnormal means round once at final spacing in join and group', async 
       }),
       new GPUGroupStatistics({
         keys,
-        columns: [{values: column, statistics: ['mean'], output: {means: grouped}}],
+        columns: [{values: column, statistics: ['mean'], output: {mean: grouped}}],
         output: {
           keys: rig.output('uint32', 1),
-          counts: rig.output('uint32', 1),
+          rowCount: rig.output('uint32', 1),
           status: {count: rig.output('uint32', 1), overflow: rig.output('uint32', 1)}
         }
       })
@@ -175,6 +179,65 @@ it('CMP-01 and CMP-03 separate uncertified misses from sparse zero count fills',
     } finally {
       rig.destroy();
     }
+  }
+});
+
+it('GPUKeyLookup re-evaluates an upstream completeness certificate on replay', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  const buffers: Buffer[] = [];
+  const word = (id: string, initialValue: number) => {
+    const buffer = device.createBuffer({
+      id,
+      data: Uint32Array.of(initialValue),
+      usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
+    });
+    buffers.push(buffer);
+    return {buffer, view: importGraphBuffer(graph, id, buffer, 'uint32', 1)};
+  };
+  const readWord = async (buffer: Buffer) => {
+    const bytes = await buffer.readAsync();
+    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, true);
+  };
+  try {
+    const rightKeys = word('right-key', 4).view;
+    const upstreamComplete = word('upstream-complete', 0);
+    const complete = word('complete', 0xffffffff);
+    const candidateOverflow = word('candidate-overflow', 0xffffffff);
+    const matched = word('matched', 0xffffffff);
+    graph.add(
+      new GPUKeyLookup({
+        leftKeys: word('left-key', 9).view,
+        rightKeys,
+        rightTable: {
+          keys: rightKeys,
+          status: {
+            overflow: word('upstream-overflow', 0).view,
+            candidateOverflow: word('upstream-candidate-overflow', 0).view,
+            complete: upstreamComplete.view
+          }
+        },
+        output: {
+          matched: matched.view,
+          status: {complete: complete.view, candidateOverflow: candidateOverflow.view}
+        }
+      })
+    );
+    const compiled = graph.compile();
+    try {
+      for (const expectedComplete of [0, 1]) {
+        upstreamComplete.buffer.write(Uint32Array.of(expectedComplete));
+        submitGraph(device, compiled);
+        expect(await readWord(matched.buffer)).toBe(0);
+        expect(await readWord(candidateOverflow.buffer)).toBe(0);
+        expect(await readWord(complete.buffer)).toBe(expectedComplete);
+      }
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    for (const buffer of buffers) buffer.destroy();
   }
 });
 
@@ -247,7 +310,7 @@ it('CMP-01 grouped capacity loss differs from a genuine missing key', async () =
           columns: [],
           output: {
             keys,
-            counts: rig.output('uint32', capacity),
+            rowCount: rig.output('uint32', capacity),
             status: {count: rig.output('uint32', 1), overflow}
           }
         }),
@@ -355,12 +418,12 @@ it.each([
               {
                 values: column,
                 statistics: ['sum', 'mean'],
-                output: {sumValues: groupSum, means: groupMean}
+                output: {sum: groupSum, mean: groupMean}
               }
             ],
             output: {
               keys: rig.output('uint32', 2),
-              counts: rig.output('uint32', 2),
+              rowCount: rig.output('uint32', 2),
               status: {count: rig.output('uint32', 1), overflow: rig.output('uint32', 1)}
             }
           }),
@@ -374,7 +437,7 @@ it.each([
               'uint32'
             ),
             values: column,
-            output: {sums: cubeSum, means: cubeMean}
+            output: {sum: cubeSum, mean: cubeMean}
           })
         );
         // Cancellation leaves exactly 1 in a 3-term group; local h=2 gives unit 1.
@@ -414,10 +477,10 @@ it('B4 inherited masks exclude rows in group and cube publication', async () => 
       }),
       {
         keys: rig.input(Uint32Array.of(0, 0), 'uint32'),
-        columns: [{values, statistics: ['mean'], output: {means: groupMeans}}],
+        columns: [{values, statistics: ['mean'], output: {mean: groupMeans}}],
         output: {
           keys: rig.output('uint32', 1),
-          counts: groupCounts,
+          rowCount: groupCounts,
           status: {count: rig.output('uint32', 1), overflow: rig.output('uint32', 1)}
         }
       }
@@ -434,7 +497,7 @@ it('B4 inherited masks exclude rows in group and cube publication', async () => 
         cells: rig.input(Uint32Array.of(0, 0), 'uint32'),
         periods: rig.input(Uint32Array.of(0, 0), 'uint32'),
         values,
-        output: {counts: cubeCounts, means: cubeMeans}
+        output: {validCount: cubeCounts, mean: cubeMeans}
       }
     );
     rig.run(new GPUGroupStatistics(groupProps), new GPUValueCube(cubeProps));

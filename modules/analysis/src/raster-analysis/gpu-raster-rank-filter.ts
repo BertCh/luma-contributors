@@ -53,10 +53,10 @@ export type GPURasterRankFilterProps = {
   /** Quantile in [0,1], default 0.5. Selects floor(q * n), capped at n - 1 (SciPy rank convention). */
   quantile?: number;
   borderMode?: 'clamp' | 'nodata';
-  /** Defaults to propagate; strict is an alias. ignore omits invalid neighbors, but
+  /** Defaults to propagate. Ignore omits invalid neighbors, but
    * an invalid center always remains invalid.
    */
-  noDataPolicy?: 'propagate' | 'strict' | 'ignore';
+  noDataPolicy?: 'propagate' | 'ignore';
   output: GPURasterRankFilterOutput;
 };
 
@@ -90,7 +90,6 @@ export class GPURasterRankFilter implements GPUCommandNodeProducer, GPURasterHal
     validateRasterOption(this.id, 'borderMode', props.borderMode ?? 'clamp', ['clamp', 'nodata']);
     validateRasterOption(this.id, 'noDataPolicy', props.noDataPolicy ?? 'propagate', [
       'propagate',
-      'strict',
       'ignore'
     ]);
     this.props = props;

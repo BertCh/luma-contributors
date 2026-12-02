@@ -5,9 +5,9 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import type {GraphDataView, GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
-  GPURedcapSingleLinkage,
-  getGPURedcapSingleLinkageParameterValues
-} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+  GPUConstrainedSingleLinkageRegions,
+  getGPUConstrainedSingleLinkageRegionsParameterValues
+} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {WeightsRig} from '../spatial-weights/spatial-weights-harness';
@@ -41,7 +41,7 @@ for (const testCase of REDCAP_AUDIT_CASES) {
         : createRegionalizationAuditInput(2 ** 64, 64).values;
       values[8] = NaN;
       rig.graph.add(
-        new GPURedcapSingleLinkage({
+        new GPUConstrainedSingleLinkageRegions({
           weights: rig.uploadWeights({
             offsets: AUDIT_OFFSETS,
             neighbors: AUDIT_NEIGHBORS,
@@ -50,7 +50,7 @@ for (const testCase of REDCAP_AUDIT_CASES) {
           }),
           values: rig.input(values, 'float32', 9),
           parameters: rig.input(
-            getGPURedcapSingleLinkageParameterValues({regionCount: testCase.target}),
+            getGPUConstrainedSingleLinkageRegionsParameterValues({regionCount: testCase.target}),
             'uint32',
             1
           ),
@@ -184,7 +184,7 @@ it('publishes the NumPy SSD cut and distinct heaviest-edge cut on the same fores
     const invalidCount = rig.output('uint32', 1);
     const singleParameters = rig.input(Uint32Array.of(4), 'uint32', 1);
     rig.graph.add(
-      new GPURedcapSingleLinkage({
+      new GPUConstrainedSingleLinkageRegions({
         weights,
         values,
         parameters: singleParameters,

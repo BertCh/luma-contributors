@@ -265,5 +265,18 @@ export const RASTER_EMBEDDING_BINDINGS: readonly CatalogOperationBinding[] = [
   LAGRANGIAN_BINDING
 ];
 
-export * from './raster-embeddings';
-export * from './lagrangian-diagnostics';
+export {
+  RASTER_EMBEDDING_OPERATIONS,
+  createKeplerEmbeddingFixture,
+  describeRasterEmbeddingStages,
+  runKeplerRasterEmbedding,
+  validateKeplerEmbeddingRaster
+} from './raster-embeddings';
+export type {
+  KeplerEmbeddingRaster,
+  RasterEmbeddingOperation,
+  RasterEmbeddingOptions,
+  RasterEmbeddingResult
+} from './raster-embeddings';
+export {runKeplerLagrangianDiagnostics} from './lagrangian-diagnostics';
+export type {KeplerLagrangianField} from './lagrangian-diagnostics';

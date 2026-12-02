@@ -214,8 +214,8 @@ export function computeFocalStatisticsOnCPU(
     standardDeviation: createFloat(),
     count: new Uint32Array(cellCount)
   };
-  const radius = f(input.radius);
-  const windowRadius = radius >= 0 ? Math.min(Math.floor(radius), input.maximumRadius) : -1;
+  const radius = Math.min(f(input.radius), input.maximumRadius);
+  const windowRadius = radius >= 0 ? Math.floor(radius) : -1;
   const radiusSquared = f(radius * radius);
   const minimumCount = Math.max(input.minimumCount, 1);
   // Every non-finite sample (NaN or an infinity) is nodata, the published band rule.

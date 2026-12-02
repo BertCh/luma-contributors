@@ -18,6 +18,7 @@ import {
   validateGraphViewsBelongToGraph,
   validateGraphOutputsDisjointFromInputs
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
@@ -29,14 +30,13 @@ import {
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   GPU_SPHERICAL_CONVEX_INTERSECTION_MAXIMUM_CAPACITY,
-  GPU_SPHERICAL_CONVEX_MAXIMUM_VERTICES,
-  GPU_SPHERICAL_CONVEX_MINIMUM_VERTICES,
   GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT,
   GPU_SPHERICAL_MAXIMUM_TOLERANCE,
   GPU_SPHERICAL_MINIMUM_TOLERANCE,
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT,
   validateAngularTolerance
 } from './spherical-limits';
+import {SPHERICAL_CONVEX_VALIDATION_WGSL} from './spherical-convex-validation-wgsl';
 
 /** Status bit: invalid, nonconvex or unsupported input in the row. */
 export const GPU_SPHERICAL_CONVEX_INTERSECTION_STATUS_INVALID = 1;
@@ -88,13 +88,37 @@ export class GPUSphericalConvexIntersection implements GPUCommandNodeProducer {
   readonly id: string;
   /** Validated coordinate space of the unit vectors. */
   readonly spatialContext: GPUSpatialContext;
-  constructor(readonly props: GPUSphericalConvexIntersectionProps) {
-    this.id = props.id ?? 'spherical-convex-intersection';
+  readonly props: GPUSphericalConvexIntersectionProps;
+  constructor(input: GPUSphericalConvexIntersectionProps) {
+    const fields = captureConstructionFields(input, [
+      'id',
+      'spatialContext',
+      'firstPositions',
+      'secondPositions',
+      'firstOffsets',
+      'secondOffsets',
+      'capacity',
+      'tolerance',
+      'output'
+    ]);
+    const output = captureConstructionFields(fields.output, [
+      'positions',
+      'counts',
+      'status',
+      'measures'
+    ]);
+    this.id = fields.id ?? 'spherical-convex-intersection';
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
-      props.spatialContext ?? GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT,
+      fields.spatialContext ?? GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT,
       GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT
     );
+    const props = Object.freeze({
+      ...fields,
+      ...(fields.spatialContext ? {spatialContext: this.spatialContext} : {}),
+      output
+    });
+    this.props = props;
     for (const positions of [props.firstPositions, props.secondPositions, props.output.positions])
       validateSinglePackedView(positions, ['float32x3'], this.id);
     for (const offsets of [props.firstOffsets, props.secondOffsets, props.output.status])
@@ -201,27 +225,7 @@ fn sphereContains(second: bool, begin: u32, end: u32, point: vec3f) -> bool {
   }
   return true;
 }
-fn sphereValid(second: bool, begin: u32, end: u32) -> bool {
-  let capacity = select(${props.firstPositions.length}u, ${props.secondPositions.length}u, second);
-  if (begin > end || end > capacity || end - begin < ${GPU_SPHERICAL_CONVEX_MINIMUM_VERTICES}u || end - begin > ${GPU_SPHERICAL_CONVEX_MAXIMUM_VERTICES}u) { return false; }
-  var center = vec3f(0.0);
-  for (var vertex = begin; vertex < end; vertex++) {
-    let point = spherePosition(second, vertex);
-    let squared = dot(point, point);
-    if ((bitcast<u32>(squared) & 0x7f800000u) == 0x7f800000u || abs(squared - 1.0) > 1e-4) { return false; }
-    let next = spherePosition(second, select(vertex + 1u, begin, vertex + 1u == end));
-    if (length(cross(point, next)) <= SPHERICAL_TOLERANCE || !sphereContains(second, begin, end, point)) { return false; }
-    center += point;
-  }
-  if (length(center) <= SPHERICAL_TOLERANCE) { return false; }
-  center = normalize(center);
-  for (var vertex = begin; vertex < end; vertex++) { if (dot(center, spherePosition(second, vertex)) <= SPHERICAL_TOLERANCE) { return false; } }
-  for (var edge = begin; edge < end; edge++) {
-    let next = select(edge + 1u, begin, edge + 1u == end);
-    if (dot(center, normalize(cross(spherePosition(second, edge), spherePosition(second, next)))) <= SPHERICAL_TOLERANCE) { return false; }
-  }
-  return true;
-}
+${SPHERICAL_CONVEX_VALIDATION_WGSL}
 fn sphereTriangleArea(first: vec3f, second: vec3f, third: vec3f) -> f32 {
   return 2.0 * atan2(abs(dot(first, cross(second - first, third - first))), 1.0 + dot(first, second) + dot(second, third) + dot(third, first));
 }
@@ -242,7 +246,7 @@ fn sphereAppend(candidates: ptr<function, array<vec3f, ${GPU_SPHERICAL_CONVEX_IN
         body: `let firstBegin = firstOffsets[firstOffsetsOffset + index]; let firstEnd = firstOffsets[firstOffsetsOffset + index + 1u];
 let secondBegin = secondOffsets[secondOffsetsOffset + index]; let secondEnd = secondOffsets[secondOffsetsOffset + index + 1u];
 var failure = 0u; var count = 0u; var candidates: array<vec3f, ${GPU_SPHERICAL_CONVEX_INTERSECTION_MAXIMUM_CAPACITY}>;
-if (!sphereValid(false, firstBegin, firstEnd) || !sphereValid(true, secondBegin, secondEnd)) { failure = 1u; }
+if (!sphereValid(false, firstBegin, firstEnd, ${props.firstPositions.length}u) || !sphereValid(true, secondBegin, secondEnd, ${props.secondPositions.length}u)) { failure = 1u; }
 if (failure == 0u) {
   for (var vertex = firstBegin; vertex < firstEnd; vertex++) { let point = spherePosition(false, vertex); if (sphereContains(true, secondBegin, secondEnd, point)) { sphereAppend(&candidates, &count, point); } }
   for (var vertex = secondBegin; vertex < secondEnd; vertex++) { let point = spherePosition(true, vertex); if (sphereContains(false, firstBegin, firstEnd, point)) { sphereAppend(&candidates, &count, point); } }

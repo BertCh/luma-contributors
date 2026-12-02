@@ -43,6 +43,12 @@ export const GPU_AREA_OF_APPLICABILITY_STATUS_NO_THRESHOLD = 4;
 
 const OPERATION = 'GPUAreaOfApplicability';
 
+const SCALE_PREDICTOR_WGSL = /* wgsl */ `
+fn scalePredictor(value: f32, scale: f32) -> f32 {
+  if (scale == 1.0) { return value; }
+  return value * scale;
+}`;
+
 /** Cross-validation structure that restricts each training point's nearest neighbour. */
 export type GPUAreaOfApplicabilityFolds = {
   /** Fold in which each training row is held out, `GPUSpatialCrossValidation` `output.folds`. */
@@ -241,7 +247,7 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
     });
     validateRegressionAllocations(graph.device, id, {
       'training row scratch, keys and published sort/scan scratch': rows,
-      'feature moments': 2 * columns,
+      'feature moments': 3 * columns,
       'scaled training': rows * columns,
       'scaled query': queryRows * columns
     });
@@ -252,7 +258,8 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
       length: number
     ) => createTransientView<Format, Parameters>(graph, `${id}-${name}`, format, length);
     const rowValid = transient('row-valid', 'uint32', rows);
-    const moments = transient('moments', 'float32', 2 * columns);
+    // Per predictor: mean, sample standard deviation and the scale used for both.
+    const moments = transient('moments', 'float32', 3 * columns);
     const scaled = transient('scaled', 'float32', rows * columns);
     const scaledQuery = transient('scaled-query', 'float32', queryRows * columns);
     const nearest = transient('nearest', 'float32', rows);
@@ -271,6 +278,9 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
       : [];
     const weightFactor = (column: string) =>
       props.weights ? `weights[weightsOffset + ${column}]` : '1.0';
+    // Each deviation is at most four times the largest input magnitude. Leave headroom for
+    // summing every squared deviation and for rounding in the centered moments.
+    const maximumUnscaledMagnitude = 2 ** (60 - Math.ceil(Math.log2(rows) / 2));
     return [
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-valid`,
@@ -301,17 +311,32 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
           {name: 'rowValid', view: rowValid, type: 'u32', access: 'read'},
           {name: 'moments', view: moments, type: 'f32', access: 'read_write'}
         ],
-        declarations: ROUNDED_DIFFERENCE_WGSL,
+        declarations: `${ROUNDED_DIFFERENCE_WGSL}\n${SCALE_PREDICTOR_WGSL}`,
         // Center both passes around a usable value; identical packed values then have exact SD=0.
         body: `var count = 0.0;
-  var sum = 0.0;
   var origin = 0.0;
+  var maximumMagnitude = 0.0;
   let runtimeZero = rowValid[rowValidOffset] >> 1u;
   for (var row = 0u; row < ${rows}u; row++) {
     if (rowValid[rowValidOffset + row] != 0u) {
       let value = training[trainingOffset + row * ${columns}u + index];
       if (count == 0.0) { origin = value; }
       count += 1.0;
+      maximumMagnitude = max(maximumMagnitude, abs(value));
+    }
+  }
+  // 2^-80 is exact and reduces even the largest finite f32 below 2^48.
+  var scale = select(1.0, ${2 ** -80}, maximumMagnitude > ${maximumUnscaledMagnitude}.0);
+  // Below 2^-32, squared differences between adjacent values can approach underflow.
+  // Bring the largest magnitude into [2^-25, 2^-24) to leave room on both sides.
+  if (maximumMagnitude > 0.0 && maximumMagnitude < ${2 ** -32}) {
+    scale = ldexp(1.0, -24i - frexp(maximumMagnitude).exp);
+  }
+  origin = scalePredictor(origin, scale);
+  var sum = 0.0;
+  for (var row = 0u; row < ${rows}u; row++) {
+    if (rowValid[rowValidOffset + row] != 0u) {
+      let value = scalePredictor(training[trainingOffset + row * ${columns}u + index], scale);
       sum += getRoundedDifference(value, origin, runtimeZero);
     }
   }
@@ -319,13 +344,16 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
   var squares = 0.0;
   for (var row = 0u; row < ${rows}u; row++) {
     if (rowValid[rowValidOffset + row] != 0u) {
-      let centered = getRoundedDifference(training[trainingOffset + row * ${columns}u + index], origin, runtimeZero);
+      let value = scalePredictor(training[trainingOffset + row * ${columns}u + index], scale);
+      let centered = getRoundedDifference(value, origin, runtimeZero);
       let deviation = getRoundedDifference(centered, centeredMean, runtimeZero);
       squares += deviation * deviation;
     }
   }
-  moments[momentsOffset + index * 2u] = origin + centeredMean;
-  moments[momentsOffset + index * 2u + 1u] = select(0.0, sqrt(squares / (count - 1.0)), count > 1.0);`
+  let moment = momentsOffset + index * 3u;
+  moments[moment] = origin + centeredMean;
+  moments[moment + 1u] = select(0.0, sqrt(squares / (count - 1.0)), count > 1.0);
+  moments[moment + 2u] = scale;`
       }),
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-scale`,
@@ -338,9 +366,11 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
           ...weightBinding,
           {name: 'scaled', view: scaled, type: 'f32', access: 'read_write'}
         ],
+        declarations: SCALE_PREDICTOR_WGSL,
         body: `let column = index % ${columns}u;
-  let deviation = training[trainingOffset + index] - moments[momentsOffset + column * 2u];
-  let standardized = deviation / moments[momentsOffset + column * 2u + 1u];
+  let moment = momentsOffset + column * 3u;
+  let deviation = scalePredictor(training[trainingOffset + index], moments[moment + 2u]) - moments[moment];
+  let standardized = deviation / moments[moment + 1u];
   scaled[scaledOffset + index] = ${weightFactor('column')} * standardized;`
       }),
       createWGSLKernelNode<Parameters>(graph, {
@@ -354,9 +384,11 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
           ...weightBinding,
           {name: 'scaledQuery', view: scaledQuery, type: 'f32', access: 'read_write'}
         ],
+        declarations: SCALE_PREDICTOR_WGSL,
         body: `let column = index % ${columns}u;
-  let deviation = query[queryOffset + index] - moments[momentsOffset + column * 2u];
-  let standardized = deviation / moments[momentsOffset + column * 2u + 1u];
+  let moment = momentsOffset + column * 3u;
+  let deviation = scalePredictor(query[queryOffset + index], moments[moment + 2u]) - moments[moment];
+  let standardized = deviation / moments[moment + 1u];
   scaledQuery[scaledQueryOffset + index] = ${weightFactor('column')} * standardized;`
       }),
       createWGSLKernelNode<Parameters>(graph, {
@@ -449,7 +481,7 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
   var code = 0u;
   if (usable < 2.0) { code |= ${GPU_AREA_OF_APPLICABILITY_STATUS_TOO_FEW_ROWS}u; }
   for (var column = 0u; column < ${columns}u; column++) {
-    if (!(moments[momentsOffset + column * 2u + 1u] > 0.0)) { code |= ${GPU_AREA_OF_APPLICABILITY_STATUS_CONSTANT_PREDICTOR}u; }
+    if (!(moments[momentsOffset + column * 3u + 1u] > 0.0)) { code |= ${GPU_AREA_OF_APPLICABILITY_STATUS_CONSTANT_PREDICTOR}u; }
   }
   let meanDistance = select(getNaN(), total / count, count > 0.0 && code == 0u);
   for (var element = 0u; element < ${GPU_AREA_OF_APPLICABILITY_SUMMARY_LENGTH}u; element++) {

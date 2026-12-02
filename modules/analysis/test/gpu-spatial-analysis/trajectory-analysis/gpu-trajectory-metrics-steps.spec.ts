@@ -23,8 +23,40 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {generateTrajectoryTracks} from './trajectory-metrics-oracle';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {GraphHarness, importTrajectory} from '../trajectory-staypoints/movement-spec-utils';
 
 const CAPACITY = 64;
+
+it('GPUTrajectoryMetrics preserves extreme planar step lengths and speeds on WebGPU', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = new GraphHarness(device, 'extreme-planar-metrics');
+  const extreme = 2 ** 70;
+  const large = 1.5 * 2 ** 63;
+  const tiny = 2 ** -80;
+  const trajectory = importTrajectory(harness, {
+    positions: Float32Array.of(0, 0, extreme, 0, 0, 0, large, -large, 0, 0, tiny, 0),
+    times: Float32Array.of(0, 1, 0, 1, 0, 1),
+    trackOffsets: [0, 2, 4, 6]
+  });
+  const speeds = harness.output('speeds', 'float32', 6);
+  const lengths = harness.output('lengths', 'float32', 3);
+  harness.graph.add(
+    new GPUTrajectoryMetrics({
+      ...trajectory,
+      spatialContext: {coordinateSpace: 'planar', metric: 'native', units: 'native'},
+      output: {stepSpeeds: speeds.view, trackLengths: lengths.view}
+    })
+  );
+  const [stepSpeeds, trackLengths] = await harness.run(() =>
+    Promise.all([readFloat32(speeds.buffer, 6), readFloat32(lengths.buffer, 3)])
+  );
+  for (const [track, expected] of [extreme, Math.hypot(large, large), tiny].entries()) {
+    expect(stepSpeeds[2 * track]).toBe(0);
+    expect(stepSpeeds[2 * track + 1] / expected).toBeCloseTo(1, 6);
+    expect(trackLengths[track] / expected).toBeCloseTo(1, 6);
+  }
+});
 
 it('GPUTrajectoryMetrics writes per-step speed, heading, acceleration and the draw count', async () => {
   const device = await getWebGPUTestDevice();

@@ -117,6 +117,16 @@ input scale. For classes `[a,a,b,b]`, `[b,b,b,b]` with `a = 1000000` and `b = a 
 the class/overall squared deviations are `[0.00390625, 0, 0.005859375]` and GVF is `1/3`,
 just as after subtracting `a` from every value.
 
+At extreme magnitudes, GADF and GVF use a common power-of-two scale for each ratio. The upper
+scaling cutoff depends on the input row count. Below it, the bound on the exact sum of squares
+(`row count × maximum absolute value²`) is below `2^126`, leaving roughly a factor of four
+before float32 overflow. Very small values or spans are also scaled to protect against underflow.
+Each published median comes from the original middle observation or the mean of the original
+middle pair, independently of the class or pooled deviation scale.
+Equal nonzero deviations in the common scale give an exact fit of 0. A constant column gives
+GADF and GVF of 1. The dimensional deviation outputs and summary ADCM, ADAM and TSS retain
+their original units and float32 range.
+
 Check a stored option object with `satisfies GPUClassAssignmentProps` before construction:
 a misspelled key or an `intervalClosure` other than `'left'` or `'right'` is then a type
 error. The constructor also rejects both at run time (for example `class-assignment unknown

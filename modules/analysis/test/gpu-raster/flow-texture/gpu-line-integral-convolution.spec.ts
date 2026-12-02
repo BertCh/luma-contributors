@@ -3,10 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Texture, type Buffer, type Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {GPURasterTextureToBuffer} from '@luma.gl/graph/gpu-raster';
+import {type GPURasterMetadata, GPURasterTextureToBuffer} from '@luma.gl/graph/gpu-raster';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {
   GPUParameterBuffer,
@@ -16,6 +16,8 @@ import {
   getGPULineIntegralConvolutionParameterValues,
   getGPULineIntegralConvolutionUint32ParameterValues,
   GPULineIntegralConvolution,
+  GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT,
+  GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH,
   type GPULineIntegralConvolutionSettings
 } from '../../../src/raster-analysis/flow-texture/index';
 import {
@@ -45,10 +47,10 @@ type Fixture = {
 function createFixture(
   device: Device,
   field: TestField,
-  width: number,
-  height: number,
+  grid: GPURasterMetadata,
   stepCount: number
 ): Fixture {
+  const {width, height} = grid;
   const pixelCount = width * height;
   const graph = new GPUCommandGraph(device, {id: 'lic-graph'});
   const buffers: Buffer[] = [];
@@ -59,7 +61,7 @@ function createFixture(
   const parameterBuffer = new GPUParameterBuffer(device, {
     id: 'lic-parameters',
     format: 'float32',
-    length: 12
+    length: GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH
   });
   const wordBuffer = new GPUParameterBuffer(device, {
     id: 'lic-words',
@@ -101,7 +103,7 @@ function createFixture(
       ),
       fieldWidth: field.width,
       fieldHeight: field.height,
-      grid: makeGPURasterMetadata({width, height}),
+      grid,
       stepCount,
       parameters: parameterBuffer.importToGraph(graph),
       uint32Parameters: wordBuffer.importToGraph(graph),
@@ -131,7 +133,7 @@ function createFixture(
   const compiled = graph.compile();
   return {
     async run(settings) {
-      parameterBuffer.write(getGPULineIntegralConvolutionParameterValues(settings));
+      parameterBuffer.write(getGPULineIntegralConvolutionParameterValues(settings, grid));
       wordBuffer.write(getGPULineIntegralConvolutionUint32ParameterValues(settings));
       submitGraph(device, compiled, undefined);
       return {
@@ -171,17 +173,21 @@ it('GPULineIntegralConvolution matches the CPU oracle and writes the texture', a
   // 32 x 32 vortex over [0, 32]^2 with a NaN cell, rendered at 64 x 64.
   const field = createVortexField(32, 0.1);
   field.velocities[2 * (5 * 32 + 5)] = Number.NaN;
-  const fixture = createFixture(device, field, 64, 64, 12);
+  const grid = makeGPURasterMetadata({
+    width: 64,
+    height: 64,
+    cellSize: 0.5,
+    rowDirection: 'north'
+  });
+  const fixture = createFixture(device, field, grid, 12);
   try {
     for (const settings of [
       {
         fieldPlacement: {origin: [0, 0], cellSize: [1, 1]},
-        outputPlacement: {origin: [0, 0], cellSize: [0.5, 0.5]},
         seed: 3
       },
       {
         fieldPlacement: {origin: [0, 0], cellSize: [1, 1]},
-        outputPlacement: {origin: [0, 0], cellSize: [0.5, 0.5]},
         seed: 3,
         period: 6,
         phase: 0.25,
@@ -194,7 +200,7 @@ it('GPULineIntegralConvolution matches the CPU oracle and writes the texture', a
         64,
         64,
         12,
-        getGPULineIntegralConvolutionParameterValues(settings),
+        getGPULineIntegralConvolutionParameterValues(settings, grid),
         settings.seed
       );
       // cos/normalize rounding may move a rare sample across a pixel edge; bound how often.
@@ -209,15 +215,159 @@ it('GPULineIntegralConvolution matches the CPU oracle and writes the texture', a
   }
 });
 
+it('GPULineIntegralConvolution rejects a near-singular shear at construction', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  expect(
+    () =>
+      new GPULineIntegralConvolution({
+        id: 'lic-shear',
+        grid: {
+          width: 3,
+          height: 3,
+          pixelInterpretation: 'point',
+          affine: [16384, 16383, 0, 16385, 16384, 0]
+        },
+        fieldWidth: 2,
+        fieldHeight: 2,
+        stepCount: 1,
+        velocities: createTransientView(graph, 'field', 'float32x2', 4),
+        parameters: createTransientView(
+          graph,
+          'settings',
+          'float32',
+          GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH
+        ),
+        uint32Parameters: createTransientView(graph, 'words', 'uint32', 4),
+        output: {values: createTransientView(graph, 'values', 'float32', 9)}
+      })
+  ).toThrow(
+    /^lic-shear grid\.affine .*GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT/
+  );
+});
+
+it('GPULineIntegralConvolution follows a column-aligned wind at twice the determinant limit', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const normalizedDeterminant = 2 * GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT;
+  const grid: GPURasterMetadata = {
+    width: 3,
+    height: 3,
+    pixelInterpretation: 'point',
+    affine: [3, 3, 0, 5, (5 * (1 + normalizedDeterminant)) / (1 - normalizedDeterminant), 0]
+  };
+  const field = createUniformField(2, 2, 3, 5);
+  const settings = {
+    fieldPlacement: {origin: [-32, -32], cellSize: [32, 32]},
+    stepLength: 1,
+    seed: 0
+  } as const;
+  const fixture = createFixture(device, field, grid, 1);
+  try {
+    const result = await fixture.run(settings);
+    const oracle = convolveLineIntegralOnCPU(
+      field,
+      3,
+      3,
+      1,
+      getGPULineIntegralConvolutionParameterValues(settings, grid),
+      settings.seed,
+      grid.pixelInterpretation
+    );
+    const expected = (oracle.noise[4] + 0.5 * (oracle.noise[3] + oracle.noise[5])) / 2;
+    expect(result.values[4]).toBeCloseTo(expected, 6);
+    expect(getMismatchFraction(result.values, oracle.values, 1e-6)).toBe(0);
+    expect(result.texture).toEqual(result.values);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  {name: 'diagonal', shear: 0},
+  {name: 'sheared', shear: 0.25}
+])('GPULineIntegralConvolution visits neighbouring columns on an anisotropic $name grid', async ({
+  shear
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const field = createUniformField(5, 1, 1, 0);
+  const run = async (cellSize: readonly [number, number]) => {
+    const grid: GPURasterMetadata = {
+      width: 5,
+      height: 1,
+      pixelInterpretation: 'area',
+      affine: [cellSize[0], shear * cellSize[0], 0, 0, cellSize[1], 0]
+    };
+    const fixture = createFixture(device, field, grid, 1);
+    try {
+      return await fixture.run({
+        fieldPlacement: {origin: [0, 0], cellSize},
+        stepLength: 1,
+        seed: 3
+      });
+    } finally {
+      fixture.destroy();
+    }
+  };
+  const unit = await run([1, 1]);
+  const extreme = await run([2 ** 40, 2 ** -120]);
+  const noise = (column: number) => getLineIntegralConvolutionNoise(column, 0, 3);
+  expect(extreme.values[2]).toBeCloseTo((noise(2) + 0.5 * (noise(1) + noise(3))) / 2, 7);
+  expect(extreme).toEqual(unit);
+});
+
+it('GPULineIntegralConvolution copies a rotated point grid to the texture in grid index order', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const field = createVortexField(8, 0.125);
+  const grid: GPURasterMetadata = {
+    width: 4,
+    height: 5,
+    affine: [0, -0.75, 5.5, -0.5, 0, 4.5],
+    pixelInterpretation: 'point'
+  };
+  const stepCount = 3;
+  const fixture = createFixture(device, field, grid, stepCount);
+  const settings = {
+    fieldPlacement: {origin: [0, 0], cellSize: [1, 1]},
+    stepLength: 0.79,
+    seed: 11
+  } as const;
+  try {
+    const actual = await fixture.run(settings);
+    const expected = convolveLineIntegralOnCPU(
+      field,
+      grid.width,
+      grid.height,
+      stepCount,
+      getGPULineIntegralConvolutionParameterValues(settings, grid),
+      settings.seed,
+      grid.pixelInterpretation
+    );
+    expect(Array.from(actual.texture)).toEqual(Array.from(actual.values));
+    expect(getMismatchFraction(actual.values, expected.values, 1e-4)).toBe(0);
+    expect(getMismatchFraction(actual.speeds, expected.speeds, 1e-4)).toBe(0);
+  } finally {
+    fixture.destroy();
+  }
+});
+
 it('GPULineIntegralConvolution animates by phase without rebuilding and replays bitwise', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const field = createVortexField(16, 0.2);
-  const fixture = createFixture(device, field, 32, 32, 8);
+  const grid = makeGPURasterMetadata({
+    width: 32,
+    height: 32,
+    cellSize: 0.5,
+    rowDirection: 'north'
+  });
+  const fixture = createFixture(device, field, grid, 8);
   try {
     const base: GPULineIntegralConvolutionSettings = {
       fieldPlacement: {origin: [0, 0], cellSize: [1, 1]},
-      outputPlacement: {origin: [0, 0], cellSize: [0.5, 0.5]},
       seed: 1,
       period: 4
     };
@@ -250,11 +400,11 @@ it('GPULineIntegralConvolution traces tangent to the field on non-square output 
   const stepCount = 6;
   const stepLength = 1;
   const field = createUniformField(4, 4, 1, 1);
-  const fixture = createFixture(device, field, width, height, stepCount);
+  const grid = makeGPURasterMetadata({width, height, cellSize: [2, 1], rowDirection: 'north'});
+  const fixture = createFixture(device, field, grid, stepCount);
   try {
     const settings: GPULineIntegralConvolutionSettings = {
       fieldPlacement: {origin: [-16, -16], cellSize: [16, 16]},
-      outputPlacement: {origin: [0, 0], cellSize: [2, 1]},
       stepLength,
       seed: 11
     };

@@ -9,6 +9,7 @@ import {
   getViewElementOffset,
   validatePackedView,
   type GPUCommandGraph,
+  type GPUCommandGraphKernelMetadata,
   type GraphDataView,
   type GraphVectorView
 } from '@luma.gl/graph/gpu-core';
@@ -20,6 +21,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '../../analysis-core/contracts/earth';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
   type WGSLKernelProps
@@ -49,6 +51,9 @@ import {
 const POINT_BUFFER_CHUNK_WORKGROUP_SIZE = 256;
 // A 256-thread workgroup must be guarded before its index multiplication can wrap uint32.
 const POINT_BUFFER_MAXIMUM_LINEAR_WORKGROUP_COUNT = 0x1000000;
+// Caps the two-refinement latitude calculation at an angular radius below 0.0016 radians.
+// The float64 oracle sweep measures less than 0.05 m error at 10 km in the refinement branch.
+const POINT_BUFFER_MAXIMUM_REFINEMENT_RADIUS_METERS = 10_000;
 
 /** Mean Earth radius in meters used by the geographic mode. */
 export const GPU_POINT_BUFFER_EARTH_RADIUS_METERS = GPU_EARTH_MEAN_RADIUS_METERS;
@@ -112,15 +117,17 @@ export type GPUPointBufferProps<
  * the spherical destination formula in a cancellation-free form (versine and half-angle
  * differences) so offsets keep full relative precision for small radii.
  *
- * Near the poles the formulation switches to the absolute destination (offsets then carry about
- * float32 precision of the absolute latitude), and the center latitude is split into sine and
- * cosine from the co-latitude so a center at exactly +/-90 degrees is well defined. Latitude offsets
- * are clamped so that `center + offset` stays within [-90, 90]; longitude offsets lie in
- * [-180, 180]. Antimeridian wrapping is left to the consumer, which has the float64 centers and
- * must wrap `center longitude + offset` into [-180, 180].
+ * Through 10 km the kernel uses the absolute destination near the poles. For larger rings it
+ * computes the offset from the destination's horizontal projection, avoiding subtraction of
+ * absolute latitudes. Computing sine and cosine from the co-latitude near the poles makes
+ * centers at exactly +/-90 degrees well defined. Latitude offsets are clamped so that
+ * `center + offset` stays within [-90, 90]. Longitude offsets lie in [-180, 180]. The consumer
+ * adds them to the float64 center longitude and wraps the result into [-180, 180].
  *
  * Points may be chunked; each output chunk holds whole rings for the corresponding input chunk,
- * with exactly `verticesPerRing * pointsChunk.length` rows. Parameters stay packed.
+ * with exactly `verticesPerRing * pointsChunk.length` rows. The props snapshot fixes the ring
+ * resolution, spatial context and view bindings. The packed `parameters` view supplies the
+ * per-frame radius.
  */
 export class GPUPointBuffer<
   Rows extends
@@ -132,11 +139,19 @@ export class GPUPointBuffer<
   /** Upper bound including the chunk parameter upload. */
   readonly estimatedCommandNodeCount: number;
   private readonly chunkPlan: GraphChunkDispatchPlan;
-  readonly props: GPUPointBufferProps<Rows>;
+  readonly props: Readonly<GPUPointBufferProps<Rows>>;
   private readonly coordinateSystem: 'geographic' | 'planar';
-  constructor(props: GPUPointBufferProps<Rows>) {
-    this.id = props.id ?? 'point-buffer';
-    const {spatialContext, ...remainingProps} = props;
+  constructor(inputProps: GPUPointBufferProps<Rows>) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'points',
+      'parameters',
+      'offsets',
+      'verticesPerRing',
+      'spatialContext'
+    ]);
+    this.id = captured.id ?? 'point-buffer';
+    const {spatialContext} = captured;
     validateRequirement(
       this.id,
       spatialContext != null,
@@ -149,6 +164,8 @@ export class GPUPointBuffer<
       metricsByCoordinateSpace: {planar: ['native'], 'longitude-latitude': ['great-circle']},
       measure: 'distance'
     });
+    const props = Object.freeze({...captured, spatialContext: context});
+    this.props = props;
     this.coordinateSystem = context.coordinateSpace === 'planar' ? 'planar' : 'geographic';
     const lengthUnits = getGPULengthUnits(context);
     validateRequirement(
@@ -160,7 +177,6 @@ export class GPUPointBuffer<
               context.sphereRadius === GPU_POINT_BUFFER_EARTH_RADIUS_METERS),
       `spatialContext received units ${context.units} and sphereRadius ${context.sphereRadius}; use native planar units or great-circle meters on sphereRadius ${GPU_POINT_BUFFER_EARTH_RADIUS_METERS}`
     );
-    this.props = {...remainingProps, spatialContext: structuredClone(spatialContext)};
     this.chunkPlan = planGraphChunkDispatch(this.id, {points: props.points});
     for (const [name, view] of [
       ['points', props.points],
@@ -223,9 +239,7 @@ export class GPUPointBuffer<
     if (this.chunkPlan.nonemptyChunkCount === 0) return [];
     // The center is split into sine and cosine of latitude from the co-latitude near the poles:
     // cos(pi / 2) in float32 is -4e-8, not zero, which would flip the sign of the longitude term
-    // and give arbitrary longitudes. Away from the poles and for small radii the cancellation-free
-    // offset form keeps full relative precision; otherwise the absolute destination latitude is
-    // computed from the spherical direct formula. Latitudes are clamped to [-90, 90].
+    // and give arbitrary longitudes. Retain the original latitude calculation through 10 km.
     const geographicBody = `let clampedLatitude = clamp(centerLatitude, -90.0, 90.0);
   let phi = clampedLatitude * DEGREES_TO_RADIANS;
   let delta = radius / EARTH_RADIUS_METERS;
@@ -240,7 +254,23 @@ export class GPUPointBuffer<
   let cosTheta = cos(bearing);
   let sinTheta = sin(bearing);
   var latitudeOffset: f32;
-  if (cosPhi < 0.05 || delta > 0.5 * cosPhi) {
+  if (radius > ${POINT_BUFFER_MAXIMUM_REFINEMENT_RADIUS_METERS}.0) {
+    let northward = sinDelta * cosTheta;
+    let eastward = sinDelta * sinTheta;
+    let meridianComponent = cosPhi * cosDelta - sinPhi * northward;
+    let horizontalLength = length(vec2f(meridianComponent, eastward));
+    // Flatten the horizontal projection into the center's meridian plane. Rationalize the
+    // correction when the two terms can nearly cancel, as they do for small eastward steps.
+    var horizontalCorrection = horizontalLength - meridianComponent;
+    if (meridianComponent > 0.0) {
+      horizontalCorrection = eastward * eastward / (horizontalLength + meridianComponent);
+    }
+    // In the center's radial/north basis these are cos and sin of the latitude offset.
+    latitudeOffset = atan2(
+      northward - sinPhi * horizontalCorrection,
+      cosDelta + cosPhi * horizontalCorrection
+    );
+  } else if (cosPhi < 0.05) {
     // Absolute destination: sin(latitude') and cos(latitude') times the longitude difference.
     let sineTarget = sinPhi * cosDelta + cosPhi * sinDelta * cosTheta;
     let northTerm = cosPhi * cosDelta - sinPhi * sinDelta * cosTheta;
@@ -335,6 +365,17 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
   let offsetValuesOffset = arrayLength(&offsetValues) - 2u * vertexCount;
   ${kernelProps.body}
 }`;
+    const kernelDescription = Object.freeze({
+      entryPoint: 'main',
+      workgroupSize: Object.freeze([POINT_BUFFER_CHUNK_WORKGROUP_SIZE, 1, 1] as const),
+      bindings: Object.freeze([
+        Object.freeze({name: 'chunkParameters', group: 0, location: 0, type: 'read-only-storage'}),
+        Object.freeze({name: 'pointValues', group: 0, location: 1, type: 'read-only-storage'}),
+        Object.freeze({name: 'settings', group: 0, location: 2, type: 'read-only-storage'}),
+        Object.freeze({name: 'offsetValues', group: 0, location: 3, type: 'storage'})
+      ]),
+      source
+    }) satisfies GPUCommandGraphKernelMetadata;
     const {slots, nodes: uploadNodes} = createGraphChunkDispatchParameters(graph, {
       id: `${this.id}-chunks`,
       plan: this.chunkPlan
@@ -349,6 +390,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           const offsetValues = offsetChunks[chunk.chunkIndex];
           return createGPUComputeCommandNode<Parameters>({
             id: `${this.id}-offsets-${chunk.chunkIndex}`,
+            kernel: kernelDescription,
             workload: {
               operation: 'GPUPointBuffer',
               variant: coordinateSystem,
@@ -368,15 +410,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
             compile: ({device}) => {
               const kernel = new Kernel(device, {
                 id: 'point-buffer-chunk',
-                source,
-                shaderLayout: {
-                  bindings: [
-                    {name: 'chunkParameters', group: 0, location: 0, type: 'read-only-storage'},
-                    {name: 'pointValues', group: 0, location: 1, type: 'read-only-storage'},
-                    {name: 'settings', group: 0, location: 2, type: 'read-only-storage'},
-                    {name: 'offsetValues', group: 0, location: 3, type: 'storage'}
-                  ]
-                }
+                source: kernelDescription.source,
+                shaderLayout: {bindings: [...kernelDescription.bindings]}
               });
               return {
                 encode: ({computePass, getBuffer}) =>

@@ -8,6 +8,7 @@ import {getGPUIsobandsParameterValues} from '../../../src/raster-analysis/isolin
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {createCensusRasterHarness, expectCensusValues} from '../census-raster-oracle-utils';
+import {makeContourTestGrid} from './isolines-oracle';
 
 /** Rotate a ring to its lexicographically first vertex, preserving the published winding. */
 function rotateRing(coordinates: number[]) {
@@ -43,8 +44,8 @@ for (const mode of ['all', 'polygons', 'segments', 'minimal'] as const) {
           'float32',
           Array.from(
             getGPUIsobandsParameterValues(
-              {breakCount: 1, firstBand: 1, lastBand: 1, extent: [0, 0, 2, 2]},
-              grid
+              {breakCount: 1, firstBand: 1, lastBand: 1},
+              makeContourTestGrid(grid, [0, 0, 2, 2])
             )
           )
         ),
@@ -137,8 +138,8 @@ it('census touching squares publish directed starts, two owners and incoming tou
         'float32',
         Array.from(
           getGPUIsobandsParameterValues(
-            {breakCount: 1, firstBand: 1, lastBand: 1, extent: [0, 0, 3, 3]},
-            grid
+            {breakCount: 1, firstBand: 1, lastBand: 1},
+            makeContourTestGrid(grid, [0, 0, 3, 3])
           )
         )
       ),

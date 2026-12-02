@@ -1822,7 +1822,7 @@ describe('catalog reference targets', () => {
       ).toEqual([...expected].sort());
     }
     expect(getGPUAnalysisOperator('GPUShapeGenerator')?.status).toEqual(['vertexCount']);
-    expect(getGPUAnalysisOperator('GPUEmergingHotSpots')?.status).toEqual(['count']);
+    expect(getGPUAnalysisOperator('GPUEmergingHotSpots')?.status).toEqual(['includedCount']);
     expect(getGPUAnalysisOperator('GPUSegmentSnap')?.status).toEqual([]);
     expect(getGPUAnalysisOperator('addSpatialRegressionRecipe')?.status).toEqual(['invalidCount']);
     const regressionStatus = guide.match(

@@ -56,8 +56,8 @@ it('Zonal reference retains every observation and every tract, including unassig
   const reconstructed = Array(testCase.featureCount).fill(0);
   for (const feature of testCase.expected.pointFeatureRows)
     if (feature < testCase.featureCount) reconstructed[feature]++;
-  expect(reconstructed).toEqual(testCase.expected.counts);
-  expect(testCase.expected.valueCounts).toEqual(testCase.expected.counts);
+  expect(reconstructed).toEqual(testCase.expected.pointCount);
+  expect(testCase.expected.validCount).toEqual(testCase.expected.pointCount);
   for (const [key, values] of Object.entries(testCase.expected)) {
     if (!['extent', 'pointFeatureRows', 'overflow', 'uncertainCount'].includes(key))
       expect(values).toHaveLength(testCase.featureCount);
@@ -74,14 +74,14 @@ it('Zonal synthetic reference distinguishes holes, overlaps, empty features, inv
     expect(expected.pointFeatureRows[2]).toBe(0xffffffff); // hole interior
     expect(expected.pointFeatureRows[4]).toBe(0); // both features; smallest wins
     expect(expected.pointFeatureRows[3]).toBe(testCase.boundaryRule === 'closed' ? 0 : 0xffffffff);
-    expect(expected.counts[3]).toBe(0);
-    expect(expected.means[3]).toBeNaN();
-    expect(expected.valueCounts[2]).toBe(1); // second disconnected polygon has NaN
-    expect(expected.variances[2]).toBeNaN();
+    expect(expected.pointCount[3]).toBe(0);
+    expect(expected.mean[3]).toBeNaN();
+    expect(expected.validCount[2]).toBe(1); // second disconnected polygon has NaN
+    expect(expected.variance[2]).toBeNaN();
     if (testCase.weights.length) {
-      expect(expected.weightSums[4]).toBe(0);
-      expect(expected.means[4]).toBeNaN();
-      expect(expected.variances[4]).toBeNaN();
+      expect(expected.weightSum[4]).toBe(0);
+      expect(expected.mean[4]).toBeNaN();
+      expect(expected.variance[4]).toBeNaN();
     }
   }
 });

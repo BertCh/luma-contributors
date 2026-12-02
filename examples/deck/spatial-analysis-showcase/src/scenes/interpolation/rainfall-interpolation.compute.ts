@@ -361,7 +361,7 @@ export async function createRainfallInterpolation(
     'leave-one-out-kriging-invalid',
     4
   );
-  const leaveOneOutKrigingUncertainBuffer = resources.createBuffer(
+  const leaveOneOutKrigingUnresolvedBuffer = resources.createBuffer(
     'leave-one-out-kriging-uncertain',
     4
   );
@@ -762,7 +762,7 @@ export async function createRainfallInterpolation(
       },
       {
         name: 'krigingUncertain',
-        view: leaveOneOutKrigingStatus.uncertainCount!,
+        view: leaveOneOutKrigingStatus.unresolvedCount!,
         type: 'u32',
         access: 'read'
       },
@@ -789,7 +789,7 @@ export async function createRainfallInterpolation(
         view: importGraphBuffer(
           leaveOneOutGraph,
           'leave-one-out-kriging-uncertain',
-          leaveOneOutKrigingUncertainBuffer,
+          leaveOneOutKrigingUnresolvedBuffer,
           'uint32',
           1
         ),
@@ -852,7 +852,7 @@ summaryOutput[summaryOutputOffset] = summaryInvalid[summaryInvalidOffset];`
     meanAbsoluteError: number;
     rootMeanSquaredError: number;
     krigingInvalid: number;
-    krigingUncertain: number;
+    krigingUnresolved: number;
     summaryInvalid: number;
   } | null = null;
   let viewBounds: [number, number, number, number] = [...stationBounds];
@@ -1174,7 +1174,7 @@ summaryOutput[summaryOutputOffset] = summaryInvalid[summaryInvalidOffset];`
       {buffer: leaveOneOutMaeBuffer, size: 4},
       {buffer: leaveOneOutRmseBuffer, size: 4},
       {buffer: leaveOneOutKrigingInvalidBuffer, size: 4},
-      {buffer: leaveOneOutKrigingUncertainBuffer, size: 4},
+      {buffer: leaveOneOutKrigingUnresolvedBuffer, size: 4},
       {buffer: leaveOneOutSummaryInvalidBuffer, size: 4}
     ],
     bytes => {
@@ -1192,7 +1192,7 @@ summaryOutput[summaryOutputOffset] = summaryInvalid[summaryInvalidOffset];`
         meanAbsoluteError: floats[stationCount * 4 + 3],
         rootMeanSquaredError: floats[stationCount * 4 + 4],
         krigingInvalid: counts[stationCount * 4 + 5],
-        krigingUncertain: counts[stationCount * 4 + 6],
+        krigingUnresolved: counts[stationCount * 4 + 6],
         summaryInvalid: counts[stationCount * 4 + 7]
       };
       updateLeaveOneOutReadouts();
@@ -1419,7 +1419,7 @@ summaryOutput[summaryOutputOffset] = summaryInvalid[summaryInvalidOffset];`
       (count, value) => count + Number(Number.isFinite(value)),
       0
     );
-    const status = `Conditional LOO gauges ${valid}/${finiteGaugeCount} valid; standardized scores require positive prediction variance (${standardized}/${valid}). Kriging raster output cells: ${diagnosticRead.krigingInvalid} invalid or unsupported, ${diagnosticRead.krigingUncertain} uncertain; LOO summary status: ${diagnosticRead.summaryInvalid} invalid.`;
+    const status = `Conditional LOO gauges ${valid}/${finiteGaugeCount} valid; standardized scores require positive prediction variance (${standardized}/${valid}). Kriging raster output cells: ${diagnosticRead.krigingInvalid} invalid or unsupported, ${diagnosticRead.krigingUnresolved} unresolved; LOO summary status: ${diagnosticRead.summaryInvalid} invalid.`;
     ctx.setStatus(status);
     ctx.setReadout('leaveOneOutStatus', status);
     const fixedProbeValues = stationIdentifiers

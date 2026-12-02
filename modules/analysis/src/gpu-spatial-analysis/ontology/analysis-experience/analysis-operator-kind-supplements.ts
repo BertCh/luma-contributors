@@ -16,7 +16,16 @@ import {
   type GPUAnalysisOperatorKinds
 } from './analysis-operator-kind-records';
 
-export * from './analysis-operator-kind-records';
+export {
+  GPU_ANALYSIS_HANDLE_OPERATORS,
+  GPU_ANALYSIS_OPERATOR_EMPTY_KIND_EXCEPTIONS,
+  GPU_ANALYSIS_OPERATOR_KIND_RECORDS,
+  GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS
+} from './analysis-operator-kind-records';
+export type {
+  GPUAnalysisOperatorEmptyKindException,
+  GPUAnalysisOperatorKinds
+} from './analysis-operator-kind-records';
 export {getGPUAnalysisPortSuccessors} from './analysis-operator-port-successors';
 export type {
   GPUAnalysisPortSuccessor,

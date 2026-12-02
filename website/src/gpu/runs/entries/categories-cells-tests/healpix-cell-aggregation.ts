@@ -45,10 +45,10 @@ export default defineOperationRun({
     const latitudes = Float32Array.from({length: rows}, (_, row) => inputs.points[row * 2 + 1]);
     const capacity = Math.min(rows, 12 * 4 ** values.order);
     const cells = builder.allocate('cells', 'uint32x2', capacity);
-    const counts = builder.allocate('counts', 'uint32', capacity);
-    const sums = builder.allocate('sums', 'float32', capacity);
-    const minimums = builder.allocate('minimums', 'float32', capacity);
-    const maximums = builder.allocate('maximums', 'float32', capacity);
+    const rowCount = builder.allocate('rowCount', 'uint32', capacity);
+    const sum = builder.allocate('sum', 'float32', capacity);
+    const minimum = builder.allocate('minimum', 'float32', capacity);
+    const maximum = builder.allocate('maximum', 'float32', capacity);
     const cellCount = builder.allocate('cell-count', 'uint32', 1);
     const requiredCount = builder.allocate('required-count', 'uint32', 1);
     const overflow = builder.allocate('overflow', 'uint32', 1);
@@ -67,10 +67,10 @@ export default defineOperationRun({
         cellCapacity: capacity,
         output: {
           cells: cells.view,
-          counts: counts.view,
-          sums: sums.view,
-          minimums: minimums.view,
-          maximums: maximums.view,
+          rowCount: rowCount.view,
+          sum: sum.view,
+          minimum: minimum.view,
+          maximum: maximum.view,
           status: {
             count: cellCount.view,
             requiredCount: requiredCount.view,
@@ -82,10 +82,10 @@ export default defineOperationRun({
     return {
       outputs: {
         cells,
-        counts,
-        sums,
-        minimums,
-        maximums,
+        rowCount,
+        sum,
+        minimum,
+        maximum,
         cellCount,
         order: values.order,
         coast: builder.upload('coast', 'float32x4', inputs.fit.coast),
@@ -99,12 +99,12 @@ export default defineOperationRun({
     const [count] = await readUints(outputs.cellCount);
     const keys = decodeKeys(await readUints(outputs.cells), count);
     const mesh = createCellMesh(keys, outputs.order, inputs.fit);
-    const counts = Float32Array.from(await readUints(outputs.counts));
+    const rowCount = Float32Array.from(await readUints(outputs.rowCount));
     const columns = [
-      counts,
-      await readFloats(outputs.sums),
-      await readFloats(outputs.minimums),
-      await readFloats(outputs.maximums)
+      rowCount,
+      await readFloats(outputs.sum),
+      await readFloats(outputs.minimum),
+      await readFloats(outputs.maximum)
     ];
     inputs.table = {count, mesh, columns, index: createPointIndex(mesh.centers, mesh.count)};
     const measure = columns[values.measure].slice(0, Math.max(count, 1));

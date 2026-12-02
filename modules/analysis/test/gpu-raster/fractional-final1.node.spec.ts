@@ -68,10 +68,10 @@ it.each([
   // A singleton has insufficient sample-variance support (8), but usable mean/area.
   expect(result.status[0]).toBe(8 | loss);
   if (loss) {
-    expect(result.means[0]).toBeNaN();
+    expect(result.mean[0]).toBeNaN();
     expect(result.coveredArea[0]).toBeNaN();
   } else {
-    expect(result.means[0]).toBe(7);
+    expect(result.mean[0]).toBe(7);
     expect(result.coveredArea[0]).toBe(1);
   }
   const operationResult = await new CPURasterFractionalZonalDistributionOperation(props).execute({
@@ -89,7 +89,7 @@ it.each([
   });
   expect(operationResult['validity']).toEqual(result.validity);
   expect(operationResult['status']).toEqual(result.status);
-  expect(operationResult['means']).toEqual(result.means);
+  expect(operationResult['means']).toEqual(result.mean);
   expect(operationResult['coveredArea']).toEqual(result.coveredArea);
 });
 
@@ -161,14 +161,14 @@ it.each([
     createSingletonStatisticsProps()
   );
   expect.soft(scalarResult.validity[0]).toBe(0);
-  expect.soft(scalarResult.means[0]).toBeNaN();
+  expect.soft(scalarResult.mean[0]).toBeNaN();
   const distributionResult = computeRasterFractionalZonalDistributionOnCPU(distribution, {
     ...DISTRIBUTION_PROPS,
     grid: createSingletonStatisticsProps().grid
   });
   expect(distributionResult.validity[0]).toBe(0);
   expect(distributionResult.status[0] & 1).toBe(1);
-  expect(distributionResult.means[0]).toBeNaN();
+  expect(distributionResult.mean[0]).toBeNaN();
 });
 
 it('F2 distribution suppresses effective geographic cross-axis parameters', () => {
@@ -195,5 +195,5 @@ it('F7 one observation with normal float32 coverage 1e-32 keeps mean 7', () => {
     createSingletonStatisticsProps()
   );
   expect(result.validity[0]).toBe(1);
-  expect(result.means[0]).toBe(7);
+  expect(result.mean[0]).toBe(7);
 });

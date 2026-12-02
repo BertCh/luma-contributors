@@ -7,7 +7,7 @@
   "viewId": "command-graph-view",
   "caption": "compiled command graph of gpu-spatial-analysis-classification-fit. nodes: 47. structure metadata only. 24 visible units vs budget 24.",
   "description": "compiled command graph of gpu-spatial-analysis-classification-fit. nodes: 47. structure metadata only. 24 visible units vs budget 24.",
-  "llms": "compiled command graph of gpu-spatial-analysis-classification-fit\n\n- nodes: 47\n- 24 visible units vs budget 24\n- 46 hidden nodes\n- Edges by kind: raw 102, war 22, waw 12\n\nProvenance: structure metadata only.\nAdapter: apple (unknown).",
+  "llms": "compiled command graph of gpu-spatial-analysis-classification-fit\n\n- nodes: 47\n- 24 visible units vs budget 24\n- 46 hidden nodes\n- Edges by kind: raw 101, war 22, waw 12\n\nProvenance: structure metadata only.\nAdapter: apple (unknown).",
   "keyNumber": {
     "label": "nodes",
     "value": "47"
@@ -30,12 +30,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:22.877Z",
-    "runId": "run-b8abd7ec",
+    "date": "2026-12-02T09:39:58.657Z",
+    "runId": "run-8ed985d6",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-b8abd7ec",
+    "runId": "run-8ed985d6",
     "rung": "graph",
     "bindings": {},
     "clauses": [],

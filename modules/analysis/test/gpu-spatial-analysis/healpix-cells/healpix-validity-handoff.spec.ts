@@ -33,7 +33,7 @@ for (const scheme of ['nested', 'uniq'] as const) {
         byteOffset: rowWords.byteOffset
       });
       const validity = rig.output('uint32', 2);
-      const counts = rig.output('uint32', 2);
+      const rowCount = rig.output('uint32', 2);
       const status = {
         count: rig.output('uint32', 1),
         overflow: rig.output('uint32', 1),
@@ -53,7 +53,7 @@ for (const scheme of ['nested', 'uniq'] as const) {
             cellCapacity: 2,
             cells: rowCells,
             mask: masked ? validity : undefined,
-            output: {cells, counts, status}
+            output: {cells, rowCount, status}
           })
         );
         expect(await rig.readUint(rowWords)).toEqual([0, 0, realKey, 0]);
@@ -63,7 +63,7 @@ for (const scheme of ['nested', 'uniq'] as const) {
         expect(await rig.readUint(status.overflow)).toEqual([0]);
         expect(await rig.readUint(status.invalidCount)).toEqual([2 - expectedCount]);
         const words = await rig.readUint(cellWords);
-        const writtenCounts = await rig.readUint(counts);
+        const writtenCounts = await rig.readUint(rowCount);
         expect(words.slice(0, 2)).toEqual([realKey, 0]);
         expect(writtenCounts[0]).toBe(expectedCount);
         const document = createHealpixDGGSJSON({

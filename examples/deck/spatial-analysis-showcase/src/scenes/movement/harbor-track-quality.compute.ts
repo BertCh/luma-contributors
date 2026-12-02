@@ -303,8 +303,8 @@ export async function createHarborTrackQuality(
     new GPUTrajectoryKalman({
       id: 'harbor-kalman-filter-smoother',
       positions: trajectory.positions,
-      offsets: trajectory.trackOffsets,
-      times: trajectory.times,
+      trackOffsets: trajectory.trackOffsets,
+      timestamps: trajectory.times,
       parameters: modelParametersBuffer.importToGraph(graph),
       output: {
         filteredState: view(filteredStateBuffer, 'float32x4', observationCount),
@@ -319,8 +319,8 @@ export async function createHarborTrackQuality(
     new GPUTrajectoryRestriction({
       id: 'hypothetical-ais-study-polygon-with-hole',
       positions: trajectory.positions,
-      times: trajectory.times,
-      offsets: trajectory.trackOffsets,
+      timestamps: trajectory.times,
+      trackOffsets: trajectory.trackOffsets,
       parameters: polygonParametersView,
       polygonRingVertexCounts,
       geometryBoundary: 'closed',
@@ -344,8 +344,8 @@ export async function createHarborTrackQuality(
     new GPUTrajectoryKalman({
       id: 'harbor-full-covariance-kalman-filter-smoother',
       positions: trajectory.positions,
-      offsets: trajectory.trackOffsets,
-      times: trajectory.times,
+      trackOffsets: trajectory.trackOffsets,
+      timestamps: trajectory.times,
       covarianceMode: 'full',
       parameters: fullModelParametersBuffer.importToGraph(graph),
       output: {
@@ -361,8 +361,8 @@ export async function createHarborTrackQuality(
     new GPUTrajectoryRestriction({
       id: 'supported-ais-observation-intervals',
       positions: trajectory.positions,
-      times: trajectory.times,
-      offsets: trajectory.trackOffsets,
+      timestamps: trajectory.times,
+      trackOffsets: trajectory.trackOffsets,
       parameters: restrictionParametersView,
       timeBoundary: 'closed',
       output: {

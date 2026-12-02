@@ -23,8 +23,8 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
       graph.add(
         new GPUTrajectoryRestriction({
           positions: view('float32x2', 1024),
-          times: view('float32', 1024),
-          offsets: view('uint32', 129),
+          timestamps: view('float32', 1024),
+          trackOffsets: view('uint32', 129),
           parameters: view('float32', 7),
           pairwiseTracks: [
             [0, 1],
@@ -132,8 +132,8 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
         new GPUTrajectoryKalman({
           covarianceMode: 'full',
           positions: view('float32x2', 1024),
-          times: view('float32', 1024),
-          offsets: view('uint32', 129),
+          timestamps: view('float32', 1024),
+          trackOffsets: view('uint32', 129),
           parameters: view('float32', 10),
           output: {
             filteredState: view('float32x4', 1024),
@@ -152,8 +152,8 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
       graph.add(
         new GPUTrajectoryRestriction({
           positions: view('float32x2', 1024),
-          times: view('float32', 1024),
-          offsets: view('uint32', 129),
+          timestamps: view('float32', 1024),
+          trackOffsets: view('uint32', 129),
           parameters: view('float32', 263),
           polygonRingVertexCounts: [64, 64],
           intervalsPerSegment: 256,
@@ -363,8 +363,8 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
       graph.add(
         new GPUTrajectoryKalman({
           positions: view('float32x2', observationCount),
-          times: view('float32', observationCount),
-          offsets: view('uint32', 2),
+          timestamps: view('float32', observationCount),
+          trackOffsets: view('uint32', 2),
           parameters: view('float32', 4),
           output: {
             filteredState: view('float32x4', observationCount),
@@ -385,8 +385,8 @@ export const COVERAGE_NETWORK_MOVEMENT_CASES: readonly KernelAuditCase[] = [
       graph.add(
         new GPUTrajectoryRestriction({
           positions: view('float32x2', observationCount),
-          times: view('float32', observationCount),
-          offsets: view('uint32', 2),
+          timestamps: view('float32', observationCount),
+          trackOffsets: view('uint32', 2),
           parameters: view('float32', 7),
           output: {
             positions: view('float32x4', observationCount),

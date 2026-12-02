@@ -16,10 +16,14 @@ import {
   validateRecipeBoundary
 } from '../../gpu-spatial-analysis/recipes/recipe-utils';
 import {
+  validateCapacity,
   validateGraphOutputsDisjointFromInputs,
-  validateRequirement
+  validateRequirement,
+  validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getGPUNetworkTopologyViews} from '../../analysis-core/contracts/network-topology';
+import type {GPUNetworkCostMatrixResult} from '../../analysis-core/contracts/network-cost-matrix-result';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
   addRecipeCountNodes,
@@ -459,47 +463,158 @@ difference[differenceOffset + index] = delta;`
 
 export type GPUFacilityScenarioOutput = {
   accessibility: GraphDataView<'float32'>;
+  /** Per demand row. NaN means unknown, and +Infinity means confirmed unreachable. */
   nearestCosts: GraphDataView<'float32'>;
+  /** Per demand row. 0xffffffff means no confirmed nearest facility. */
   nearestFacilities: GraphDataView<'uint32'>;
+  /** One row: valid demand with a confirmed nearest cost at or below the threshold. */
   coveredDemand: GraphDataView<'float32'>;
+  /** One row: valid demand confirmed to have no facility within the threshold. */
   uncoveredDemand: GraphDataView<'float32'>;
   /** One row: demand omitted because it is negative or nonfinite. */
   invalidDemandCount: GraphDataView<'uint32'>;
+  /** Matrix input only. One row: valid demand whose coverage cannot be determined. */
+  unknownDemand?: GraphDataView<'float32'>;
+  /** Matrix input only. One row: 1 when accessibility and coverage totals are complete. */
+  complete?: GraphDataView<'uint32'>;
 };
 export type GPUFacilityScenarioRecipeProps = {
   id?: string;
-  /** Facility-major costs to demand locations, typically from reverse-network searches. */
-  costs: GraphDataView<'float32'>;
   demand: GraphDataView<'float32'>;
   supply: GraphDataView<'float32'>;
   facilityMask: GraphDataView<'uint32'>;
   parameters: GraphDataView<'float32'>;
   outputs?: Partial<GPUFacilityScenarioOutput>;
-};
+} & (
+  | {
+      /** Raw facility-major costs. The caller certifies complete demand-to-facility costs. */
+      costs: GraphDataView<'float32'>;
+      matrix?: never;
+    }
+  | {
+      /** Reverse-search result with facilities in rows, demand in columns, and convergence. */
+      matrix: GPUNetworkCostMatrixResult;
+      costs?: never;
+    }
+);
 /** Evaluate one live facility scenario against a reusable matrix. Selection is a separate objective. */
 export function addFacilityScenarioRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUFacilityScenarioRecipeProps
 ): GPURecipeResult<GPUFacilityScenarioOutput> {
-  return addPreparedRecipe(graph, props, declareFacilityScenarioRecipe);
+  return addPreparedRecipe(graph, snapshotFacilityScenario(props), declareFacilityScenarioRecipe);
+}
+
+function snapshotFacilityScenario(props: GPUFacilityScenarioRecipeProps) {
+  const snapshot = captureConstructionFields(props, [
+    'id',
+    'matrix',
+    'costs',
+    'demand',
+    'supply',
+    'facilityMask',
+    'parameters',
+    'outputs'
+  ]);
+  return Object.freeze({
+    ...snapshot,
+    matrix:
+      snapshot.matrix &&
+      captureConstructionFields(snapshot.matrix, [
+        'values',
+        'rowCount',
+        'columnCount',
+        'startNodes',
+        'startRows',
+        'targetNodes',
+        'direction',
+        'converged',
+        'sourceComplete',
+        'costLimit'
+      ]),
+    outputs:
+      snapshot.outputs &&
+      captureConstructionFields(snapshot.outputs, [
+        'accessibility',
+        'nearestCosts',
+        'nearestFacilities',
+        'coveredDemand',
+        'uncoveredDemand',
+        'invalidDemandCount',
+        'unknownDemand',
+        'complete'
+      ])
+  });
 }
 
 function declareFacilityScenarioRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  props: GPUFacilityScenarioRecipeProps
+  props: ReturnType<typeof snapshotFacilityScenario>
 ): GPURecipeResult<GPUFacilityScenarioOutput> {
   const id = props.id ?? 'facility-scenario-recipe';
-  const builder = new RecipeBuilder(graph);
+  const {matrix} = props;
+  validateRequirement(
+    id,
+    (matrix === undefined) !== (props.costs === undefined),
+    'matrix and costs require exactly one input'
+  );
+  const costs = matrix?.values ?? props.costs;
+  const costName = matrix ? 'matrix.values' : 'costs';
+  validateRequirement(id, costs !== undefined, `${costName} must supply a packed float32 view`);
+  validateSinglePackedView(costs, ['float32'], `${id} ${costName}`);
+  validateSinglePackedView(props.demand, ['float32'], `${id} demand`);
+  validateSinglePackedView(props.supply, ['float32'], `${id} supply`);
+  validateSinglePackedView(props.facilityMask, ['uint32'], `${id} facilityMask`);
   const demandCount = props.demand.length;
   const facilityCount = props.supply.length;
-  if (
-    props.costs.length !== demandCount * facilityCount ||
-    props.facilityMask.length !== facilityCount ||
-    !demandCount ||
-    !facilityCount
-  )
-    throw new Error(`${id}: inconsistent matrix dimensions`);
+  validateCapacity(id, 'demand rows', demandCount);
+  validateCapacity(id, 'supply rows', facilityCount);
+  validateCapacity(
+    id,
+    'facilityMask rows',
+    props.facilityMask.length,
+    facilityCount,
+    facilityCount
+  );
+  const costCount = demandCount * facilityCount;
+  validateCapacity(id, 'demand rows * supply rows', costCount);
+  validateCapacity(id, `${costName} rows`, costs.length, costCount, costCount);
+  if (matrix) {
+    validateCapacity(id, 'matrix.rowCount', matrix.rowCount, facilityCount, facilityCount);
+    validateCapacity(id, 'matrix.columnCount', matrix.columnCount, demandCount, demandCount);
+    validateRequirement(
+      id,
+      matrix.direction === 'target-to-start',
+      "matrix.direction must be 'target-to-start' for facility rows and demand-to-facility trips"
+    );
+    validateRequirement(
+      id,
+      Boolean(matrix.converged),
+      'matrix.converged must supply one uint32 row'
+    );
+    for (const [name, view, format] of [
+      ['matrix.converged', matrix.converged, 'uint32'],
+      ['matrix.sourceComplete', matrix.sourceComplete, 'uint32'],
+      ['matrix.costLimit', matrix.costLimit, 'float32']
+    ] as const) {
+      if (view === undefined) continue;
+      validateSinglePackedView(view, [format], `${id} ${name}`);
+      validateCapacity(id, `${name} rows`, view.length, 1, 1);
+    }
+  }
   const provided = props.outputs ?? {};
+  validateRequirement(
+    id,
+    matrix !== undefined ||
+      (provided.complete === undefined && provided.unknownDemand === undefined),
+    'outputs.complete and outputs.unknownDemand require matrix input'
+  );
+  const complete = matrix
+    ? getOrCreateView(graph, `${id}-complete`, 'uint32', 1, provided.complete)
+    : undefined;
+  const unknownDemand = matrix
+    ? getOrCreateView(graph, `${id}-unknown`, 'float32', 1, provided.unknownDemand)
+    : undefined;
   const outputs: GPUFacilityScenarioOutput = {
     accessibility: getOrCreateView(
       graph,
@@ -536,15 +651,43 @@ function declareFacilityScenarioRecipe<Parameters>(
       'uint32',
       1,
       provided.invalidDemandCount
-    )
+    ),
+    ...(complete && unknownDemand ? {complete, unknownDemand} : {})
   };
   validateOutputOwnership(graph, id, Object.values(outputs), [
-    props.costs,
+    costs,
+    matrix?.converged,
+    matrix?.sourceComplete,
+    matrix?.costLimit,
+    matrix?.startNodes,
+    matrix?.startRows,
+    matrix?.targetNodes,
     props.demand,
     props.supply,
     props.facilityMask,
     props.parameters
   ]);
+  const builder = new RecipeBuilder(graph);
+  let routingComplete = matrix?.converged;
+  if (routingComplete && matrix?.sourceComplete) {
+    const combined = getOrCreateView(graph, `${id}-routing-complete`, 'uint32', 1);
+    builder.addGlue(
+      'routing-complete',
+      createWGSLKernelNode(graph, {
+        id: `${id}-routing-complete`,
+        operation: id,
+        invocationCount: 1,
+        bindings: [
+          {name: 'converged', view: routingComplete, type: 'u32', access: 'read'},
+          {name: 'sourceComplete', view: matrix.sourceComplete, type: 'u32', access: 'read'},
+          {name: 'complete', view: combined, type: 'u32', access: 'read_write'}
+        ],
+        body: 'complete[completeOffset] = u32(converged[convergedOffset] != 0u && sourceComplete[sourceCompleteOffset] != 0u);'
+      })
+    );
+    routingComplete = combined;
+  }
+  const costLimit = matrix?.costLimit;
   const supply = getOrCreateView(graph, `${id}-active-supply`, 'float32', facilityCount);
   builder.addGlue(
     'supply',
@@ -563,10 +706,13 @@ function declareFacilityScenarioRecipe<Parameters>(
   builder.add(
     new GPUNetworkAccessibility({
       id: `${id}-accessibility`,
-      costs: props.costs,
+      costs,
+      costsComplete: routingComplete,
+      costLimit,
       opportunityWeights: supply,
       parameters: props.parameters,
-      gravity: outputs.accessibility
+      gravity: outputs.accessibility,
+      status: complete && {complete}
     })
   );
   builder.addGlue(
@@ -577,21 +723,43 @@ function declareFacilityScenarioRecipe<Parameters>(
       invocationCount: demandCount,
       declarations: IS_FINITE_VALUE_WGSL,
       bindings: [
-        {name: 'costs', view: props.costs, type: 'f32', access: 'read'},
+        {name: 'costs', view: costs, type: 'f32', access: 'read'},
         {name: 'mask', view: props.facilityMask, type: 'u32', access: 'read'},
         {name: 'nearest', view: outputs.nearestCosts, type: 'f32', access: 'read_write'},
-        {name: 'facility', view: outputs.nearestFacilities, type: 'u32', access: 'read_write'}
+        {name: 'facility', view: outputs.nearestFacilities, type: 'u32', access: 'read_write'},
+        ...(routingComplete
+          ? [{name: 'complete', view: routingComplete, type: 'u32', access: 'read'} as const]
+          : []),
+        ...(costLimit
+          ? [{name: 'limit', view: costLimit, type: 'f32', access: 'read'} as const]
+          : [])
       ],
       body: `var minimum = bitcast<f32>(0x7f800000u | (index & 0u)); var selected = 0xffffffffu;
+${routingComplete ? 'let routingIncomplete = complete[completeOffset] == 0u;' : ''}
+${costLimit ? 'let horizon = limit[limitOffset]; var haveActive = false;' : ''}
 for (var candidate = 0u; candidate < ${facilityCount}u; candidate++) {
+  if (mask[maskOffset + candidate] == 0u) { continue; }
+  ${
+    routingComplete
+      ? `if (routingIncomplete) {
+    minimum = bitcast<f32>(0x7fc00000u | (index & 0u));
+    break;
+  }`
+      : ''
+  }
+  ${costLimit ? 'haveActive = true;' : ''}
   let cost = costs[costsOffset + candidate * ${demandCount}u + index];
-  if (mask[maskOffset + candidate] != 0u && isFiniteValue(cost) && cost >= 0.0 && cost < minimum) { minimum = cost; selected = candidate; }
+  if (isFiniteValue(cost) && cost >= 0.0 && cost < minimum${costLimit ? ' && cost <= horizon' : ''}) { minimum = cost; selected = candidate; }
 }
+${costLimit ? 'if (haveActive && selected == 0xffffffffu && bitcast<u32>(horizon) != 0x7f800000u) { minimum = bitcast<f32>(0x7fc00000u | (index & 0u)); }' : ''}
 nearest[nearestOffset + index] = minimum; facility[facilityOffset + index] = selected;`
     })
   );
   const covered = getOrCreateView(graph, `${id}-covered-values`, 'float32', demandCount);
   const uncovered = getOrCreateView(graph, `${id}-uncovered-values`, 'float32', demandCount);
+  const unknown = unknownDemand
+    ? getOrCreateView(graph, `${id}-unknown-values`, 'float32', demandCount)
+    : undefined;
   addRecipeCountNodes(builder, {
     id: `${id}-summary`,
     operation: id,
@@ -602,28 +770,46 @@ nearest[nearestOffset + index] = minimum; facility[facilityOffset + index] = sel
       {name: 'nearest', view: outputs.nearestCosts, type: 'f32', access: 'read'},
       {name: 'parameters', view: props.parameters, type: 'f32', access: 'read'},
       {name: 'covered', view: covered, type: 'f32', access: 'read_write'},
-      {name: 'uncovered', view: uncovered, type: 'f32', access: 'read_write'}
+      {name: 'uncovered', view: uncovered, type: 'f32', access: 'read_write'},
+      ...(complete
+        ? [{name: 'complete', view: complete, type: 'u32', access: 'read'} as const]
+        : []),
+      ...(unknown
+        ? [{name: 'unknown', view: unknown, type: 'f32', access: 'read_write'} as const]
+        : [])
     ],
     prelude: `let weight = demand[demandOffset + index];
 let cost = nearest[nearestOffset + index];
 let valid = isFiniteValue(weight) && weight >= 0.0;
 let reached = isFiniteValue(cost) && cost <= parameters[parametersOffset];
+${unknown ? 'let known = complete[completeOffset] != 0u || (bitcast<u32>(cost) & 0x7fffffffu) <= 0x7f800000u;' : ''}
 covered[coveredOffset + index] = select(0.0, weight, valid && reached);
-uncovered[uncoveredOffset + index] = select(0.0, weight, valid && !reached);`,
+uncovered[uncoveredOffset + index] = select(0.0, weight, valid && !reached${unknown ? ' && known' : ''});
+${unknown ? 'unknown[unknownOffset + index] = select(0.0, weight, valid && !known);' : ''}`,
     counts: [{name: 'invalid', output: outputs.invalidDemandCount, value: 'u32(!valid)'}]
   });
   for (const [name, input, output] of [
     ['covered', covered, outputs.coveredDemand],
-    ['uncovered', uncovered, outputs.uncoveredDemand]
+    ['uncovered', uncovered, outputs.uncoveredDemand],
+    ...(unknown && unknownDemand ? [['unknown', unknown, unknownDemand] as const] : [])
   ] as const) {
     builder.add(new GPUReduction({id: `${id}-summary-${name}`, input, output, operation: 'sum'}));
   }
   return {
     contributors: builder.contributors,
     outputs,
-    intermediates: {activeSupply: supply, costs: props.costs},
+    intermediates: {activeSupply: supply, costs},
     status: {
-      stages: [{stage: 'demand-summary', status: {invalidCount: outputs.invalidDemandCount}}]
+      stages: [
+        ...(routingComplete
+          ? [{stage: 'routing', status: {converged: matrix?.converged, complete: routingComplete}}]
+          : []),
+        ...(complete ? [{stage: 'accessibility', status: {complete}}] : []),
+        {
+          stage: 'demand-summary',
+          status: {invalidCount: outputs.invalidDemandCount, ...(complete ? {complete} : {})}
+        }
+      ]
     }
   };
 }

@@ -6,7 +6,7 @@
 // 2. those example-backed specs, with the example's tsconfig settings (jsx react-jsx, vite/client
 //    types), because one program over the specs and the example sources runs
 //    out of memory at 8 GB under the root settings;
-// 3. website-backed specs (they import website/src), with the website's settings and its
+// 3. website-backed specs (their imports reach website/src), with the website's settings and its
 //    virtual-module declarations, because website sources are not written for the root settings.
 //
 // Skipping compares the compiler identity, generated and parsed configuration, buildinfo,
@@ -46,6 +46,7 @@ import {resolveNodeHeapOptions} from './verification-policy.mjs';
 const rootDirectory = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'));
 const TYPECHECK_DIRECTORY = '.typecheck';
 const SCOPED_DIRECTORY = '.typecheck/scoped';
+const IMPORT_CACHE_DIRECTORY = 'test-imports';
 const SHIM_PATH = '.typecheck/shims/untyped-modules.d.ts';
 const STAGE_INVENTORY = 'test-family-stages.json';
 const FULL_SUMMARY = 'typecheck-tests-summary.json';
@@ -264,19 +265,20 @@ function listExampleBackedTestFiles(excludedFromRuns) {
   return [...marked].map(file => formatPath(relative(rootDirectory, file))).sort();
 }
 
-function listWebsiteBackedTestFiles(exampleBackedFiles) {
-  const files = [];
-  for (const moduleName of readdirSync(join(rootDirectory, 'modules'))) {
-    const directory = join(rootDirectory, 'modules', moduleName, 'test');
-    if (!existsSync(directory)) continue;
-    for (const file of listTestFiles(directory)) {
-      const path = formatPath(relative(rootDirectory, file));
-      if (!exampleBackedFiles.has(path) && readFileSync(file, 'utf8').includes('website/src/')) {
-        files.push(path);
-      }
-    }
-  }
-  return files.sort();
+async function listWebsiteBackedTestFiles(candidates, exampleBackedFiles, scoped) {
+  if (!existsSync(join(rootDirectory, 'website/src'))) return {files: []};
+  const {findImportRoots} = await import('./test-selection/graph.mjs');
+  return findImportRoots({
+    root: rootDirectory,
+    files: candidates.flatMap(({files}) => files.filter(file => !exampleBackedFiles.has(file))),
+    matches: file => file.startsWith('website/src/'),
+    cacheFile: join(
+      rootDirectory,
+      TYPECHECK_DIRECTORY,
+      IMPORT_CACHE_DIRECTORY,
+      scoped ? 'scoped.json' : 'full.json'
+    )
+  });
 }
 
 function listFamilyCandidates() {
@@ -325,21 +327,27 @@ function assignFamilyRoots(candidates, excluded) {
     .map(({key, files}) => ({key, files: files.sort()}));
 }
 
-function listStageRoots() {
+async function listStageRoots(scoped) {
   const exclusions = JSON.parse(
     readFileSync(join(rootDirectory, 'test/kepler-compute-example-specs.json'), 'utf8')
   );
   const excluded = new Set(Object.keys(exclusions.excludedFromTypecheck ?? {}));
   const exampleFiles = listExampleBackedTestFiles(exclusions.excludedFromRuns);
-  const websiteFiles = listWebsiteBackedTestFiles(new Set(exampleFiles));
+  const candidates = listFamilyCandidates();
+  const {files: websiteFiles, saveCache: saveWebsiteImportCache} = await listWebsiteBackedTestFiles(
+    candidates,
+    new Set(exampleFiles),
+    scoped
+  );
   const families = assignFamilyRoots(
-    listFamilyCandidates(),
+    candidates,
     new Set([...exampleFiles, ...websiteFiles, ...excluded])
   );
   return {
     families,
     exampleFiles: exampleFiles.filter(file => !excluded.has(file)),
     websiteFiles,
+    saveWebsiteImportCache,
     excluded
   };
 }
@@ -1113,6 +1121,7 @@ function resolveSummaryFile(scoped, override, generatedNames = new Set()) {
     const name = basename(foldedPath);
     const reservedDirectories = [
       'test-families',
+      IMPORT_CACHE_DIRECTORY,
       'records',
       'shims',
       'scoped',
@@ -1526,6 +1535,7 @@ function generateStages(inventory, scoped, options, testRoots, sourceRoots) {
   }
   if (options.has('--no-skip')) console.log(`typecheck-tests: ${SKIP_DISABLED}`);
   writeStages(stages, scoped);
+  if (inventory.saveWebsiteImportCache) tryRead(inventory.saveWebsiteImportCache);
   if (!stages.length)
     console.log('typecheck-tests: no scoped roots to check; no compiler launched');
   const sourceRootsSet = new Set(roots.sourceFiles);
@@ -1609,7 +1619,7 @@ async function runInvocation(interruption) {
         summaryOverride &&
         getSummaryRepositoryPath(summaryFile, dirname(summaryFile)) !== undefined
       ) {
-        inventory = listStageRoots();
+        inventory = await listStageRoots(scoped);
         for (const {key} of inventory.families) {
           generatedNames.add(`${key.toLowerCase()}.json`);
           generatedNames.add(`family-${key.toLowerCase()}.json`);
@@ -1624,7 +1634,7 @@ async function runInvocation(interruption) {
       }
       rmSync(summaryFile, {force: true});
       const {stages, rootAccounting} = generateStages(
-        inventory ?? listStageRoots(),
+        inventory ?? (await listStageRoots(scoped)),
         scoped,
         options,
         testRoots,

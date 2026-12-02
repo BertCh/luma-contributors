@@ -62,7 +62,7 @@ export const RASTER_COVERAGE_EXPANSION_OPERATORS: RasterOperatorTable = {
   GPURasterTemporal: entry('gpu-raster-temporal', {
     family: 'temporal',
     descriptor: {scope: 'focal', reduction: 'solve'},
-    variables: {values: 'measure', counts: 'measure', chosenSlice: 'rank', status: 'category'},
+    variables: {values: 'measure', validCount: 'measure', chosenSlice: 'rank', status: 'category'},
     stages: ['representation', 'support', 'operator'],
     neighbourhood: 'window',
     choices: [

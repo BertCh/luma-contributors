@@ -18,9 +18,12 @@ import {
   validateGPUStorageBindingByteLength,
   validateCapacity,
   validateMaximumCount,
+  validateRequirement,
   validateSinglePackedView,
-  validateCommandNodeBudget
+  validateCommandNodeBudget,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   createGraphChunkGroupKernelNode,
@@ -91,32 +94,41 @@ export type GPUVariableStandardizationProps = {
  */
 export class GPUVariableStandardization implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUVariableStandardizationProps;
+  readonly props: Readonly<GPUVariableStandardizationProps>;
   readonly estimatedCommandNodeCount: number;
   private readonly chunkPlan: GraphChunkDispatchPlan;
 
-  constructor(props: GPUVariableStandardizationProps) {
+  constructor(inputProps: GPUVariableStandardizationProps) {
+    const props = captureConstructionFields(inputProps, [
+      'id',
+      'values',
+      'mask',
+      'method',
+      'variance',
+      'output'
+    ]);
     this.id = props.id ?? 'variable-standardization';
     this.props = props;
     validateCapacity(this.id, 'values length', props.values.length, 0, MAXIMUM_ROW_COUNT);
-    if (
-      !['deviation-from-mean', 'z-score', 'mad', 'range-adjust', 'range-standardize'].includes(
+    validateRequirement(
+      this.id,
+      ['deviation-from-mean', 'z-score', 'mad', 'range-adjust', 'range-standardize'].includes(
         props.method
-      )
-    ) {
-      throw new Error(`${this.id} invalid method`);
-    }
-    if (props.variance !== undefined && !['sample', 'population'].includes(props.variance)) {
-      throw new Error(`${this.id} invalid variance convention`);
-    }
+      ),
+      'method must be deviation-from-mean, z-score, mad, range-adjust or range-standardize'
+    );
+    validateRequirement(
+      this.id,
+      props.variance === undefined || ['sample', 'population'].includes(props.variance),
+      'variance must be sample or population'
+    );
     for (const [name, column, format] of [
       ['values', props.values, 'float32'],
       ['output', props.output, 'float32'],
       ['mask', props.mask, 'uint32']
     ] as const) {
       if (!column) continue;
-      if (column.length !== props.values.length)
-        throw new Error(`${this.id} ${name} length mismatch`);
+      validateViewLength(this.id, name, column, props.values.length);
 
       for (const chunk of getGraphViewChunks(column))
         validateSinglePackedView(chunk, [format], `${this.id} ${name}`);
@@ -227,7 +239,7 @@ export class GPUVariableStandardization implements GPUCommandNodeProducer {
             ],
             declarations: IS_FINITE_BITS_WGSL,
             body: `let value = values[valuesOffset + index];
-  let included = isFiniteBits(value)${props.mask ? ' && mask[maskOffset + index] != 0u' : ''};
+  let included = isFiniteBits(value)${mask ? ' && mask[maskOffset + index] != 0u' : ''};
   clean[cleanOffset + index] = select(0.0, value, included);
   valid[validOffset + index] = select(0u, 1u, included);`
           })

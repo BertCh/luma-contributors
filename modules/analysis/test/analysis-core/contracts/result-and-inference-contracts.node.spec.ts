@@ -274,7 +274,7 @@ describe('result and inference contracts', () => {
         summary,
         status: Uint32Array.of(0)
       },
-      {entityCount: 3}
+      {entityCount: 3, effects: 'unit'}
     );
     const built = createGPURegressionModelResult({
       kind: 'spatial-panel-error-maximum-likelihood',
@@ -358,7 +358,7 @@ describe('result and inference contracts', () => {
         summary,
         status: Uint32Array.of(0)
       },
-      {entityCount: 2}
+      {entityCount: 2, effects: 'unit'}
     );
     const common: GPURegressionModelResult = result;
     expect(common).toBe(result);

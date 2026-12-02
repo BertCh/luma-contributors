@@ -630,10 +630,10 @@ it('W5-29 wildfire snippet refuses publication on rasterizer loss and keeps inde
       fireCount: 1,
       overflow,
       incomplete,
-      cellCounts: {},
-      valueCounts: {},
-      sums: {},
-      maximums: {}
+      cellCount: {},
+      validCount: {},
+      sum: {},
+      maximum: {}
     },
     'undefined'
   );

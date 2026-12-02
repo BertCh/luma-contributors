@@ -39,8 +39,8 @@ type ServiceOptions = {
   facilityCosts?: number[];
   facilityCount?: number;
   costLimit?: number;
-  maxIterations?: number;
-  /** Leave `maxIterations` and every other iteration prop at the class defaults. */
+  maximumIterations?: number;
+  /** Leave `maximumIterations` and every other iteration prop at the class defaults. */
   defaultIterations?: boolean;
   activeIterations?: number;
   /** Also write `predecessors` (review B-12). */
@@ -153,7 +153,7 @@ function createServiceFixture(
     facilityCosts: facilityCosts?.importToGraph(graph),
     facilityCount: facilityCount?.importToGraph(graph),
     costLimit: costLimit?.importToGraph(graph),
-    maximumIterations: options.defaultIterations ? undefined : (options.maxIterations ?? 32),
+    maximumIterations: options.defaultIterations ? undefined : (options.maximumIterations ?? 32),
     activeIterations: activeIterations?.importToGraph(graph),
     output: {
       assignments: importGraphBuffer(
@@ -412,7 +412,7 @@ async function runRandomNetwork(
   const facilities = facilityNodes.map(node => ({node, cost: 0}));
   const fixture = createServiceFixture(device, csr, nodeCount, {
     facilities: facilityNodes,
-    maxIterations: 256
+    maximumIterations: 256
   });
   const compiled = fixture.graph.compile();
   submitGraph(device, compiled, undefined);
@@ -453,7 +453,7 @@ it('GPUNetworkServiceAreas re-encodes per-frame facility, count, and limit chang
     facilityCosts: [0, 0, 0, 0],
     facilityCount: 4,
     costLimit: Infinity,
-    maxIterations: 256
+    maximumIterations: 256
   });
   const compiled = fixture.graph.compile();
   const facilities = nodes.map(node => ({node, cost: 0}));
@@ -544,7 +544,7 @@ it('GPUNetworkServiceAreas reports convergence against the iteration limit', asy
   const path = buildCSR(20, pathEdges);
   const fixture = createServiceFixture(device, path, 20, {
     facilities: [0, 19],
-    maxIterations: 32,
+    maximumIterations: 32,
     activeIterations: 1
   });
   const compiled = fixture.graph.compile();

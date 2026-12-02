@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
 import {runInNewContext} from 'node:vm';
 import {
   computeKShortestPathsOnCPU,
@@ -279,6 +280,88 @@ function getOperationProps(options: {
     }
   });
 }
+
+it('rejects GPU operation status names without a writer', () => {
+  const props = getOperationProps({queryCount: 1, routeCount: 1, maximumPathLength: 3});
+  const status = {...props.output.status, complete: 'certificate'};
+  expect(
+    () => new GPUKShortestPathsOperation({...props, output: {...props.output, status}})
+  ).toThrow(/k-shortest-paths output\.status\.complete has no writer/);
+});
+
+it('captures supported GPU operation status names from prototype getters', () => {
+  const props = getOperationProps({queryCount: 1, routeCount: 1, maximumPathLength: 3});
+  const names = props.output.status;
+  const reads: string[] = [];
+  const prototype = Object.create(null);
+  for (const [port, value] of Object.entries(names)) {
+    Object.defineProperty(prototype, port, {
+      get() {
+        reads.push(port);
+        return value;
+      }
+    });
+  }
+  const status: typeof names = Object.create(prototype);
+  const output = {
+    ...props.output,
+    get status() {
+      reads.push('status');
+      return status;
+    }
+  };
+  const operation = new GPUKShortestPathsOperation({...props, output});
+  expect(reads).toEqual(['status', ...Object.keys(names)]);
+  for (const [port, value] of Object.entries(names)) {
+    expect(operation.outputs[port]).toEqual({value, format: 'uint32', length: 1});
+  }
+});
+
+it.each([
+  'getter',
+  'late addition'
+] as const)('declares and resolves nodePositions from construction with a %s', scenario => {
+  const options = {queryCount: 1, routeCount: 1, maximumPathLength: 2, nodeCount: 2};
+  const operationProps = getOperationProps(options);
+  let reads = 0;
+  if (scenario === 'getter') {
+    Object.defineProperty(operationProps.topology, 'nodePositions', {
+      get: () => (++reads === 1 ? 'xy' : undefined)
+    });
+  }
+  const {graph, props} = setupKShortestPaths(options);
+  try {
+    const operation = new GPUKShortestPathsOperation(operationProps);
+    const includesPositions = scenario === 'getter';
+    expect(operation.inputs['nodePositions']).toBe(includesPositions ? 'xy' : undefined);
+    if (!includesPositions) operationProps.topology.nodePositions = 'xy';
+
+    const {status, ...columns} = props.output;
+    const positions = createTransientView(graph, 'xy', 'float32x2', options.nodeCount);
+    const views = {
+      ...props.topology,
+      nodePositions: positions,
+      sources: props.sources,
+      targets: props.targets,
+      ...columns,
+      ...status
+    };
+    const requestedPorts: string[] = [];
+    const contributor = operation.createContributor(port => {
+      requestedPorts.push(port);
+      return views[port as keyof typeof views] as never;
+    }) as GPUKShortestPaths;
+    expect(reads).toBe(includesPositions ? 1 : 0);
+    expect(requestedPorts.filter(port => port === 'nodePositions')).toEqual(
+      includesPositions ? ['nodePositions'] : []
+    );
+    expect(contributor.props.topology.nodePositions).toBe(
+      includesPositions ? positions : undefined
+    );
+  } finally {
+    graph.device.destroy();
+  }
+});
 
 it('R1 decodes retained CPU paths whose finite float64 cost overflows float32', () => {
   const options = {queryCount: 1, routeCount: 1, maximumPathLength: 3};

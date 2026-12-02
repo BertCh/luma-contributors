@@ -40,12 +40,12 @@ for (const {cellSizeMode, originY, area} of AREA_PACKET_CASES) {
       expect(
         Object.fromEntries(Object.entries(result).map(([port, rows]) => [port, Array.from(rows)]))
       ).toEqual({
-        means: [7],
-        populationVariances: [0],
-        sampleVariances: [NaN],
+        mean: [7],
+        populationVariance: [0],
+        sampleVariance: [NaN],
         effectiveSampleSizes: [1],
-        weightSums: [0.5],
-        squaredWeightSums: [0.25],
+        weightSum: [0.5],
+        squaredWeightSum: [0.25],
         coveredArea: [Math.fround(0.5 * area)],
         validArea: [Math.fround(0.5 * area)],
         quantiles: [7],
@@ -54,7 +54,7 @@ for (const {cellSizeMode, originY, area} of AREA_PACKET_CASES) {
         status: [8]
       });
       expect(result.validity[0]).toBe(1);
-      expect(result.means[0]).toBe(7);
+      expect(result.mean[0]).toBe(7);
       for (const actual of [result.coveredArea[0], result.validArea[0]]) {
         expect(Number.isFinite(actual)).toBe(true);
         expect(actual / (0.5 * area)).toBeCloseTo(1, 6);
@@ -63,10 +63,10 @@ for (const {cellSizeMode, originY, area} of AREA_PACKET_CASES) {
   });
 }
 
-for (const invalid of ['means', 'quantileMethod', 'cellSizeMode'] as const) {
+for (const invalid of ['mean', 'quantileMethod', 'cellSizeMode'] as const) {
   it(`review S2 both operation constructors reject invalid ${invalid} before lowering`, () => {
     const props = {...DISTRIBUTION_PROPS, output: {...DISTRIBUTION_PROPS.output}};
-    if (invalid === 'means') Reflect.deleteProperty(props.output, 'means');
+    if (invalid === 'mean') Reflect.deleteProperty(props.output, 'mean');
     if (invalid === 'quantileMethod') Object.assign(props, {quantileMethod: 'nearest'});
     if (invalid === 'cellSizeMode') Object.assign(props, {cellSizeMode: 'meters'});
     for (const Operation of [
@@ -78,15 +78,15 @@ for (const invalid of ['means', 'quantileMethod', 'cellSizeMode'] as const) {
   });
 }
 
-it('W5-13 GPU operation captures inherited means and input getters once for lowering', () => {
+it('W5-13 GPU operation captures inherited mean and input getters once for lowering', () => {
   let destination = 'average';
   let source = 'values';
   let outputReads = 0;
   let inputReads = 0;
   const output = {...DISTRIBUTION_PROPS.output};
-  Reflect.deleteProperty(output, 'means');
+  Reflect.deleteProperty(output, 'mean');
   Object.setPrototypeOf(output, {
-    get means() {
+    get mean() {
       outputReads++;
       return destination;
     }
@@ -103,7 +103,7 @@ it('W5-13 GPU operation captures inherited means and input getters once for lowe
     input: {...DISTRIBUTION_PROPS.input, storage},
     output
   });
-  expect(operation.outputs['means']?.value).toBe('average');
+  expect(operation.outputs['mean']?.value).toBe('average');
   destination = 'replaced';
   source = 'changed';
   const device = createNullWebGPUDevice();
@@ -121,7 +121,7 @@ it('W5-13 GPU operation captures inherited means and input getters once for lowe
     const contributor = operation.createContributor(port => views[port] as never);
     expect(contributor).toBeInstanceOf(GPURasterFractionalZonalDistribution);
     const props = (contributor as GPURasterFractionalZonalDistribution).props;
-    expect(props.output.means).toBe(views['means']);
+    expect(props.output.mean).toBe(views['mean']);
     expect(props.input.storage.kind === 'buffer' && props.input.storage.values).toBe(
       views['values']
     );
@@ -139,12 +139,12 @@ it('matches hand-computed reliability moments and equal-weight distinct-value in
     createDistributionInput(),
     DISTRIBUTION_PROPS
   );
-  expect(result.means[0]).toBe(10);
-  expect(result.populationVariances[0]).toBe(50);
-  expect(result.sampleVariances[0]).toBe(80);
+  expect(result.mean[0]).toBe(10);
+  expect(result.populationVariance[0]).toBe(50);
+  expect(result.sampleVariance[0]).toBe(80);
   expect(result.effectiveSampleSizes[0]).toBe(Math.fround(8 / 3));
-  expect(result.weightSums[0]).toBe(4);
-  expect(result.squaredWeightSums[0]).toBe(6);
+  expect(result.weightSum[0]).toBe(4);
+  expect(result.squaredWeightSum[0]).toBe(6);
   expect(result.coveredArea[0]).toBe(8);
   expect(result.validArea[0]).toBe(8);
   expect(Array.from(result.quantiles)).toEqual([0, 5, 10, 15, 20, NaN]);
@@ -165,8 +165,8 @@ it('publishes missing/support statuses, dynamic determinant area and invalid tup
   );
   expect(empty.status[0]).toBe(12);
   expect(empty.validity[0]).toBe(0);
-  expect(empty.means[0]).toBeNaN();
-  expect(empty.weightSums[0]).toBe(0);
+  expect(empty.mean[0]).toBeNaN();
+  expect(empty.weightSum[0]).toBe(0);
   expect(empty.effectiveSampleSizes[0]).toBe(0);
   const input = createDistributionInput();
   input.cellAreas = undefined;
@@ -177,7 +177,7 @@ it('publishes missing/support statuses, dynamic determinant area and invalid tup
   input.coverage.overflow[0] = 1;
   const incomplete = computeRasterFractionalZonalDistributionOnCPU(input, DISTRIBUTION_PROPS);
   expect(incomplete.status[0]).toBe(1);
-  expect(incomplete.means[0]).toBeNaN();
+  expect(incomplete.mean[0]).toBeNaN();
   expect(incomplete.coveredArea[0]).toBeNaN();
   input.coverage.overflow[0] = 0;
   input.coverage.cellIds[1] = 0;
@@ -260,7 +260,7 @@ it('executes the CPU callback with independent input/output validity ports and r
   );
   const props = {
     ...DISTRIBUTION_PROPS,
-    output: {...DISTRIBUTION_PROPS.output, means: 'renamedMeans', validity: 'outputValidity'}
+    output: {...DISTRIBUTION_PROPS.output, mean: 'renamedMeans', validity: 'outputValidity'}
   };
   const result = await new CPURasterFractionalZonalDistributionOperation(props).execute({inputs});
   expect(result['renamedMeans']).toEqual(new Float32Array([10]));
@@ -280,12 +280,12 @@ it('excludes the rounded float32 nodata value from every distribution output', (
   });
   // Only value 2 survives: W=W2=1, population variance zero, sample variance undefined.
   expect(result).toEqual({
-    means: new Float32Array([2]),
-    populationVariances: new Float32Array([0]),
-    sampleVariances: new Float32Array([NaN]),
+    mean: new Float32Array([2]),
+    populationVariance: new Float32Array([0]),
+    sampleVariance: new Float32Array([NaN]),
     effectiveSampleSizes: new Float32Array([1]),
-    weightSums: new Float32Array([1]),
-    squaredWeightSums: new Float32Array([1]),
+    weightSum: new Float32Array([1]),
+    squaredWeightSum: new Float32Array([1]),
     coveredArea: new Float32Array([2]),
     validArea: new Float32Array([1]),
     quantiles: new Float32Array([2, 2, 2]),
@@ -347,7 +347,7 @@ it('computes geographic and web-mercator ground area at the equator', () => {
     });
     expect(Math.abs(result.coveredArea[0] - expectedArea)).toBeLessThanOrEqual(expectedArea * 1e-6);
     expect(result.validArea[0]).toBe(result.coveredArea[0]);
-    expect(result.means[0]).toBe(3);
+    expect(result.mean[0]).toBe(3);
     expect(result.quantiles[0]).toBe(3);
     expect(result.status[0]).toBe(8);
     // Without parameters the row edges come from grid.affine: the same cell, the same area.
@@ -443,9 +443,9 @@ for (const defect of [
       input: {...DISTRIBUTION_PROPS.input, storage: {...DISTRIBUTION_PROPS.input.storage}},
       output: {...DISTRIBUTION_PROPS.output}
     };
-    if (defect === 'empty-result') props.output.means = '';
-    if (defect === 'duplicate-result') props.output.means = props.output.validity;
-    if (defect === 'input-result') props.output.means = props.input.storage.values;
+    if (defect === 'empty-result') props.output.mean = '';
+    if (defect === 'duplicate-result') props.output.mean = props.output.validity;
+    if (defect === 'input-result') props.output.mean = props.input.storage.values;
     if (defect === 'empty-input') props.input.storage.values = '';
     if (defect === 'empty-input-validity') props.input.validity = '';
     for (const Operation of [
@@ -457,15 +457,15 @@ for (const defect of [
   });
 }
 
-it('B3 captures a getter-backed means name for declarations and execution', async () => {
+it('B3 captures a getter-backed mean name for declarations and execution', async () => {
   let destination = 'average';
   let reads = 0;
   const output = {...DISTRIBUTION_PROPS.output};
-  Reflect.deleteProperty(output, 'means');
+  Reflect.deleteProperty(output, 'mean');
   Object.setPrototypeOf(
     output,
     new (class {
-      get means() {
+      get mean() {
         reads++;
         return destination;
       }

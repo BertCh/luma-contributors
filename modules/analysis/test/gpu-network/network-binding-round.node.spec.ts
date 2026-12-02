@@ -157,7 +157,11 @@ it('edge volumes preflights transition table scratch before declaring conversion
       status: {candidateOverflow: view('uint32', 1)},
       transitions: {
         ids: view('uint32', 2),
-        status: {count: view('uint32', 1), overflow: view('uint32', 1)}
+        status: {
+          count: view('uint32', 1),
+          overflow: view('uint32', 1),
+          candidateOverflow: view('uint32', 1)
+        }
       }
     }
   });
@@ -234,7 +238,11 @@ it('edge volumes accepts disjoint packed outputs written by its separate aggrega
             status: {candidateOverflow: view('uint32', 1)},
             transitions: {
               ids: graph.createDataView(storage, {format: 'uint32', length: 2, byteOffset: 16}),
-              status: {count: view('uint32', 1), overflow: view('uint32', 1)}
+              status: {
+                count: view('uint32', 1),
+                overflow: view('uint32', 1),
+                candidateOverflow: view('uint32', 1)
+              }
             }
           }
         })

@@ -38,7 +38,10 @@ export const GPU_GWR_NONSTATIONARITY_SUMMARY = {
   locationCount: 1,
   /** Locations with a finite observed fit (they enter the observed standard deviations). */
   observedFitCount: 2,
-  /** Permuted local fits that failed (singular or invalid bandwidth), summed over permutations. */
+  /**
+   * Permuted local fits that failed (singular or invalid bandwidth), summed exactly over
+   * permutations and rounded once to the nearest float32 value, with ties to even.
+   */
   failedFitCount: 3,
   /** Number of float32 values in `summary`. */
   length: 4

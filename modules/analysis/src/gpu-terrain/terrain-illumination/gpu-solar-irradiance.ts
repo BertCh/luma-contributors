@@ -20,8 +20,11 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   captureGraphCommandNodes,
+  validateCapacity,
+  validateCommandNodeBudget,
   validateFiniteNumber,
   validateRequirement,
   validateGraphViewsBelongToGraph
@@ -33,6 +36,7 @@ import {
   validateRasterParameters,
   validateRasterOutputTexture
 } from '../../raster-analysis/raster-band-utils';
+import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {
   GPU_TERRAIN_HORIZON_MAXIMUM_DIRECTION_COUNT,
   GPU_TERRAIN_HORIZON_MINIMUM_DIRECTION_COUNT
@@ -59,6 +63,7 @@ export const MAXIMUM_GPU_SOLAR_IRRADIANCE_SAMPLE_COUNT = 1073741824;
 
 /** Solar constant used by the Meinel clear-sky model in W/m^2. */
 const SOLAR_CONSTANT = 1353;
+const MILLISECONDS_PER_HOUR = 3600000;
 
 /**
  * Direct normal irradiance of the Meinel clear-sky model in W/m^2: `1353 * 0.7^(AM^0.678)` with
@@ -104,7 +109,8 @@ export type GPUSolarIrradianceSunTableOptions = {
  * Samples the sun over a period into the table read by {@link GPUSolarIrradiance}.
  *
  * Each row covers one step of `stepMinutes` and is evaluated at the midpoint of the interval it
- * covers; the last partial step is shortened and its `durationHours` is its real length. Rows are
+ * covers. Durations are calculated relative to the start, and the last partial step is
+ * shortened to end at the requested time. Rows are
  * `[azimuthDegrees, altitudeDegrees, durationHours, directNormalIrradiance]` (compass azimuth
  * clockwise from north, see `getSolarPosition`). The CPU float64 solar position keeps sunrise and
  * sunset timing exact; the table is then plain float32 data that one buffer write replaces.
@@ -113,7 +119,8 @@ export type GPUSolarIrradianceSunTableOptions = {
  * padding. `counts.sampleCount` is the active row count; `counts.sampleCapacity` is the number of
  * complete allocated four-float rows. `formats.sunTable` names the consumer's scalar view format:
  * import `sampleCapacity * GPU_SOLAR_IRRADIANCE_SUN_TABLE_STRIDE` float32 values. Tails are unchanged.
- * @throws If a time is not finite, `end <= start`, the step is not positive, or `target` is short.
+ * @throws If the time span or step is not finite and positive in milliseconds, a packed row
+ * duration is zero or infinite, or `target` is short.
  */
 export function getGPUSolarIrradianceSunTable(options: GPUSolarIrradianceSunTableOptions): {
   values: Float32Array;
@@ -121,56 +128,74 @@ export function getGPUSolarIrradianceSunTable(options: GPUSolarIrradianceSunTabl
   counts: {sampleCount: number; sampleCapacity: number};
   formats: {sunTable: 'float32'};
 } {
-  validateSolarPositionLocation(
-    'getGPUSolarIrradianceSunTable',
-    options.longitude,
-    options.latitude
-  );
+  const id = 'getGPUSolarIrradianceSunTable';
+  validateSolarPositionLocation(id, options.longitude, options.latitude);
   const startMilliseconds =
     typeof options.start === 'number' ? options.start : options.start.getTime();
   const endMilliseconds = typeof options.end === 'number' ? options.end : options.end.getTime();
-  if (!Number.isFinite(startMilliseconds) || !Number.isFinite(endMilliseconds)) {
-    throw new Error('Solar irradiance sun table times must be finite');
-  }
-  if (!(endMilliseconds > startMilliseconds)) {
-    throw new Error('Solar irradiance sun table end must be after start');
-  }
+  const elapsedMilliseconds = endMilliseconds - startMilliseconds;
+  validateRequirement(
+    id,
+    Number.isFinite(startMilliseconds) &&
+      Number.isFinite(endMilliseconds) &&
+      Number.isFinite(elapsedMilliseconds) &&
+      elapsedMilliseconds > 0,
+    'start and end must be finite timestamps, with end after start by a finite duration in milliseconds'
+  );
   const stepMinutes = options.stepMinutes ?? 5;
-  if (!Number.isFinite(stepMinutes) || stepMinutes <= 0) {
-    throw new Error('Solar irradiance sun table stepMinutes must be positive');
+  const stepMilliseconds = typeof stepMinutes === 'number' ? stepMinutes * 60000 : NaN;
+  validateRequirement(
+    id,
+    Number.isFinite(stepMilliseconds) && stepMilliseconds > 0,
+    'stepMinutes must give a finite positive step in milliseconds'
+  );
+  // Find the first step whose start is at or past the end. Step zero is always active.
+  // The upper sentinel makes an oversized table fail validation before allocating its rows.
+  let firstInactiveStep = 1;
+  let upperBound = MAXIMUM_GPU_SOLAR_IRRADIANCE_SAMPLE_COUNT + 1;
+  while (firstInactiveStep < upperBound) {
+    const candidateStep = Math.floor((firstInactiveStep + upperBound) / 2);
+    if (candidateStep * stepMilliseconds < elapsedMilliseconds) {
+      firstInactiveStep = candidateStep + 1;
+    } else {
+      upperBound = candidateStep;
+    }
   }
-  const stepMilliseconds = stepMinutes * 60000;
-  const sampleCount = Math.ceil((endMilliseconds - startMilliseconds) / stepMilliseconds - 1e-9);
-  validateSolarIrradianceSampleCount('getGPUSolarIrradianceSunTable', sampleCount);
+  const sampleCount = firstInactiveStep;
+  validateSolarIrradianceSampleCount(id, sampleCount);
+  const finalMilliseconds = elapsedMilliseconds - (sampleCount - 1) * stepMilliseconds;
+  const stepHours = Math.fround(stepMilliseconds / MILLISECONDS_PER_HOUR);
+  const finalHours = Math.fround(finalMilliseconds / MILLISECONDS_PER_HOUR);
+  validateRequirement(
+    id,
+    (sampleCount === 1 || (stepHours > 0 && Number.isFinite(stepHours))) &&
+      finalHours > 0 &&
+      Number.isFinite(finalHours),
+    'stepMinutes and the time span must give finite positive float32 durationHours for every row'
+  );
   const stride = GPU_SOLAR_IRRADIANCE_SUN_TABLE_STRIDE;
   const directNormal = options.directNormalIrradiance ?? 'meinel';
   validateRequirement(
-    'getGPUSolarIrradianceSunTable',
+    id,
     directNormal === 'meinel' || typeof directNormal === 'number',
     `directNormalIrradiance must be meinel or a finite nonnegative number; received ${directNormal}`
   );
   if (directNormal !== 'meinel') {
     validateRequirement(
-      'getGPUSolarIrradianceSunTable',
+      id,
       directNormal >= 0,
       `directNormalIrradiance must be nonnegative; received ${directNormal}`
     );
-    validateFiniteNumber(
-      'getGPUSolarIrradianceSunTable',
-      'directNormalIrradiance',
-      directNormal,
-      0
-    );
+    validateFiniteNumber(id, 'directNormalIrradiance', directNormal, 0);
   }
   const values = options.target ?? new Float32Array(sampleCount * stride);
-  if (values.length < sampleCount * stride) {
-    throw new Error(`Solar irradiance sun table target must hold ${sampleCount * stride} values`);
-  }
+  validateParameterTarget(id, values, sampleCount * stride);
   for (let sample = 0; sample < sampleCount; sample++) {
-    const intervalStart = startMilliseconds + sample * stepMilliseconds;
-    const intervalEnd = Math.min(intervalStart + stepMilliseconds, endMilliseconds);
+    const intervalStart = sample * stepMilliseconds;
+    const finalSample = sample === sampleCount - 1;
+    const intervalMilliseconds = finalSample ? finalMilliseconds : stepMilliseconds;
     const position = getSolarPosition(
-      (intervalStart + intervalEnd) / 2,
+      startMilliseconds + (intervalStart + intervalMilliseconds / 2),
       options.longitude,
       options.latitude,
       {refraction: options.refraction}
@@ -185,7 +210,7 @@ export function getGPUSolarIrradianceSunTable(options: GPUSolarIrradianceSunTabl
       [
         position.azimuthDegrees,
         position.altitudeDegrees,
-        (intervalEnd - intervalStart) / 3600000,
+        finalSample ? finalHours : stepHours,
         irradiance
       ],
       sample * stride
@@ -276,7 +301,7 @@ export type GPUSolarIrradianceOutput = TerrainOutputSelection<{
   /** Energy in Wh/m^2 on the (inclined) surface summed over the sun table. */
   insolation?: GraphDataView<'float32'>;
   /** Per-pixel 1 where every output is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
   /** Storage texture (`r32float` or `rgba32float`, channel 0) receiving `sunHours`. */
   sunHoursTexture?: GraphTextureView<'r32float' | 'rgba32float'>;
   /** Storage texture (`r32float` or `rgba32float`, channel 0) receiving `insolation`. */
@@ -342,6 +367,37 @@ export type GPUSolarIrradianceProps = {
   output: GPUSolarIrradianceOutput;
 };
 
+function validateSolarIrradianceOutput(
+  id: string,
+  output: Partial<GPUSolarIrradianceOutput>
+): asserts output is GPUSolarIrradianceOutput {
+  validateRequirement(
+    id,
+    Boolean(
+      output.sunHours ||
+        output.insolation ||
+        output.validity ||
+        output.sunHoursTexture ||
+        output.insolationTexture
+    ),
+    'output requires at least one output destination'
+  );
+}
+
+/** Resolve default imports to the current core texture, including ready dynamic texture wrappers. */
+function getSolarOutputTextureIdentity(view: GraphTextureView) {
+  const {texture} = view;
+  const importedTexture = texture.defaultTexture;
+  if (!importedTexture) return texture;
+  if ('texture' in importedTexture && !importedTexture.isReady) return importedTexture;
+  const coreTexture = 'texture' in importedTexture ? importedTexture.texture : importedTexture;
+  const physicalHandle = coreTexture.handle;
+  return (typeof physicalHandle === 'object' && physicalHandle !== null) ||
+    typeof physicalHandle === 'function'
+    ? physicalHandle
+    : coreTexture;
+}
+
 /**
  * Accumulates sun-hours and insolation over a day or date range from a precomputed horizon map.
  *
@@ -382,46 +438,68 @@ export type GPUSolarIrradianceProps = {
 export class GPUSolarIrradiance implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
-  /** Validated properties. */
+  /** Validated construction snapshot. */
   readonly props: GPUSolarIrradianceProps;
   /** Storage format of the horizon input. */
   readonly horizonFormat: GPUTerrainHorizonFormat;
   /** Number of sun table rows handled by each accumulation node. */
   readonly samplesPerNode: number;
+  /** Number of accumulation, validity, and texture copy nodes requested at construction. */
+  readonly estimatedCommandNodeCount: number;
+  private readonly accumulationNodeCount: number;
 
-  constructor(props: GPUSolarIrradianceProps) {
-    this.id = props.id ?? 'solar-irradiance';
-    this.props = props;
+  constructor(inputProps: GPUSolarIrradianceProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'directionCount',
+      'horizonFormat',
+      'horizon',
+      'sunTable',
+      'sampleCapacity',
+      'samplesPerNode',
+      'parameters',
+      'slope',
+      'aspect',
+      'skyViewFactor',
+      'output'
+    ]);
+    const grid = snapshotRasterGrid(captured.grid);
+    const output = captureConstructionFields(captured.output, [
+      'sunHours',
+      'insolation',
+      'validity',
+      'sunHoursTexture',
+      'insolationTexture'
+    ]);
+    this.id = captured.id ?? 'solar-irradiance';
     const {id} = this;
-    const {output} = props;
+    validateSolarIrradianceOutput(id, output);
+    const props = Object.freeze({...captured, grid, output});
+    this.props = props;
     const pixelCount = validateRasterGrid(id, props.grid);
     const {directionCount, sampleCapacity} = props;
-    if (
-      !Number.isSafeInteger(directionCount) ||
-      directionCount < GPU_TERRAIN_HORIZON_MINIMUM_DIRECTION_COUNT ||
-      directionCount > GPU_TERRAIN_HORIZON_MAXIMUM_DIRECTION_COUNT
-    ) {
-      throw new Error(`${id} directionCount must be an integer in [4, 64]`);
-    }
-    if (!Number.isSafeInteger(sampleCapacity) || sampleCapacity < 1) {
-      throw new Error(`${id} sampleCapacity must be a positive integer`);
-    }
+    validateCapacity(
+      id,
+      'directionCount',
+      directionCount,
+      GPU_TERRAIN_HORIZON_MINIMUM_DIRECTION_COUNT,
+      GPU_TERRAIN_HORIZON_MAXIMUM_DIRECTION_COUNT
+    );
+    validateCapacity(
+      id,
+      'sampleCapacity',
+      sampleCapacity,
+      1,
+      MAXIMUM_GPU_SOLAR_IRRADIANCE_SAMPLE_COUNT
+    );
     this.samplesPerNode = props.samplesPerNode ?? sampleCapacity;
-    if (!Number.isSafeInteger(this.samplesPerNode) || this.samplesPerNode < 1) {
-      throw new Error(`${id} samplesPerNode must be a positive integer`);
-    }
-    if (
-      !output.sunHours &&
-      !output.insolation &&
-      !output.outputValidity &&
-      !output.sunHoursTexture &&
-      !output.insolationTexture
-    ) {
-      throw new Error(`${id} requires at least one output`);
-    }
-    if (Boolean(props.slope) !== Boolean(props.aspect)) {
-      throw new Error(`${id} slope and aspect must be provided together`);
-    }
+    validateCapacity(id, 'samplesPerNode', this.samplesPerNode, 1, Number.MAX_SAFE_INTEGER);
+    validateRequirement(
+      id,
+      Boolean(props.slope) === Boolean(props.aspect),
+      'slope and aspect must be provided together'
+    );
     validateTerrainHorizonFormat(id, props.horizonFormat ?? 'float32');
     this.horizonFormat = props.horizonFormat ?? 'float32';
     validateTerrainHorizonView(
@@ -457,23 +535,36 @@ export class GPUSolarIrradiance implements GPUCommandNodeProducer {
     ] as const) {
       validateTerrainIlluminationView(id, name, view, 'float32', pixelCount);
     }
-    validateTerrainIlluminationView(
-      id,
-      'output.outputValidity',
-      output.outputValidity,
-      'uint32',
-      pixelCount
-    );
+    validateTerrainIlluminationView(id, 'output.validity', output.validity, 'uint32', pixelCount);
     validateRasterParameters(id, props.parameters, GPU_SOLAR_IRRADIANCE_PARAMETER_LENGTH);
     for (const [name, texture] of [
       ['output.sunHoursTexture', output.sunHoursTexture],
       ['output.insolationTexture', output.insolationTexture]
     ] as const) {
       validateRasterOutputTexture(id, name, texture, ['r32float', 'rgba32float'], props.grid);
+      validateRequirement(
+        id,
+        !texture ||
+          (texture.dimension === '2d' &&
+            texture.mipLevelCount === 1 &&
+            texture.arrayLayerCount === 1),
+        `${name} must select one 2D mip and array layer`
+      );
+    }
+    const {sunHoursTexture, insolationTexture} = output;
+    if (sunHoursTexture && insolationTexture) {
+      validateRequirement(
+        id,
+        sunHoursTexture.baseMipLevel !== insolationTexture.baseMipLevel ||
+          sunHoursTexture.baseArrayLayer !== insolationTexture.baseArrayLayer ||
+          getSolarOutputTextureIdentity(sunHoursTexture) !==
+            getSolarOutputTextureIdentity(insolationTexture),
+        'output.sunHoursTexture and output.insolationTexture must select distinct texture subresources'
+      );
     }
     validateRasterBuffersDistinct(
       id,
-      [output.sunHours, output.insolation, output.outputValidity],
+      [output.sunHours, output.insolation, output.validity],
       [
         props.horizon,
         props.sunTable,
@@ -483,38 +574,42 @@ export class GPUSolarIrradiance implements GPUCommandNodeProducer {
         props.skyViewFactor
       ]
     );
+    this.accumulationNodeCount =
+      output.sunHours || output.insolation || sunHoursTexture || insolationTexture
+        ? Math.ceil(sampleCapacity / this.samplesPerNode)
+        : 0;
+    this.estimatedCommandNodeCount =
+      this.accumulationNodeCount +
+      Number(Boolean(output.validity)) +
+      Number(Boolean(sunHoursTexture)) +
+      Number(Boolean(insolationTexture));
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
   /** Returns one accumulation node per sun table chunk, an optional validity node, and texture nodes. */
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const needsSolarTable = Boolean(
-      this.props.output.sunHours ||
-        this.props.output.insolation ||
-        this.props.output.sunHoursTexture ||
-        this.props.output.insolationTexture
-    );
+    const {id, props} = this;
+    const {output, directionCount, sampleCapacity} = props;
+    const pixelCount = props.grid.width * props.grid.height;
+    const needsSolarTable = this.accumulationNodeCount > 0;
     validateTerrainBindings(
       graph,
-      this.id,
+      id,
       {
-        ...this.props,
-        sunTable: needsSolarTable ? this.props.sunTable : undefined,
-        parameters: needsSolarTable ? this.props.parameters : undefined
+        ...props,
+        sunTable: needsSolarTable ? props.sunTable : undefined,
+        parameters: needsSolarTable ? props.parameters : undefined
       },
       {
         'texture staging':
-          (this.props.output.sunHoursTexture && !this.props.output.sunHours) ||
-          (this.props.output.insolationTexture && !this.props.output.insolation)
-            ? 4 * this.props.grid.width * this.props.grid.height
+          (output.sunHoursTexture && !output.sunHours) ||
+          (output.insolationTexture && !output.insolation)
+            ? 4 * pixelCount
             : 0
       }
     );
-    const {id, props} = this;
-    const {output} = props;
-    const {directionCount, sampleCapacity} = props;
-    const pixelCount = props.grid.width * props.grid.height;
     validateGraphViewsBelongToGraph(id, graph, [
       props.horizon,
       props.sunTable,
@@ -524,7 +619,7 @@ export class GPUSolarIrradiance implements GPUCommandNodeProducer {
       props.skyViewFactor,
       output.sunHours,
       output.insolation,
-      output.outputValidity
+      output.validity
     ]);
     for (const texture of [output.sunHoursTexture, output.insolationTexture]) {
       if (texture && texture.texture.graph !== graph) {
@@ -570,52 +665,49 @@ export class GPUSolarIrradiance implements GPUCommandNodeProducer {
     const visibilityDeclarations = `${TERRAIN_ILLUMINATION_WGSL_CONSTANTS}
 ${getTerrainSolarVisibilityWGSL(this.horizonFormat, 'horizon', directionCount)}`;
     const nodes: GPUCommandNode<Parameters>[] = [];
-    if (hoursTarget || insolationTarget) {
-      for (
-        let chunkStart = 0, chunk = 0;
-        chunkStart < sampleCapacity;
-        chunkStart += this.samplesPerNode, chunk++
-      ) {
-        const chunkEnd = Math.min(chunkStart + this.samplesPerNode, sampleCapacity);
-        const bindings: WGSLKernelBinding[] = [
-          ...inputBindings(),
-          {name: 'sunTable', view: props.sunTable, type: 'f32', access: 'read'},
-          {name: 'settings', view: props.parameters, type: 'f32', access: 'read'}
-        ];
-        if (hoursTarget) {
-          bindings.push({
-            name: 'hoursValues',
-            view: hoursTarget,
-            type: 'f32',
-            access: 'read_write'
-          });
-        }
-        if (insolationTarget) {
-          bindings.push({
-            name: 'insolationValues',
-            view: insolationTarget,
-            type: 'f32',
-            access: 'read_write'
-          });
-        }
-        const first = chunk === 0;
-        nodes.push(
-          createWGSLKernelNode<Parameters>(graph, {
-            id: `${id}-sun-${chunk}`,
-            operation: 'GPUSolarIrradiance',
-            variant: `${this.horizonFormat}${insolationTarget ? '-insolation' : ''}`,
-            bindings,
-            invocationCount: pixelCount,
-            declarations: `const CHUNK_START: u32 = ${chunkStart}u;
+    for (let chunk = 0; chunk < this.accumulationNodeCount; chunk++) {
+      const chunkStart = chunk * this.samplesPerNode;
+      const chunkEnd = Math.min(chunkStart + this.samplesPerNode, sampleCapacity);
+      const bindings: WGSLKernelBinding[] = [
+        ...inputBindings(),
+        {name: 'sunTable', view: props.sunTable, type: 'f32', access: 'read'},
+        {name: 'settings', view: props.parameters, type: 'f32', access: 'read'}
+      ];
+      if (hoursTarget) {
+        bindings.push({
+          name: 'hoursValues',
+          view: hoursTarget,
+          type: 'f32',
+          access: 'read_write'
+        });
+      }
+      if (insolationTarget) {
+        bindings.push({
+          name: 'insolationValues',
+          view: insolationTarget,
+          type: 'f32',
+          access: 'read_write'
+        });
+      }
+      // Continue the per-row float32 additions through each dispatch boundary.
+      const firstChunk = chunk === 0;
+      nodes.push(
+        createWGSLKernelNode<Parameters>(graph, {
+          id: `${id}-sun-${chunk}`,
+          operation: 'GPUSolarIrradiance',
+          variant: `${this.horizonFormat}${insolationTarget ? '-insolation' : ''}`,
+          bindings,
+          invocationCount: pixelCount,
+          declarations: `const CHUNK_START: u32 = ${chunkStart}u;
 const CHUNK_END: u32 = ${chunkEnd}u;
 const TABLE_STRIDE: u32 = ${GPU_SOLAR_IRRADIANCE_SUN_TABLE_STRIDE}u;
 ${visibilityDeclarations}`,
-            body: `${validityWGSL}
+          body: `${validityWGSL}
   let radiusDegrees = settings[settingsOffset + 1u];
   let diffuseIrradiance = settings[settingsOffset + 2u];
   let sampleEnd = min(CHUNK_END, u32(max(settings[settingsOffset], 0.0)));
-  var hours = 0.0;
-  var energy = 0.0;
+  var hours = ${!firstChunk && hoursTarget ? 'hoursValues[hoursValuesOffset + index]' : '0.0'};
+  var energy = ${!firstChunk && insolationTarget ? 'insolationValues[insolationValuesOffset + index]' : '0.0'};
   if (isValid) {
     ${
       hasGeometry
@@ -659,19 +751,18 @@ ${visibilityDeclarations}`,
   }
   ${
     hoursTarget
-      ? `hoursValues[hoursValuesOffset + index] = select(getQuietNaN(index), ${first ? 'hours' : 'hoursValues[hoursValuesOffset + index] + hours'}, isValid);`
+      ? `hoursValues[hoursValuesOffset + index] = select(getQuietNaN(index), hours, isValid);`
       : ''
   }
   ${
     insolationTarget
-      ? `insolationValues[insolationValuesOffset + index] = select(getQuietNaN(index), ${first ? 'energy' : 'insolationValues[insolationValuesOffset + index] + energy'}, isValid);`
+      ? `insolationValues[insolationValuesOffset + index] = select(getQuietNaN(index), energy, isValid);`
       : ''
   }`
-          })
-        );
-      }
+        })
+      );
     }
-    if (output.outputValidity) {
+    if (output.validity) {
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
           id: `${id}-validity`,
@@ -679,7 +770,7 @@ ${visibilityDeclarations}`,
           variant: 'validity',
           bindings: [
             ...inputBindings(),
-            {name: 'validityValues', view: output.outputValidity, type: 'u32', access: 'read_write'}
+            {name: 'validityValues', view: output.validity, type: 'u32', access: 'read_write'}
           ],
           invocationCount: pixelCount,
           declarations: visibilityDeclarations,

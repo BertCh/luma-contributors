@@ -707,7 +707,7 @@ it.each([
               prediction: describeView(props.output.crossValidationPrediction),
               predictionVariance: describeView(props.output.crossValidationVariance),
               invalidCount: describeView(props.output.status?.invalidCount),
-              uncertainCount: describeView(props.output.status?.uncertainCount)
+              unresolvedCount: describeView(props.output.status?.unresolvedCount)
             }
           }
         };
@@ -886,8 +886,8 @@ describe('review regressions: float32 kriging input conversion', () => {
   });
 });
 
-it('curated GPU kriging keeps invalid cells, uncertain cells and validation failures distinct', async () => {
-  // Hand-worked status fixture: two invalid cells, one uncertain cell, and three failed
+it('curated GPU kriging keeps invalid cells, unresolved cells and validation failures distinct', async () => {
+  // Hand-worked status fixture: two invalid cells, one unresolved cell, and three failed
   // leave-one-out predictions. The remaining 37 of the 40 observations are valid.
   const binding = getCatalogBinding(ID)!;
   const points = getPoints();
@@ -911,7 +911,7 @@ it('curated GPU kriging keeps invalid cells, uncertain cells and validation fail
         values[index] = prepared.sample.value[index] + 2;
     } else if (name.endsWith('-prediction-variance') || name.endsWith('-variance')) values.fill(4);
     else if (name.endsWith('-values')) values.fill(10);
-    // Three omitted cell rows (two invalid, one uncertain), and three failed validation rows.
+    // Three omitted cell rows (two invalid, one unresolved), and three failed validation rows.
     if (
       ['-predictions', '-prediction-variance', '-values', '-variance'].some(suffix =>
         name.endsWith(suffix)
@@ -935,15 +935,15 @@ it('curated GPU kriging keeps invalid cells, uncertain cells and validation fail
   try {
     const result = await binding.runGpu!({device}, {points}, parameters);
     const invalid = result.diagnostics.find(item => item.code === 'insufficient-kriging-neighbors');
-    const uncertain = result.diagnostics.find(item => item.code === 'singular-kriging-system');
+    const unresolved = result.diagnostics.find(item => item.code === 'singular-kriging-system');
     expect(invalid?.count).toBe(2);
     expect(invalid?.message).toMatch(/lack of data or invalid settings/);
-    expect(uncertain?.count).toBe(1);
-    expect(uncertain?.message).toMatch(/ill-conditioned/);
-    expect(uncertain?.message).toMatch(/materially negative variance/);
+    expect(unresolved?.count).toBe(1);
+    expect(unresolved?.message).toMatch(/ill-conditioned/);
+    expect(unresolved?.message).toMatch(/materially negative variance/);
     expect(result.diagnostics.find(item => item.code === 'leave-one-out-failed')?.count).toBe(3);
     expect(result.summary['gpuInvalidCellCount']).toBe(2);
-    expect(result.summary['gpuUncertainCellCount']).toBe(1);
+    expect(result.summary['gpuUnresolvedCellCount']).toBe(1);
     expect(result.summary['gpuInvalidValidationCount']).toBe(3);
     // A direct GPU binding returns tables before the catalog adds its execution envelope.
     const cells = getResultTable(result, 'kriging-cells');

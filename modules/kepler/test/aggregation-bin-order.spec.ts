@@ -264,3 +264,80 @@ it('grid boundary cells agree for counts, weighted sums and independently masked
     }
   }
 });
+
+/**
+ * Every weighted aggregation routes through GPUGroupStatistics column outputs (D8 singular names):
+ * a renamed port must fail here rather than at the first advanced Kepler grid.
+ */
+it('every weighted grid aggregation constructs and reads its group statistic', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  // Cell 0 holds the weights 1, 2, 2, 6; cell 1 holds 5, 5.
+  const positions = makeVector(
+    device,
+    'float32x2',
+    Float32Array.of(0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1.5, 0.5, 1.5, 0.5)
+  );
+  const selectionMask = makeVector(device, 'uint32', Uint32Array.of(1, 1, 1, 1, 1, 1));
+  const weights = makeVector(device, 'float32', Float32Array.of(1, 2, 2, 6, 5, 5));
+  const aggregation = new GPUKeplerAggregation({
+    device,
+    positions,
+    selectionMask,
+    topology: {kind: 'grid', origin: [0, 0], cellSize: [1, 1], gridSize: [2, 1]}
+  });
+  const sampleVariance = (3.0625 + 0.5625 + 0.5625 + 10.5625) / 3;
+  const expected: Record<string, [number, number]> = {
+    average: [2.75, 5],
+    sum: [11, 10],
+    minimum: [1, 5],
+    maximum: [6, 5],
+    median: [2, 5],
+    stdev: [Math.sqrt(sampleVariance), 0],
+    variance: [sampleVariance, 0],
+    mode: [2, 5],
+    countUnique: [3, 1]
+  };
+  const statistics: AggregationStatistics[] = [];
+  try {
+    for (const colorAggregation of Object.keys(expected)) {
+      statistics.push(
+        new AggregationStatistics({
+          device,
+          id: `weighted-${colorAggregation}`,
+          positions,
+          selectionMask,
+          layout: aggregation.layout,
+          counts: aggregation.counts.data[0],
+          columns: {weight: {values: weights}},
+          palette: [0xff000000, 0xffffffff],
+          plan: getAggregationStylePlan({
+            type: 'grid',
+            config: {
+              colorField: {name: 'weight'},
+              colorScale: 'linear',
+              visConfig: {colorAggregation}
+            }
+          })
+        })
+      );
+    }
+    const encoder = device.createCommandEncoder();
+    aggregation.encode(encoder);
+    for (const statistic of statistics) statistic.encode(encoder);
+    device.submit(encoder.finish());
+    const values = await Promise.all(statistics.map(statistic => statistic.readColorValues()));
+    Object.entries(expected).forEach(([colorAggregation, [first, second]], index) => {
+      const [actualFirst, actualSecond] = Array.from(values[index]);
+      expect(actualFirst, colorAggregation).toBeCloseTo(first, 5);
+      expect(actualSecond, colorAggregation).toBeCloseTo(second, 5);
+    });
+  } finally {
+    const fence = device.createFence();
+    await fence.signaled;
+    fence.destroy();
+    for (const statistic of statistics) statistic.destroy();
+    aggregation.destroy();
+    for (const vector of [positions, selectionMask, weights]) vector.destroy();
+  }
+});

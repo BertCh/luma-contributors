@@ -14,10 +14,13 @@ import type {GPURasterBand, GPURasterHaloStage, GPURasterMetadata} from '@luma.g
 import {
   getRasterBandViews,
   getRasterBufferBandNodes,
+  snapshotRasterBand,
+  snapshotRasterGrid,
   validateRasterBand,
   validateRasterBandBelongsToGraph,
   validateRasterBuffersDistinct,
-  validateRasterGrid
+  validateRasterGrid,
+  validateRasterOption
 } from '../raster-band-utils';
 import {
   validateCapacity,
@@ -84,9 +87,9 @@ export type GPURasterFocalPairsProps = {
   /** Defaults to nodata (clipped windows). Reflect excludes duplicated edge pixels. */
   borderMode?: 'nodata' | 'clamp' | 'reflect';
   /** Defaults to ignore: drop a pair if either calibrated observation is invalid.
-   * strict is accepted as an alias of propagate.
+   * Propagate marks the result nodata if any pair inside the window is invalid.
    */
-  noDataPolicy?: 'ignore' | 'propagate' | 'strict';
+  noDataPolicy?: 'ignore' | 'propagate';
   /** Defaults to false. If true, an invalid pair at the center invalidates all float outputs. */
   propagateCenterNoData?: boolean;
   /** Integer in [2, 289]. Defaults to 2; pairedCount is always written. */
@@ -126,26 +129,32 @@ export class GPURasterFocalPairs implements GPUCommandNodeProducer, GPURasterHal
   readonly props: GPURasterFocalPairsProps;
   readonly requiredHalo: number;
 
-  constructor(props: GPURasterFocalPairsProps) {
-    if (props.noDataPolicy === 'strict') {
-      props = {
-        ...captureConstructionFields(props, [
-          'id',
-          'grid',
-          'predictor',
-          'response',
-          'radius',
-          'borderMode',
-          'noDataPolicy',
-          'propagateCenterNoData',
-          'minimumCount',
-          'covarianceNormalization',
-          'output'
-        ]),
-        noDataPolicy: 'propagate'
-      };
-    }
+  constructor(inputProps: GPURasterFocalPairsProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'predictor',
+      'response',
+      'radius',
+      'borderMode',
+      'noDataPolicy',
+      'propagateCenterNoData',
+      'minimumCount',
+      'covarianceNormalization',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      predictor: Object.freeze(snapshotRasterBand(captured.predictor)),
+      response: Object.freeze(snapshotRasterBand(captured.response)),
+      output: captureConstructionFields(captured.output, ['pairedCount', 'status', ...METRICS])
+    });
     this.id = props.id ?? 'raster-focal-pairs';
+    validateRasterOption(this.id, 'noDataPolicy', props.noDataPolicy ?? 'ignore', [
+      'ignore',
+      'propagate'
+    ]);
     this.props = props;
     this.requiredHalo = props.radius;
     const count = validateRasterGrid(this.id, props.grid);
@@ -163,11 +172,6 @@ export class GPURasterFocalPairs implements GPUCommandNodeProducer, GPURasterHal
       this.id,
       ['nodata', 'clamp', 'reflect'].includes(props.borderMode ?? 'nodata'),
       `borderMode must be 'nodata', 'clamp' or 'reflect' (got ${props.borderMode})`
-    );
-    validateRequirement(
-      this.id,
-      ['ignore', 'propagate'].includes(props.noDataPolicy ?? 'ignore'),
-      `noDataPolicy must be 'ignore', 'propagate' or 'strict' (got ${props.noDataPolicy})`
     );
     validateRequirement(
       this.id,

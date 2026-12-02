@@ -168,10 +168,10 @@ describe('GPUCellPeriodKeys', () => {
             {
               values: valuesView,
               statistics: ['count', 'sum', 'mean'],
-              output: {counts: columnCounts, sumValues, means}
+              output: {validCount: columnCounts, sum: sumValues, mean: means}
             }
           ],
-          output: {keys: groupKeys, counts: groupCounts, status: {count: groupCount, overflow}}
+          output: {keys: groupKeys, rowCount: groupCounts, status: {count: groupCount, overflow}}
         })
       );
 

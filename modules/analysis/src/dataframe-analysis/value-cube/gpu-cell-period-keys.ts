@@ -171,8 +171,8 @@ type GPUCellPeriodKeysSnapshot<
  *
  * Limits: `periodCount` at most `2^32 - 3`. Downstream, `GPUGroupStatistics` keeps at most
  * `getGPUGroupStatisticsMaximumGroupCount` (8,388,608 on a default device) distinct (cell, period)
- * groups. Its `sumValues` and `means` use a unit that follows the data, as `GPUValueCube` does;
- * only its `sums` words have the fixed resolution `1 / sumScale`.
+ * groups. Each column's `sum` and `mean` use a unit that follows the data, as `GPUValueCube` does.
+ * The column's `fixedPointSum` words have the fixed resolution `1 / sumScale`.
  */
 export class GPUCellPeriodKeys<
   Props extends GPUCellPeriodKeysProps<GraphDataView | GraphVectorView> = GPUCellPeriodKeysProps

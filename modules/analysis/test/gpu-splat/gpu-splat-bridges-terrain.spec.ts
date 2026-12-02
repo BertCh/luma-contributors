@@ -49,7 +49,7 @@ it('keeps the splat DSM on the GPU for north-up slope, aspect and hillshade', as
           slope: slope.view,
           aspect: aspect.view,
           hillshade: hillshade.view,
-          outputValidity: validity.view
+          validity: validity.view
         }
       })
     );

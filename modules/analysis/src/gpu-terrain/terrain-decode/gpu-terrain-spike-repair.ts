@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer, type Device} from '@luma.gl/core';
+import type {Device} from '@luma.gl/core';
 import {
   createTransientView,
   type GPUCommandGraph,
@@ -16,11 +16,15 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   getStorageBindingElementLimit,
-  importGraphBuffer,
   validateCapacity,
   validateGraphViewsBelongToGraph,
   validateMaximumCount,
+  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createMaskedWeakComponentNodes} from '../../analysis-core/kernels/masked-weak-components';
@@ -32,6 +36,8 @@ import {
   getRasterBandViews,
   getRasterBufferBandNodes,
   RASTER_WGSL_HELPERS,
+  snapshotRasterBand,
+  snapshotRasterGrid,
   validateRasterBandBelongsToGraph,
   validateRasterBuffersDistinct,
   validateRasterGrid
@@ -101,7 +107,7 @@ export type GPUTerrainSpikeRepairOutput = {
   /**
    * Usability (0 or 1) per pixel. Invalid inputs and unfinished repairs have validity 0.
    */
-  outputValidity: GraphDataView<'uint32'>;
+  validity: GraphDataView<'uint32'>;
   /** Optional component label per pixel: the lowest pixel index of its component. Invalid pixels label themselves. Valid pixels hold {@link GPU_TERRAIN_SPIKE_REPAIR_UNRESOLVED} when labelling did not converge. */
   labels?: GraphDataView<'uint32'>;
   /** Optional `uint32` view of at least 5 words, see {@link GPU_TERRAIN_SPIKE_REPAIR_STATISTICS}. */
@@ -153,7 +159,7 @@ export type GPUTerrainSpikeRepairProps = {
    * {@link GPU_TERRAIN_SPIKE_REPAIR_DEFAULT_MAXIMUM_COMPONENT_ITERATIONS}. If labelling has not
    * converged nothing is repaired and the outputs are marked instead of copied, because an
    * unchanged copy reads as "nothing to repair": `output.values` of valid pixels hold `+Infinity`,
-   * their `output.outputValidity` is 0, their `output.labels` words hold
+   * their `output.validity` is 0, their `output.labels` words hold
    * {@link GPU_TERRAIN_SPIKE_REPAIR_UNRESOLVED}, and `statistics.converged` is 0.
    * `statistics.remainingJumpCount` still equals `jumpCount`.
    */
@@ -230,8 +236,8 @@ function getHundredths(value: number | undefined, fallback: number): number | un
  * `grid` holds at most {@link getGPUTerrainSpikeRepairMaximumCellCount} cells (2048 x 2048 on a default
  * device).
  *
- * Owns a CSR, label buffer and small scalars released by {@link destroy}, created on first use.
- * Add the contributor to one graph at a time; destroy compiled graphs first.
+ * Each compiled graph owns the temporary CSR, labels, and scalars. Every submission rebuilds
+ * the CSR from the current elevation and reinitializes the component state.
  */
 export class GPUTerrainSpikeRepair implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
@@ -242,17 +248,42 @@ export class GPUTerrainSpikeRepair implements GPUCommandNodeProducer {
   readonly maximumComponentIterations: number;
   private readonly agreementPercent: number;
   private readonly maximumComponentPercent: number;
-  private ownedBuffers?: {
-    offsets: Buffer;
-    neighbors: Buffer;
-    labels: Buffer;
-    converged: Buffer;
-  };
-
-  constructor(props: GPUTerrainSpikeRepairProps) {
-    this.id = props.id ?? 'terrain-spike-repair';
+  constructor(inputProps: GPUTerrainSpikeRepairProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'elevation',
+      'step',
+      'jump',
+      'tolerance',
+      'agreement',
+      'maximumComponentFraction',
+      'maximumComponentIterations',
+      'output'
+    ]);
+    const id = captured.id ?? 'terrain-spike-repair';
+    const capturedOutput = captureWritableStatusFields(
+      id,
+      captured.output,
+      ['values', 'validity', 'labels', 'statistics', 'status'],
+      'output'
+    );
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      elevation: Object.freeze(snapshotRasterBand(captured.elevation)),
+      output: Object.freeze({
+        ...capturedOutput,
+        status:
+          capturedOutput.status &&
+          captureWritableStatusFields(id, capturedOutput.status, [
+            'converged',
+            'iterationLimitReached'
+          ])
+      })
+    });
+    this.id = id;
     this.props = props;
-    const {id} = this;
     const {output} = props;
     const pixelCount = validateRasterGrid(id, props.grid);
     const step = props.step ?? 256;
@@ -281,16 +312,16 @@ export class GPUTerrainSpikeRepair implements GPUCommandNodeProducer {
       props.maximumComponentIterations ??
       GPU_TERRAIN_SPIKE_REPAIR_DEFAULT_MAXIMUM_COMPONENT_ITERATIONS;
     validateCapacity(id, 'maximumComponentIterations', this.maximumComponentIterations, 1, 1024);
+    validateRequirement(id, Boolean(output.values), 'output.values is required');
+    validateRequirement(id, Boolean(output.validity), 'output.validity is required');
     for (const [name, view, format] of [
       ['values', output.values, 'float32'],
-      ['outputValidity', output.outputValidity, 'uint32'],
-      ['labels', output.labels, 'uint32']
+      ['validity', output.validity, 'uint32'],
+      ...(output.labels ? [['labels', output.labels, 'uint32'] as const] : [])
     ] as const) {
-      if (view) {
-        validateSinglePackedView(view, [format], `${id} output.${name}`);
-        if (view.length !== pixelCount) {
-          throw new Error(`${id} output.${name} must contain one value per pixel`);
-        }
+      validateSinglePackedView(view, [format], `${id} output.${name}`);
+      if (view.length !== pixelCount) {
+        throw new Error(`${id} output.${name} must contain one value per pixel`);
       }
     }
     if (output.statistics) {
@@ -309,7 +340,7 @@ export class GPUTerrainSpikeRepair implements GPUCommandNodeProducer {
       id,
       [
         output.values,
-        output.outputValidity,
+        output.validity,
         output.labels,
         output.statistics,
         output.status?.converged,
@@ -330,7 +361,7 @@ export class GPUTerrainSpikeRepair implements GPUCommandNodeProducer {
     validateRasterBandBelongsToGraph(id, graph, props.elevation, []);
     validateGraphViewsBelongToGraph(id, graph, [
       output.values,
-      output.outputValidity,
+      output.validity,
       output.labels,
       output.statistics,
       output.status?.converged,
@@ -348,48 +379,6 @@ export class GPUTerrainSpikeRepair implements GPUCommandNodeProducer {
     const jump = props.jump ?? 200;
     const tolerance = props.tolerance ?? 40;
 
-    if (!this.ownedBuffers) {
-      const usage = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST;
-      const acquiredBuffers: Buffer[] = [];
-      const create = (name: string, words: number) => {
-        const buffer = graph.device.createBuffer({
-          id: `${id}-${name}`,
-          byteLength: Math.max(words, 1) * 4,
-          usage
-        });
-        acquiredBuffers.push(buffer);
-        return buffer;
-      };
-      try {
-        this.ownedBuffers = {
-          offsets: create('offsets', pixelCount + 1),
-          neighbors: create('neighbors', 2 * pixelCount),
-          labels: create('labels', pixelCount),
-          converged: create('converged', 1)
-        };
-      } catch (error) {
-        for (const buffer of acquiredBuffers) buffer.destroy();
-        throw error;
-      }
-    }
-    const owned = this.ownedBuffers;
-    const offsets = importGraphBuffer(
-      graph,
-      `${id}-offsets`,
-      owned.offsets,
-      'uint32',
-      pixelCount + 1
-    );
-    const neighbors = importGraphBuffer(
-      graph,
-      `${id}-neighbors`,
-      owned.neighbors,
-      'uint32',
-      2 * pixelCount
-    );
-    const labels = importGraphBuffer(graph, `${id}-labels`, owned.labels, 'uint32', pixelCount);
-    const converged = importGraphBuffer(graph, `${id}-converged`, owned.converged, 'uint32', 1);
-
     const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
     const nodes: GPUCommandNode<Parameters>[] = [...source.nodes];
     const sourceValues = source.band.storage.values as GraphDataView<'float32'>;
@@ -397,6 +386,10 @@ export class GPUTerrainSpikeRepair implements GPUCommandNodeProducer {
 
     const transient = (name: string, length: number) =>
       createTransientView(graph, `${id}-${name}`, 'uint32', length);
+    const offsets = transient('offsets', pixelCount + 1);
+    const neighbors = transient('neighbors', 2 * pixelCount);
+    const labels = transient('labels', pixelCount);
+    const converged = transient('converged', 1);
     const componentSize = transient('component-size', pixelCount);
     const seamCount = transient('seam-count', pixelCount);
     const voteCount = transient('vote-count', pixelCount);
@@ -840,7 +833,7 @@ fn isWideLessOrEqual(left: vec2<u32>, right: vec2<u32>) -> bool {
           {name: 'shiftKey', view: shiftKey, type: 'u32', access: 'read'},
           {name: 'converged', view: converged, type: 'u32', access: 'read'},
           {name: 'valuesOut', view: output.values, type: 'f32', access: 'read_write'},
-          {name: 'validityOut', view: output.outputValidity, type: 'u32', access: 'read_write'},
+          {name: 'validityOut', view: output.validity, type: 'u32', access: 'read_write'},
           {name: 'statistics', view: statistics, type: 'atomic<u32>', access: 'read_write'}
         ],
         invocationCount: pixelCount,
@@ -909,7 +902,7 @@ fn isWideLessOrEqual(left: vec2<u32>, right: vec2<u32>) -> bool {
         variant: 'recount',
         bindings: [
           {name: 'values', view: output.values, type: 'f32', access: 'read'},
-          {name: 'validity', view: output.outputValidity, type: 'u32', access: 'read'},
+          {name: 'validity', view: output.validity, type: 'u32', access: 'read'},
           {name: 'statistics', view: statistics, type: 'atomic<u32>', access: 'read_write'}
         ],
         invocationCount: pixelCount,
@@ -969,13 +962,8 @@ fn isWideLessOrEqual(left: vec2<u32>, right: vec2<u32>) -> bool {
     return nodes;
   }
 
-  /** Releases the owned CSR, label, convergence and status buffers. Destroy compiled graphs first. */
+  /** Lifecycle hook for callers. Destroy the compiled graph to release its scratch buffers. */
   destroy(): void {
-    if (this.ownedBuffers) {
-      for (const buffer of Object.values(this.ownedBuffers)) {
-        buffer.destroy();
-      }
-      this.ownedBuffers = undefined;
-    }
+    // Scratch buffers belong to the compiled graph.
   }
 }

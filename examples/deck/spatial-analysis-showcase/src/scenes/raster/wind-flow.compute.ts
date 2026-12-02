@@ -362,6 +362,16 @@ export async function createWindFlow(
       trailLength
     };
   };
+  /** [west, south, east, north] of the most recently encoded LIC raster. */
+  const licBounds: [number, number, number, number] = [-105, 12, -60, 50];
+  const makeLicGrid = ([west, south, east, north]: typeof licBounds) =>
+    makeGPURasterMetadata({
+      width: LIC_WIDTH,
+      height: LIC_HEIGHT,
+      origin: [west, south],
+      cellSize: [(east - west) / LIC_WIDTH, (north - south) / LIC_HEIGHT],
+      rowDirection: 'north'
+    });
   const buildLic = async (stepCount: number): Promise<LicSet> => {
     const scope = new SpatialAnalysisResources(device, `wind-lic-${setCounter++}`);
     const values = scope.createBuffer('values', LIC_WIDTH * LIC_HEIGHT * 4);
@@ -373,8 +383,7 @@ export async function createWindFlow(
         velocities: view('velocity', velocityBuffer, 'float32x2', FIELD_CELLS),
         fieldWidth: FIELD_WIDTH,
         fieldHeight: FIELD_HEIGHT,
-        // Output raster size only: its extent in degrees is a per-frame `outputPlacement` parameter.
-        grid: makeGPURasterMetadata({width: LIC_WIDTH, height: LIC_HEIGHT}),
+        grid: makeLicGrid(licBounds),
         stepCount,
         parameters: licParameters.importToGraph(graph),
         uint32Parameters: licWords.importToGraph(graph),
@@ -411,8 +420,6 @@ export async function createWindFlow(
   let appliedLicSettings = '';
   let appliedStreamSettings = '';
   let streamCameraKey = '';
-  /** `[west, south, east, north]` the LIC raster was last computed for; the layer reads it live. */
-  const licBounds: [number, number, number, number] = [-105, 12, -60, 50];
 
   /** Blends the two bracketing frames at the forecast hour and uploads degrees per second. */
   const updateField = (state: WindFlowOptions) => {
@@ -487,25 +494,22 @@ export async function createWindFlow(
     bounds: ReturnType<typeof getWindowBounds>,
     phase: number
   ) => {
+    const grid = makeLicGrid([bounds.west, bounds.south, bounds.east, bounds.north]);
     licParameters.write(
-      getGPULineIntegralConvolutionParameterValues({
-        fieldPlacement: {
-          origin: [FIELD_EXTENT[0], FIELD_EXTENT[1]],
-          cellSize: [FIELD_EXTENT[2], FIELD_EXTENT[3]]
+      getGPULineIntegralConvolutionParameterValues(
+        {
+          fieldPlacement: {
+            origin: [FIELD_EXTENT[0], FIELD_EXTENT[1]],
+            cellSize: [FIELD_EXTENT[2], FIELD_EXTENT[3]]
+          },
+          stepLength: state.licStep,
+          // Degrees per second: one meter per second is DEGREES_PER_METER at the equator.
+          minimumSpeed: state.licMinimumSpeed * DEGREES_PER_METER,
+          phase,
+          period: state.licPeriod
         },
-        outputPlacement: {
-          origin: [bounds.west, bounds.south],
-          cellSize: [
-            (bounds.east - bounds.west) / LIC_WIDTH,
-            (bounds.north - bounds.south) / LIC_HEIGHT
-          ]
-        },
-        stepLength: state.licStep,
-        // Degrees per second: one meter per second is DEGREES_PER_METER at the equator.
-        minimumSpeed: state.licMinimumSpeed * DEGREES_PER_METER,
-        phase,
-        period: state.licPeriod
-      })
+        grid
+      )
     );
     licWords.write(getGPULineIntegralConvolutionUint32ParameterValues({seed: state.licSeed}));
     licBounds[0] = bounds.west;

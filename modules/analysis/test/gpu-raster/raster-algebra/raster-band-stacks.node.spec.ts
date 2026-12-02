@@ -56,7 +56,7 @@ function createFixture(cellCount = 9) {
       parameters: view('float32', 4),
       output: {
         mean: view('float32'),
-        counts: view('uint32'),
+        validCount: view('uint32'),
         minimum: view('float32'),
         majority: view('float32')
       },

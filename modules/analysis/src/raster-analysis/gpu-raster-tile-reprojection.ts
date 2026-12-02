@@ -73,7 +73,7 @@ export type GPURasterTileReprojectionOutput = GPURasterReprojectionOutput;
  * Values are continuous calibrated float32 by default. With output.labels, every source must be
  * identity-calibrated uint32/sint32 matching that output, and method must be nearest; mosaic and
  * sampling preserve native label bits. The existing float32 values output can still round labels.
- * Missing tiles remain invalid. Bilinear taps can cross tile seams and halos; strict requires all
+ * Missing tiles remain invalid. Bilinear taps can cross tile seams and halos; propagate requires all
  * positive-weight taps, renormalize uses only available valid taps. No edge clamping or implicit
  * tile fetching occurs. Supply a one-pixel interpolation halo when subdividing source windows.
  *
@@ -120,7 +120,6 @@ export class GPURasterTileReprojection implements GPUCommandNodeProducer {
     validateRasterOption(this.id, 'method', props.method ?? 'bilinear', ['nearest', 'bilinear']);
     validateRasterOption(this.id, 'noDataPolicy', props.noDataPolicy ?? 'propagate', [
       'propagate',
-      'strict',
       'renormalize'
     ]);
     getRasterReprojectionShader(

@@ -45,46 +45,105 @@ function createProps(graph: GPUCommandGraph, features = 1) {
       },
       polygonFeatures: {
         sourceRows: createTransientView(graph, 'sources', 'uint32', features),
-        count: createTransientView(graph, 'feature-count', 'uint32', 1),
-        requiredCount: createTransientView(graph, 'required-features', 'uint32', 1)
+        status: {
+          count: createTransientView(graph, 'feature-count', 'uint32', 1),
+          requiredCount: createTransientView(graph, 'required-features', 'uint32', 1)
+        }
       }
     }
   };
 }
 
-it.each(
-  [1, 2].flatMap(features =>
-    (['canonical', 'legacy', 'both'] as const).map(spelling => ({features, spelling}))
-  )
-)('publishes a standard polygon tree with $features features ($spelling status)', ({
-  features,
-  spelling
-}) => {
+it.each([
+  'lines',
+  'polygons'
+] as const)('checks required %s offsets and status before expansion', geometryType => {
+  const graph = new GPUCommandGraph(device);
+  const polygonProps = createProps(graph);
+  const props =
+    geometryType === 'polygons'
+      ? polygonProps
+      : {
+          ...polygonProps,
+          id: 'line-clip',
+          geometryType,
+          lineOffsets: polygonProps.ringOffsets,
+          output: {...polygonProps.output, polygonFeatures: undefined}
+        };
+  const {output} = props;
+  const zeroRows = createTransientView(graph, 'missing-terminal-row', 'uint32', 0);
+  const invalidOutputs = [
+    ['lineOffsets', {...output, lineOffsets: zeroRows}],
+    ['status', {...output, status: undefined!}],
+    ['status.count', {...output, status: {...output.status, count: undefined!}}],
+    ['status.overflow', {...output, status: {...output.status, overflow: undefined!}}]
+  ] as const;
+  for (const [field, invalidOutput] of invalidOutputs) {
+    expect(() => new GPURectangleClip({...props, output: invalidOutput})).toThrow(
+      expect.objectContaining({
+        name: 'AnalysisValidationError',
+        message: expect.stringContaining(`${props.id} output.${field} `)
+      })
+    );
+  }
+  expect(() => new GPURectangleClip(props).getCommandNodes(graph)).not.toThrow();
+});
+
+it.each([
+  'featureOffsets',
+  'polygonOffsets',
+  'ringOffsets'
+] as const)('rejects empty polygon input %s without feature publication', field => {
+  const graph = new GPUCommandGraph(device);
+  const props = createProps(graph);
+  const offsets = createTransientView(graph, 'missing-terminal-row', 'uint32', 0);
+  expect(
+    () =>
+      new GPURectangleClip({
+        ...props,
+        [field]: offsets,
+        output: {...props.output, polygonFeatures: undefined}
+      })
+  ).toThrow(`polygon-clip ${field}`);
+});
+
+it('reports missing polygon feature companions as named construction errors', () => {
+  const graph = new GPUCommandGraph(device);
+  const props = createProps(graph);
+  const features = props.output.polygonFeatures;
+  for (const [field, polygonFeatures] of [
+    ['sourceRows', {...features, sourceRows: undefined!}],
+    ['status', {...features, status: undefined!}],
+    ['status.count', {...features, status: {...features.status, count: undefined!}}]
+  ] as const) {
+    expect(
+      () => new GPURectangleClip({...props, output: {...props.output, polygonFeatures}})
+    ).toThrow(
+      expect.objectContaining({
+        name: 'AnalysisValidationError',
+        message: `polygon-clip output.polygonFeatures.${field} is required`
+      })
+    );
+  }
+});
+
+it.each([1, 2])('publishes a standard polygon tree with %i features', features => {
   const graph = new GPUCommandGraph(device);
   const props = createProps(graph, features);
-  if (spelling === 'canonical') {
-    const packed = createTransientView(graph, 'packed-positions-and-feature-count', 'uint32', 15);
-    props.positions = graph.createDataView(packed.buffer, {format: 'float32x2', length: 7});
-    props.output.polygonFeatures.count = graph.createDataView(packed.buffer, {
-      format: 'uint32',
-      length: 1,
-      byteOffset: 56
-    });
-  }
-  const {count, requiredCount, sourceRows} = props.output.polygonFeatures;
-  const status = {
-    count: graph.createDataView(count.buffer, {
-      format: 'uint32',
-      length: 1,
-      byteOffset: count.byteOffset
-    }),
-    requiredCount: graph.createDataView(requiredCount.buffer, {format: 'uint32', length: 1})
-  };
-  const polygonFeatures =
-    spelling === 'legacy'
-      ? props.output.polygonFeatures
-      : {sourceRows, status, ...(spelling === 'both' ? {count, requiredCount} : {})};
-  const contributor = new GPURectangleClip({...props, output: {...props.output, polygonFeatures}});
+  const packed = createTransientView(graph, 'packed-positions-and-feature-count', 'uint32', 15);
+  props.positions = graph.createDataView(packed.buffer, {format: 'float32x2', length: 7});
+  props.output.polygonFeatures.status.count = graph.createDataView(packed.buffer, {
+    format: 'uint32',
+    length: 1,
+    byteOffset: 56
+  });
+  const {
+    sourceRows,
+    status: {count, requiredCount}
+  } = props.output.polygonFeatures;
+  const contributor = new GPURectangleClip(props);
+  const replacementCount = createTransientView(graph, 'replacement-feature-count', 'uint32', 1);
+  props.output.polygonFeatures.status.count = replacementCount;
   const result = contributor.getPolygonOutput();
   expectTypeOf(result)
     .toHaveProperty('sourceFeatureRows')
@@ -92,16 +151,15 @@ it.each(
   expectTypeOf(result).not.toHaveProperty('sourceIds');
   expect(result.sourceFeatureRows).toBe(sourceRows);
   expect(result).not.toHaveProperty('sourceIds');
-  expect(result.status.count).toBe(spelling === 'legacy' ? count : status.count);
-  expect(result.status.requiredCount).toBe(
-    spelling === 'legacy' ? requiredCount : status.requiredCount
-  );
+  expect(result.status.count).toBe(count);
+  expect(result.status.requiredCount).toBe(requiredCount);
   expect(result.geometry.featureOffsets).toBe(props.featureOffsets);
   expect(result.geometry.polygonOffsets).toBe(props.polygonOffsets);
   expect(result.geometry.ringOffsets).toBe(props.output.lineOffsets);
   const nodes = contributor.getCommandNodes(graph);
   expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
   const memory = createCPUGraphMemory();
+  memory.write(replacementCount, new Uint32Array([999]));
   memory.write(
     props.positions,
     new Float32Array([-1, -1, 3, -1, 3, 3, -1, 3, 10, 10, 11, 10, 10, 11])
@@ -131,6 +189,7 @@ it.each(
     -1, -1, 3, -1, 3, 3, -1, 3, 10, 10, 11, 10, 10, 11
   ]);
   expect(memory.readUint32(count)[0]).toBe(features);
+  expect(memory.readUint32(replacementCount)[0]).toBe(999);
   expect(memory.readUint32(requiredCount)[0]).toBe(features);
   expect(memory.readUint32(props.output.status.count)[0]).toBe(2);
   expect(memory.readUint32(props.output.status.overflow)[0]).toBe(0);
@@ -244,33 +303,33 @@ it('accepts provenance packed beyond retained hierarchy in the same physical buf
   ).not.toThrow();
 });
 
-it.each([
-  'count',
-  'requiredCount'
-] as const)('rejects conflicting feature %s aliases at construction', name => {
+it.each(['count', 'requiredCount'] as const)('rejects legacy feature %s at construction', name => {
   const graph = new GPUCommandGraph(device);
   const props = createProps(graph);
   const features = props.output.polygonFeatures;
-  const replacement = createTransientView(graph, 'conflicting-status', 'uint32', 1);
   const allocate = vi.spyOn(graph, 'createTransientBuffer');
-  expect(
-    () =>
-      new GPURectangleClip({
-        ...props,
-        output: {
-          ...props.output,
-          polygonFeatures: {
-            ...features,
-            status: {
-              count: features.count,
-              requiredCount: features.requiredCount,
-              [name]: replacement
-            }
-          }
-        }
-      })
-  ).toThrow(new RegExp(`^polygon-clip output.polygonFeatures.status.${name}.*deprecated alias`));
+  for (const includeStatus of [false, true]) {
+    const polygonFeatures = {
+      sourceRows: features.sourceRows,
+      [name]: features.status[name],
+      ...(includeStatus ? {status: features.status} : {})
+    };
+    expect(
+      () =>
+        new GPURectangleClip({
+          ...props,
+          output: {...props.output, polygonFeatures: polygonFeatures as never}
+        })
+    ).toThrow(new RegExp(`^polygon-clip output.polygonFeatures.${name}.*status.${name}`));
+  }
   expect(allocate).not.toHaveBeenCalled();
+});
+
+it('exposes feature counts only on the nested status type', () => {
+  type PolygonFeatures =
+    import('../../../src/gpu-spatial-analysis/rectangle-clip/index').GPURectangleClipPolygonFeatures;
+  expectTypeOf<PolygonFeatures>().not.toHaveProperty('count');
+  expectTypeOf<PolygonFeatures>().not.toHaveProperty('requiredCount');
 });
 
 it('validates the canonical feature count length at construction', () => {
@@ -369,5 +428,32 @@ it('rejects disjoint read/write ranges of one physical buffer in a polygon emiss
   });
   expect(
     () => new GPURectangleClip({...props, parameters, output: {...props.output, positions}})
-  ).toThrow(/outputs must not share buffers with inputs/);
+  ).toThrow(
+    'polygon-clip output.positions must not share a buffer with read-only parameters in one dispatch'
+  );
+});
+
+it('rejects disjoint read/write ranges of one physical buffer in line emission', () => {
+  const graph = new GPUCommandGraph(device);
+  const props = createProps(graph);
+  const packed = createTransientView(graph, 'line-parameters-and-offsets', 'uint32', 67);
+  const parameters = graph.createDataView(packed.buffer, {format: 'float32', length: 4});
+  const lineOffsets = graph.createDataView(packed.buffer, {
+    format: 'uint32',
+    length: 3,
+    byteOffset: 256
+  });
+  expect(
+    () =>
+      new GPURectangleClip({
+        ...props,
+        id: 'line-clip',
+        geometryType: 'lines',
+        lineOffsets: props.ringOffsets,
+        parameters,
+        output: {...props.output, lineOffsets, polygonFeatures: undefined}
+      })
+  ).toThrow(
+    'line-clip output.lineOffsets must not share a buffer with read-only parameters in one dispatch'
+  );
 });

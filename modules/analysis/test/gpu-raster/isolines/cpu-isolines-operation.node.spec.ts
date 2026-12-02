@@ -12,13 +12,20 @@ import {
   GPUIsolinesOperation,
   type IsolinesOperationProps
 } from '../../../src/raster-analysis/isolines/gpu-isolines-operation';
-import {getGPUIsolinesParameterValues} from '../../../src/raster-analysis/isolines/isolines-parameters';
+import {
+  getGPUIsolinesParameterValues,
+  GPU_ISOLINES_PARAMETER_LENGTH
+} from '../../../src/raster-analysis/isolines/isolines-parameters';
 import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
 import {GPUIsolines} from '../../../src/raster-analysis/isolines/gpu-isolines';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+import {makeContourTestGrid} from './isolines-oracle';
 
 const grid = makeGPURasterMetadata({width: 3, height: 3});
-const parameters = getGPUIsolinesParameterValues({levelCount: 2, extent: [0, 0, 3, 3]}, grid);
+const parameters = getGPUIsolinesParameterValues(
+  {levelCount: 2},
+  makeContourTestGrid(grid, [0, 0, 3, 3])
+);
 const input = {
   values: Float32Array.of(0, 1, 2, 0, 1, 2, 0, 1, 2),
   levels: Float32Array.of(0.5, 1.5),
@@ -60,7 +67,10 @@ it('resolves a bilinear saddle tie by connecting the high diagonal and walks a c
     {
       values: Float32Array.of(1, -1, -1, 1),
       levels: Float32Array.of(0),
-      parameters: getGPUIsolinesParameterValues({levelCount: 1, extent: [0, 0, 2, 2]}, saddleGrid)
+      parameters: getGPUIsolinesParameterValues(
+        {levelCount: 1},
+        makeContourTestGrid(saddleGrid, [0, 0, 2, 2])
+      )
     },
     {grid: saddleGrid, segmentCapacity: 2}
   );
@@ -108,7 +118,10 @@ it('honours rounded nodata, the input mask, active level clamping and zero-lengt
   const scene = {
     values: Float32Array.of(0.1, 2, 0, 0),
     levels: Float32Array.of(1),
-    parameters: getGPUIsolinesParameterValues({levelCount: 100, extent: [0, 0, 2, 2]}, sceneGrid)
+    parameters: getGPUIsolinesParameterValues(
+      {levelCount: 100},
+      makeContourTestGrid(sceneGrid, [0, 0, 2, 2])
+    )
   };
   expect(
     computeIsolinesOnCPU(scene, {grid: sceneGrid, segmentCapacity: 2, noDataValue: 0.1}).count[0]
@@ -140,7 +153,10 @@ it('derives active levels from the input view rather than a stale maximumLevelCo
   const scene = {
     values: Float32Array.of(0, 2, 0, 2),
     levels: Float32Array.of(0.5, 1.5),
-    parameters: getGPUIsolinesParameterValues({levelCount: 2, extent: [0, 0, 2, 2]}, sceneGrid)
+    parameters: getGPUIsolinesParameterValues(
+      {levelCount: 2},
+      makeContourTestGrid(sceneGrid, [0, 0, 2, 2])
+    )
   };
   const expected = [0.75, 1.5, 0.75, 0.5, 1.25, 1.5, 1.25, 0.5];
   expect(
@@ -194,7 +210,10 @@ it('rejects malformed or nonfinite grid.affine in pure and operation validation'
   const scene = {
     values: Float32Array.of(0, 2, 0, 2),
     levels: Float32Array.of(1),
-    parameters: getGPUIsolinesParameterValues({levelCount: 1, extent: [0, 0, 2, 2]}, props.grid)
+    parameters: getGPUIsolinesParameterValues(
+      {levelCount: 1},
+      makeContourTestGrid(props.grid, [0, 0, 2, 2])
+    )
   };
   for (const affine of [
     [1, 0, NaN, 0, -1, 0],
@@ -219,7 +238,12 @@ it('rejects malformed or nonfinite grid.affine in pure and operation validation'
           grid: {...props.grid, affine: [1, 0, NaN, 0, -1, 0]},
           values: createTransientView(graph, 'values', 'float32', 4),
           levels: createTransientView(graph, 'levels', 'float32', 1),
-          parameters: createTransientView(graph, 'parameters', 'float32', 8),
+          parameters: createTransientView(
+            graph,
+            'parameters',
+            'float32',
+            GPU_ISOLINES_PARAMETER_LENGTH
+          ),
           output: {
             segments: createTransientView(graph, 'segments', 'float32x4', 1),
             segmentLevels: createTransientView(graph, 'segmentLevels', 'uint32', 1),
@@ -242,7 +266,10 @@ it('retains the mathematical midpoint when opposing finite samples overflow a fl
     {
       values: Float32Array.of(-maximum, maximum, -maximum, maximum),
       levels: Float32Array.of(0),
-      parameters: getGPUIsolinesParameterValues({levelCount: 1, extent: [0, 0, 2, 2]}, sceneGrid)
+      parameters: getGPUIsolinesParameterValues(
+        {levelCount: 1},
+        makeContourTestGrid(sceneGrid, [0, 0, 2, 2])
+      )
     },
     {grid: sceneGrid, segmentCapacity: 1}
   );
@@ -254,7 +281,10 @@ it('WRT-01 reports segment loss without stitching in the CPU helper and named op
   const scene = {
     values: Float32Array.of(0, 1, 1, 0),
     levels: Float32Array.of(0.5),
-    parameters: getGPUIsolinesParameterValues({levelCount: 1, extent: [0, 0, 2, 2]}, sceneGrid)
+    parameters: getGPUIsolinesParameterValues(
+      {levelCount: 1},
+      makeContourTestGrid(sceneGrid, [0, 0, 2, 2])
+    )
   };
   // A checkerboard cell has two crossings/segments, so capacity one loses one.
   for (const vertexCapacity of [undefined, 4]) {

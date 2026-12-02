@@ -73,7 +73,7 @@ export function addQuakeCountTables(
         mask,
         keyCount: binCount,
         columns: [],
-        output: {...props.createLegacyOutput(outputName, binCount), counts}
+        output: {...props.createLegacyOutput(outputName, binCount), rowCount: counts}
       })
     );
   }

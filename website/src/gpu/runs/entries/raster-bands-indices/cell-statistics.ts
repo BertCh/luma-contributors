@@ -17,7 +17,14 @@ import {formatNumber} from '../../interaction';
 import {drawRaster} from './support/bands';
 import {getCellAt, getCellBox} from './support/gestures';
 
-const STATISTICS = ['mean', 'maximum', 'range', 'standardDeviation', 'variety', 'counts'] as const;
+const STATISTICS = [
+  'mean',
+  'maximum',
+  'range',
+  'standardDeviation',
+  'variety',
+  'validCount'
+] as const;
 const LAYER_COUNT = 5;
 const RANGES = {
   mean: [0, 0.25],
@@ -25,7 +32,7 @@ const RANGES = {
   range: [0, 0.3],
   standardDeviation: [0, 0.15],
   variety: [0, 5],
-  counts: [0, 5]
+  validCount: [0, 5]
 } as const;
 
 export default defineOperationRun({
@@ -62,7 +69,7 @@ export default defineOperationRun({
       range: builder.allocate('range', 'float32', cellCount),
       standardDeviation: builder.allocate('standard-deviation', 'float32', cellCount),
       variety: builder.allocate('variety', 'uint32', cellCount),
-      counts: builder.allocate('counts', 'uint32', cellCount)
+      validCount: builder.allocate('counts', 'uint32', cellCount)
     };
     builder.graph.add(
       new GPURasterCellStatistics({
@@ -76,7 +83,7 @@ export default defineOperationRun({
           range: outputs.range.view,
           standardDeviation: outputs.standardDeviation.view,
           variety: outputs.variety.view,
-          counts: outputs.counts.view
+          validCount: outputs.validCount.view
         }
       })
     );
@@ -132,7 +139,7 @@ export default defineOperationRun({
       drawRaster(inputs, outputs[statistic], {
         ramp: 'sequential',
         range: RANGES[statistic],
-        smoothing: statistic !== 'variety' && statistic !== 'counts'
+        smoothing: statistic !== 'variety' && statistic !== 'validCount'
       }),
       {
         layer: 'chart',

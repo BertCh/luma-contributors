@@ -4,7 +4,8 @@
 
 import {expect, test} from 'vitest';
 import * as arrow from 'apache-arrow';
-import {GPUVector} from '@luma.gl/graph/gpu-data';
+import type {GPUVector} from '@luma.gl/graph/gpu-data';
+import {makeResidentChartTestMask} from './utils/resident-chart-test-mask';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {requireTestDevice} from '../../analysis/test/utils/require-test-device';
 import {KeplerComputeSession} from '../src/session/compute-session';
@@ -44,14 +45,7 @@ test('category charts preserve chunks, validity, exact first rows and self-exclu
     dimensions: [],
     workingMemoryBudgetBytes: 8 * 1024 * 1024
   });
-  const mask = (name: string) =>
-    new GPUVector({
-      name,
-      type: 'data',
-      format: 'uint32',
-      data: dataset.value.columns[name].data,
-      ownsData: false
-    });
+  const mask = (name: string) => makeResidentChartTestMask(name, dataset.value.columns[name]);
   const scopes = new GPUKeplerSelectionScopes({
     device,
     rows: dataset.value.columns['category'],

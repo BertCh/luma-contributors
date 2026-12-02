@@ -44,8 +44,8 @@ for (const mergeIntervals of [false, true]) {
       };
       const contributor = new GPUTrajectoryRestriction({
         positions: harness.input('float32x2', new Float32Array(264)),
-        times: harness.input('float32', new Float32Array(132)),
-        offsets: harness.input('uint32', Uint32Array.of(0, 130, 132)),
+        timestamps: harness.input('float32', new Float32Array(132)),
+        trackOffsets: harness.input('uint32', Uint32Array.of(0, 130, 132)),
         parameters: harness.input('float32', Float32Array.of(0, 132, -1, -1, 1, 1, 0)),
         intervalsPerSegment: 2,
         mergeIntervals,
@@ -133,8 +133,8 @@ it('B3 contributor compaction clears unowned slots after track ranges shrink on 
   };
   const contributor = new GPUTrajectoryRestriction({
     positions: harness.input('float32x2', Float32Array.of(0, 0, 0, 0, 0, 0)),
-    times: harness.input('float32', Float32Array.of(0, 1, 2)),
-    offsets,
+    timestamps: harness.input('float32', Float32Array.of(0, 1, 2)),
+    trackOffsets: offsets,
     parameters: harness.input('float32', Float32Array.of(0, 3, -1, -1, 1, 1, 0)),
     intervalsPerSegment: 2,
     output

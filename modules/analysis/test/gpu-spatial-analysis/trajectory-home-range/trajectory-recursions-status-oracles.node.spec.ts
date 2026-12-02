@@ -11,10 +11,170 @@ import {
   snapshotTrajectoryRecursionsOperationProps,
   type TrajectoryRecursionsOperationProps
 } from '../../../src/gpu-spatial-analysis/trajectory-recursion/gpu-trajectory-recursions-operation';
-import type {GPUTrajectoryRecursions} from '../../../src/gpu-spatial-analysis/trajectory-recursion/gpu-trajectory-recursions';
+import {GPUTrajectoryRecursions} from '../../../src/gpu-spatial-analysis/trajectory-recursion/gpu-trajectory-recursions';
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
 import type {GPUTemporalContext} from '../../../src/analysis-core/contracts/temporal-context';
 import {createKernelAuditContext} from '../../analysis-core/kernel-audit/kernel-audit-context';
+
+// Lead rule of 2026-12-02 (round 5): an unsupported accessor is ignored without being read, as at
+// bed78b077; data-valued destinations are rejected.
+it.each([
+  'own',
+  'inherited',
+  'getter'
+] as const)('handles %s complete destinations for direct and named GPU recursion', kind => {
+  const context = createKernelAuditContext('recursion-status');
+  try {
+    const {view} = context;
+    const candidateOverflow = view('uint32', 1);
+    const complete = view('uint32', 1);
+    const directStatus = {candidateOverflow};
+    const namedStatus = {candidateOverflow: 'overflow'};
+    let reads = 0;
+    for (const [status, destination] of [
+      [directStatus, complete],
+      [namedStatus, 'done']
+    ] as const) {
+      if (kind === 'inherited') {
+        Object.setPrototypeOf(status, {complete: destination});
+      } else if (kind === 'getter') {
+        Object.defineProperty(status, 'complete', {
+          get() {
+            reads++;
+            return destination;
+          }
+        });
+      } else {
+        Object.assign(status, {complete: destination});
+      }
+    }
+    const createDirect = () =>
+      new GPUTrajectoryRecursions({
+        positions: view('float32x2', 4),
+        timestamps: view('float32', 4),
+        trackOffsets: view('uint32', 2),
+        radii: view('float32', 1),
+        output: {residenceTimes: view('float32', 4), status: directStatus}
+      });
+    const props = createMutationProps();
+    const createNamed = () =>
+      new GPUTrajectoryRecursionsOperation({
+        ...props,
+        output: {...props.output, status: namedStatus}
+      });
+    if (kind === 'getter') {
+      expect(createDirect().props.output.status).toEqual({candidateOverflow});
+      expect(createNamed).not.toThrow();
+    } else {
+      expect(createDirect).toThrow('trajectory-recursions output.status.complete has no writer');
+      expect(createNamed).toThrow('trajectory-recursions output.status.complete has no writer');
+    }
+    expect(reads).toBe(0);
+  } finally {
+    context.device.destroy();
+  }
+});
+
+it('ignores metadata strings on direct recursion status', () => {
+  const context = createKernelAuditContext('recursion-status-metadata');
+  try {
+    const {view} = context;
+    const candidateOverflow = view('uint32', 1);
+    const status = {candidateOverflow, complete: 'status label'};
+    const contributor = new GPUTrajectoryRecursions({
+      positions: view('float32x2', 4),
+      timestamps: view('float32', 4),
+      trackOffsets: view('uint32', 2),
+      radii: view('float32', 1),
+      output: {residenceTimes: view('float32', 4), status}
+    });
+    expect(contributor.props.output.status).toEqual({candidateOverflow});
+  } finally {
+    context.device.destroy();
+  }
+});
+
+it.each([
+  ['uint32', 0],
+  ['uint32', 2],
+  ['float32', 1]
+] as const)('rejects a %s recursion candidateOverflow with %i rows at construction', (format, length) => {
+  const context = createKernelAuditContext('recursion-scalar');
+  try {
+    const {view} = context;
+    const props = {
+      id: 'recursion-scalar',
+      positions: view('float32x2', 4),
+      timestamps: view('float32', 4),
+      trackOffsets: view('uint32', 2),
+      radii: view('float32', 1),
+      output: {
+        residenceTimes: view('float32', 4),
+        status: {candidateOverflow: view(format, length) as never}
+      }
+    };
+    expect(() => new GPUTrajectoryRecursions(props)).toThrow(
+      'recursion-scalar output.status.candidateOverflow must contain exactly one uint32 row'
+    );
+  } finally {
+    context.device.destroy();
+  }
+});
+
+it('declares one uint32 row for named recursion candidateOverflow and rejects an empty resource name', () => {
+  const props = {...createMutationProps(), id: 'named-recursion-status'};
+  const operation = new GPUTrajectoryRecursionsOperation(props);
+  expect(operation.getOutput('candidateOverflow')).toEqual({
+    value: 'overflow',
+    format: 'uint32',
+    length: 1
+  });
+  expect(
+    () =>
+      new GPUTrajectoryRecursionsOperation({
+        ...props,
+        output: {...props.output, status: {candidateOverflow: ''}}
+      })
+  ).toThrow('named-recursion-status output.status.candidateOverflow must name a graph resource');
+});
+
+it('checks recursion visits and passage against their read views and allows separate-pass packing', () => {
+  const context = createKernelAuditContext('recursion-alias');
+  try {
+    const {graph, view} = context;
+    const packed = view('float32', 68);
+    const timestamps = graph.createDataView(packed.buffer, {format: 'float32', length: 4});
+    const alias = graph.createDataView(packed.buffer, {
+      format: 'float32',
+      length: 4,
+      byteOffset: 256
+    });
+    const props = {
+      id: 'recursion-alias',
+      positions: view('float32x2', 4),
+      timestamps,
+      trackOffsets: view('uint32', 2),
+      radii: view('float32', 1)
+    };
+    for (const field of ['residenceTimes', 'firstPassageTimes'] as const) {
+      expect(() => new GPUTrajectoryRecursions({...props, output: {[field]: alias}})).toThrow(
+        `recursion-alias output.${field} must not share a buffer with read-only timestamps in one dispatch`
+      );
+    }
+    const candidateOverflow = graph.createDataView(packed.buffer, {
+      format: 'uint32',
+      length: 1,
+      byteOffset: 16
+    });
+    const trajectory = new GPUTrajectoryRecursions({
+      ...props,
+      output: {residenceTimes: view('float32', 4), status: {candidateOverflow}}
+    });
+    expect(() => trajectory.getCommandNodes(graph)).not.toThrow();
+  } finally {
+    context.device.destroy();
+  }
+});
 
 function createStructuralContributor(operation: GPUTrajectoryRecursionsOperation) {
   // Real graph views exercise the contributor factory without device submission.

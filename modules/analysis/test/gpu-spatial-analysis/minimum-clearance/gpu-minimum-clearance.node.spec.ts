@@ -86,3 +86,94 @@ it('GPUMinimumClearance groups multiline parts into one feature reduction', () =
     device.destroy();
   }
 });
+
+it('GPUMinimumClearance rejects an unwritten status destination and preserves candidateOverflow', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const complete = view(graph, 'uint32', 1);
+    const candidateOverflow = view(graph, 'uint32', 1);
+    const status = {candidateOverflow, label: 'trial'};
+    const props = {
+      id: 'clearance-status',
+      geometry: {
+        kind: 'lines' as const,
+        positions: view(graph, 'float32x2', 4),
+        lineOffsets: view(graph, 'uint32', 2)
+      },
+      output: {clearances: view(graph, 'float32', 1), status}
+    };
+    const invalid = {...status, complete};
+    expect(
+      () => new GPUMinimumClearance({...props, output: {...props.output, status: invalid}})
+    ).toThrow('clearance-status output.status.complete has no writer');
+    const contributor = new GPUMinimumClearance(props);
+    expect(contributor.props.output.status?.candidateOverflow).toBe(candidateOverflow);
+    expect(() => contributor.getCommandNodes(graph)).not.toThrow();
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  ['uint32', 0],
+  ['uint32', 2],
+  ['float32', 1]
+] as const)('rejects a %s clearance candidateOverflow with %i rows at construction', (format, length) => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    expect(
+      () =>
+        new GPUMinimumClearance({
+          id: 'clearance-scalar',
+          geometry: {
+            kind: 'lines',
+            positions: view(graph, 'float32x2', 4),
+            lineOffsets: view(graph, 'uint32', 2)
+          },
+          output: {
+            clearances: view(graph, 'float32', 1),
+            status: {candidateOverflow: view(graph, format, length) as never}
+          }
+        })
+    ).toThrow(
+      'clearance-scalar output.status.candidateOverflow must contain exactly one uint32 row'
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('rejects final clearance writes sharing the positions buffer at construction', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const packed = view(graph, 'float32', 65);
+    const positions = graph.createDataView(packed.buffer, {format: 'float32x2', length: 4});
+    const geometry = {kind: 'lines' as const, positions, lineOffsets: view(graph, 'uint32', 2)};
+    const clearances = graph.createDataView(packed.buffer, {
+      format: 'float32',
+      length: 1,
+      byteOffset: 256
+    });
+    expect(
+      () => new GPUMinimumClearance({id: 'clearance-alias', geometry, output: {clearances}})
+    ).toThrow(
+      'clearance-alias output.clearances must not share a buffer with read-only geometry.positions in one dispatch'
+    );
+
+    const candidateOverflow = graph.createDataView(packed.buffer, {
+      format: 'uint32',
+      length: 1,
+      byteOffset: 32
+    });
+    const contributor = new GPUMinimumClearance({
+      geometry,
+      output: {clearances: view(graph, 'float32', 1), status: {candidateOverflow}}
+    });
+    expect(() => contributor.getCommandNodes(graph)).not.toThrow();
+  } finally {
+    device.destroy();
+  }
+});

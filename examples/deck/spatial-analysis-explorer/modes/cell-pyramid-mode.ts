@@ -190,7 +190,7 @@ export const cellPyramidMode: SpatialAnalysisModeDefinition = {
       const slabRow = (levelIndex >> 1) * capacity;
       return {
         cells: importSlice(cellsSlabs[parity], 'uint32x2', 8, slabRow, capacity),
-        counts: importSlice(countsSlabs[parity], 'uint32', 4, slabRow, capacity),
+        rowCount: importSlice(countsSlabs[parity], 'uint32', 4, slabRow, capacity),
         status: {
           count: importSlice(tableCountBuffers[parity], 'uint32', 4, levelIndex, 1),
           overflow: importSlice(levelOverflowBuffers[parity], 'uint32', 4, levelIndex, 1),
@@ -209,7 +209,7 @@ export const cellPyramidMode: SpatialAnalysisModeDefinition = {
             : {})
         },
         ...(levelIndex === 0
-          ? {sums: importSlice(finestSumsBuffer, 'uint32x2', 8, 0, capacity)}
+          ? {fixedPointSum: importSlice(finestSumsBuffer, 'uint32x2', 8, 0, capacity)}
           : {})
       };
     });
@@ -317,8 +317,8 @@ export const cellPyramidMode: SpatialAnalysisModeDefinition = {
           resolution: parentResolution,
           source: {
             cells: view(cellsSlabs[0], 'uint32x2', 8, capacity),
-            counts: view(countsSlabs[0], 'uint32', 4, capacity),
-            sums: view(finestSumsBuffer, 'uint32x2', 8, capacity),
+            rowCount: view(countsSlabs[0], 'uint32', 4, capacity),
+            fixedPointSum: view(finestSumsBuffer, 'uint32x2', 8, capacity),
             status: {
               count: view(tableCountBuffers[0], 'uint32', 4, 1),
               overflow: view(levelOverflowBuffers[0], 'uint32', 4, 1),
@@ -329,9 +329,9 @@ export const cellPyramidMode: SpatialAnalysisModeDefinition = {
           sumScale: GPU_CELL_DEFAULT_SUM_SCALE,
           output: {
             cells: view(rollupCellsBuffer, 'uint32x2', 8, capacity),
-            counts: view(rollupCountsBuffer, 'uint32', 4, capacity),
-            sums: view(rollupSumsBuffer, 'uint32x2', 8, capacity),
-            sumValues: view(rollupSumValuesBuffer, 'float32', 4, capacity),
+            rowCount: view(rollupCountsBuffer, 'uint32', 4, capacity),
+            fixedPointSum: view(rollupSumsBuffer, 'uint32x2', 8, capacity),
+            sum: view(rollupSumValuesBuffer, 'float32', 4, capacity),
             status: {
               // The record's instanceCount is the parent cell count (the clamped output count).
               count: graph.createDataView(drawView.buffer, {

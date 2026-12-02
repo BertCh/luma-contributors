@@ -142,7 +142,7 @@ cases.push({
   }
 });
 for (const method of ['nearest', 'bilinear'] as const) {
-  for (const noDataPolicy of ['strict', 'renormalize'] as const) {
+  for (const noDataPolicy of ['propagate', 'renormalize'] as const) {
     cases.push({
       exportName: 'GPURasterTileReprojection',
       name: `${method} ${noDataPolicy}, overlapping tiles, projection, calibrated inputs`,

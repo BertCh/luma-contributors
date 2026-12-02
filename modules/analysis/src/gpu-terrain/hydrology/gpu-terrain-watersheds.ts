@@ -301,7 +301,7 @@ export class GPUTerrainWatersheds implements GPUCommandNodeProducer {
         operation: OPERATION,
         width,
         height,
-        maxIterations: props.maximumIterations ?? 32,
+        maximumIterations: props.maximumIterations ?? 32,
         stableRounds: props.maximumIterations !== undefined,
         flowDirections: props.flowDirections,
         directionEncoding: props.directionEncoding,

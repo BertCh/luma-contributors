@@ -245,8 +245,8 @@ export async function createHarborContinuousEncounters(
         new GPUTrajectoryRestriction({
           id: `pairwise-distance-restriction-${key}`,
           positions: positionsView,
-          times: timesView,
-          offsets: offsetsView,
+          timestamps: timesView,
+          trackOffsets: offsetsView,
           parameters: restrictionParametersView,
           pairwiseTracks: pairs,
           intervalsPerPair: INTERVALS_PER_PAIR,

@@ -311,7 +311,7 @@ if (!ready) { return false; }
       id: `${id}-solve`,
       operation: 'GPUTerrainBranchingFlow',
       state: iterationState,
-      maxIterations:
+      maximumIterations:
         props.maximumIterations ?? clamp(props.grid.width + props.grid.height, 128, 1024),
       createRound: ({nodeId, slotBinding, markChangedWGSL, condition, extraResources}) =>
         createWGSLKernelNode(graph, {

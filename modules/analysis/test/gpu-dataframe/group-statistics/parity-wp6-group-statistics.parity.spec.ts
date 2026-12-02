@@ -35,10 +35,7 @@ type Scene = {
     keys: number[];
     counts: number[];
     status: number[];
-    columns: Record<
-      'sample' | 'population',
-      Record<keyof GPUGroupStatisticsColumnOutput, number[]>[]
-    >;
+    columns: Record<'sample' | 'population', Partial<Record<string, number[]>>[]>;
   };
 };
 const fixture = decodeOracleFixture<{reference: string; cases: Scene[]}>(fixtureJson);
@@ -74,43 +71,40 @@ for (const scene of [
       const columns = scene.columns.map((values, columnIndex) => {
         const output: GPUGroupStatisticsColumnOutput = {};
         const expected = expectedColumns[columnIndex];
-        if (expected.counts)
-          output.counts = harness.output(`${columnIndex}/counts`, scene.capacity, 'uint32');
-        if (expected.sums)
-          output.sums = harness.output(`${columnIndex}/sums`, scene.capacity, 'uint32x2');
-        if (expected.uniqueCounts)
-          output.uniqueCounts = harness.output(
+        if (expected['counts'])
+          output.validCount = harness.output(`${columnIndex}/counts`, scene.capacity, 'uint32');
+        if (expected['sums'])
+          output.fixedPointSum = harness.output(`${columnIndex}/sums`, scene.capacity, 'uint32x2');
+        if (expected['uniqueCounts'])
+          output.uniqueCount = harness.output(
             `${columnIndex}/uniqueCounts`,
             scene.capacity,
             'uint32'
           );
-        for (const field of [
-          'sumValues',
-          'means',
-          'minimums',
-          'maximums',
-          'variances',
-          'standardDeviations',
-          'skewness',
-          'kurtosis',
-          'medians',
-          'percentiles',
-          'modes',
-          'zScores'
-        ] as const) {
-          // The parity fixtures keep the reference name `percentiles`; the output is `quantiles`.
-          if (!(expected as Record<string, number[] | undefined>)[field]) continue;
+        // The external oracle fixtures and resource IDs retain their original labels.
+        const floatPorts = {
+          sumValues: 'sum',
+          means: 'mean',
+          minimums: 'minimum',
+          maximums: 'maximum',
+          variances: 'variance',
+          standardDeviations: 'standardDeviation',
+          skewness: 'skewness',
+          kurtosis: 'kurtosis',
+          medians: 'median',
+          percentiles: 'quantiles',
+          modes: 'modes',
+          zScores: 'zScores'
+        } as const satisfies Readonly<Record<string, keyof GPUGroupStatisticsColumnOutput>>;
+        for (const [field, port] of Object.entries(floatPorts)) {
+          if (!expected[field]) continue;
           const length =
             field === 'zScores'
               ? rows
               : field === 'percentiles'
                 ? scene.capacity * scene.fractions.length
                 : scene.capacity;
-          output[field === 'percentiles' ? 'quantiles' : field] = harness.output(
-            `${columnIndex}/${field}`,
-            length,
-            'float32'
-          );
+          output[port] = harness.output(`${columnIndex}/${field}`, length, 'float32');
         }
         return {
           values: harness.input(`values-${columnIndex}`, Float32Array.from(values), 'float32'),
@@ -133,7 +127,7 @@ for (const scene of [
             : undefined,
           output: {
             keys: harness.output('keys', scene.capacity, keyFormat),
-            counts: harness.output('counts', scene.capacity, 'uint32'),
+            rowCount: harness.output('counts', scene.capacity, 'uint32'),
             status: {
               count: harness.output('count', 1, 'uint32'),
               overflow: harness.output('overflow', 1, 'uint32'),
@@ -172,7 +166,7 @@ for (const scene of [
             compare(
               metric,
               actual[metric],
-              values,
+              values!,
               ['counts', 'sums', 'uniqueCounts', 'minimums', 'maximums', 'modes'].includes(field)
             );
           }

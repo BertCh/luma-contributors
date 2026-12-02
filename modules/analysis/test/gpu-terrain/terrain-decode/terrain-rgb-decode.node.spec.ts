@@ -95,7 +95,7 @@ it('GPUTerrainRGBDecode validates props and schedules one node', () => {
       input: {buffer: createTransientView(graph, `words-${instance}`, 'uint32', pixelCount)},
       output: {
         values: createTransientView(graph, `values-${instance}`, 'float32', pixelCount),
-        outputValidity: createTransientView(graph, `validity-${instance}`, 'uint32', pixelCount),
+        validity: createTransientView(graph, `validity-${instance}`, 'uint32', pixelCount),
         ...outputOverrides
       },
       ...overrides
@@ -123,7 +123,7 @@ it('GPUTerrainRGBDecode validates props and schedules one node', () => {
   ).toThrow(/one value per pixel/);
   expect(() =>
     create({}, [4, 3], {
-      outputValidity: createTransientView(graph, 'short-validity', 'uint32', 13)
+      validity: createTransientView(graph, 'short-validity', 'uint32', 13)
     })
   ).toThrow(/one value per pixel/);
   expect(() =>
@@ -133,11 +133,11 @@ it('GPUTerrainRGBDecode validates props and schedules one node', () => {
   expect(() => create({validRange: [10, -10]})).toThrow(/validRange/);
   expect(() => create({validRange: [Number.NaN, 1]})).toThrow(/validRange/);
   const words = createTransientView(graph, 'aliased-words', 'uint32', 12);
-  expect(() => create({input: {buffer: words}}, [4, 3], {outputValidity: words})).toThrow(
+  expect(() => create({input: {buffer: words}}, [4, 3], {validity: words})).toThrow(
     /^terrain-rgb-decode output\[1\] chunk 0 logical byte ranges must not overlap \(writable storage\)$/
   );
   const sharedOutput = createTransientView(graph, 'shared-output', 'uint32', 12);
-  expect(() => create({validity: sharedOutput}, [4, 3], {outputValidity: sharedOutput})).toThrow(
+  expect(() => create({validity: sharedOutput}, [4, 3], {validity: sharedOutput})).toThrow(
     /^terrain-rgb-decode output\[1\] chunk 0 logical byte ranges must not overlap \(writable storage\)$/
   );
   const otherGraph = new GPUCommandGraph(device);
@@ -148,7 +148,7 @@ it('GPUTerrainRGBDecode validates props and schedules one node', () => {
       input: {buffer: createTransientView(otherGraph, 'foreign-words', 'uint32', 4)},
       output: {
         values: createTransientView(otherGraph, 'foreign-values', 'float32', 4),
-        outputValidity: createTransientView(otherGraph, 'foreign-validity', 'uint32', 4)
+        validity: createTransientView(otherGraph, 'foreign-validity', 'uint32', 4)
       }
     }).getCommandNodes(graph)
   ).toThrow(/belong to the target graph/);
@@ -172,7 +172,7 @@ it('GPUTerrainRGBDecode texture input is a linear WGSL kernel node with a sample
     input: {texture: texture as never},
     output: {
       values: createTransientView(graph, 'texture-values', 'float32', 12),
-      outputValidity: createTransientView(graph, 'texture-validity', 'uint32', 12)
+      validity: createTransientView(graph, 'texture-validity', 'uint32', 12)
     }
   }).getCommandNodes(graph)[0]!;
   expect(node.resources).toContainEqual({texture, usage: 'sampled'});
@@ -185,7 +185,7 @@ it('GPUTerrainRGBDecode texture input is a linear WGSL kernel node with a sample
 });
 
 it('GPUTerrainRGBDecode rejects outputs above the device storage binding limit', () => {
-  for (const field of ['values', 'outputValidity'] as const) {
+  for (const field of ['values', 'validity'] as const) {
     const device = createNullWebGPUDevice();
     const graph = new GPUCommandGraph(device);
     const limit = device.limits.maxStorageBufferBindingSize;
@@ -204,10 +204,10 @@ it('GPUTerrainRGBDecode rejects outputs above the device storage binding limit',
           length: pixelCount,
           byteOffset: field === 'values' ? 4 : 0
         }),
-        outputValidity: graph.createDataView(validity.buffer, {
+        validity: graph.createDataView(validity.buffer, {
           format: 'uint32',
           length: pixelCount,
-          byteOffset: field === 'outputValidity' ? 4 : 0
+          byteOffset: field === 'validity' ? 4 : 0
         })
       }
     });

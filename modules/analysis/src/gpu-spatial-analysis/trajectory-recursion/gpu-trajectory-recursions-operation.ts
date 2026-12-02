@@ -13,6 +13,7 @@ import {
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   captureConstructionFields,
+  captureWritableStatusFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -91,7 +92,15 @@ export function snapshotTrajectoryRecursionsOperationProps(
     output: Object.freeze({
       ...output,
       ...(output.status
-        ? {status: captureConstructionFields(output.status, ['candidateOverflow'])}
+        ? {
+            status: captureWritableStatusFields(
+              props.id ?? 'trajectory-recursions',
+              output.status,
+              ['candidateOverflow'],
+              'output.status',
+              'resource-names'
+            )
+          }
         : {})
     })
   });
@@ -132,6 +141,14 @@ export class GPUTrajectoryRecursionsOperation extends GPUContributorOperation {
       });
     validateCapacity(id, 'rowCount', props.rowCount, 0);
     validateCapacity(id, 'radiusCount', props.radiusCount);
+    const candidateOverflow = output.status?.candidateOverflow;
+    if (candidateOverflow !== undefined) {
+      validateRequirement(
+        id,
+        typeof candidateOverflow === 'string' && candidateOverflow.length > 0,
+        'output.status.candidateOverflow must name a graph resource'
+      );
+    }
     const length = props.rowCount * props.radiusCount;
     super({
       id,
@@ -153,10 +170,10 @@ export class GPUTrajectoryRecursionsOperation extends GPUContributorOperation {
             output[port] ? [[port, {value: output[port]!, format: 'float32' as const, length}]] : []
           )
         ),
-        ...(output.status?.candidateOverflow
+        ...(candidateOverflow
           ? {
               candidateOverflow: {
-                value: output.status.candidateOverflow,
+                value: candidateOverflow,
                 format: 'uint32',
                 length: 1
               }
@@ -187,7 +204,7 @@ export class GPUTrajectoryRecursionsOperation extends GPUContributorOperation {
             firstPassageCensored: output.firstPassageCensored
               ? getView<'uint32'>('firstPassageCensored')
               : undefined,
-            status: output.status?.candidateOverflow
+            status: candidateOverflow
               ? {candidateOverflow: getView<'uint32'>('candidateOverflow')}
               : undefined
           }

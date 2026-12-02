@@ -206,7 +206,7 @@ export function createTerrainFlowEulerTourNodes<Parameters>(
     gateId: `${props.id}-tour-gate`,
     operation: props.operation,
     state,
-    maxIterations: getTerrainFlowTourRoundCount(cellCount),
+    maximumIterations: getTerrainFlowTourRoundCount(cellCount),
     groupSize: RASTER_GATE_INTERVAL,
     createRound: ({nodeId, iteration, slotBinding, markChangedWGSL, condition, extraResources}) => {
       // Even rounds read the primary pair and write the scratch pair; odd rounds the reverse. The

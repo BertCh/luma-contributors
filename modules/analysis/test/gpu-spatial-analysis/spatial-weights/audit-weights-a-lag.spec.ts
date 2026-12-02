@@ -3,6 +3,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
+import {GPUSpatialLag} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-spatial-lag';
 import {readFloat32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {WeightsRig} from './spatial-weights-harness';
@@ -94,4 +95,137 @@ it('whole/chunked cooperative lag refuses outer or local loss and restores every
           rig.destroy();
         }
       }
+});
+
+it.each([
+  false,
+  true
+])('R04 F5 normalizes extreme products and weight sums on the GPU (chunked: %s)', async chunked => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = new WeightsRig(device);
+  const large = 2 ** 80;
+  const small = 2 ** -80;
+  const overflowWeight = 2 ** 127;
+  const offsets = [0, 1, 2, 5, 5, 7, 8];
+  const neighbors = [0, 1, 2, 3, 5, 1, 5, 0];
+  const weights = [
+    large,
+    small,
+    overflowWeight,
+    overflowWeight,
+    overflowWeight,
+    small,
+    overflowWeight,
+    1
+  ];
+  function upload(rowStart: number, rowCount: number) {
+    const begin = offsets[rowStart];
+    const end = offsets[rowStart + rowCount];
+    return rig.uploadWeights({
+      offsets: offsets.slice(rowStart, rowStart + rowCount + 1).map(offset => offset - begin),
+      neighbors: neighbors.slice(begin, end),
+      weights: weights.slice(begin, end),
+      distances: []
+    });
+  }
+  try {
+    const values = rig.input(
+      Float32Array.of(large, -large, small, -small, 0.25, -0.25, 0.5, 0.5, 0, 0, large, large),
+      'float32',
+      12
+    );
+    const output = rig.output('float32', 12);
+    rig.run(
+      new GPUSpatialLag({
+        values,
+        output: output.view,
+        weights: chunked
+          ? {
+              rowCount: 6,
+              chunks: [0, 3].map(rowStart => ({
+                rowStart,
+                rowCount: 3,
+                weights: upload(rowStart, 3)
+              }))
+            }
+          : upload(0, 6),
+        mask: rig.input(Uint32Array.of(1, 1, 1, 1, 1, 0), 'uint32', 6),
+        columnCount: 2,
+        normalize: true
+      })
+    );
+    expect(await readFloat32(output.buffer, 12)).toEqual([
+      large,
+      -large,
+      small,
+      -small,
+      0.375,
+      0.125,
+      0,
+      0,
+      small,
+      -small,
+      0,
+      0
+    ]);
+  } finally {
+    rig.destroy();
+  }
+});
+
+it.each([
+  false,
+  true
+])('keeps the small term after cancellation on the GPU (chunked: %s)', async chunked => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = new WeightsRig(device);
+  try {
+    const large = 2 ** 127;
+    const values = rig.input(Float32Array.of(large, large, large), 'float32', 3);
+    const output = rig.output('float32', 2);
+    const weights = rig.uploadWeights({
+      offsets: chunked ? [0, 3] : [0, 3, 3],
+      neighbors: [0, 1, 2],
+      weights: [1, 1, 1],
+      distances: []
+    });
+    rig.graph.add(
+      new GPUSpatialLag({
+        weights: chunked
+          ? {
+              rowCount: 2,
+              chunks: [
+                {rowStart: 0, rowCount: 1, weights},
+                {
+                  rowStart: 1,
+                  rowCount: 1,
+                  weights: {...weights, offsets: rig.input(Uint32Array.of(0, 0), 'uint32', 2)}
+                }
+              ]
+            }
+          : weights,
+        values,
+        output: output.view,
+        normalize: true
+      })
+    );
+    const compiled = rig.graph.compile();
+    try {
+      submitGraph(device, compiled, undefined);
+      expect(await readFloat32(output.buffer, 2)).toEqual([large, 0]);
+
+      rig.bufferOf(values).write(Float32Array.of(2 ** 120, -(2 ** 120), 2 ** -120));
+      submitGraph(device, compiled, undefined);
+      const expected = Math.fround(2 ** -120 / 3);
+      const [cancellation, empty] = await readFloat32(output.buffer, 2);
+      expect(cancellation / expected).toBeCloseTo(1, 6);
+      expect(empty).toBe(0);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    rig.destroy();
+  }
 });

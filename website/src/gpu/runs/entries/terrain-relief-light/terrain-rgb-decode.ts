@@ -78,7 +78,7 @@ export default defineOperationRun({
         input: {buffer: tile.view},
         alphaNoData: values.alphaNoData === 1,
         validRange: [-11000, values.validMaximum],
-        output: {values: decoded.view, outputValidity: outputValidity.view}
+        output: {values: decoded.view, validity: outputValidity.view}
       })
     );
     return {outputs: {storedRed, decoded}};

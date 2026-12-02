@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {snapshotCapture} from './capture-snapshot';
 import {getCaptureMetadataIssues, isMatchingCaptureArray} from './capture-value-validation';
 import {GPU_COMPUTATION_CAPTURES_SCHEMA} from './computation-record-types';
 import type {
@@ -20,7 +21,8 @@ export function serializeGPUComputationCaptures(captures: GPUComputationCaptures
   validateCapturesEnvelope(captures);
   const wire = {...captures} as Record<string, unknown>;
   for (const category of CATEGORIES) {
-    wire[category] = captures[category].map(capture => {
+    wire[category] = captures[category].map(input => {
+      const capture = snapshotCapture(input);
       validateCaptureMetadata(capture);
       const components = capture.components === undefined ? 1 : capture.components;
       if (capture.values.length % components !== 0)

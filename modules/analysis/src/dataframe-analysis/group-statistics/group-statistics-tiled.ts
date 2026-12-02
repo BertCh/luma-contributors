@@ -110,7 +110,7 @@ export function getTiledGroupStatisticsNodes<Parameters>(
       });
     const output = {
       keys: createTransientView(graph, `${tileId}-group-keys`, props.keys.format, tileLength),
-      counts: createTransientView(graph, `${tileId}-group-counts`, 'uint32', tileLength),
+      rowCount: createTransientView(graph, `${tileId}-group-counts`, 'uint32', tileLength),
       status: {
         count: createTransientView(graph, `${tileId}-count`, 'uint32', 1),
         overflow: createTransientView(graph, `${tileId}-overflow`, 'uint32', 1)
@@ -131,7 +131,7 @@ export function getTiledGroupStatisticsNodes<Parameters>(
       invocationCount: tileLength,
       bindings: [
         readBinding('keys', output.keys),
-        readBinding('counts', output.counts),
+        readBinding('counts', output.rowCount),
         writeBinding('cells', cells)
       ],
       body: `let occupied = counts[countsOffset + index] != 0u;
@@ -147,7 +147,7 @@ export function getTiledGroupStatisticsNodes<Parameters>(
           0x7fc00000
         ) as GraphDataView<'float32'>
     );
-    return {structure: local.structure, cells, counts: output.counts, values};
+    return {structure: local.structure, cells, rowCount: output.rowCount, values};
   });
   const globalCells = createTransientView(graph, `${id}-union-keys`, 'uint32x2', capacity);
   let ranks: GraphDataView<'uint32'>[];
@@ -157,10 +157,10 @@ export function getTiledGroupStatisticsNodes<Parameters>(
       `${id}-union`,
       tiles.map(tile => ({
         keys: tile.cells,
-        counts: tile.counts,
+        counts: tile.rowCount,
         count: tile.structure.groupTotal
       })),
-      {keys: globalCells, counts: props.output.counts},
+      {keys: globalCells, counts: props.output.rowCount},
       props.output.status
     );
     nodes.push(...union.nodes);
@@ -169,7 +169,7 @@ export function getTiledGroupStatisticsNodes<Parameters>(
     kernel({
       id: `${id}-dense-clear`,
       invocationCount: capacity,
-      bindings: [writeBinding('cells', globalCells), writeBinding('counts', props.output.counts)],
+      bindings: [writeBinding('cells', globalCells), writeBinding('counts', props.output.rowCount)],
       body: 'cells[cellsOffset + 2u * index] = index; cells[cellsOffset + 2u * index + 1u] = 0u; counts[countsOffset + index] = 0u;'
     });
     ranks = tiles.map((tile, tileIndex) => {
@@ -179,9 +179,9 @@ export function getTiledGroupStatisticsNodes<Parameters>(
         invocationCount: tileLength,
         bindings: [
           readBinding('keys', tile.cells),
-          readBinding('tileCounts', tile.counts),
+          readBinding('tileCounts', tile.rowCount),
           writeBinding('rank', rank),
-          writeBinding('counts', props.output.counts)
+          writeBinding('counts', props.output.rowCount)
         ],
         body: `let key = keys[keysOffset + 2u * index];
   rank[rankOffset + index] = key;
@@ -259,7 +259,7 @@ export function getTiledGroupStatisticsNodes<Parameters>(
         scaleMode: props.scaleMode,
         variance,
         needs: {
-          sums: requested.has('sum') || requested.has('mean'),
+          sum: requested.has('sum') || requested.has('mean'),
           minimum: requested.has('minimum'),
           maximum: requested.has('maximum'),
           moments: ['variance', 'standardDeviation', 'skewness', 'kurtosis'].some(statistic =>
@@ -326,7 +326,7 @@ export function getTiledGroupStatisticsNodes<Parameters>(
               invocationCount: tileLength,
               bindings: [
                 readBinding('rank', ranks[tileIndex]),
-                readBinding('counts', tile.counts),
+                readBinding('counts', tile.rowCount),
                 readBinding('localMoments', localMoments, 'f32'),
                 writeBinding('moments', output, 'f32')
               ],

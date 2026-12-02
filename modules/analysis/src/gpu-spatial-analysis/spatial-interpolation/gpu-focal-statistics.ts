@@ -250,24 +250,97 @@ ${getValidityWGSL(Boolean(props.validity), props.noDataValue)}`;
           ],
           invocationCount: cellCount,
           workgroupSize: 64,
-          declarations,
+          declarations: `${declarations}
+${FOCAL_MOMENT_SCALE_WGSL}`,
           body: `${WINDOW_SETUP_WGSL}
   var count = 0u;
   var sum = 0.0;
-  ${forEachWindowCell('count += 1u;\n      sum += value;')}
+  ${forEachWindowCell(`count += 1u;
+      sum += value;`)}
   let isDefined = count >= minimumCount && (!propagateCenterNoData || centerValid);
   let nan = getNaN();
-  let mean = sum / f32(max(count, 1u));
-  ${output.sum ? 'sumOut[sumOutOffset + index] = select(nan, sum, isDefined);' : ''}
-  ${output.mean ? 'meanOut[meanOutOffset + index] = select(nan, mean, isDefined);' : ''}
+  let divisor = f32(max(count, 1u));
+  var scaledSum = false;
+  if (isDefined && !isFiniteValue(sum)) {
+    sum = 0.0;
+    var smallSum = 0.0;
+    var smallCorrection = 0.0;
+    ${forEachWindowCell(`// Keep terms far below the overflowing sum in original units. Merge
+      // them only after the large terms have had their last chance to cancel.
+      if (abs(value) < FOCAL_MOMENT_UNITS) {
+        let nextSmallSum = smallSum + value;
+        smallCorrection += select(
+          (value - nextSmallSum) + smallSum,
+          (smallSum - nextSmallSum) + value,
+          abs(smallSum) >= abs(value)
+        );
+        smallSum = nextSmallSum;
+        continue;
+      }
+      if (!scaledSum) {
+        let nextSum = sum + value;
+        if (isFiniteValue(nextSum)) {
+          sum = nextSum;
+          continue;
+        }
+        sum = scaleFocalValue(sum);
+        scaledSum = true;
+      }
+      sum += scaleFocalValue(value);
+      // Restore the ordinary accumulation order once the running sum is representable.
+      if (abs(sum) <= FOCAL_SCALED_MAXIMUM) {
+        sum *= FOCAL_MOMENT_UNITS;
+        scaledSum = false;
+      }`)}
+    if (!scaledSum) {
+      sum += smallSum + smallCorrection;
+    }
+  }
+  let mean = sum / divisor;
+  ${
+    output.sum
+      ? `var publishedSum = sum;
+  if (scaledSum) { publishedSum *= FOCAL_MOMENT_UNITS; }
+  sumOut[sumOutOffset + index] = select(nan, publishedSum, isDefined);`
+      : ''
+  }
+  ${
+    output.mean
+      ? 'meanOut[meanOutOffset + index] = select(nan, restoreFocalMoment(mean, scaledSum), isDefined);'
+      : ''
+  }
   ${output.counts ? 'countOut[countOutOffset + index] = count;' : ''}
   ${
     output.standardDeviation
       ? `var squaredDeviationSum = 0.0;
+  var scaledDownDeviation = scaledSum;
+  var scaledUpDeviation = false;
   if (isDefined) {
-    ${forEachWindowCell('let deviation = value - mean;\n      squaredDeviationSum += deviation * deviation;')}
+    if (!scaledSum) {
+      var hasDeviation = false;
+      ${forEachWindowCell(`let deviation = value - mean;
+      hasDeviation = hasDeviation || (bitcast<u32>(deviation) & 0x7fffffffu) != 0u;
+      squaredDeviationSum += deviation * deviation;`)}
+      scaledDownDeviation = !isFiniteValue(squaredDeviationSum);
+      // Division can underflow even when the sum of squares is normal.
+      scaledUpDeviation = hasDeviation && squaredDeviationSum / divisor < 1.1754943508222875e-38;
+    }
+    if (scaledDownDeviation) {
+      let scaledMean = select(scaleFocalValue(mean), mean, scaledSum);
+      squaredDeviationSum = 0.0;
+      ${forEachWindowCell('let deviation = scaleFocalValue(value) - scaledMean;\n      squaredDeviationSum += deviation * deviation;')}
+    } else if (scaledUpDeviation) {
+      squaredDeviationSum = 0.0;
+      ${forEachWindowCell('let deviation = scaleUpFocalDeviation(value - mean);\n      squaredDeviationSum += deviation * deviation;')}
+    }
   }
-  deviationOut[deviationOutOffset + index] = select(nan, sqrt(squaredDeviationSum / f32(max(count, 1u))), isDefined);`
+  let deviation = sqrt(squaredDeviationSum / divisor);
+  let publishedDeviation = select(
+    restoreFocalMoment(deviation, scaledDownDeviation),
+    deviation * FOCAL_SMALL_DEVIATION_UNITS,
+    scaledUpDeviation
+  );
+  deviationOut[deviationOutOffset + index] = select(nan, publishedDeviation, isDefined);`
       : ''
   }`
         })
@@ -350,10 +423,47 @@ const WINDOW_SETUP_WGSL = /* wgsl */ `let column = i32(index % WIDTH);
   let minimumCount = max(u32(clamp(select(1.0, minimumCountValue, isFiniteValue(minimumCountValue)), 0.0, 4294967040.0)), 1u);
   // NaN or negative radii give an empty window.
   let hasWindow = radiusValue >= 0.0;
-  let windowRadius = select(-1, i32(min(floor(radiusValue), f32(MAXIMUM_RADIUS))), hasWindow);
-  let radiusSquared = radiusValue * radiusValue;
+  let radius = min(select(0.0, radiusValue, hasWindow), f32(MAXIMUM_RADIUS));
+  let windowRadius = select(-1, i32(floor(radius)), hasWindow);
+  let radiusSquared = radius * radius;
   var centerValue = 0.0;
   let centerValid = readCell(index, &centerValue);`;
+
+// Scaling by 2^-74 puts even the largest finite float below 2^54, leaving
+// room for a sum of squared differences across the maximum window.
+const FOCAL_MOMENT_SCALE_WGSL = /* wgsl */ `
+const FOCAL_MOMENT_UNITS: f32 = ${getWGSLFloatLiteral(2 ** 74)};
+const FOCAL_MOMENT_SCALE: f32 = 1.0 / FOCAL_MOMENT_UNITS;
+const FOCAL_SCALED_MAXIMUM: f32 = 3.4028234663852886e38 * FOCAL_MOMENT_SCALE;
+const FOCAL_SMALL_DEVIATION_UNITS: f32 = ${getWGSLFloatLiteral(2 ** -96)};
+
+fn scaleFocalValue(value: f32) -> f32 {
+  let bits = bitcast<u32>(value);
+  let exponent = (bits >> 23u) & 255u;
+  // Edit normal exponents so fast math cannot move the scale past an overflowing subtraction.
+  if (exponent > 74u) { return bitcast<f32>(bits - (74u << 23u)); }
+  return value * FOCAL_MOMENT_SCALE;
+}
+
+fn scaleUpFocalDeviation(value: f32) -> f32 {
+  let bits = bitcast<u32>(value);
+  // Raising the exponent by 96 makes the square normal even for a subnormal deviation.
+  // A subnormal variance bounds every scaled deviation well below the overflow limit.
+  if ((bits & 0x7f800000u) == 0u) {
+    let sign = select(1.0, -1.0, (bits & 0x80000000u) != 0u);
+    return sign * f32(bits & 0x7fffffu) * ${getWGSLFloatLiteral(2 ** -53)};
+  }
+  return bitcast<f32>(bits + (96u << 23u));
+}
+
+fn restoreFocalMoment(value: f32, scaled: bool) -> f32 {
+  if (scaled) {
+    // The mean and population deviation are bounded by the maximum finite magnitude.
+    // Clamp in scaled units so rounding near that bound cannot overflow on restoration.
+    return clamp(value, -FOCAL_SCALED_MAXIMUM, FOCAL_SCALED_MAXIMUM) * FOCAL_MOMENT_UNITS;
+  }
+  return value;
+}`;
 
 /** Visits valid window cells in row-major order, binding `value` for `statement`. */
 function forEachWindowCell(statement: string): string {

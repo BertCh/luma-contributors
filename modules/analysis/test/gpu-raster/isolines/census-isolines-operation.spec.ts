@@ -10,6 +10,7 @@ import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/in
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {expectCensusValues} from '../census-raster-oracle-utils';
+import {makeContourTestGrid} from './isolines-oracle';
 
 for (const vertexCapacity of [0, 2, 3]) {
   for (const Operation of [GPUIsolinesOperation, CPUIsolinesOperation]) {
@@ -23,7 +24,10 @@ for (const vertexCapacity of [0, 2, 3]) {
           levels: {format: 'float32', values: Float32Array.of(1)},
           parameters: {
             format: 'float32',
-            values: getGPUIsolinesParameterValues({levelCount: 1, extent: [0, 0, 2, 3]}, grid)
+            values: getGPUIsolinesParameterValues(
+              {levelCount: 1},
+              makeContourTestGrid(grid, [0, 0, 2, 3])
+            )
           }
         },
         operations: [
@@ -109,7 +113,10 @@ for (const Operation of [GPUIsolinesOperation, CPUIsolinesOperation]) {
         levels: {format: 'float32', values: Float32Array.of(-2, -1, 1)},
         parameters: {
           format: 'float32',
-          values: getGPUIsolinesParameterValues({levelCount: 3, extent: [0, 0, 3, 3]}, grid)
+          values: getGPUIsolinesParameterValues(
+            {levelCount: 3},
+            makeContourTestGrid(grid, [0, 0, 3, 3])
+          )
         }
       },
       operations: [

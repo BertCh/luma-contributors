@@ -75,7 +75,7 @@ for (const reportLoss of [false, true]) {
         const mask = input('mask', 'uint32', Uint32Array.of(1, 0));
         const source = {
           cells: output('table-cells', 'uint32x2', sourceCapacity),
-          counts: output('table-counts', 'uint32', sourceCapacity),
+          rowCount: output('table-counts', 'uint32', sourceCapacity),
           status: {
             count: output('table-count', 'uint32', 1),
             overflow: output('table-overflow', 'uint32', 1),

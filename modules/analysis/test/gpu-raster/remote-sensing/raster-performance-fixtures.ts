@@ -373,7 +373,7 @@ export function createRasterBenchmarkCases(): BenchmarkCase[] {
               polynomialOrder: 2,
               output: {
                 values: scope.output('values', outputCount, 'float32'),
-                counts: scope.output('counts', outputCount, 'uint32'),
+                validCount: scope.output('counts', outputCount, 'uint32'),
                 chosenSlice: scope.output('chosenSlice', outputCount, 'uint32'),
                 status: scope.output('status', outputCount, 'uint32')
               }

@@ -1431,7 +1431,7 @@ describe('assignGPUAnalysisFieldRoles', () => {
       label: 'Weights',
       accepts: ['number'],
       measurement: ['amount'],
-      required: {whenParameter: 'weighted', equals: [true]}
+      required: {parameter: 'weighted', equals: [true]}
     };
     const only = [
       makeColumn('pct', 'number', {rows: 500, min: 0, max: 70, integral: false, distinct: 400})

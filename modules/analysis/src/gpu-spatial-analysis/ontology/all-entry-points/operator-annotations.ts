@@ -151,7 +151,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUCellRollup: {
     limitation:
-      'Each output table publishes count, overflow and optional requiredCount; candidateOverflow preserves final or inherited loss from the source table.'
+      'Each output table publishes rowCount in the data and count, overflow and optional requiredCount in status; candidateOverflow preserves final or inherited loss from the source table.'
   },
   GPUCellPyramid: {
     limitation:
@@ -159,7 +159,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUEmergingHotSpots: {
     limitation:
-      'The optional scalar count is the legacy output.count alias of includedCount: exact input population, not emitted output rows. Per-cell hot/cold slice counts are separate.'
+      'The optional scalar output.includedCount is the exact number of finite bins in included cells, not emitted output rows. Per-cell hot/cold slice counts are separate.'
   },
   addSpatialRegressionRecipe: {
     limitation:
@@ -3393,7 +3393,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUZonalStatistics: {
     limitation:
-      'GraphVectorView positions, values and weights support chunked input; sorted sums require packed views, so chunked inputs default to atomic sums. Global zone tables and shared geometry remain resident.'
+      'GraphVectorView positions, values and weights support chunked input; sorted sums require packed views, so chunked inputs default to atomic sums. Global zone tables and shared geometry remain resident. The pointCount port counts assignments, while validCount counts assigned points with finite inputs.'
   },
   GPUCellAggregation: {
     limitation:

@@ -162,12 +162,11 @@ covers `compileAsync()`, rebuilding without a stall, submission and why `paramet
   default `[0, 0]` keeps absolute coordinates. `GPUPolygonRasterization` follows the same rule
   with caller-subtracted coordinates.
 - **Row direction.** Grid-based sampling, profiles, distance, cost, rasterization,
-  reprojection and fractional coverage follow `grid.affine`. Flow placements are outer-corner
+  reprojection, contours and fractional coverage follow `grid.affine`. Flow placements are outer-corner
   origins plus signed cell steps, not bounds. A north-up FlowMap preserves row order with
   a top-edge origin, passed as `fieldPlacement: {origin: [100, 220], cellSize: [10, -10]}`. A positive Y step instead needs
   reversed rows and the bottom-edge origin `[100, 200]` for this two-row grid. In both cases `v`
-  means velocity toward larger world y. Isoline/isoband bounds use min/max coordinates; do not
-  pass them as flow placement tuples.
+  means velocity toward larger world y.
 - **Missing samples.** Calibrated `GPURasterBand` inputs compare raw nodata and the raw validity
   mask before scale/offset, then reject nonfinite calibrated values. Legacy bare-view contracts
   must be checked separately: sampling and profiles reject both infinities and NaN; stretch's
@@ -436,25 +435,23 @@ declare const zones: NonNullable<ConstructorParameters<typeof GPURasterZonalStat
 declare const featureCount: NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['zoneCapacity']>;
 declare const values: import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>;
 declare const polygonOverflow: NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['producerOverflow']>;
-declare const valueCounts: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['valueCounts']>;
-declare const means: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['means']>;
-declare const minimums: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['minimums']>;
-declare const maximums: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['maximums']>;
+declare const validCount: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['validCount']>;
+declare const mean: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['mean']>;
+declare const minimum: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['minimum']>;
+declare const maximum: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['maximum']>;
 declare const overflow: NonNullable<NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['status']>['overflow']>;
 declare const incomplete: NonNullable<NonNullable<NonNullable<ConstructorParameters<typeof GPURasterZonalStatistics>[0]['output']>['status']>['incomplete']>;
 graph.add(new GPURasterZonalStatistics({
   grid, zones, values: {id: 'ndvi', format: 'float32', storage: {kind: 'buffer', values}},
   zoneCapacity: featureCount, producerOverflow: polygonOverflow,
-  output: {valueCounts, means, minimums, maximums, status: {overflow, incomplete}}
+  output: {validCount, mean, minimum, maximum, status: {overflow, incomplete}}
 }));
 ```
 
-`sumOrder` defaults to `'sorted'`: cells are stably sorted by zone ID and each zone is reduced in a
-fixed tree (the same sorted segmented sum as `GPUZonalStatistics`), so `sums` and `means` are bitwise
-reproducible on one device, at about 6-25 ms at 2048x2048 for any zone layout. `'atomic'` skips the
-sort and is at most about 1.5x faster, only with 1000 or more spatially scattered zones; it can be
-10-60x slower when neighboring cells share a zone, because float compare-exchange atomics contend on
-one address, and its last bits can vary between runs. Counts, minimums, and maximums are exact either way.
+`sumOrder` defaults to `'sorted'`. Cells are stably sorted by zone ID and each zone is reduced in a
+fixed tree. The `'atomic'` option uses grouped partial sums and combines them in a fixed order.
+Both routes are repeatable on the same device.
+`cellCount`, `validCount`, `minimum`, and `maximum` are exact in both routes.
 
 Longitude/latitude rasters set `cellSizeMode: 'geographic'`, `parameterLayoutVersion: 2`, and a
 per-frame `parameters` view `[cellSizeX, cellSizeY, northEdge, southEdge, signedRowStep,
@@ -471,33 +468,41 @@ A four-to-six-word packer target requests the legacy four-word prefix: set versi
 at its consumer. Legacy edge differencing can lose thin-cell area.
 Each geographic cell uses the authalic latitude-strip area
 `R² * abs(deltaLongitudeRadians) * abs(sin(northLatitude) - sin(southLatitude))`,
-with `R = 6371007.180918475 m` and latitudes in radians: `sums` are `sum(a * v)` in
-value times square meters, `means` are `sum(a * v) / sum(a)`, and the optional `weightSums` column is
-the valid area of each zone. Counts, minimums, and maximums are never weighted, and the default
-`'uniform'` mode is unchanged. Optional `variances` and `standardDeviations` are unbiased two-pass
+with `R = 6371007.180918475 m` and latitudes in radians: `sum` is `sum(a * v)` in
+value times square meters, `mean` is `sum(a * v) / sum(a)`, and the optional `weightSum` column is
+the valid area of each zone. `cellCount`, `validCount`, `minimum`, and `maximum` are unweighted
+in both modes. Optional `sampleVariance` and `standardDeviation` are unbiased two-pass
 estimates with the `GPUZonalStatistics` convention: `sum (v - mean)^2 / (n - 1)`, or with cell areas
-as reliability weights `sum a (v - m)^2 / (V1 - V2 / V1)` (`numpy.cov(v, aweights=a, ddof=1)`). They
-add a second pass over the cells, so request them only when needed. In uniform mode the divisor
+as reliability weights `sum a (v - m)^2 / (V1 - V2 / V1)` (`numpy.cov(v, aweights=a, ddof=1)`).
+For a zone where the sample divisor risks cancellation or the squared weights fall outside the
+normal range, the GPU uses the scaled sum of distinct weight products `2 * sum(i<j, a[i]*a[j]) / V1`.
+With `'sorted'`, the geographic sample statistics share one zone ordering across the moment passes
+and reuse it for flagged zones. With `'atomic'`, only flagged zones scan cell blocks for matching
+positive weights and combine their partials in a fixed tree. The cell-block partial buffer is capped
+at 4 MiB and by the device binding limit. The construction-time `estimatedCommandNodeCount`
+includes the commands for the gated path. With ordinary divisors in every zone, the pair-reduction
+dispatches do no work. Variance and standard deviation add passes over the cells. In uniform mode the divisor
 is `n - 1` (sample form): two cells with values 1 and 3 give a standard deviation of 1.414. ArcGIS Zonal Statistics,
 rasterstats and `GPURasterCellStatistics` divide by `n` (1 for the same cells); multiply a variance
 by `(n - 1) / n` **only for equal weights** to convert. For reliability weights the
 factor is `1 - sum(w²) / sum(w)²`. Apply either conversion only when the sample variance
 is defined (positive sample divisor). For a singleton, sample variance is NaN but population
 variance is zero: `NaN * 0` does not recover it. An empty zone has no population variance.
-`weightSums` gives only `sum(w)`, so it cannot supply
+`weightSum` gives only `sum(w)`, so it cannot supply
 this factor alone. For values `[1, 3]`, weights `[1, 3]`, the weighted mean is 2.5,
 weighted squared deviations total 3, sample variance is 2, and population variance is 0.75:
 the correct factor is 0.375, while the count-only factor incorrectly gives 1.
-The fractional distribution sibling exposes `squaredWeightSums` and `populationVariances`.
-Whole-cell zonal statistics also writes an optional `output.populationVariances` destination,
-as shown below. Both sample `variances` and `populationVariances` have squared band-value units;
-`standardDeviations` has band-value units. For an empty zone, both variance outputs are NaN;
+The fractional distribution sibling exposes `squaredWeightSum` and `populationVariance`.
+Whole-cell zonal statistics also writes an optional `output.populationVariance` destination,
+as shown below. Both sample `sampleVariance` and `populationVariance` have squared band-value units;
+`standardDeviation` has band-value units. For an empty zone, both variance outputs are NaN;
 for one positive-weight value, population variance is zero and sample variance is undefined (NaN).
 
-Whole-cell counts are numbers of cells; `weightSums` has mode-dependent units:
+`cellCount` counts assigned cells and `validCount` counts cells with accepted values.
+`weightSum` has mode-dependent units:
 in uniform mode it is a count of valid cells, and in geographic mode it is valid area in
-square meters. Two valid 2 m by 2 m cells therefore give uniform `weightSums = 2`, not 8.
-Geographic `sums` is value times area; uniform `sums` is a sum of values. Fractional geographic area instead uses the absolute affine determinant
+square meters. Two valid 2 m by 2 m cells therefore give uniform `weightSum = 2`, not 8.
+Geographic `sum` is value times area; uniform `sum` is a sum of values. Fractional geographic area instead uses the absolute affine determinant
 in degrees squared times WGS84 longitude/latitude meters-per-degree scales at the row center.
 For a `.001°` square the fractional/whole-cell area ratio is about `0.995530` at 0° and
 `1.008584` at 80°. Full fractional coverage therefore need not equal whole-cell geographic area.
@@ -520,8 +525,8 @@ declare const polygonOverflow: import('@luma.gl/graph/gpu-core').GraphDataView<'
 declare const costIterationLimitReached: import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>;
 declare const featureCount: number;
 declare function publishZoneStatistics(result: {
-  means: Float32Array;
-  populationVariances: Float32Array;
+  mean: Float32Array;
+  populationVariance: Float32Array;
 } | null): void;
 const incompleteStorage = new GPUParameterBuffer(device, {
   id: 'zone-incomplete', format: 'uint32', length: 1
@@ -533,14 +538,14 @@ const populationVarianceStorage = new GPUParameterBuffer(device, {
   id: 'zone-population-variances', format: 'float32', length: featureCount
 });
 const incomplete = incompleteStorage.importToGraph(graph);
-const means = meanStorage.importToGraph(graph);
-const populationVariances = populationVarianceStorage.importToGraph(graph);
+const mean = meanStorage.importToGraph(graph);
+const populationVariance = populationVarianceStorage.importToGraph(graph);
 graph.add(new GPURasterZonalStatistics({
   grid, zones, zoneCapacity: featureCount,
   producerOverflow: polygonOverflow,
   incompleteSources: [costIterationLimitReached],
   values: makeGPURasterBand(costs, grid),
-  output: {means, populationVariances, status: {incomplete}}
+  output: {mean, populationVariance, status: {incomplete}}
 }));
 const compiled = await graph.compileAsync();
 const encoder = device.createCommandEncoder();
@@ -553,8 +558,8 @@ if (incompleteWords[0] === 0) {
   const meanBytes = await meanStorage.buffer.readAsync();
   const populationVarianceBytes = await populationVarianceStorage.buffer.readAsync();
   publishZoneStatistics({
-    means: new Float32Array(meanBytes.buffer, meanBytes.byteOffset, featureCount),
-    populationVariances: new Float32Array(
+    mean: new Float32Array(meanBytes.buffer, meanBytes.byteOffset, featureCount),
+    populationVariance: new Float32Array(
       populationVarianceBytes.buffer, populationVarianceBytes.byteOffset, featureCount
     )
   });
@@ -932,9 +937,9 @@ graph.add(new GPURasterReclassify({
 }));
 ```
 
-Cell statistics defaults to `'ignore'`; weighted overlay defaults to `'propagate'`. Both
-packers accept `'strict'` as a legacy alias for `'propagate'`, and reject other policy strings.
-Propagation invalidates a cell if any participating layer is missing; ignoring uses valid layers.
+Both packers accept `'ignore'` and `'propagate'`. Cell statistics defaults to `'ignore'` and uses
+the valid layers. Weighted overlay defaults to `'propagate'`, which invalidates a cell if any
+participating layer is missing.
 
 - `GPUWeightedOverlay` (suitability) scores up to 16 layers: each value is remapped linearly from
   `[inputMinimum, inputMaximum]` to `[0, 1]` (clamped, optionally inverted) or through a per-layer break
@@ -959,12 +964,12 @@ Propagation invalidates a cell if any participating layer is missing; ignoring u
   minimum, maximum, range, sum, mean, population standard deviation (divisor `n`, centred second
   pass; `GPURasterZonalStatistics` uses `n - 1` for uniform sample variance, or
   `sum(w) - sum(w²)/sum(w)` for geographic reliability weights),
-  majority, minority (ties pick the smallest value), variety, and valid `counts`. Frequencies are an
+  majority, minority (ties pick the smallest value), variety, and `validCount`. Frequencies are an
   `O(layerCount^2)` scan per cell using equality after float32 calibration. Every integer in
   `[-2^24, 2^24]` is exactly representable; adjacent integers outside that range can merge,
   including labels preserved by a preceding native integer warp. For example, 16,777,216 and
   16,777,217 compare equal after conversion to float32. An optional `mask` input (nonzero keeps the cell)
-  marks the whole cell nodata: float outputs NaN, `variety` and `counts` 0.
+  marks the whole cell nodata: float outputs NaN, `variety` and `validCount` 0.
 - `GPURasterConditional` is `where(condition, a, b)`: a `uint32` mask, or a float raster compared
   per frame (`<`, `<=`, `>`, `>=`, `==`, `!=`, inclusive `between`); `a` and `b` are rasters or
   per-frame constants. The optional condition result is `output.conditionResult` (`1` where the condition holds, else
@@ -1074,7 +1079,7 @@ Parameter-buffer settings packed by `getGPURasterCellStatisticsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `noDataPolicy` (optional) | `'ignore' \| 'propagate' \| 'strict'` | `'ignore'` (default, ArcGIS "DATA"): statistics use the valid layers of each cell. `'propagate'`: any nodata layer makes the cell nodata. `'strict'` is an alias for propagate. |
+| `noDataPolicy` (optional) | `'ignore' \| 'propagate'` | `'ignore'` (default, ArcGIS "DATA"): statistics use the valid layers of each cell. `'propagate'`: any nodata layer makes the cell nodata. |
 | `minimumValidCount` (optional) | `number` | Cells with fewer valid layers are nodata. Defaults to 1. |
 
 {/* /parameters */}
@@ -1179,7 +1184,7 @@ Parameter-buffer settings packed by `getGPUWeightedOverlayParameterValues`:
 |---|---|---|
 | `layers` | `readonly GPUWeightedOverlayLayerSettings[]` | One record per input layer, in stack order. |
 | `normalizeWeights` (optional) | `boolean` | Divide the weighted sum by the sum of absolute weights of the contributing layers. |
-| `noDataPolicy` (optional) | `'ignore' \| 'propagate' \| 'strict'` | `'propagate'` (default): a nodata input makes the cell nodata. `'ignore'`: nodata layers are skipped (and excluded from weight normalization); a cell with no valid layer is nodata. `'strict'` is an alias for propagate. |
+| `noDataPolicy` (optional) | `'ignore' \| 'propagate'` | `'propagate'` (default): a nodata input makes the cell nodata. `'ignore'`: nodata layers are skipped (and excluded from weight normalization); a cell with no valid layer is nodata. |
 
 {/* /parameters */}
 
@@ -1314,17 +1319,19 @@ and sets the existing `overflow` or `edgeOverflow` status.
 
 Marching-squares contours of any float32 raster (terrain, density, interpolation output) with
 per-frame levels. Both contributors share one definition, so filled bands and lines drawn together
-coincide bit for bit on a device. Samples sit at cell centres of the per-frame world extent (row 0
-at `minY`). A cell with a nodata corner (NaN or an infinity, optional `noDataValue`, optional
-`validity`) emits nothing; infinities are nodata because a crossing cannot interpolate them. The
-extent must be finite with `max > min` on both axes (a y-down or zero-size extent throws). Corners with
+coincide bit for bit on a device. The frame grid affine maps area-pixel centres or point samples
+in their native row order. It supports rotation and reflection, including north-up rasters with
+rows advancing south. Geometry requires finite packed placement and an invertible affine that
+preserves its determinant sign in float32. For `bandClasses` alone, set `geometry: false` when
+packing parameters to allow a singular affine. A cell with a nodata corner (NaN or an infinity,
+optional `noDataValue`, optional `validity`) emits nothing. Corners with
 `value >= level` are high; saddles are resolved by the bilinear (asymptotic) decider of the published
 `GPURasterContours`: the two high corners are joined when the saddle value of the bilinear surface
 through the four corners, `(v0 * v2 - v1 * v3) / (v0 + v2 - v1 - v3)`, is at or above the level
 (a tie joins). Before 2026-11-10 the rule was the corner mean `((v0 + v1) + (v2 + v3)) / 4`; the two
 differ only on saddles whose corners are far from symmetric, such as `10, 0, 1.1, 0` at level 1
 (mean 2.775 joined them, saddle value 0.991 separates them). Crossings are computed once per
-canonical edge (left to right, bottom to top), so neighbouring cells produce identical vertices.
+canonical edge (increasing column or row index), so neighbouring cells produce identical vertices.
 
 `GPUIsolines.values` and `GPUIsobands.values` also accept a published `GPURasterBand` on `grid`.
 Buffer bands support float32, uint32 and sint32; texture bands use the published scalar/channel
@@ -1339,22 +1346,20 @@ change between encodings. Buffer storage and validity may have byte offsets and 
 grid; only the grid prefix is converted. Canonicalization allocates graph-owned float32 values and
 uint32 validity, each `4 * grid.width * grid.height` bytes, and checks the device binding limit before
 allocation. For tiled isolines the band covers the local grid including its halo, while parameters
-still describe the shared domain. Contour coordinates continue to use the explicit parameter
-extent and the row direction documented below.
+still describe the shared domain.
 
 **Isoline tiles.** Optional compile-time `GPUIsolines.tile` partitions the domain into owned
 marching cells with halo samples. The [tiling guide](isolines-tiles.md) is the canonical contract
 for ownership, shared placement parameters, per-tile status, fragment joining and composition
 with external vector boundaries. The existing Dixie Fire lens uses one resident grid without `tile`.
 
-**Row direction.** `GPUIsolines`, `GPUIsobands` and `GPUIsobandRings` place row 0 of the raster at
-`minY` of the extent and read sample dimensions (`grid`, or the domain for tiled isolines), not
-`grid.affine`. Construction validates tile bounds but does not infer row direction. A north-up grid
-(row 0 at the top, the default of
-`makeGPURasterMetadata`) therefore comes out mirrored north to south unless you reverse the row
-order of the raster before upload. Mirroring the output instead (`y' = minY + maxY - y`) also
-swaps the documented side: high values are then on the right of a segment and ring windings are
-reversed. Making these classes follow the grid affine is deferred (roadmap 12.4).
+**Placement.** Pass native raster rows and the frame's grid to the parameter packers. For
+`grid.affine = [a, b, c, d, e, f]`, a sample maps to
+`(a * u + b * v + c, d * u + e * v + f)`. Area pixels use `u = column + 0.5` and
+`v = row + 0.5`; point pixels use the indices directly. The affine must be finite and invertible.
+It can rotate or reflect the raster. In world coordinates, high values stay on the left of
+isolines, isoband triangles and exterior rings wind counterclockwise, and hole rings wind
+clockwise. Band boundary edges keep the band on their left. Band classes retain source index order.
 
 A corner exactly on a level gives a zero-length `GPUIsolines` segment. The raw segment output
 keeps it, because the edge-based stitching needs it as the bridge between the neighbouring cells'
@@ -1409,7 +1414,11 @@ declare const extent: readonly [number, number, number, number];
 const lineParameters = new GPUParameterBuffer(device, {
   id: 'isolines', format: 'float32', length: GPU_ISOLINES_PARAMETER_LENGTH
 });
-const grid = makeGPURasterMetadata({width, height});
+const [minX, minY, maxX, maxY] = extent;
+const grid = makeGPURasterMetadata({
+  width, height, origin: [minX, maxY],
+  cellSize: [(maxX - minX) / width, (maxY - minY) / height]
+});
 graph.add(new GPUIsolines({
   grid, values, levels, // levels: maximumLevelCount rows, contents per frame
   parameters: lineParameters.importToGraph(graph),
@@ -1427,15 +1436,14 @@ graph.add(new GPUIsobands({
     status: {count: triangleCount, vertexCount: drawVertexCount, overflow: triangleOverflow}
   }
 }));
-lineParameters.write(getGPUIsolinesParameterValues({levelCount: 5, extent}, grid));
-bandParameters.write(getGPUIsobandsParameterValues({breakCount: 5, extent}, grid)); // no recompile
+lineParameters.write(getGPUIsolinesParameterValues({levelCount: 5}, grid));
+bandParameters.write(getGPUIsobandsParameterValues({breakCount: 5}, grid)); // no recompile
 ```
 
-The packers take the frame's grid (its width and height give the cell sizes and must match the
-contributor's). On projected rasters add `localOrigin: [extent[0], extent[1]]` to both packers'
-settings. Segments,
-polyline vertices, triangles and ring vertices are then relative to it, so draw them with it as the
-layer's coordinate origin. It also keeps `GPUIsobandRings` vertex hashes within their i32 range,
+The frame grid dimensions must match the contributor's, or the domain dimensions for tiled
+isolines. On projected rasters, set `localOrigin` near the displayed geometry and use it as the
+layer's coordinate origin. The packers subtract it in float64 before rounding. The shaders
+subtract integer sample anchors before applying the affine's linear part in float32. It also keeps `GPUIsobandRings` vertex hashes within their i32 range,
 which saturates beyond `2^31 * vertexTolerance` (214,748 units at the default tolerance).
 
 `GPUIsobands` can also write the band boundary as edges: `output.edges` (`float32x4`), `edgeBands`,
@@ -1469,7 +1477,7 @@ Outputs are ordered by count, `GPUScan`, and scatter, so they are deterministic;
 `segments.length` and `triangleBands.length`, with clamped `status.count`, `status.overflow`, and `status.requiredCount`
 rewritten every encoding. If segments overflow, stitching produces no polylines and sets its own
 `status.polylineOverflow`; a short `vertices` buffer keeps only the complete polylines that fit (the worst case is
-`2 * segmentCapacity` vertices). For a two-column 0-to-2 ramp at level 1 over a 2 by 3 extent,
+`2 * segmentCapacity` vertices). For a two-column 0-to-2 ramp at level 1 on a south-first 2 by 3 area grid with unit cells and origin `[0, 0]`,
 the stitched open chain is `(1,2.5), (1,1.5), (1,0.5)`, with offsets `[0,3]`, level 0 and
 `polylineClosed = 0`. A two-vertex capacity drops this entire chain and reports
 `polylineCount = vertexCount = 0` and `polylineOverflow = 1`, including in the operation forms.
@@ -1488,15 +1496,14 @@ Traces marching-squares contour lines of an elevation raster at several levels a
 
 Import from `@luma-contributors/analysis/raster-analysis`: `GPUIsolines`.
 
-- Packer: `getGPUIsolinesParameterValues(settings, grid)`, writes `GPU_ISOLINES_PARAMETER_LENGTH` (8) `float32` values.
-  - `grid` (`GPURasterMetadata`): Frame raster grid; its width and height give the cell sizes and must match the contributor's unless `GPUIsolinesProps.tile` is set: then pass the DOMAIN grid and extent, and reuse identical parameters (including localOrigin) for all tiles. Tile offsets are applied in domain sample coordinates by the contributor, before interpolation.
+- Packer: `getGPUIsolinesParameterValues(settings, grid)`, writes `GPU_ISOLINES_PARAMETER_LENGTH` `float32` values.
+  - `grid` (`GPURasterMetadata`): Frame raster grid. With tiles, pass the DOMAIN grid and reuse identical parameters (including localOrigin) for every tile. Tile offsets are applied in domain sample coordinates.
 
 Parameter-buffer settings packed by `getGPUIsolinesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
 | `levelCount` | `number` | Number of active leading rows of the `levels` view. Clamped by the contributor to its maximum. |
-| `extent` | `readonly [number, number, number, number]` | Outer world extent `[minX, minY, maxX, maxY]`. Sample `(column, row)` is at `(minX + (column + 0.5) * cellWidth, minY + (row + 0.5) * cellHeight)`, with cell sizes `(maxX - minX) / grid.width` and `(maxY - minY) / grid.height`. Row zero is half a cell above the lower edge. Contours interpolate between sample centers, so their domain ends at the outermost centers, half a cell inside the extent. This placement ignores grid.affine and pixelInterpretation; neither changes the row order. |
 | `localOrigin` (optional) | `readonly [number, number]` | Float64 point that segment and polyline vertices are written relative to; add it back on the CPU or as the layer's coordinate origin. Defaults to `[0, 0]` (absolute vertices). Pass the raster or tile corner `[minX, minY]` for projected rasters: absolute float32 vertices are quantized to 0.5 m at a UTM northing of 4.6e6 m, origin-relative ones to about `1.2e-7` of their distance from the origin (1.2 cm at 100 km). |
 
 {/* /parameters */}
@@ -1505,7 +1512,7 @@ Parameter-buffer settings packed by `getGPUIsolinesParameterValues`:
 
 {/* lens:GPUIsolines */}
 
-::lens{scenario=gpu-raster.isolines rung=datum datum=12 caption="Polyline 12, the 1300 m chain: its level, whether it is closed and where its vertices start."}
+::lens{scenario=gpu-raster.isolines rung=datum datum=12 caption="A contour polyline with its level, closed flag and vertex offset."}
 ::lens{scenario=gpu-raster.isolines rung=formula caption="Each vertex sits where linear interpolation along a cell edge reaches the contour level."}
 ::lens{scenario=gpu-raster.isolines rung=kernel caption="Cells count and emit segments by their corner mask; stitching links segments by shared edge ids."}
 ::lens{scenario=gpu-raster.isolines rung=graph caption="Count, scan, scatter and publish segments, then link, jump, rank and gather polylines."}
@@ -1522,17 +1529,17 @@ Fills the elevation bands between consecutive breaks with counter-clockwise tria
 
 Import from `@luma-contributors/analysis/raster-analysis`: `GPUIsobands`.
 
-- Packer: `getGPUIsobandsParameterValues(settings, grid)`, writes `GPU_ISOBANDS_PARAMETER_LENGTH` (12) `float32` values.
-  - `grid` (`GPURasterMetadata`): Frame raster grid; its width and height give the cell sizes and must match the contributor's.
+- Packer: `getGPUIsobandsParameterValues(settings, grid)`, writes `GPU_ISOBANDS_PARAMETER_LENGTH` `float32` values.
+  - `grid` (`GPURasterMetadata`): Frame raster grid. Its dimensions must match the contributor's.
 
 Parameter-buffer settings packed by `getGPUIsobandsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
 | `breakCount` | `number` | Number of active ascending breaks, at most the contributor's `maximumBreakCount` (larger values clamp on the GPU). `breakCount + 1` bands exist: band `k` covers `[b[k - 1], b[k])`. |
-| `extent` | `readonly [number, number, number, number]` | Outer world extent `[minX, minY, maxX, maxY]`. Sample `(column, row)` is centered at `(minX + (column + 0.5) * cellWidth, minY + (row + 0.5) * cellHeight)`, with cell sizes `(maxX - minX) / grid.width` and `(maxY - minY) / grid.height`. Geometry interpolates over the rectangle between the outermost sample centers, half a cell inside each extent edge. Row zero is at the minY side and rows advance toward larger y. grid.affine and pixelInterpretation do not change this placement. Ring output uses the same convention. |
 | `firstBand` (optional) | `number` | First band emitted as geometry. Defaults to 0. Does not affect `bandClasses`. |
 | `lastBand` (optional) | `number` | Last band (inclusive) emitted as geometry. Defaults to `breakCount` (every band). |
+| `geometry` (optional) | `boolean` | Pack affine placement for triangles, edges or rings. Set false only for bandClasses alone. |
 | `localOrigin` (optional) | `readonly [number, number]` | Float64 point that triangle vertices (and `GPUIsobandRings` ring vertices) are written relative to; add it back on the CPU or as the layer's coordinate origin. Defaults to `[0, 0]` (absolute vertices). Pass the raster or tile corner `[minX, minY]` for projected rasters: absolute float32 vertices are quantized to 0.5 m at a UTM northing of 4.6e6 m, origin-relative ones to about `1.2e-7` of their distance from the origin (1.2 cm at 100 km). |
 
 {/* /parameters */}
@@ -1607,7 +1614,7 @@ declare const grid: NonNullable<ConstructorParameters<typeof GPURasterSampling>[
 declare const elevation: NonNullable<ConstructorParameters<typeof GPURasterSampling>[0]['values']>;
 declare const positions: NonNullable<ConstructorParameters<typeof GPURasterSampling>[0]['positions']>;
 declare const pointElevations: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterSampling>[0]['output']>['values']>;
-declare const outputValidity: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterSampling>[0]['output']>['outputValidity']>;
+declare const validity: NonNullable<NonNullable<ConstructorParameters<typeof GPURasterSampling>[0]['output']>['validity']>;
 declare const lineVertices: NonNullable<ConstructorParameters<typeof GPURasterProfile>[0]['positions']>;
 declare const lineOffsets: NonNullable<ConstructorParameters<typeof GPURasterProfile>[0]['lineOffsets']>;
 declare const profileParameters: import('@luma-contributors/analysis/analysis-core').GPUParameterBuffer<'float32'>;
@@ -1622,7 +1629,7 @@ const samplingParameters = new GPUParameterBuffer(device, {
 });
 graph.add(new GPURasterSampling({
   grid, values: elevation, positions, parameters: samplingParameters.importToGraph(graph),
-  output: {values: pointElevations, outputValidity}
+  output: {values: pointElevations, validity}
 }));
 graph.add(new GPURasterProfile({
   grid, values: elevation, positions: lineVertices, lineOffsets,
@@ -1867,26 +1874,28 @@ declare const values: NonNullable<NonNullable<ConstructorParameters<typeof GPULi
 declare const speeds: NonNullable<NonNullable<ConstructorParameters<typeof GPULineIntegralConvolution>[0]['output']>['speeds']>;
 declare const texture: NonNullable<NonNullable<ConstructorParameters<typeof GPULineIntegralConvolution>[0]['output']>['texture']>;
 declare const frame: number;
+const grid = makeGPURasterMetadata({
+  width: 1024, height: 512, origin: [-180, -90],
+  cellSize: [360 / 1024, 180 / 512], rowDirection: 'north'
+});
 graph.add(
   new GPULineIntegralConvolution({
     velocities, fieldWidth: 360, fieldHeight: 180,
-    grid: makeGPURasterMetadata({width: 1024, height: 512}), // output pixels
+    grid,
     stepCount: 20, // steps per direction
-    parameters: parameters.importToGraph(graph), // float32, 12
+    parameters: parameters.importToGraph(graph), // float32, 16
     uint32Parameters: words.importToGraph(graph), // uint32, 4
     output: {values, speeds, texture}
   })
 );
 const fieldPlacement = {origin: [-180, -90] as const, cellSize: [1, 1] as const};
-const outputPlacement = {origin: [-180, -90] as const, cellSize: [360 / 1024, 180 / 512] as const};
 parameters.write(
   getGPULineIntegralConvolutionParameterValues({
     fieldPlacement,
-    outputPlacement,
     stepLength: 0.5, // output pixels
     period: 8, // animated ripple, in steps; 0 = static LIC
     phase: frame / 30 // advance every frame to make the texture flow
-  })
+  }, grid)
 );
 ```
 
@@ -1895,24 +1904,41 @@ For noise `[0, 1]`, step `.75`, one step per direction and a static Hann kernel 
 pixel is 0 with only one supported field cell, versus `1/3` with two supported field cells.
 The landing outside field support contributes neither a sample nor a weight.
 By default, the packer retains world-frame origins (`localOrigin: [0, 0]`). Supply
-`localOrigin: outputPlacement.origin` explicitly to subtract a common origin in binary64
+`localOrigin: [grid.affine[2], grid.affine[5]]` to subtract a common origin in binary64
 before float32 upload. For example:
 
 ```ts
-import {getGPULineIntegralConvolutionParameterValues} from '@luma-contributors/analysis/raster-analysis';
+import {getGPULineIntegralConvolutionParameterValues, makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 const fieldPlacement = {origin: [10_000_000.25, 9_999_999.875] as const, cellSize: [1, -1] as const};
-const outputPlacement = {origin: [10_000_000, 10_000_000] as const, cellSize: [0.5, -0.5] as const};
-const worldPacket = getGPULineIntegralConvolutionParameterValues({fieldPlacement, outputPlacement});
+const grid = makeGPURasterMetadata({
+  width: 4, height: 4, origin: [10_000_000, 10_000_000], cellSize: 0.5
+});
+const worldPacket = getGPULineIntegralConvolutionParameterValues({fieldPlacement}, grid);
 // First eight words: [10000000, 10000000, 1, -1, 10000000, 10000000, 0.5, -0.5].
 const localPacket = getGPULineIntegralConvolutionParameterValues({
-  fieldPlacement, outputPlacement, localOrigin: outputPlacement.origin
-});
+  fieldPlacement, localOrigin: [grid.affine[2], grid.affine[5]]
+}, grid);
 // First eight words: [0.25, -0.125, 1, -1, 0, 0, 0.5, -0.5].
 ```
 
-LIC traces in output-cell coordinates and maps those positions into the field frame for velocity
-sampling. Both placements retain signed cell steps, including negative row steps; origins are
-outer corners, not min/max bounds. Scalar LIC values need no translation or coordinate restoration.
+The output grid's affine maps `(column + 0.5, row + 0.5)` for area pixels or `(column, row)`
+for point pixels to world coordinates. Rotation, reflection and shear follow the affine. Values
+and speeds use row-major grid order. Texture texel `(column, row)` receives the corresponding
+buffer value. Noise is indexed by output column and row, so changing grid orientation changes
+where a given seeded noise pixel lands in world space.
+
+The constructor and frame parameter packer reject `grid.affine` when its packed float32
+linear coefficients have a normalized determinant below
+`GPU_LINE_INTEGRAL_CONVOLUTION_MINIMUM_NORMALIZED_DETERMINANT` (2⁻¹², or 0.000244140625).
+For affine `[a, b, c, d, e, f]`, the ratio is `|a*e - b*d| / (|a*e| + |b*d|)`.
+A zero denominator is treated as zero. The limit bounds cancellation in the determinant only,
+not in the transformed velocity: for a sheared affine whose transformed velocity is nearly
+parallel to a pixel axis, the products can still cancel (roadmap LIC-AFFINE-CANCEL). Orthogonal
+axes have a ratio of 1.
+
+The source field still uses signed cell sizes and an outer-corner origin. Its velocity components
+use world axes. Repack a changed output affine without recompiling when the grid dimensions and
+pixel interpretation stay fixed. Scalar LIC values need no coordinate reconstruction.
 For particle and streamline positions, subtract the captured common `localOrigin` from binary64
 world coordinates **before** creating float32 upload arrays. Retain particle state, previous
 positions and trail history in that local frame across submissions. Restore world positions in
@@ -1923,9 +1949,9 @@ float32 history between steps loses the precision this frame preserves.
   window, optionally times an animated ripple `0.5 * (1 + cos(2 * pi * (s / period - phase)))`.
 - Streamlines step along the normalised field (RK2) and stop at the field or output edge, NaN data,
   or zero speed or speeds strictly below `minimumSpeed`. A positive landing speed equal to
-  the threshold still contributes noise. Pixels whose centre has no data are NaN. A step is tangent
-  to the field in world space and `stepLength` output pixels long, also on non-square output cells
-  (before 2026-11-10 the step was scaled per axis, which bent the trace on non-square cells).
+  the threshold still contributes noise. Pixels whose centre has no data are NaN. LIC transforms
+  world velocity by the inverse linear affine and normalizes it to `stepLength` measured along
+  the output grid's pixel axes.
 - The output extent is independent of the field, so a viewport renders at screen resolution from a
   coarse field.
 
@@ -1944,17 +1970,17 @@ float32 history between steps loses the precision this frame preserves.
 
 Import from `@luma-contributors/analysis/raster-analysis`: `GPULineIntegralConvolution`.
 
-- Packer: `getGPULineIntegralConvolutionParameterValues(settings)`, writes `GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH` (12) `float32` values.
+- Packer: `getGPULineIntegralConvolutionParameterValues(settings, grid)`, writes `GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH` (16) `float32` values.
+  - `grid` (`RasterGridAffine`): Output grid. Repack to change its affine, keeping dimensions and pixel interpretation fixed.
 - Packer: `getGPULineIntegralConvolutionUint32ParameterValues(settings?)`, writes `GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH` (4) `uint32` values.
 
 Parameter-buffer settings packed by `getGPULineIntegralConvolutionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `localOrigin` (optional) | `readonly [number, number]` | Optional common planar origin subtracted in binary64 before packing both placements. Defaults to [0, 0], preserving world-frame packet words. For precise relative placement, pass outputPlacement.origin as localOrigin. LIC outputs are scalars; they require no coordinate reconstruction. |
+| `localOrigin` (optional) | `readonly [number, number]` | Common origin subtracted from the field and grid origins in binary64 before packing. Defaults to [0, 0]. Use [grid.affine[2], grid.affine[5]] for precise relative placement. |
 | `fieldPlacement` | `FlowRasterPlacement` | Field placement uses an outer-corner `origin` and signed `cellSize`. Sample `(column, row)` is at origin + `(column + 0.5, row + 0.5)` times cell size. Positive cellHeight places row zero at the smallest y; signed cell sizes set the direction of increasing indices. Zero or non-finite sizes throw. The field is sampled bilinearly between centers, with edge clamping inside its half-open outer bounds. |
-| `outputPlacement` | `FlowRasterPlacement` | Output raster placement with an outer-corner `origin` and `cellSize`. LIC starts at each output center, origin + `(column + 0.5, row + 0.5)` times cell size, independently of the field lattice. Signed cell sizes set row/column direction; zero or non-finite sizes throw. grid.affine and pixelInterpretation do not change this placement. |
-| `stepLength` (optional) | `number` | Streamline step in output pixels. Defaults to 0.5. The step follows the field in world space; on non-square output cells its world length is the one that spans `stepLength` pixels in that direction. |
+| `stepLength` (optional) | `number` | Streamline step in output pixel units measured along the output grid's axes. Defaults to 0.5. The step follows the field in world space. |
 | `minimumSpeed` (optional) | `number` | A streamline stops where the field is slower than this. Defaults to 0. |
 | `phase` (optional) | `number` | Animation phase in kernel periods; advance it every frame to make the texture flow. Defaults to 0. |
 | `period` (optional) | `number` | Ripple period in steps. `0` disables the animated ripple (static LIC). Defaults to 0. |
@@ -2145,10 +2171,16 @@ parameters.write(
 - Two-slice outputs (any `bandCount`, `cellCount * bandCount` rows): `difference` (after minus
   before), `logRatio` (`ln((after + epsilon) / (before + epsilon))`, NaN when either side is
   `<= -epsilon`) and `percentChange` (`100 * (after - before) / |before|`, NaN when before is 0).
+  When either value reaches 2^100 the kernel scales both by the same power of two before the
+  subtraction, so intermediate overflow cannot occur and the result equals the direct expression
+  whenever that is finite.
 - Welch t-test between slices `[0, splitSlice)` and `[splitSlice, sliceCount)`: `tStatistic`,
   `tDegreesOfFreedom` (Welch-Satterthwaite) and two-sided `tPValue`. Missing slices are dropped; each
-  group needs 2 valid slices and a positive standard error. Variance is two-pass. The p-value is
-  the regularized incomplete beta `I_x(df / 2, 1 / 2)`, `x = df / (df + t^2)`, by continued
+  group needs 2 valid slices and a positive standard error. Variance is two-pass in the ordinary
+  range. For extreme within-group spreads, the kernel recomputes the centered means and squares
+  the residuals in common power-of-two units. It also normalizes extreme squared standard-error
+  contributions by their maximum before calculating degrees of freedom. The p-value is the
+  regularized incomplete beta `I_x(df / 2, 1 / 2)`, `x = df / (df + t^2)`, by continued
   fraction (at most 64 iterations) with a Stirling log-gamma, in float32 (about 1e-4 absolute for
   `df` up to 254).
 - `senSlope`: exact Theil-Sen median of the pairwise slopes over valid slices, by in-thread bounded
@@ -2157,9 +2189,10 @@ parameters.write(
   variance, `Z = (S - sign(S)) / sqrt(var)`, `p = erfc(|Z| / sqrt(2))` (Numerical Recipes `erfcc`,
   relative error below 1.2e-7). Fewer than 2 valid slices give NaN; all values tied give Z 0, p 1.
 - Multiband (`bandCount >= 2`, at most 16): `changeMagnitude` (Euclidean norm of the band
-  difference vector) and `changeDirection` (float32 `atan2(d1, d0)` for 2 bands; uint32 sign code
-  for 3 to 16 bands with bit `b` set for an increase and bit `16 + b` for a decrease; NaN or
-  `0xffffffff` when any band is missing).
+  difference vector, scaled before squaring for extreme differences) and `changeDirection`
+  (float32 `atan2(d1, d0)` for 2 bands). With 3 to 16 bands, direction is a uint32 sign code
+  with bit `b` set for an increase and bit `16 + b` for a decrease. If any band is missing,
+  the direction is NaN or `0xffffffff`, depending on its format.
 - `significance` (uint32): 1 significant increase, 2 significant decrease, 0 otherwise, from the
   t-test p-value (default) or Mann-Kendall p-value (`significanceSource: 'mann-kendall'`) below
   `alpha`; the sign follows the t statistic or S.

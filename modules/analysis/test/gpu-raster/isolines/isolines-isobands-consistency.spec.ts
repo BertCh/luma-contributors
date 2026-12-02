@@ -27,6 +27,7 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {createRandom} from '../raster-algebra/raster-algebra-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {makeContourTestGrid} from './isolines-oracle';
 
 const WIDTH = 23;
 const HEIGHT = 19;
@@ -63,13 +64,19 @@ it('GPUIsobands boundaries coincide bit for bit with GPUIsolines segment endpoin
     id: 'consistency-isolines',
     format: 'float32',
     length: GPU_ISOLINES_PARAMETER_LENGTH,
-    values: getGPUIsolinesParameterValues({levelCount: LEVELS.length, extent}, grid)
+    values: getGPUIsolinesParameterValues(
+      {levelCount: LEVELS.length},
+      makeContourTestGrid(grid, extent)
+    )
   });
   const isobandParameters = new GPUParameterBuffer(device, {
     id: 'consistency-isobands',
     format: 'float32',
     length: GPU_ISOBANDS_PARAMETER_LENGTH,
-    values: getGPUIsobandsParameterValues({breakCount: LEVELS.length, extent}, grid)
+    values: getGPUIsobandsParameterValues(
+      {breakCount: LEVELS.length},
+      makeContourTestGrid(grid, extent)
+    )
   });
   const segmentsBuffer = createOutputBuffer(device, SEGMENT_CAPACITY * 4);
   const segmentLevelsBuffer = createOutputBuffer(device, SEGMENT_CAPACITY);

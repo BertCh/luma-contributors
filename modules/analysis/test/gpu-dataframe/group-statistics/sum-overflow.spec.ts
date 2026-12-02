@@ -59,12 +59,12 @@ for (const sumScale of [65536, 1]) {
                 {
                   values: rig.input(VALUES, 'float32'),
                   statistics: ['sum', 'mean'],
-                  output: {sums, sumValues, means, status: {sumOverflow}}
+                  output: {fixedPointSum: sums, sum: sumValues, mean: means, status: {sumOverflow}}
                 }
               ],
               output: {
                 keys,
-                counts,
+                rowCount: counts,
                 status: {count, overflow, requiredCount}
               }
             })
@@ -198,10 +198,10 @@ for (const {name, values, sum, sumValue, mean, loss} of [
                 {
                   values: rig.input(Float32Array.from(values), 'float32'),
                   statistics: ['sum', 'mean'],
-                  output: {sums, sumValues, means, status: {sumOverflow}}
+                  output: {fixedPointSum: sums, sum: sumValues, mean: means, status: {sumOverflow}}
                 }
               ],
-              output: {keys, counts, status: {count, requiredCount, overflow}}
+              output: {keys, rowCount: counts, status: {count, requiredCount, overflow}}
             })
           );
           expect((await rig.readKeys(sums)).map(value => BigInt.asIntN(64, value))).toEqual([

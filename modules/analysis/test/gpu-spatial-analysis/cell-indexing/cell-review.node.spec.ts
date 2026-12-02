@@ -302,10 +302,10 @@ it('HEALPix aggregation validates mask/value formats, scalar status and disjoint
       values: view('float32', 4),
       output: {
         cells: view('uint32x2', 2),
-        counts: view('uint32', 2),
-        sums: reduction(4),
-        minimums: reduction(12),
-        maximums: reduction(20),
+        rowCount: view('uint32', 2),
+        sum: reduction(4),
+        minimum: reduction(12),
+        maximum: reduction(20),
         status: status()
       }
     };
@@ -382,7 +382,7 @@ it('new preflights reject STORAGE omissions and nested scratch before any graph 
         candidateCapacity: 16,
         leafCapacity: 128
       },
-      output: {counts: view('uint32', 4)}
+      output: {pointCount: view('uint32', 4)}
     });
     const allocateZonal = vi.spyOn(graph, 'createTransientBuffer');
     expect(() => zonal.getCommandNodes(graph)).toThrow(/join BVH node bounds/);
@@ -476,7 +476,7 @@ it('construction bounds new count literals and rejects inherited geometry famili
       order: 2,
       cellCapacity: 1,
       cells: view('uint32x2', 4),
-      output: {cells: view('uint32x2', 1), counts: view('uint32', 1), status: status()}
+      output: {cells: view('uint32x2', 1), rowCount: view('uint32', 1), status: status()}
     };
     expect(() => new GPUHealpixCellAggregation({...aggregation, scheme: 'bad' as never})).toThrow(
       /scheme/
@@ -526,7 +526,7 @@ it('zonal count-only aggregation ignores unused value and area storage usage', (
       features: {kind: 'feature-rows', pointFeatureRows: view('uint32', 4), featureCount: 2},
       values,
       areas,
-      output: {counts: view('uint32', 2)}
+      output: {pointCount: view('uint32', 2)}
     });
     expect(() => contributor.getCommandNodes(graph)).not.toThrow();
   } finally {
@@ -558,7 +558,7 @@ it('zonal construction rejects mixed physical storage scopes and permits indepen
         pointFeatureRows: view('uint32', 4)
       }
     };
-    expect(() => new GPUZonalStatistics({...base, output: {sums: first, means: second}})).toThrow(
+    expect(() => new GPUZonalStatistics({...base, output: {sum: first, mean: second}})).toThrow(
       /physical buffer.*read-only and writable/
     );
     const counts = graph.createDataView(packed.buffer, {
@@ -566,9 +566,10 @@ it('zonal construction rejects mixed physical storage scopes and permits indepen
       length: 2,
       byteOffset: 260
     });
-    const nodes = new GPUZonalStatistics({...base, output: {sums: first, counts}}).getCommandNodes(
-      graph
-    );
+    const nodes = new GPUZonalStatistics({
+      ...base,
+      output: {sum: first, pointCount: counts}
+    }).getCommandNodes(graph);
     expectCellStorageScopes(nodes);
   } finally {
     device.destroy();

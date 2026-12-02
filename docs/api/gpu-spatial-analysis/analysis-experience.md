@@ -39,9 +39,10 @@ The caller owns `output.summary`, a packed `uint32` view of
 and call `decodeGPUAnalysisSpacingStatistics` to obtain `GPUAnalysisSpacingStatistics`. There
 is no readback inside the contributor. Neighbour CSR scratch exhaustion sets `candidateOverflow`
 (word 27), independently of final `overflow` (word 2, zero for the fixed-size summary). Canonical
-ports at `contributor.output.status` alias these summary words and `invalidCount`; they require no
-additional readback. Either overflow refuses decoding; all-masked or invalid inputs
-decode to `undefined`. Inputs are bounded at one million rows; rank is 1–64, and neighbour
+ports at `contributor.output.status` alias these summary words and `invalidCount` without an additional
+readback. Both publish nodes and all status aliases use the summary view supplied at construction.
+Either overflow refuses decoding; all-masked or invalid inputs decode to `undefined`.
+Inputs are bounded at one million rows; rank is 1–64, and neighbour
 scratch is bounded by the device storage limit. Only the k-distance display curve is reduced
 (to 512 quantiles); searches use every valid row. Destroy the compiled graph to release scratch.
 
@@ -135,9 +136,9 @@ the Kepler catalog's geometry kinds. `data-kind-vocabulary` translates between t
 `getGPUAnalysisDataKindForCatalogGeometry`, `getGPUAnalysisCatalogGeometryForDataKind`) and
 `GPU_ANALYSIS_DATA_KIND_RECORDS` says which kinds a user can load.
 
-About 150 operator records have no kinds in the catalog. `GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS`
-supplies them, each read from the operator's ports, and `resolveGPUAnalysisOperatorKinds(operator)`
-returns the catalog's kinds, the supplement's, or `unknown`.
+The public `GPU_ANALYSIS_OPERATOR_KIND_RECORDS` table holds the port-derived input and output kinds
+of the operator records and also populates the catalog. `resolveGPUAnalysisOperatorKinds(operator)`
+returns kinds from the catalog or the table, or reports `unknown`.
 
 `findGPUAnalysisOperatorPaths(fromKind, toKind, maximumSteps)` searches chains of at most three
 operators and returns `{paths, truncated, totalFound}`. A path is a discovery hint: kinds do not carry
@@ -185,12 +186,26 @@ a preferred column.
 ## Requirements
 
 An operation declares preconditions as `GPUAnalysisRequirementSpec` (`GPU_ANALYSIS_REQUIREMENT_IDS`).
-`evaluateGPUAnalysisRequirements(requirements, profile, boundColumns)` settles each as `passed`,
-`failed` or `unknown`, with what the answer rests on. Rules that keep it honest:
+`evaluateGPUAnalysisRequirements(requirements, profile, boundColumns, parameters)` settles each as
+`passed`, `failed` or `unknown` and reports the evidence. `parameters` is optional.
 
 - A low-confidence guess never decides a requirement: it gives `unknown`.
 - From sampled statistics a universal property (all positive, none missing) can be refuted but not
-  established, and an existential one (varies) can be established but not refuted.
+  established, and an existential one (varies) can be established but not refuted. A column failure
+  reports evidence from a failing column and prefers a full-profile check.
+- `no-duplicate-locations` reports `profile` evidence from the exact count across all accepted
+  locations, even when neighbor distances were sampled.
+- `every-row-has-a-neighbor` uses `profile.weights.islandCount` or `profile.weights.rowOffsets`
+  supplied for the selected weights rule and retained rows. Without bound fields, a point profile
+  that declares one location per row (no `vertexCount`, as for point columns) with two or more
+  valid points establishes the result for `neighborhood: 'knn'` with positive `neighborCount`, or
+  for `operation: 'union'` of those nearest-neighbor weights and a `distanceBand`. The point
+  count must cover the input in the selected coordinate system. A profile with `vertexCount`
+  (geometries, which can hold several or no positions per row) needs `profile.weights`;
+  otherwise the result is `unknown`. On a points profile, an absent `vertexCount` declares one
+  location per row; geometry-backed profiles (`MultiPoint`, empty geometries) must supply it. An area profile can use
+  `profile.contiguity` when contiguity is implicit and there are no bound fields. An intersection
+  without matching evidence is `unknown`.
 - `connected-weights` and `disjoint-coverage` cannot be read from a profile and are always `unknown`.
 
 This is an early warning for a host. It does not replace a contributor's own construction-time checks.
@@ -200,8 +215,12 @@ This is an early warning for a host. It does not replace a contributor's own con
 `computeGPUAnalysisSpacingStatistics(coordinates, options)` returns how locations are spread: extent
 (the smallest covering longitude arc for geographic data, west greater than east across the
 antimeridian), mean centre, standard distance, nearest-neighbour quartiles and upper fence, the
-k-distance curve and duplicate locations. Distances are metres for geographic coordinates. It is exact
-up to a sample limit and uses a hashed sample above it, reporting `sampled`.
+k-distance curve and duplicate locations. Distances are metres for geographic coordinates. Above
+the sample limit, the neighbor search uses a hashed sample and reports `sampled`. The extent,
+centre, spread and duplicate count still cover every accepted point. For planar input, the mean
+centre uses compensated summation when mixed signs cause severe cancellation. When a planar
+nearest-neighbor distance exceeds the numeric range, the profiler aggregates in scaled units so
+representable statistics are retained. The maximum can be `Infinity`.
 Its statistics include `invalidCount`. `computeGPUAnalysisSpacingStatisticsDetailed` retains
 accepted and invalid counts when all input is invalid or no rows were supplied.
 

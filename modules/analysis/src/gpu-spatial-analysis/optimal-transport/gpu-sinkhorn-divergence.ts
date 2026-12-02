@@ -24,6 +24,11 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/index';
 import {
+  captureConstructionFields,
+  captureWritableStatusFields,
+  type WritableStatusDestinations
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
   getStorageBindingElementLimit,
   validateCapacity,
   validateCommandNodeBudget,
@@ -79,6 +84,65 @@ export const GPU_SINKHORN_DIVERGENCE_MAXIMUM_GRID_SIDE = 2048;
 const FIXED_COMMAND_NODE_COUNT = 10;
 /** Command nodes of one iteration: two blurs, error tiles and merge, update, two blurs. */
 const ITERATION_COMMAND_NODE_COUNT = 7;
+
+const SINKHORN_STATUS_FIELDS = [
+  'converged',
+  'iterationLimitReached',
+  'iterationCount',
+  'invalidCount',
+  'approximation'
+] as const;
+
+/**
+ * Captures the declared destinations shared by the direct and named forms. A requested status
+ * field without a writer (own, inherited or getter-backed) throws before anything is captured.
+ * @internal
+ */
+export function captureSinkhornOutput<Value, StatusValue>(
+  id: string,
+  output: {
+    divergence: Value;
+    components?: Value;
+    marginalError?: Value;
+    status?: Partial<Record<(typeof SINKHORN_STATUS_FIELDS)[number], StatusValue>>;
+  },
+  destinations: WritableStatusDestinations = 'views'
+) {
+  const fields = captureConstructionFields(output, [
+    'divergence',
+    'components',
+    'marginalError',
+    'status'
+  ]);
+  return Object.freeze({
+    ...fields,
+    status: captureWritableStatusFields(
+      id,
+      fields.status ?? {},
+      SINKHORN_STATUS_FIELDS,
+      'output.status',
+      destinations
+    )
+  });
+}
+
+/** Captures static grid metadata for direct and named Sinkhorn construction. @internal */
+export function captureSinkhornGrid(grid: GPURasterMetadata): GPURasterMetadata {
+  const fields = captureConstructionFields(grid, [
+    'width',
+    'height',
+    'affine',
+    'pixelInterpretation',
+    'coordinateReferenceSystem',
+    'level',
+    'levelZeroOrigin'
+  ]);
+  return {
+    ...fields,
+    affine: [...fields.affine],
+    ...(fields.levelZeroOrigin && {levelZeroOrigin: [...fields.levelZeroOrigin]})
+  };
+}
 
 /** Caller-owned outputs of {@link GPUSinkhornDivergence}. */
 export type GPUSinkhornDivergenceOutput = {
@@ -209,12 +273,23 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
 
   constructor(props: GPUSinkhornDivergenceProps) {
-    this.id = props.id ?? 'sinkhorn-divergence';
+    const fields = captureConstructionFields(props, [
+      'id',
+      'spatialContext',
+      'grid',
+      'source',
+      'target',
+      'parameters',
+      'maximumIterations',
+      'transportRadius',
+      'output'
+    ]);
     props = {
-      ...props,
-      grid: {...props.grid},
-      output: {...props.output, status: {...props.output.status}}
+      ...fields,
+      grid: captureSinkhornGrid(fields.grid),
+      output: captureSinkhornOutput(fields.id ?? 'sinkhorn-divergence', fields.output)
     };
+    this.id = props.id ?? 'sinkhorn-divergence';
     this.props = props;
     this.output = props.output;
     const {id} = this;
@@ -407,13 +482,7 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
         'reduce the grid size'
       );
     const status = {...props.output.status};
-    for (const name of [
-      'converged',
-      'iterationLimitReached',
-      'iterationCount',
-      'invalidCount',
-      'approximation'
-    ] as const) {
+    for (const name of SINKHORN_STATUS_FIELDS) {
       status[name] ??= createTransientView(graph, `${id}-status-${name}`, 'uint32', 1);
     }
     const output = {

@@ -221,8 +221,38 @@ it('GPURectangleClip reports overflow when line or vertex capacity is exceeded',
   expect(pieceCount).toBe(39);
   expect(result['count'][0]).toBe(4);
   expect(result['requiredCount'][0]).toBe(pieceCount);
-  expect(result['lineOffsets'][4]).toBeLessThanOrEqual(16);
+  expect(result['lineOffsets']).toEqual([0, 2, 4, 6, 8]);
+  expect(result['vertexCount'][0]).toBe(8);
   fixture.destroy();
+});
+
+it('discards a wide line that only touches a rectangle corner', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const large = 2 ** 25;
+  const fixture = createFixture(
+    device,
+    [
+      [
+        [-large, -large / 2 + 2],
+        [large, large / 2 + 2]
+      ]
+    ],
+    'lines',
+    2,
+    1
+  );
+  try {
+    const result = await fixture.run(
+      getGPURectangleClipParameterValues({minX: -2, minY: -1, maxX: 0, maxY: 1})
+    );
+    expect(result['count']).toEqual([0]);
+    expect(result['requiredCount']).toEqual([0]);
+    expect(result['requiredVertexCount']).toEqual([0]);
+    expect(result['overflow']).toEqual([0]);
+  } finally {
+    fixture.destroy();
+  }
 });
 
 it('GPURectangleClip clips polygon rings like f64 Sutherland-Hodgman and matches Shapely areas', async () => {

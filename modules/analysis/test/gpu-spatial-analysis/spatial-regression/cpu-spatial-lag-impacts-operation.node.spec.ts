@@ -2,16 +2,28 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {expect, expectTypeOf, it} from 'vitest';
 import {
   computeSpatialLagImpactsOnCPU,
   CPUSpatialLagImpactsOperation,
   type CPUSpatialLagImpactsResult
 } from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-spatial-lag-impacts-operation';
+import {GPUSpatialLagImpacts} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-lag-impacts';
 import {
   GPUSpatialLagImpactsOperation,
   type SpatialLagImpactsOperationProps
 } from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-lag-impacts-operation';
+import {
+  getSpatialLagImpactsFromTraces,
+  getSpatialMultiplierTotalFromPowerSums,
+  getSpatialMultiplierTraceFromTraces
+} from '../../../src/gpu-spatial-analysis/spatial-regression/spatial-weights-traces-parameters';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
 import {
   constructRegressionOperationContributor,
   expectRegressionRowsClose
@@ -109,6 +121,166 @@ it('handles zero rho, negative rho, strict bounds and failed fits', () => {
       {...OPTIONS, maximumPower: 257}
     ).impacts[0]
   ).toBe(2);
+});
+
+const RING_OPTIONS = {
+  coefficientStride: 1,
+  firstPredictorIndex: 0,
+  rhoIndex: 1,
+  predictorCount: 1,
+  rowCount: 4,
+  maximumPower: 4
+};
+
+function runRingImpacts(
+  beta: number,
+  rho: number,
+  overrides: Partial<typeof RING_OPTIONS> & {infinityNorm?: number} = {}
+) {
+  const {infinityNorm = 1, ...options} = {...RING_OPTIONS, ...overrides};
+  const {rowCount} = options;
+  const input = {
+    coefficients: Float32Array.of(beta, rho),
+    powerTraces: Float32Array.from({length: options.maximumPower}, (_, power) =>
+      (power + 1) % rowCount === 0 ? rowCount : 0
+    ),
+    powerSums: new Float32Array(options.maximumPower).fill(rowCount),
+    infinityNorm: Float32Array.of(infinityNorm)
+  };
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const memory = createCPUGraphMemory();
+    const inputView = (name: string, values: Float32Array) => {
+      const view = createTransientView(graph, name, 'float32', values.length);
+      memory.write(view, values);
+      return view;
+    };
+    const impacts = createTransientView(graph, 'impacts', 'float32', 3);
+    const contributor = new GPUSpatialLagImpacts({
+      ...options,
+      coefficients: inputView('coefficients', input.coefficients),
+      traces: {
+        powerTraces: inputView('traces', input.powerTraces),
+        powerSums: inputView('sums', input.powerSums),
+        infinityNorm: inputView('norm', input.infinityNorm)
+      },
+      output: {impacts}
+    });
+    executeCommandNodesOnCPU(contributor.getCommandNodes(graph), memory);
+    const betaWord = input.coefficients[0];
+    const rhoWord = input.coefficients[1];
+    // bed78b077 computed the two float64 impacts independently, then subtracted.
+    const direct =
+      (betaWord *
+        getSpatialMultiplierTraceFromTraces(rhoWord, input.powerTraces, rowCount, infinityNorm)) /
+      rowCount;
+    const total =
+      (betaWord *
+        getSpatialMultiplierTotalFromPowerSums(rhoWord, input.powerSums, rowCount, infinityNorm)) /
+      rowCount;
+    return {
+      gpu: memory.readFloat32(impacts),
+      gpuWords: memory.readUint32(impacts),
+      cpu: computeSpatialLagImpactsOnCPU(input, options).impacts,
+      baseCPU: Float32Array.of(direct, total - direct, total)
+    };
+  } finally {
+    device.destroy();
+  }
+}
+
+it('keeps beta as the direct and total impacts at zero dependence even when beta * n overflows', () => {
+  const beta = 2 ** 126;
+  const {gpu, cpu} = runRingImpacts(beta, 0);
+  expect(Array.from(cpu)).toEqual([beta, 0, beta]);
+  expect(Array.from(gpu)).toEqual([beta, 0, beta]);
+});
+
+it('keeps finite impacts when only the total intermediate product overflows', () => {
+  const beta = 1.125 * 2 ** 125;
+  const {gpu, cpu} = runRingImpacts(beta, 0.5);
+  const expected = [1.0625 * beta, 0.875 * beta, 1.9375 * beta];
+  expect(Array.from(cpu)).toEqual(expected);
+  expect(Array.from(gpu)).toEqual(expected);
+});
+
+it('keeps the indirect impact finite when only the final total overflows', () => {
+  const beta = 1.5 * 2 ** 127;
+  const {gpu, cpu} = runRingImpacts(beta, 0.5);
+  expect(Array.from(cpu)).toEqual([1.0625 * beta, 0.875 * beta, Infinity]);
+  expect(gpu).toEqual(cpu);
+});
+
+it('recovers the same small indirect impact from the public trace helper', () => {
+  const rho = 2 ** -60;
+  const {gpu, cpu} = runRingImpacts(1, rho);
+  const result = getSpatialLagImpactsFromTraces(rho, 1, [0, 0, 0, 4], [4, 4, 4, 4], 4);
+  expect([result.direct, result.indirect, result.total]).toEqual(Array.from(cpu));
+  expect(gpu).toEqual(cpu);
+});
+
+it.each([26, 60])('preserves the indirect effect at rho = 2^-%i on a directed ring', exponent => {
+  const rho = 2 ** -exponent;
+  const {gpu, cpu} = runRingImpacts(1, rho);
+  expect.soft(Array.from(gpu)).toEqual([1, rho, 1]);
+  expect(Array.from(cpu)).toEqual([1, rho, 1]);
+});
+
+it.each([
+  {beta: 1, rho: Math.fround(2e-7), infinityNorm: 1},
+  {beta: 1, rho: Math.fround(1e-15), infinityNorm: 1},
+  {beta: 2 ** 100, rho: 2 ** -100, infinityNorm: 2 ** -60}
+])('recovers the one-power indirect effect for beta=$beta, rho=$rho, norm=$infinityNorm', ({
+  beta,
+  rho,
+  infinityNorm
+}) => {
+  // The first power on the directed ring has zero trace and mean row sum one after scaling.
+  const expected = Math.fround(beta * rho * infinityNorm);
+  const {gpu, cpu} = runRingImpacts(beta, rho, {maximumPower: 1, infinityNorm});
+  expectRegressionRowsClose(gpu.subarray(1, 2), [expected], 3e-6);
+  expectRegressionRowsClose(cpu.subarray(1, 2), [expected], 3e-6);
+});
+
+it('preserves the original float32 words for ordinary positive and negative dependence', () => {
+  // Captured from the original shader. Three rows make division sensitive to evaluation order.
+  const positive = runRingImpacts(1.234567, 0.31, {rowCount: 3});
+  expect(Array.from(positive.gpuWords)).toEqual([1067629432, 1057178670, 1071930767]);
+  const negative = runRingImpacts(-2.354531, -0.47, {rowCount: 3});
+  expect(Array.from(negative.gpuWords)).toEqual([3221687167, 1056012340, 3218192625]);
+  for (const {cpu, baseCPU} of [positive, negative]) {
+    expect(new Uint32Array(cpu.buffer)).toEqual(new Uint32Array(baseCPU.buffer));
+  }
+});
+
+it.each([
+  {
+    rowCount: 5,
+    rho: Math.fround(-0.9893),
+    gpuIndirect: 0xbc2d6ec0,
+    cpuIndirect: 0xbc2d6ecc,
+    total: 0x3f7d4a45
+  },
+  {
+    rowCount: 3,
+    rho: -1 + 2 ** -24,
+    gpuIndirect: 0xb3800000,
+    cpuIndirect: 0xb37fffff,
+    total: 0x3f7fffff
+  }
+])('keeps the base impact words on the $rowCount-row ring with two powers', ({
+  rowCount,
+  rho,
+  gpuIndirect,
+  cpuIndirect,
+  total
+}) => {
+  const {gpuWords, cpu, baseCPU} = runRingImpacts(1, rho, {rowCount, maximumPower: 2});
+  expect(Array.from(gpuWords)).toEqual([0x3f800000, gpuIndirect, total]);
+  const cpuWords = new Uint32Array(cpu.buffer);
+  expect(Array.from(cpuWords)).toEqual([0x3f800000, cpuIndirect, total]);
+  expect(cpuWords).toEqual(new Uint32Array(baseCPU.buffer));
 });
 
 it('rejects inconsistent arrays by argument name', () => {

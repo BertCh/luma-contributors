@@ -19,8 +19,8 @@ for (const flag of [0, 1]) {
         rig.graph,
         'sum-adapter',
         {
-          counts: rig.input(Uint32Array.of(2, 0), 'uint32'),
-          sumValues: rig.input(Float32Array.of(7, 0), 'float32'),
+          rowCount: rig.input(Uint32Array.of(2, 0), 'uint32'),
+          sum: rig.input(Float32Array.of(7, 0), 'float32'),
           status: {sumOverflow: rig.input(Uint32Array.of(flag), 'uint32')}
         },
         {values, mask}

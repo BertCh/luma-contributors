@@ -223,7 +223,7 @@ for (const name of ['complete', 'medians'] as const)
       expect(() =>
         addStraightLineCatchmentsRecipe(context.graph, {
           ...props,
-          output: {statistics: {means: context.view('float32', 2)}}
+          output: {statistics: {mean: context.view('float32', 2)}}
         })
       ).not.toThrow();
     } finally {
@@ -249,13 +249,13 @@ it.each([
       expect(result.outputs.extensiveWeights.status.count).toBe(count);
     } else {
       const means = context.view('float32', 2);
-      const statistics = runInNewContext('Object.create({})') as {means?: typeof means};
-      Object.defineProperty(Object.getPrototypeOf(statistics), 'means', {value: means});
+      const statistics = runInNewContext('Object.create({})') as {mean?: typeof means};
+      Object.defineProperty(Object.getPrototypeOf(statistics), 'mean', {value: means});
       const result = addStraightLineCatchmentsRecipe(context.graph, {
         ...destinationFixtures.addStraightLineCatchmentsRecipe(context),
         output: {statistics}
       });
-      expect(result.outputs.statistics.means).toBe(means);
+      expect(result.outputs.statistics.mean).toBe(means);
     }
   } finally {
     context.destroy();
@@ -926,7 +926,7 @@ it('W5-15 catchments rejects unsupported moments/dictionaries before allocation 
       'sourceZoneIds',
       'denseZoneRows'
     ]) {
-      const statistics = {sums: context.view('float32', 2), [name]: context.view('float32', 2)};
+      const statistics = {sum: context.view('float32', 2), [name]: context.view('float32', 2)};
       const allocate = vi.spyOn(context.graph, 'createTransientBuffer');
       expect(() =>
         addStraightLineCatchmentsRecipe(context.graph, {
@@ -941,26 +941,19 @@ it('W5-15 catchments rejects unsupported moments/dictionaries before allocation 
         addStraightLineCatchmentsRecipe(context.graph, {
           ...props,
           id: `unsupported-${name}`,
-          output: {statistics: {sums: statistics.sums}}
+          output: {statistics: {sum: statistics.sum}}
         })
       ).not.toThrow();
     }
     const columns = {
-      cellCounts: context.view('uint32', 2),
-      valueCounts: context.view('uint32', 2),
-      sums: context.view('float32', 2),
-      means: context.view('float32', 2),
-      minimums: context.view('float32', 2),
-      maximums: context.view('float32', 2)
+      cellCount: context.view('uint32', 2),
+      validCount: context.view('uint32', 2),
+      sum: context.view('float32', 2),
+      mean: context.view('float32', 2),
+      minimum: context.view('float32', 2),
+      maximum: context.view('float32', 2)
     };
-    for (const name of [
-      'cellCounts',
-      'valueCounts',
-      'sums',
-      'means',
-      'minimums',
-      'maximums'
-    ] as const) {
+    for (const name of ['cellCount', 'validCount', 'sum', 'mean', 'minimum', 'maximum'] as const) {
       const result = addStraightLineCatchmentsRecipe(context.graph, {
         ...props,
         id: `partial-${name}`,
@@ -979,12 +972,12 @@ it('catchments rejects conflicting overflow aliases and unsupported incomplete d
     const props = destinationFixtures.addStraightLineCatchmentsRecipe(context);
     const overflow = context.view('uint32', 1);
     const statistics = {
-      cellCounts: context.view('uint32', 2),
-      valueCounts: context.view('uint32', 2),
-      sums: context.view('float32', 2),
-      means: context.view('float32', 2),
-      minimums: context.view('float32', 2),
-      maximums: context.view('float32', 2),
+      cellCount: context.view('uint32', 2),
+      validCount: context.view('uint32', 2),
+      sum: context.view('float32', 2),
+      mean: context.view('float32', 2),
+      minimum: context.view('float32', 2),
+      maximum: context.view('float32', 2),
       status: {overflow: context.view('uint32', 1)}
     };
     expect(() =>

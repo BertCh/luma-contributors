@@ -340,7 +340,7 @@ it('UGE-01 named point polygon outputs publish row and ID separately and both po
   }
 });
 
-it('UGE-06 named radius-only selection retains the distance input key and inclusive result', async () => {
+it('UGE-06 named radius-only selection includes a feature at the radius', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const operation = createBufferSelectionOperation({

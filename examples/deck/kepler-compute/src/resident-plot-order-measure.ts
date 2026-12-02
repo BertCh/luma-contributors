@@ -260,16 +260,16 @@ ${
               values: packedValues.view,
               statistics: ['count', props.operation === 'median' ? 'median' : 'standardDeviation'],
               output: {
-                counts: columnCounts.view,
+                validCount: columnCounts.view,
                 ...(props.operation === 'median'
-                  ? {medians: statistic.view}
-                  : {standardDeviations: statistic.view})
+                  ? {median: statistic.view}
+                  : {standardDeviation: statistic.view})
               }
             }
           ],
           output: {
             keys: outputKeys.view,
-            counts: outputCounts.view,
+            rowCount: outputCounts.view,
             status: {count: statusCount.view, overflow: statusOverflow.view}
           }
         })

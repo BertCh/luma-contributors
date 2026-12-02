@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateTrajectoryTimeColumns} from '../trajectory-analysis/trajectory-common';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {
   validateCapacity,
@@ -22,7 +23,7 @@ import {joinTimeWords} from '../../dataframe-analysis/time-window-filter/time-wo
 import {GPU_TRAJECTORY_RESTRICTION_STATUS as FLAGS} from './gpu-trajectory-restriction';
 import {
   GPUTrajectoryRestrictionOperation,
-  validateRestrictionInputNames,
+  snapshotRestrictionOperationProps,
   type TrajectoryRestrictionOperationProps
 } from './gpu-trajectory-restriction-operation';
 
@@ -36,9 +37,6 @@ export type CPUTrajectoryRestrictionInput = {
   parameters: Float32Array;
   pairs?: {first: Uint32Array; second: Uint32Array; count?: Uint32Array};
 };
-
-/** Packed positions, timestamps and track offsets for the CPU restriction form. */
-export type CPUTrajectoryRestrictionGraphInput = CPUTrajectoryRestrictionInput;
 
 /** Output capacities and compile-time predicate choices. GPU scratch and shader caps are absent. */
 export type CPUTrajectoryRestrictionOptions = Pick<
@@ -180,7 +178,7 @@ export function computeTrajectoryRestrictionOnCPU(
   options: CPUTrajectoryRestrictionOptions = {}
 ): CPUTrajectoryRestrictionResult {
   const id = 'trajectory-restriction';
-  validateRestrictionInputNames(id, input);
+  validateTrajectoryTimeColumns(id, input);
   const {positions, parameters, pairs, timestamps, trackOffsets} = input;
   const pairwise = pairs !== undefined || options.pairwiseTracks !== undefined;
   validateOptions(id, options, pairwise);
@@ -791,7 +789,8 @@ export function computeTrajectoryRestrictionOnCPU(
 
 /** CPU graph twin; removes GPU scratch caps and retains every output layout and selected capacity. */
 export class CPUTrajectoryRestrictionOperation extends GPUCPUOperation {
-  constructor(props: TrajectoryRestrictionOperationProps) {
+  constructor(input: TrajectoryRestrictionOperationProps) {
+    const props = snapshotRestrictionOperationProps(input);
     const id = props.id ?? 'trajectory-restriction';
     const pairwise = props.pairs !== undefined || props.pairwiseTracks !== undefined;
     validateOptions(id, props, pairwise);
@@ -853,10 +852,10 @@ export class CPUTrajectoryRestrictionOperation extends GPUCPUOperation {
       ),
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'sourcePositions', 'float32x2');
-        const offsets = getCPUOperationUint32Rows(id, inputs, 'offsets');
+        const trackOffsets = getCPUOperationUint32Rows(id, inputs, 'trackOffsets');
         if (positions.length !== props.rowCount * 2)
           throw new Error(`${id} positions must match rowCount`);
-        if (offsets.length !== props.trackCount + 1)
+        if (trackOffsets.length !== props.trackCount + 1)
           throw new Error(`${id} trackOffsets must match trackCount`);
         const pairs = props.pairs
           ? {
@@ -873,12 +872,12 @@ export class CPUTrajectoryRestrictionOperation extends GPUCPUOperation {
         const result = computeTrajectoryRestrictionOnCPU(
           {
             positions,
-            trackOffsets: offsets,
+            trackOffsets,
             pairs,
             timestamps:
               props.timestampFormat === 'uint32x2'
-                ? getCPUOperationUint32Rows(id, inputs, 'times', 'uint32x2')
-                : getCPUOperationFloat32Rows(id, inputs, 'times'),
+                ? getCPUOperationUint32Rows(id, inputs, 'timestamps', 'uint32x2')
+                : getCPUOperationFloat32Rows(id, inputs, 'timestamps'),
             timeOrigin:
               props.timeOrigin !== undefined
                 ? getCPUOperationUint32Rows(id, inputs, 'timeOrigin')

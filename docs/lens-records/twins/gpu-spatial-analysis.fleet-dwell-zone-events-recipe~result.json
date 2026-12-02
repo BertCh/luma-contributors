@@ -4,7 +4,7 @@
   "rung": "result",
   "size": "full",
   "example": {
-    "code": "// Planar UTM 18N metres, seconds: dwell inside each of 13 anchorage polygons.\nconst dwell = addFleetDwellZoneEventsRecipe(graph, {\n  trajectories: {kind: 'trajectories', ...tracks},\n  zones: {kind: 'polygons', ...zones},\n  candidateCapacity: 1 << 17,\n  trackEventCapacity,\n  output: {table: {counts: zoneVisits, sumValues: zoneDwell}}\n});\n// Draw the anchorages coloured by total dwell seconds; zoneVisits counts visiting tracks.\nconst {sumValues} = dwell.table;",
+    "code": "// Planar UTM 18N metres, seconds: dwell inside each of 13 anchorage polygons.\nconst dwell = addFleetDwellZoneEventsRecipe(graph, {\n  trajectories: {kind: 'trajectories', ...tracks},\n  zones: {kind: 'polygons', ...zones},\n  candidateCapacity: 1 << 17,\n  trackEventCapacity,\n  output: {table: {rowCount: zoneVisits, sum: zoneDwell}}\n});\n// Draw the anchorages coloured by total dwell seconds; zoneVisits counts visiting tracks.\nconst {sum} = dwell.table;",
     "language": "ts",
     "lineCount": 10
   },
@@ -35,12 +35,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:23.952Z",
-    "runId": "run-85a234c5",
+    "date": "2026-12-02T09:40:05.970Z",
+    "runId": "run-dfc87061",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-85a234c5",
+    "runId": "run-dfc87061",
     "rung": "result",
     "bindings": {},
     "clauses": [],

@@ -45,7 +45,9 @@ export function createGWRBatchMergeFixture<Parameters>(
   const firstGroup = select('batch-0-merge-partial-groups');
   const partial = firstGroup.resources!.filter(resource => 'buffer' in resource)[0]
     .buffer as GraphDataView;
-  const cursorSlot = contributor.batchRunCount * 4097 * 5;
+  // Partial layout per tile: count, P deviation sums, P squared sums, P unit modes (P = 2).
+  const partialStride = 7;
+  const cursorSlot = contributor.batchRunCount * 4097 * partialStride;
   const nodes = [select('batch-reset')];
   for (let batch = 0; batch < 2; batch++) {
     nodes.push(
@@ -61,11 +63,14 @@ export function createGWRBatchMergeFixture<Parameters>(
   if (run == 33u) { amplitude = 5.0; }
   let count = select(1.0, 0.0, tile == 4096u);
   let deviation = select(-amplitude, amplitude, (tile & 1u) == 1u) * count;
-  let base = partialOffset + index * 5u;
+  let base = partialOffset + index * ${partialStride}u;
   partial[base] = count;
   partial[base + 1u] = deviation; partial[base + 2u] = 2.0 * deviation;
   partial[base + 3u] = amplitude * amplitude * count;
-  partial[base + 4u] = 4.0 * amplitude * amplitude * count;`
+  partial[base + 4u] = 4.0 * amplitude * amplitude * count;
+  // Native units (SPREAD_NATIVE = 3) for populated tiles; empty tiles leave the mode unset.
+  let mode = select(0.0, 3.0, count > 0.0);
+  partial[base + 5u] = mode; partial[base + 6u] = mode;`
       }),
       select(`batch-${batch}-merge-partial-groups`),
       select(`batch-${batch}-merge`),

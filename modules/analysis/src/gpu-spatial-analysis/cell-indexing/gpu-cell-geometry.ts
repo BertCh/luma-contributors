@@ -48,10 +48,8 @@ const OPERATION = 'GPUCellGeometry';
 export type GPUCellGeometryFamily = GPUCellIndexFamily | 'a5';
 
 /**
- * Boundary vertices each family produces: 4 for the rectangular families (Quadbin, quadkey,
- * geohash, S2), 6 for H3 hexagons and 5 for A5 pentagons. H3 cells that cross an icosahedron edge
- * and pentagons have up to 10 vertices: use `maximumVertexCount: 10` for H3 to keep them all
- * (see {@link GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT}); the 6 here is the hexagon minimum.
+ * Minimum accepted boundary stride by family: 4 for Quadbin, quadkey, geohash and S2, 6 for
+ * H3, and 5 for A5. The default H3 stride is {@link GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT}.
  */
 export const GPU_CELL_GEOMETRY_VERTEX_COUNTS: Readonly<Record<GPUCellGeometryFamily, number>> = {
   quadbin: 4,
@@ -62,7 +60,7 @@ export const GPU_CELL_GEOMETRY_VERTEX_COUNTS: Readonly<Record<GPUCellGeometryFam
   a5: 5
 };
 
-/** Most boundary vertices an H3 cell has (distortion vertices included): use as `maximumVertexCount`. */
+/** Default H3 boundary stride, large enough to store every vertex, including distortion vertices. */
 export const GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT = 10;
 
 /** Largest accepted `maximumVertexCount`. */
@@ -87,9 +85,9 @@ export type GPUCellGeometryOutput = {
    */
   boundaries?: GraphDataView<'float32x2'> | GraphVectorView<'float32x2'>;
   /**
-   * One vertex count per cell: `GPU_CELL_GEOMETRY_VERTEX_COUNTS[family]`, or `0` for invalid
-   * cells. H3 counts follow h3-js `cellToBoundary` (6, 5 for Class II pentagons, up to 10 with
-   * distortion vertices) and are clamped to `maximumVertexCount`. Requires `boundaries`.
+   * Number of stored vertices per cell, or `0` for invalid cells. H3 counts follow h3-js
+   * `cellToBoundary` up to the configured stride, which clips vertices when it is smaller
+   * than the full boundary. Requires `boundaries`.
    */
   vertexCounts?: GraphDataView<'uint32'> | GraphVectorView<'uint32'>;
   /**
@@ -118,8 +116,8 @@ export type GPUCellGeometryProps = {
   wordOrder?: GPUCellWordOrder;
   /**
    * Fixed boundary stride per cell, at least `GPU_CELL_GEOMETRY_VERTEX_COUNTS[family]` and at most
-   * 16. Defaults to the family's vertex count. Required to be consistent with `output.boundaries`.
-   * H3 cells have up to 10 vertices; a smaller stride truncates them (the count is clamped).
+   * 16. Defaults to 10 for H3 and the minimum stride for other families. Allocate
+   * `output.boundaries` with this stride. An explicitly smaller H3 stride clips the boundary.
    */
   maximumVertexCount?: number;
   /** Caller-owned outputs; at least one of `centers` and `boundaries`. */
@@ -145,7 +143,7 @@ export type GPUCellGeometryProps = {
  * - H3 boundaries use a WGSL port of H3's `_faceIjkToCellBoundary` and
  *   `_faceIjkPentToCellBoundary` ({@link H3_BOUNDARY_WGSL}): every valid cell gets a boundary
  *   (hexagons, pentagons, cells across icosahedron edges, with the extra edge-crossing vertices)
- *   in h3-js `cellToBoundary` order, up to 10 vertices. Set `maximumVertexCount: 10` to keep them.
+ *   in h3-js `cellToBoundary` order, up to 10 vertices. The default stride holds all of them.
  * - A5 boundaries have five vertices (three at resolution 1), in the order of the dggs decoder.
  * - Invalid keys (including the zero key): center `NaN`, vertex count 0, boundary rows zero, and
  *   0 in the optional `output.validity` (1 for a valid cell). Published `GPUDGGSCellProjection`
@@ -211,7 +209,9 @@ export class GPUCellGeometry implements GPUCommandNodeProducer {
       "wordOrder must be 'little-endian' or 'high-low'"
     );
     const required = GPU_CELL_GEOMETRY_VERTEX_COUNTS[props.family];
-    this.maximumVertexCount = props.maximumVertexCount ?? required;
+    this.maximumVertexCount =
+      props.maximumVertexCount ??
+      (props.family === 'h3' ? GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT : required);
     validateCapacity(
       id,
       'maximumVertexCount',

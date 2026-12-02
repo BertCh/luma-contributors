@@ -30,7 +30,7 @@ cells with friction `[1,3,1]` give `[0,20,40]`.
   `'geographic'`, see `GPURasterCellSizeMode`).
 - **`parameters` in, `output` out.** The packed per-frame view is `parameters` (a second view of
   another format is `uint32Parameters`). Outputs live in one `output` bag; the validity output is
-  `output.outputValidity` (a `validity` prop is always an input mask) and one-row status words are
+  `output.validity`, a raster band carries its input mask in `band.validity`, and one-row status words are
   in `output.status` (`converged`, `iterationCount`, `overflow`). `makeGPURasterBand(view, grid)`
   turns one contributor's output view into the next contributor's input band.
 - **Compile-time limits say so.** Values that size kernels are named `maximum*`

@@ -15,6 +15,8 @@ export type EntryPointOperatorDetail = {
   /** Repository-relative documentation page. */
   documentation: string;
   dimensionality?: GPUSpatialAnalysisOperator['dimensionality'];
+  /** Override the family's browsing models when the operator accepts a narrower set. */
+  coordinateModels?: GPUSpatialAnalysisOperator['coordinateModels'];
   cardinality?: GPUSpatialAnalysisOperator['cardinality'];
   /** Audited public scalar status fields; omitted means unknown. */
   status?: GPUSpatialAnalysisOperator['status'];
@@ -322,6 +324,9 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     dimensionality: 'topology'
   },
   addFacilityScenarioRecipe: {
+    // Both inputs publish demand-summary invalidCount; matrix input also forwards routing
+    // converged and publishes outputs.complete for accessibility and coverage totals.
+    status: ['invalidCount', 'converged', 'complete'],
     package: `${PACKAGE}/gpu-network`,
     summary: 'Evaluate one live facility scenario against a reusable matrix.',
     tests: 'modules/analysis/test/geospatial-expansion/recipe-review.node.spec.ts',
@@ -1033,7 +1038,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPURasterZonalStatistics: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
-      'Computes per-zone count, sum, mean, minimum, and maximum of a raster band, where zones are a pre-rasterized uint32 ID grid, optionally mapped through a sparse zone dictionary.',
+      'Reduces a raster band by zone to cellCount, validCount, sum, mean, minimum, maximum and optional dispersion columns. Uses pre-rasterized uint32 zone IDs with an optional sparse dictionary.',
     tests:
       'modules/analysis/test/gpu-raster/raster-zonal-statistics/gpu-raster-zonal-statistics.spec.ts',
     documentation: 'docs/api/gpu-raster/operations-analysis.md',
@@ -1557,7 +1562,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUTemporalReduction: {
     package: `${PACKAGE}/dataframe-analysis`,
     summary:
-      'Reduces timestamped rows into per-(cell, coarse time bucket) minimum, maximum, first, last, and count.',
+      'Reduces timestamped rows into per-(cell, coarse time bucket) minimum, maximum, first, last, and validCount.',
     tests: 'modules/analysis/test/gpu-dataframe/temporal-reduction/gpu-temporal-reduction.spec.ts',
     documentation: 'docs/api/gpu-dataframe-analysis.md',
     dimensionality: '2d+time'
@@ -1598,7 +1603,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUValueCube: {
     package: `${PACKAGE}/dataframe-analysis`,
     summary:
-      'Dense cell by period cube of count, exact fixed-point sum and mean of a value column, in the cell-major layout of the hot spot cube.',
+      'Dense cell by period cube of validCount, sum and mean of a value column, in the cell-major layout of the hot spot cube.',
     tests: 'modules/analysis/test/gpu-dataframe/value-cube/gpu-value-cube.spec.ts',
     documentation: 'docs/api/gpu-dataframe-analysis.md',
     dimensionality: '2d+time'
@@ -2192,6 +2197,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   },
   GPUDatumGridTransform: {
     package: `${PACKAGE}/geospatial-analysis`,
+    coordinateModels: ['ellipsoidal', 'planar'],
     summary: 'GPU-resident bilinear datum shift with ordered grids and bounded inverse iteration.',
     tests:
       'modules/analysis/test/gpu-spatial-analysis/global-coordinates/global-coordinates.spec.ts',
@@ -2200,6 +2206,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   },
   GPUPointBuffer: {
     package: `${PACKAGE}/geospatial-analysis`,
+    coordinateModels: ['planar', 'spherical'],
     summary: 'Generates inscribed circle vertices around points.',
     tests: 'modules/analysis/test/gpu-geometry/gpu-point-buffer.spec.ts',
     documentation: 'docs/api/geospatial.md',

@@ -181,10 +181,10 @@ export default defineScene<GridAlignmentOptions>({
       label: 'Bilinear nodata policy',
       group: 'Reprojection',
       apply: 'param',
-      default: 'strict',
+      default: 'propagate',
       help: 'Strict invalidates a pixel if a contributing neighbor is missing. Renormalize rescales weights over valid neighbors. Nearest has no multi-cell support, so these policies coincide.',
       options: [
-        {value: 'strict', label: 'Strict support'},
+        {value: 'propagate', label: 'Strict support'},
         {value: 'renormalize', label: 'Renormalize valid neighbors'}
       ]
     }
@@ -279,7 +279,7 @@ export default defineScene<GridAlignmentOptions>({
         product: 'reprojected',
         reprojectDate: 'after',
         method: 'bilinear',
-        noDataPolicy: 'strict'
+        noDataPolicy: 'propagate'
       },
       controls: ['product', 'reprojectDate', 'method'],
       readouts: ['reprojectionSupport', 'supportChart']

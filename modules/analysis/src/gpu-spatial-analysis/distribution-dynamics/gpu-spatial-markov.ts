@@ -23,8 +23,10 @@ import {
   getGraphOutputViews
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUSpatialLag} from '../spatial-weights/gpu-spatial-lag';
+import {validateWeightsOverflowEvidence} from '../spatial-weights/spatial-weights-loss';
 import {createSpatialWeightsSuppressionNodes} from '../spatial-weights/spatial-weights-suppression';
 import {
+  getGPUSpatialWeightsViews,
   type GPUSpatialWeights,
   validateGPUSpatialWeights
 } from '../spatial-weights/spatial-weights';
@@ -48,7 +50,10 @@ import {validateMarkovClassBreakScratch} from './markov-binding-preflight';
 import {validateSpatialOutputViews} from '../spatial-clustering/spatial-output-validation';
 import {getGPUSpatialWeightsLossViews} from '../spatial-weights/gpu-chunked-spatial-weights';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {GPU_TRANSITION_HOMOGENEITY_LENGTH} from './gpu-transition-diagnostics';
 
 /** Caller-owned outputs of {@link GPUSpatialMarkov}. */
@@ -156,7 +161,11 @@ function snapshotSpatialMarkovProps(inputProps: GPUSpatialMarkovProps) {
     lagMethods: construction.lagMethods ? [...construction.lagMethods] : undefined,
     output: {
       ...output,
-      status: output.status ? captureConstructionFields(output.status, ['converged']) : undefined
+      status: output.status
+        ? captureWritableStatusFields(construction.id ?? 'spatial-markov', output.status, [
+            'converged'
+          ])
+        : undefined
     }
   };
 }
@@ -212,6 +221,7 @@ export class GPUSpatialMarkov implements GPUCommandNodeProducer {
     this.id = id;
     this.props = props;
     this.rowCount = validateGPUSpatialWeights(id, props.weights);
+    validateWeightsOverflowEvidence(id, props.weights);
     const total = this.rowCount * props.periodCount;
     validateTransitionMatrixSettings(
       id,
@@ -253,18 +263,15 @@ export class GPUSpatialMarkov implements GPUCommandNodeProducer {
       props.maximumLagClassCount,
       props.minimumTransitions
     );
-    const outputs = getGraphOutputViews({
-      ...props.output,
-      status: {converged: props.output.status?.converged}
-    });
+    const outputs = getGraphOutputViews(props.output);
     validateGraphOutputsDisjointFromInputs(id, outputs, [
       props.values,
       props.classes,
       props.lagParameters,
       props.mask,
-      props.weights.offsets,
-      props.weights.neighbors,
-      props.weights.weights,
+      ...getGPUSpatialWeightsViews(props.weights),
+      ...Object.values(props.weights.status ?? {}),
+      // The loss-only collector also rejects completeness certificates at construction.
       ...getGPUSpatialWeightsLossViews(props.weights)
     ]);
     validateSpatialOutputViews(
@@ -323,6 +330,7 @@ export class GPUSpatialMarkov implements GPUCommandNodeProducer {
       information: props.weights.information,
       status: props.weights.status
     };
+    const weightsStatus = weights.status ?? {};
     validateGraphViewsBelongToGraph(id, graph, [
       props.values,
       props.classes,
@@ -331,7 +339,7 @@ export class GPUSpatialMarkov implements GPUCommandNodeProducer {
       weights.offsets,
       weights.neighbors,
       weights.weights,
-      ...getGPUSpatialWeightsLossViews(weights),
+      ...Object.values(weightsStatus),
       output.counts,
       output.probabilities,
       output.rowTotals,
@@ -355,7 +363,7 @@ export class GPUSpatialMarkov implements GPUCommandNodeProducer {
       neighbors: weights.neighbors,
       weights: weights.weights,
       ...Object.fromEntries(
-        getGPUSpatialWeightsLossViews(weights).map((view, index) => [`weights loss ${index}`, view])
+        Object.entries(weightsStatus).map(([name, view]) => [`weights.status.${name}`, view])
       ),
       ...Object.fromEntries(
         getGraphOutputViews({...output, status: {converged: output.status?.converged}}).map(

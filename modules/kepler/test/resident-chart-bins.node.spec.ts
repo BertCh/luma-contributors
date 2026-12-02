@@ -107,7 +107,11 @@ test('category planning retains native owned-filter exclusions and rejects unbou
     }
   });
   expect(
-    planResidentChart({...chart, crossFilter: {enabled: false}}, 'source', fields)
+    planResidentChart(
+      {...chart, crossFilter: {enabled: false, filterId: 'owned', fieldNames: {}, value: {}}},
+      'source',
+      fields
+    )
   ).toMatchObject({supported: true, plan: {excludedCpuFilterIds: [], excludedGpuFieldNames: []}});
   expect(
     planResidentChart(chart, 'source', [{...fields[0], categoryCount: 262_145}, fields[1]])
@@ -117,7 +121,7 @@ test('category planning retains native owned-filter exclusions and rejects unbou
   ).toMatchObject({supported: true, plan: {topGroups: {limit: 999}, categoryCount: 1001}});
   expect(
     planResidentChart(
-      {...chart, groupBy: {field: {name: 'category', type: 'string'}}},
+      {...chart, groupBy: {field: {name: 'category', type: 'string'}, aggregation: null}},
       'source',
       fields
     )

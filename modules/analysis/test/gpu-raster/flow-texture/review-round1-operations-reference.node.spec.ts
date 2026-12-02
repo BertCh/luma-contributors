@@ -25,7 +25,7 @@ it.each([
   const reads: string[] = [];
   let submitted = false;
   type View = {storage: ReadbackStorage};
-  type Selection = {means: View; populationVariances: View; status: {incomplete: View}};
+  type Selection = {mean: View; populationVariance: View; status: {incomplete: View}};
   let selection: Selection;
   class ReadbackStorage {
     words: Float32Array | Uint32Array;
@@ -75,8 +75,8 @@ it.each([
     incompleteReadback: Uint32Array.of(0),
     meanReadback: Float32Array.of(99),
     incomplete: createLegacyView(),
-    means: createLegacyView(),
-    populationVariances: createLegacyView(),
+    mean: createLegacyView(),
+    populationVariance: createLegacyView(),
     publishZoneStatistics: (result: unknown) => publications.push(result),
     graph: {
       add(contributor: {props: {output: Selection}}) {
@@ -87,8 +87,8 @@ it.each([
           encode() {
             selection.status.incomplete.storage.words[0] = loss;
             // Literal fixture: completed zone mean 7, population variance .75.
-            selection.means.storage.words[0] = 7;
-            selection.populationVariances.storage.words[0] = 0.75;
+            selection.mean.storage.words[0] = 7;
+            selection.populationVariance.storage.words[0] = 0.75;
           }
         };
       }
@@ -107,7 +107,7 @@ it.each([
     bindings
   );
   expect(publications).toEqual(
-    loss ? [null] : [{means: Float32Array.of(7), populationVariances: Float32Array.of(0.75)}]
+    loss ? [null] : [{mean: Float32Array.of(7), populationVariance: Float32Array.of(0.75)}]
   );
   expect(reads).toEqual(
     loss ? ['zone-incomplete'] : ['zone-incomplete', 'zone-means', 'zone-population-variances']

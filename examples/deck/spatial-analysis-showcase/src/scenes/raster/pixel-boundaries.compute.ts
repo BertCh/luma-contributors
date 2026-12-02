@@ -216,10 +216,25 @@ export async function createPixelBoundaries(
     overflow: resources.createBuffer('coverage-overflow', 4),
     zoneValidity: resources.createBuffer('coverage-zone-validity', ZONE_COUNT * 4)
   };
-  const distributions = {} as Record<string, Record<string, Record<string, Buffer>>>;
+  const distributionResourceNames = {
+    mean: 'means',
+    populationVariance: 'populationVariances',
+    sampleVariance: 'sampleVariances',
+    effectiveSampleSizes: 'effectiveSampleSizes',
+    weightSum: 'weightSums',
+    squaredWeightSum: 'squaredWeightSums',
+    coveredArea: 'coveredArea',
+    validArea: 'validArea',
+    quantiles: 'quantiles',
+    quantileValidity: 'quantileValidity',
+    validity: 'validity',
+    status: 'status'
+  } satisfies Record<keyof GPURasterFractionalZonalDistributionProps['output'], string>;
+  type DistributionBuffers = Record<keyof typeof distributionResourceNames, Buffer>;
+  const distributions: Record<string, Record<string, DistributionBuffers>> = {};
   const quantityStatistics: Record<
     string,
-    {totals: Buffer; means: Buffer; coveredArea: Buffer; validArea: Buffer; validity: Buffer}
+    {totals: Buffer; mean: Buffer; coveredArea: Buffer; validArea: Buffer; validity: Buffer}
   > = {};
   const categories = {} as Record<string, Record<string, Buffer>>;
   const probabilities = resources.createBuffer(
@@ -230,29 +245,16 @@ export async function createPixelBoundaries(
     distributions[date] = {};
     for (const method of ['exactextract', 'inverse-cdf'] as const)
       distributions[date][method] = Object.fromEntries(
-        [
-          'means',
-          'populationVariances',
-          'sampleVariances',
-          'effectiveSampleSizes',
-          'weightSums',
-          'squaredWeightSums',
-          'coveredArea',
-          'validArea',
-          'quantiles',
-          'quantileValidity',
-          'validity',
-          'status'
-        ].map(name => [
+        Object.entries(distributionResourceNames).map(([name, resourceName]) => [
           name,
           resources.createBuffer(
-            `distribution-${date}-${method}-${name}`,
+            `distribution-${date}-${method}-${resourceName}`,
             (name === 'quantiles' || name === 'quantileValidity'
               ? ZONE_COUNT * QUANTILE_COUNT
               : ZONE_COUNT) * 4
           )
         ])
-      );
+      ) as DistributionBuffers;
     categories[date] = Object.fromEntries(
       [
         'coverageSums',
@@ -386,7 +388,7 @@ export async function createPixelBoundaries(
       const identifier = `${date}-${quantity}`;
       const output = {
         totals: resources.createBuffer(`quantity-${identifier}-totals`, ZONE_COUNT * 4),
-        means: resources.createBuffer(`quantity-${identifier}-means`, ZONE_COUNT * 4),
+        mean: resources.createBuffer(`quantity-${identifier}-means`, ZONE_COUNT * 4),
         coveredArea: resources.createBuffer(`quantity-${identifier}-covered`, ZONE_COUNT * 4),
         validArea: resources.createBuffer(`quantity-${identifier}-observed`, ZONE_COUNT * 4),
         validity: resources.createBuffer(`quantity-${identifier}-validity`, ZONE_COUNT * 4)
@@ -409,7 +411,7 @@ export async function createPixelBoundaries(
                 },
           output: {
             totals: view(`quantity-${identifier}-totals`, output.totals, 'float32', ZONE_COUNT),
-            means: view(`quantity-${identifier}-means`, output.means, 'float32', ZONE_COUNT),
+            mean: view(`quantity-${identifier}-means`, output.mean, 'float32', ZONE_COUNT),
             coveredArea: view(
               `quantity-${identifier}-covered`,
               output.coveredArea,
@@ -430,21 +432,21 @@ export async function createPixelBoundaries(
     for (const method of ['exactextract', 'inverse-cdf'] as const) {
       const outputBuffers = distributions[date][method];
       const distributionViews: GPURasterFractionalZonalDistributionProps['output'] = {
-        means: view(
+        mean: view(
           `distribution-${date}-${method}-means`,
-          outputBuffers.means,
+          outputBuffers.mean,
           'float32',
           ZONE_COUNT
         ),
-        populationVariances: view(
+        populationVariance: view(
           `distribution-${date}-${method}-populationVariances`,
-          outputBuffers.populationVariances,
+          outputBuffers.populationVariance,
           'float32',
           ZONE_COUNT
         ),
-        sampleVariances: view(
+        sampleVariance: view(
           `distribution-${date}-${method}-sampleVariances`,
-          outputBuffers.sampleVariances,
+          outputBuffers.sampleVariance,
           'float32',
           ZONE_COUNT
         ),
@@ -454,15 +456,15 @@ export async function createPixelBoundaries(
           'float32',
           ZONE_COUNT
         ),
-        weightSums: view(
+        weightSum: view(
           `distribution-${date}-${method}-weightSums`,
-          outputBuffers.weightSums,
+          outputBuffers.weightSum,
           'float32',
           ZONE_COUNT
         ),
-        squaredWeightSums: view(
+        squaredWeightSum: view(
           `distribution-${date}-${method}-squaredWeightSums`,
-          outputBuffers.squaredWeightSums,
+          outputBuffers.squaredWeightSum,
           'float32',
           ZONE_COUNT
         ),
@@ -897,11 +899,11 @@ export async function createPixelBoundaries(
       (['exactextract', 'inverse-cdf'] as const).flatMap(method => {
         const output = distributions[date][method];
         return [
-          {buffer: output.means, size: ZONE_COUNT * 4},
-          {buffer: output.populationVariances, size: ZONE_COUNT * 4},
-          {buffer: output.sampleVariances, size: ZONE_COUNT * 4},
+          {buffer: output.mean, size: ZONE_COUNT * 4},
+          {buffer: output.populationVariance, size: ZONE_COUNT * 4},
+          {buffer: output.sampleVariance, size: ZONE_COUNT * 4},
           {buffer: output.effectiveSampleSizes, size: ZONE_COUNT * 4},
-          {buffer: output.weightSums, size: ZONE_COUNT * 4},
+          {buffer: output.weightSum, size: ZONE_COUNT * 4},
           {buffer: output.validArea, size: ZONE_COUNT * 4},
           {buffer: output.coveredArea, size: ZONE_COUNT * 4},
           {buffer: output.quantiles, size: ZONE_COUNT * QUANTILE_COUNT * 4},
@@ -943,11 +945,11 @@ export async function createPixelBoundaries(
     distribution: Record<
       string,
       {
-        means: Float32Array;
-        populationVariances: Float32Array;
-        sampleVariances: Float32Array;
+        mean: Float32Array;
+        populationVariance: Float32Array;
+        sampleVariance: Float32Array;
         effectiveSizes: Float32Array;
-        weightSums: Float32Array;
+        weightSum: Float32Array;
         validAreas: Float32Array;
         coveredAreas: Float32Array;
         quantiles: Float32Array;
@@ -970,7 +972,7 @@ export async function createPixelBoundaries(
       string,
       {
         totals: Float32Array;
-        means: Float32Array;
+        mean: Float32Array;
         coveredArea: Float32Array;
         validArea: Float32Array;
         validity: Uint32Array;
@@ -1008,7 +1010,7 @@ export async function createPixelBoundaries(
       'zoneSummary',
       !statsValid
         ? `${ZONE_NAMES[zone]} · unavailable · status: ${statusText} · zone geometry valid: ${latestSummary.zoneValidity[zone] !== 0 ? 'yes' : 'no'}`
-        : `${ZONE_NAMES[zone]} · mean ${distribution.means[zone].toFixed(3)} · population variance ${distribution.populationVariances[zone].toFixed(5)} · sample variance ${varianceValid ? distribution.sampleVariances[zone].toFixed(5) : 'insufficient support'} · effective support ${distribution.effectiveSizes[zone].toFixed(1)} cells · valid area ${(distribution.validAreas[zone] / 1e6).toFixed(6)} km² · geometric area ${(distribution.coveredAreas[zone] / 1e6).toFixed(6)} km² · ${Array.from(distribution.quantileValidity.subarray(zone * QUANTILE_COUNT, (zone + 1) * QUANTILE_COUNT)).filter(value => value !== 0).length}/4 quantiles valid · status: ${statusText} · ${ctx.options.observationSupport === 'paired-dates' ? 'paired-date' : 'selected-date'} statistical support ${((distribution.weightSums[zone] * CELL_SIZE ** 2) / 1e6).toFixed(6)} km²`
+        : `${ZONE_NAMES[zone]} · mean ${distribution.mean[zone].toFixed(3)} · population variance ${distribution.populationVariance[zone].toFixed(5)} · sample variance ${varianceValid ? distribution.sampleVariance[zone].toFixed(5) : 'insufficient support'} · effective support ${distribution.effectiveSizes[zone].toFixed(1)} cells · valid area ${(distribution.validAreas[zone] / 1e6).toFixed(6)} km² · geometric area ${(distribution.coveredAreas[zone] / 1e6).toFixed(6)} km² · ${Array.from(distribution.quantileValidity.subarray(zone * QUANTILE_COUNT, (zone + 1) * QUANTILE_COUNT)).filter(value => value !== 0).length}/4 quantiles valid · status: ${statusText} · ${ctx.options.observationSupport === 'paired-dates' ? 'paired-date' : 'selected-date'} statistical support ${((distribution.weightSum[zone] * CELL_SIZE ** 2) / 1e6).toFixed(6)} km²`
     );
     const quantileOffset = zone * QUANTILE_COUNT;
     const intensive = latestSummary.quantity[`${ctx.options.sourceDate}-intensive`];
@@ -1016,7 +1018,7 @@ export async function createPixelBoundaries(
     ctx.setReadout(
       'quantityContract',
       intensive.validity[zone] && extensive.validity[zone]
-        ? `Source-valid support · intensive integral ${intensive.totals[zone].toFixed(2)} · extensive sum ${extensive.totals[zone].toFixed(2)} reflectance·m² · difference ${(extensive.totals[zone] - intensive.totals[zone]).toFixed(4)} · area-weighted mean ${intensive.means[zone].toFixed(6)} · ${(intensive.validArea[zone] / 1e6).toFixed(6)} km² observed. Extensive inputs are GPU-derived cell integrals (reflectance × 3,600 m²); these are numerical support checks, not energy or biomass totals.`
+        ? `Source-valid support · intensive integral ${intensive.totals[zone].toFixed(2)} · extensive sum ${extensive.totals[zone].toFixed(2)} reflectance·m² · difference ${(extensive.totals[zone] - intensive.totals[zone]).toFixed(4)} · area-weighted mean ${intensive.mean[zone].toFixed(6)} · ${(intensive.validArea[zone] / 1e6).toFixed(6)} km² observed. Extensive inputs are GPU-derived cell integrals (reflectance × 3,600 m²); these are numerical support checks, not energy or biomass totals.`
         : 'Quantity comparison unavailable because fractional coverage or observed support is invalid.'
     );
     const quantileValues = distribution.quantiles.subarray(
@@ -1130,11 +1132,11 @@ export async function createPixelBoundaries(
       for (const date of ['before', 'after'] as const)
         for (const method of ['exactextract', 'inverse-cdf'] as const)
           distribution[`${date}-${method}`] = {
-            means: readFloat(ZONE_COUNT),
-            populationVariances: readFloat(ZONE_COUNT),
-            sampleVariances: readFloat(ZONE_COUNT),
+            mean: readFloat(ZONE_COUNT),
+            populationVariance: readFloat(ZONE_COUNT),
+            sampleVariance: readFloat(ZONE_COUNT),
             effectiveSizes: readFloat(ZONE_COUNT),
-            weightSums: readFloat(ZONE_COUNT),
+            weightSum: readFloat(ZONE_COUNT),
             validAreas: readFloat(ZONE_COUNT),
             coveredAreas: readFloat(ZONE_COUNT),
             quantiles: readFloat(ZONE_COUNT * QUANTILE_COUNT),
@@ -1155,7 +1157,7 @@ export async function createPixelBoundaries(
       for (const identifier of Object.keys(quantityStatistics))
         quantity[identifier] = {
           totals: readFloat(ZONE_COUNT),
-          means: readFloat(ZONE_COUNT),
+          mean: readFloat(ZONE_COUNT),
           coveredArea: readFloat(ZONE_COUNT),
           validArea: readFloat(ZONE_COUNT),
           validity: readUint(ZONE_COUNT)

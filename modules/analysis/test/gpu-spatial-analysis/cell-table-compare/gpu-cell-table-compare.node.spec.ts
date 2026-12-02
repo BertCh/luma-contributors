@@ -28,6 +28,15 @@ import {
   expectCellStorageScopes
 } from '../cell-indexing/cell-dispatch-audit';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
+import {
+  createWGSLKernelNode,
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
 
 let serial = 0;
 
@@ -36,8 +45,8 @@ function createTable(graph: GPUCommandGraph, capacity: number, withSums = true):
     createTransientView(graph, `view-${serial++}`, format, length);
   return {
     cells: view('uint32x2', capacity),
-    counts: view('uint32', capacity),
-    sums: withSums ? view('uint32x2', capacity) : undefined,
+    rowCount: view('uint32', capacity),
+    fixedPointSum: withSums ? view('uint32x2', capacity) : undefined,
     status: {
       count: view('uint32', 1),
       overflow: view('uint32', 1),
@@ -92,11 +101,335 @@ const options = {
   capacity: 16
 } as const;
 
+it.each([
+  2 ** -125,
+  1,
+  65536
+])('executes Poisson scores from fixed-point sums at scale %s', sumScale => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const extreme = sumScale === 2 ** -125;
+    const pairs = extreme
+      ? [
+          [4, 6],
+          [6, 4],
+          [4, 4]
+        ]
+      : Array.from({length: 32}, (_, row) => [row * row, (31 - row) * 37]);
+    const capacity = pairs.length;
+    const props = createProps(graph, {
+      id: 'poisson',
+      measure: 'sum',
+      zScore: 'poisson',
+      sumScale,
+      before: createTable(graph, capacity),
+      after: createTable(graph, capacity)
+    });
+    const floats = (name: string) => createTransientView(graph, name, 'float32', capacity);
+    props.output = {
+      cells: createTransientView(graph, 'poisson-output-cells', 'uint32x2', capacity),
+      before: floats('poisson-before'),
+      after: floats('poisson-after'),
+      delta: floats('poisson-delta'),
+      zScore: floats('poisson-score'),
+      status: props.output.status
+    };
+    const nodes = new GPUCellTableCompare(props).getCommandNodes(graph);
+    const measures = getWGSLKernelNodeRecord(graph, 'poisson-measures')!;
+    const memory = createCPUGraphMemory();
+    const rows = Uint32Array.from(pairs, (_, row) => row);
+    for (const name of ['beforeRows', 'afterRows', 'total']) {
+      const view = measures.bindings.find(binding => binding.name === name)!.view;
+      memory.write(view, name === 'total' ? Uint32Array.of(capacity) : rows);
+    }
+    memory.write(
+      props.before.fixedPointSum!,
+      Uint32Array.from(pairs.flatMap(([before]) => [before, 0]))
+    );
+    memory.write(
+      props.after.fixedPointSum!,
+      Uint32Array.from(pairs.flatMap(([, after]) => [after, 0]))
+    );
+    executeCommandNodesOnCPU(
+      ['poisson-measures', 'poisson-derived'].map(id => nodes.find(node => node.id === id)!),
+      memory
+    );
+
+    expect(Array.from(memory.readFloat32(props.output.delta!))).toEqual(
+      pairs.map(([before, after]) => (after - before) / sumScale)
+    );
+    if (extreme) {
+      const expected = 2 / sumScale / Math.sqrt(10 / sumScale);
+      const oracle = compareCellTablesOnCPU(
+        pairs.map(([before], row) => cell(BigInt(row), 1, BigInt(before))),
+        pairs.map(([, after], row) => cell(BigInt(row), 1, BigInt(after))),
+        {measure: 'sum', zScore: 'poisson', sumScale, capacity}
+      );
+      for (const scores of [
+        oracle.rows.map(row => row.zScore),
+        memory.readFloat32(props.output.zScore!)
+      ]) {
+        expect(scores[0] / expected).toBeCloseTo(1, 6);
+        expect(scores[1] / expected).toBeCloseTo(-1, 6);
+        expect(scores[2]).toBe(0);
+      }
+    } else {
+      const oldScores = Float32Array.from(pairs, ([before, after]) => {
+        const denominator = Math.fround((before + after) / sumScale);
+        return (after - before) / sumScale / Math.fround(Math.sqrt(denominator));
+      });
+      expect(memory.readUint32(props.output.zScore!)).toEqual(new Uint32Array(oldScores.buffer));
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+const EQUAL_COUNT_DELTA = 16_777_186;
+const ORDINARY_STANDARDIZED_SCORE = 0.75 / Math.fround(Math.sqrt(0.375));
+
+it.each([
+  {
+    name: 'equal finite deltas whose rounded mean differs',
+    measure: 'count',
+    sumScale: 1,
+    before: [0, 0, 0],
+    after: [EQUAL_COUNT_DELTA, EQUAL_COUNT_DELTA, EQUAL_COUNT_DELTA],
+    deltas: [EQUAL_COUNT_DELTA, EQUAL_COUNT_DELTA, EQUAL_COUNT_DELTA],
+    extent: [EQUAL_COUNT_DELTA, EQUAL_COUNT_DELTA],
+    scores: [0, 0, 0]
+  },
+  {
+    name: 'overflow with equal finite extrema',
+    measure: 'sum',
+    sumScale: 2 ** -126,
+    before: [0, -2],
+    after: [0, 2],
+    deltas: [0, Infinity],
+    extent: [0, 0],
+    scores: [NaN, NaN]
+  },
+  {
+    name: 'overflow with unequal finite extrema',
+    measure: 'sum',
+    sumScale: 2 ** -126,
+    before: [0, -2, 0],
+    after: [0, 2, 1],
+    deltas: [0, Infinity, 2 ** 126],
+    extent: [0, 2 ** 126],
+    scores: [NaN, NaN, NaN]
+  },
+  {
+    name: 'ordinary varying deltas with an unused NaN tail',
+    measure: 'sum',
+    sumScale: 1,
+    before: [4, 2, 1],
+    after: [1, 2, 4],
+    deltas: [-3, 0, 3],
+    extent: [-3, 3],
+    scores: [-ORDINARY_STANDARDIZED_SCORE, 0, ORDINARY_STANDARDIZED_SCORE]
+  }
+] as const)('executes standardized scores for $name', scenario => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const {measure, sumScale} = scenario;
+    const props = createProps(graph, {
+      id: 'standardized',
+      zScore: 'standardized',
+      measure,
+      sumScale
+    });
+    const nodes = new GPUCellTableCompare(props).getCommandNodes(graph);
+    const measures = getWGSLKernelNodeRecord(graph, 'standardized-measures')!;
+    const statistics = getWGSLKernelNodeRecord(graph, 'standardized-statistics')!;
+    const memory = createCPUGraphMemory();
+    const rowCount = scenario.before.length;
+    const rows = Uint32Array.from(scenario.before, (_, row) => row);
+    for (const [name, data] of [
+      ['beforeRows', rows],
+      ['afterRows', rows],
+      ['total', Uint32Array.of(rowCount)]
+    ] as const) {
+      memory.write(measures.bindings.find(binding => binding.name === name)!.view, data);
+    }
+    for (const table of ['before', 'after'] as const) {
+      const values: readonly number[] = scenario[table];
+      if (measure === 'sum') {
+        memory.write(
+          props[table].fixedPointSum!,
+          Uint32Array.from(values.flatMap(value => [value, value < 0 ? -1 : 0]))
+        );
+      } else {
+        memory.write(props[table].rowCount, Uint32Array.from(values));
+      }
+    }
+    // The extent reducer excludes nonfinite values. Seed its result because the CPU interpreter
+    // has no workgroup synchronization. Run the production statistics with one serial lane.
+    memory.write(
+      statistics.bindings.find(binding => binding.name === 'extent')!.view,
+      Float32Array.from(scenario.extent)
+    );
+    const serialStatistics = ['statistics-sums', 'statistics-squares', 'statistics'].map(stage => {
+      const kernel = getWGSLKernelNodeRecord(graph, `standardized-${stage}`)!;
+      return createWGSLKernelNode(graph, {
+        id: `serial-${stage}`,
+        operation: 'CellTableCompareTest',
+        invocationCount: 1,
+        bindings: kernel.bindings,
+        declarations: kernel
+          .declarations!.replace('var<workgroup> partials:', 'var<private> partials:')
+          .replace('const STRIDE: u32 = 256u;', 'const STRIDE: u32 = 1u;'),
+        body: kernel.body
+          .replaceAll('localInvocationIndex', '0u')
+          .replaceAll('workgroupBarrier();', '')
+          .replaceAll('var stride = 128u', 'var stride = 0u')
+      });
+    });
+    executeCommandNodesOnCPU(
+      [
+        nodes.find(node => node.id === 'standardized-measures')!,
+        ...serialStatistics,
+        nodes.find(node => node.id === 'standardized-derived')!
+      ],
+      memory
+    );
+    const capacity = props.output.cells.length;
+    const expected = scenario.scores.map(Math.fround);
+    const tails = Array<number>(capacity - rowCount).fill(NaN);
+    expect(Array.from(memory.readFloat32(props.output.delta!))).toEqual([
+      ...scenario.deltas,
+      ...tails
+    ]);
+    expect(Array.from(memory.readFloat32(props.output.zScore!))).toEqual([...expected, ...tails]);
+    const toOracleCells = (values: readonly number[]) =>
+      values.map((value, row) => cell(BigInt(row), value, BigInt(value)));
+    const oracle = compareCellTablesOnCPU(
+      toOracleCells(scenario.before),
+      toOracleCells(scenario.after),
+      {
+        measure,
+        sumScale,
+        zScore: 'standardized',
+        capacity
+      }
+    );
+    expect(oracle.rows.map(row => row.zScore)).toEqual(expected);
+    if (measure === 'count') {
+      const normalizedDelta = EQUAL_COUNT_DELTA / 2 ** 24;
+      expect(Math.fround(Math.fround(3 * normalizedDelta) / 3)).not.toBe(normalizedDelta);
+    }
+    if (scenario.name.startsWith('ordinary')) {
+      // bed78b077 computes this same finite variance and publishes these exact score words.
+      expect(memory.readUint32(props.output.zScore!, rowCount)).toEqual(
+        new Uint32Array(Float32Array.from(expected).buffer)
+      );
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('preserves the row 256 contribution across workgroups when standardizing', () => {
+  const capacity = 257;
+  const largeDelta = 2 ** 24;
+  const deltas = Array<number>(capacity).fill(0);
+  deltas[0] = largeDelta;
+  deltas[1] = -largeDelta;
+  deltas[256] = 1;
+  const oracle = compareCellTablesOnCPU(
+    deltas.map((delta, row) => cell(BigInt(row), Math.max(0, -delta))),
+    deltas.map((delta, row) => cell(BigInt(row), Math.max(0, delta))),
+    {...options, zScore: 'standardized', capacity}
+  );
+  const expectedWord = 0xb134aab5;
+  expect(new Uint32Array(Float32Array.of(oracle.rows[2].zScore).buffer)[0]).toBe(expectedWord);
+
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const defaults = createProps(graph, {
+      before: createTable(graph, capacity, false),
+      after: createTable(graph, capacity, false)
+    });
+    const zScore = createTransientView(graph, 'score', 'float32', capacity);
+    const nodes = new GPUCellTableCompare({
+      ...defaults,
+      id: 'two-groups',
+      zScore: 'standardized',
+      output: {
+        cells: createTransientView(graph, 'cells', 'uint32x2', capacity),
+        zScore,
+        status: defaults.output.status
+      }
+    }).getCommandNodes(graph);
+    const statistics = getWGSLKernelNodeRecord(graph, 'two-groups-statistics')!;
+    const derived = getWGSLKernelNodeRecord(graph, 'two-groups-derived')!;
+    const memory = createCPUGraphMemory();
+    const getStatisticsView = (name: string) =>
+      statistics.bindings.find(binding => binding.name === name)!.view;
+    memory.write(getStatisticsView('total'), Uint32Array.of(capacity));
+    memory.write(getStatisticsView('extent'), Float32Array.of(-largeDelta, largeDelta));
+    // Group zero cancels to zero and has a square sum of 0.5. Group one only has row 256.
+    const lastNormalized = 2 ** -25;
+    const mean = Math.fround(lastNormalized / capacity);
+    const lastCentered = Math.fround(lastNormalized - mean);
+    memory.write(
+      getStatisticsView('groupPartials'),
+      Float32Array.of(0, lastNormalized, 0.5, lastCentered * lastCentered)
+    );
+    memory.write(
+      derived.bindings.find(binding => binding.name === 'deltaValues')!.view,
+      Float32Array.from(deltas)
+    );
+
+    // Execute lane loads and each tree level serially, in the generated finalizer's barrier order.
+    const finalizer = createWGSLKernelNode(graph, {
+      id: 'serial-two-group-finalizer',
+      operation: 'CellTableCompareTest',
+      invocationCount: 1,
+      bindings: statistics.bindings,
+      declarations: statistics.declarations!.replace(
+        'var<workgroup> partials:',
+        'var<private> partials:'
+      ),
+      body:
+        'var lane = 0u;\n' +
+        statistics.body
+          .replaceAll(
+            /partials\[localInvocationIndex\] = 0\.0;[\s\S]*?(?=workgroupBarrier\(\);)/g,
+            loads => 'for (lane = 0u; lane < 256u; lane += 1u) {\n' + loads + '}\n'
+          )
+          .replaceAll(
+            'if (localInvocationIndex < stride)',
+            'for (lane = 0u; lane < stride; lane += 1u)'
+          )
+          .replace('if (localInvocationIndex == 0u)', 'if (true)')
+          .replaceAll('localInvocationIndex', 'lane')
+          .replaceAll('workgroupBarrier();', '')
+    });
+    executeCommandNodesOnCPU(
+      [finalizer, nodes.find(node => node.id === 'two-groups-derived')!],
+      memory
+    );
+    expect(memory.readUint32(zScore)[2]).toBe(expectedWord);
+  } finally {
+    device.destroy();
+  }
+});
+
 it('GPUCellTableCompare validates its props', () => {
   expectThrows(() => ({measure: 'median' as 'sum'}), /measure/);
   expectThrows(() => ({zScore: 'x' as 'poisson'}), /zScore/);
   expectThrows(() => ({sumScale: 0}), /sumScale/);
-  expectThrows(graph => ({measure: 'sum', before: createTable(graph, 4, false)}), /needs sums/);
+  expectThrows(
+    graph => ({measure: 'sum', before: createTable(graph, 4, false)}),
+    /needs fixedPointSum/
+  );
   expectThrows(
     graph => ({
       output: {
@@ -271,7 +604,12 @@ it('compareCellTablesOnCPU standardizes deltas with the population standard devi
     zScore: 'standardized'
   });
   expect(same.rows.map(row => row.zScore)).toEqual([0, 0]);
-  expect(sumFixedOrder(Array.from({length: 1000}, (_, i) => i))).toBe(499500);
+  expect(
+    sumFixedOrder(
+      Array.from({length: 1000}, (_, row) => row),
+      1000
+    )
+  ).toBe(499500);
 });
 
 it('GPUCellTableCompare rejects overlapping output bindings even for logically disjoint views', () => {
@@ -449,7 +787,7 @@ it('count comparison ignores unused sum columns without storage usage', () => {
       byteLength: 64,
       usage: Buffer.COPY_DST
     });
-    props.before.sums = graph.createDataView(unused, {
+    props.before.fixedPointSum = graph.createDataView(unused, {
       format: 'uint32x2',
       length: props.before.cells.length,
       byteOffset: 4

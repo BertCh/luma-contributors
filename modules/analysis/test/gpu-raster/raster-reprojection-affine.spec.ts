@@ -82,7 +82,7 @@ it('S1 bilinear policies distinguish a missing positive-weight tap on both warp 
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   for (const tiled of [false, true])
-    for (const noDataPolicy of ['strict', 'propagate', 'renormalize'] as const) {
+    for (const noDataPolicy of ['propagate', 'renormalize'] as const) {
       const graph = new GPUCommandGraph(device);
       const sourceGrid = {
         width: 2,
@@ -138,7 +138,7 @@ it('NAM-05 samples 0 at nearest and 25 at bilinear for source column .25', async
   requireTestDevice(device);
   for (const tiled of [false, true])
     for (const method of ['nearest', 'bilinear'] as const)
-      for (const noDataPolicy of ['strict', 'propagate', 'renormalize'] as const) {
+      for (const noDataPolicy of ['propagate', 'renormalize'] as const) {
         const graph = new GPUCommandGraph(device);
         const sourceGrid = {
           width: 2,

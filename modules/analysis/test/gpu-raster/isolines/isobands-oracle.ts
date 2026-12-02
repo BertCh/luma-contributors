@@ -21,10 +21,14 @@ export type BandVertex = {
 export type IsobandsCellGeometry = {
   cellColumn: number;
   cellRow: number;
-  minX: number;
-  minY: number;
-  cellWidth: number;
-  cellHeight: number;
+  anchorX: number;
+  anchorY: number;
+  columnX: number;
+  rowX: number;
+  columnY: number;
+  rowY: number;
+  sampleShift: number;
+  reflected: boolean;
 };
 
 /** Optional overrides of the saddle centre rule, for exhaustive tests. */
@@ -39,26 +43,32 @@ type Event = {
 const EDGE_START = [0, 1, 3, 0];
 const EDGE_END = [1, 2, 2, 3];
 
-/** Reads cell sizes and origin from packed parameters. */
+/** Reads affine placement and makes the cell indices relative to the sample anchor. */
 export function getCellGeometry(
   parameters: Float32Array,
   cellColumn: number,
   cellRow: number
 ): IsobandsCellGeometry {
   return {
-    cellColumn,
-    cellRow,
-    minX: parameters[4],
-    minY: parameters[5],
-    cellWidth: parameters[8],
-    cellHeight: parameters[9]
+    cellColumn: cellColumn - parameters[9],
+    cellRow: cellRow - parameters[10],
+    anchorX: parameters[3],
+    anchorY: parameters[4],
+    columnX: parameters[5],
+    rowX: parameters[6],
+    columnY: parameters[7],
+    rowY: parameters[8],
+    sampleShift: parameters[11],
+    reflected: parameters[12] !== 0
   };
 }
 
 function getWorld(geometry: IsobandsCellGeometry, gridX: number, gridY: number): [number, number] {
+  const column = f32(gridX + geometry.sampleShift);
+  const row = f32(gridY + geometry.sampleShift);
   return [
-    f32(geometry.minX + f32(f32(gridX + 0.5) * geometry.cellWidth)),
-    f32(geometry.minY + f32(f32(gridY + 0.5) * geometry.cellHeight))
+    f32(f32(geometry.anchorX + f32(column * geometry.columnX)) + f32(row * geometry.rowX)),
+    f32(f32(geometry.anchorY + f32(row * geometry.rowY)) + f32(column * geometry.columnY))
   ];
 }
 
@@ -183,7 +193,8 @@ export function buildCellBandPieces(
     event.kind === 'corner' ? corner(event.index) : crossing(event.level, event.index);
 
   if (events.every(event => event.kind === 'corner')) {
-    return events.length === 4 ? [events.map(vertexOf)] : [];
+    if (events.length !== 4) return [];
+    return [events.map(vertexOf)];
   }
 
   const isCrossed = (mask: number, edge: number) =>
@@ -306,7 +317,9 @@ export function buildIsobandTrianglesOnCPU(
       for (const piece of buildCellBandPieces(corners, geometry, lo, hi)) {
         for (const triangle of fanTriangulate(piece)) {
           if (result.requiredCount < capacity) {
-            for (const vertex of triangle) result.triangles.push(vertex.x, vertex.y);
+            const [first, second, third] = triangle;
+            const vertices = geometry.reflected ? [first, third, second] : triangle;
+            for (const vertex of vertices) result.triangles.push(vertex.x, vertex.y);
             result.bands.push(band);
             result.cells.push(cell);
           }

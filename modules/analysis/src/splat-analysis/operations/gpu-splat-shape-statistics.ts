@@ -142,7 +142,11 @@ export type GPUSplatShapeStatisticsStatus = Pick<GPUInvalidStatusPort, 'invalidC
   flaggedCount?: GPUStatusScalar;
 };
 
-/** Caller-owned packed views in scene row order. Only the per-row flags view is required. */
+/**
+ * Caller-owned packed views in scene row order. Only the per-row flags view is required.
+ * Shape measures describe retained, eligible scene rows. Each emitted simplify representative
+ * contributes once. The status tallies still follow the row flag rules below.
+ */
 export type GPUSplatShapeStatisticsOutput = {
   /** Shortest local axis rotated into the scene frame and oriented as requested.
    * On a shortest-scale tie, the first local axis wins. Principal axes uses the last tied

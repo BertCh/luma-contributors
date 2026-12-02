@@ -13,6 +13,10 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  createWeightsDescriptionSnapshots,
+  snapshotWeightsDescription
+} from '../spatial-weights/weights-construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   getAccessibilityWeightsLossChecks,
@@ -36,6 +40,11 @@ import {
   validateGPUSpatialWeights
 } from '../spatial-weights/spatial-weights';
 import {assertCompatibleGPUSpatialContexts} from '../../analysis-core/contracts/spatial-context';
+import {
+  CATCHMENT_MAGNITUDE_WGSL,
+  CATCHMENT_RATIO_WGSL,
+  CATCHMENT_SELECTION_WGSL
+} from './catchment-magnitude-wgsl';
 
 const OPERATION = 'GPUCatchmentAccessibility';
 
@@ -47,8 +56,10 @@ export type GPUCatchmentAccessibilityOutput = {
   /** Accessibility `A_i` per demand location; NaN throughout after supplied loss on either weights table. */
   accessibility: GraphDataView<'float32'>;
   /**
-   * Optional supply-to-demand ratio per facility: `R_j = S_j / sum_i P_i w_ji` for `'2sfca'`, with
-   * `P_i / T_i` in place of `P_i` for `'3sfca'`. 0 when no demand is in range.
+   * Optional supply-to-demand ratio per facility: `R_j = S_j / sum_i (P_i w_ji)` for `'2sfca'`
+   * and `R_j = S_j / sum_i (P_i w_ji^2 / T_i)` for `'3sfca'`. 0 when no demand is in range.
+   * Float32 publication can yield signed infinity for a finite overflowing ratio. The score pass
+   * retains its mantissa and exponent independently of this output.
    * NaN after facility-weights loss, or after demand-weights loss for 3SFCA.
    */
   ratios?: GraphDataView<'float32'>;
@@ -161,29 +172,25 @@ export class GPUCatchmentAccessibility implements GPUCommandNodeProducer {
   readonly demandCount: number;
 
   constructor(props: GPUCatchmentAccessibilityProps) {
-    const id = props.id ?? 'catchment-accessibility';
+    const captured = captureConstructionFields(props, [
+      'id',
+      'method',
+      'supply',
+      'demand',
+      'facilityWeights',
+      'demandWeights',
+      'costsComplete',
+      'output'
+    ]);
+    const weightSnapshots = createWeightsDescriptionSnapshots();
+    const id = captured.id ?? 'catchment-accessibility';
     props = {
-      ...captureConstructionFields(props, [
-        'id',
-        'method',
-        'supply',
-        'demand',
-        'facilityWeights',
-        'demandWeights',
-        'costsComplete',
-        'output'
-      ]),
-      facilityWeights: {
-        ...props.facilityWeights,
-        status: props.facilityWeights.status ? {...props.facilityWeights.status} : undefined
-      },
-      demandWeights: props.demandWeights
-        ? {
-            ...props.demandWeights,
-            status: props.demandWeights.status ? {...props.demandWeights.status} : undefined
-          }
+      ...captured,
+      facilityWeights: snapshotWeightsDescription(captured.facilityWeights, weightSnapshots),
+      demandWeights: captured.demandWeights
+        ? snapshotWeightsDescription(captured.demandWeights, weightSnapshots)
         : undefined,
-      output: captureConstructionFields(props.output, [
+      output: captureConstructionFields(captured.output, [
         'accessibility',
         'ratios',
         'reachableFacilities',
@@ -265,11 +272,6 @@ export class GPUCatchmentAccessibility implements GPUCommandNodeProducer {
       ...Object.fromEntries(weightViews.map((view, index) => [`weights.${index}`, view]))
     };
     const outputViews = {...output};
-    const facilityInputs = {
-      offsets: props.facilityWeights.offsets,
-      neighbors: props.facilityWeights.neighbors,
-      weights: props.facilityWeights.weights
-    };
     const demandWeights = props.demandWeights ?? props.facilityWeights;
     const demandInputs = {
       offsets: demandWeights.offsets,
@@ -278,11 +280,11 @@ export class GPUCatchmentAccessibility implements GPUCommandNodeProducer {
     };
     validateCatchmentViews(id, inputs, outputViews, [
       {
-        reads: {demand: props.demand, supply: props.supply, ...facilityInputs},
+        reads: {supply: props.supply},
         writes: {ratios: output.ratios}
       },
       {
-        reads: {...demandInputs, ratios: output.ratios},
+        reads: demandInputs,
         writes: {accessibility: output.accessibility}
       },
       {
@@ -294,8 +296,8 @@ export class GPUCatchmentAccessibility implements GPUCommandNodeProducer {
   }
 
   /**
-   * Returns the nodes in order: `selection` (3SFCA only), `ratios`, `scores`, and `reachable` and
-   * `demandValidity` when requested.
+   * Returns selection (3SFCA only), captured demand, ratios, scores, optional reachable and
+   * demand-validity outputs, then incomplete-input suppression.
    */
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
@@ -321,18 +323,38 @@ export class GPUCatchmentAccessibility implements GPUCommandNodeProducer {
       ...output,
       ...Object.fromEntries(getWeightViews(props).map((view, index) => [`weights.${index}`, view]))
     });
-    if (!output.ratios)
-      validateCatchmentStorage(graph.device, id, 'ratios scratch', facilityCount * 4);
-    if (props.method === '3sfca')
-      validateCatchmentStorage(graph.device, id, 'selection scratch', demandCount * 4);
+    validateCatchmentStorage(
+      graph.device,
+      id,
+      'ratio values and exponents scratch',
+      facilityCount * 4
+    );
     const isThreeStep = props.method === '3sfca';
-    const ratios =
-      output.ratios ?? createTransientView(graph, `${id}-ratios`, 'float32', facilityCount);
+    if (isThreeStep)
+      validateCatchmentStorage(graph.device, id, 'selection scratch', demandCount * 4);
+    // Separate views preserve the one-word-per-facility storage binding limit. Reuse the
+    // captured-demand slots for the ratios once the facility denominator is known.
+    // Scratch names must not collide with the caller's `output.ratios` resource id.
+    const ratios = createTransientView(
+      graph,
+      `${id}-scaled-ratio-mantissas`,
+      'float32',
+      facilityCount
+    );
+    const ratioExponents = createTransientView(
+      graph,
+      `${id}-scaled-ratio-exponents`,
+      'sint32',
+      facilityCount
+    );
     const selection = isThreeStep
       ? createTransientView(graph, `${id}-selection`, 'float32', demandCount)
       : undefined;
+    const selectionExponents = isThreeStep
+      ? createTransientView(graph, `${id}-selection-exponents`, 'sint32', demandCount)
+      : undefined;
     const nodes: (GPUCommandNode<Parameters> | GPUCommandNode<Parameters>[])[] = [];
-    if (selection) {
+    if (selection && selectionExponents) {
       nodes.push(
         getSpatialAnalysisPackedKernelNodes<Parameters>(graph, {
           id: `${id}-selection`,
@@ -342,63 +364,141 @@ export class GPUCatchmentAccessibility implements GPUCommandNodeProducer {
             {name: 'offsets', view: demandWeights.offsets, type: 'u32', access: 'read'},
             {name: 'neighbors', view: demandWeights.neighbors, type: 'u32', access: 'read'},
             {name: 'weights', view: demandWeights.weights, type: 'f32', access: 'read'},
-            {name: 'selection', view: selection, type: 'f32', access: 'read_write'}
+            {name: 'selection', view: selection, type: 'f32', access: 'read_write'},
+            {
+              name: 'selectionExponents',
+              view: selectionExponents,
+              type: 'i32',
+              access: 'read_write'
+            }
           ],
           invocationCount: demandCount,
-          declarations: `const PARTNERS: u32 = ${facilityCount}u;`,
+          declarations: `const PARTNERS: u32 = ${facilityCount}u;
+${IS_FINITE_BITS_WGSL}
+${IS_FINITE_VALUE_WGSL}
+${SPATIAL_ANALYSIS_QUOTIENT_WGSL}
+${CATCHMENT_MAGNITUDE_WGSL}`,
           body: `var total = 0.0;
+  var scaled = false;
+  var scaledTotal = CatchmentValue(0.0, 0);
   for (var slot = offsets[offsetsOffset + index]; slot < offsets[offsetsOffset + index + 1u]; slot++) {
-    if (neighbors[neighborsOffset + slot] < PARTNERS) {
-      total += weights[weightsOffset + slot];
+    if (neighbors[neighborsOffset + slot] >= PARTNERS) { continue; }
+    let weight = weights[weightsOffset + slot];
+    if (!scaled) {
+      if (canAddCatchmentTerm(total, weight)) {
+        total += weight;
+        continue;
+      }
+      scaledTotal = getCatchmentValue(total, 0);
+      scaled = true;
     }
+    scaledTotal = addCatchmentValues(scaledTotal, getCatchmentValue(weight, 0));
   }
-  selection[selectionOffset + index] = total;`
+  selection[selectionOffset + index] = select(total, scaledTotal.mantissa, scaled);
+  selectionExponents[selectionExponentsOffset + index] = scaledTotal.exponent;`
         })
       );
     }
-    const selectionBinding = selection
-      ? [{name: 'selection', view: selection, type: 'f32' as const, access: 'read' as const}]
-      : [];
+    const selectionBindings =
+      selection && selectionExponents
+        ? ([
+            {name: 'selection', view: selection, type: 'f32', access: 'read'},
+            {name: 'selectionExponents', view: selectionExponents, type: 'i32', access: 'read'}
+          ] as const)
+        : [];
     nodes.push(
       getSpatialAnalysisPackedKernelNodes<Parameters>(graph, {
-        id: `${id}-ratios`,
+        id: `${id}-captured-demand`,
         operation: OPERATION,
-        variant: 'ratios',
+        variant: 'captured-demand',
         bindings: [
           {name: 'offsets', view: facilityWeights.offsets, type: 'u32', access: 'read'},
           {name: 'neighbors', view: facilityWeights.neighbors, type: 'u32', access: 'read'},
           {name: 'weights', view: facilityWeights.weights, type: 'f32', access: 'read'},
           {name: 'demand', view: demand, type: 'f32', access: 'read'},
-          {name: 'supply', view: supply, type: 'f32', access: 'read'},
-          ...selectionBinding,
-          {name: 'ratios', view: ratios, type: 'f32', access: 'read_write'}
+          ...selectionBindings,
+          {name: 'ratios', view: ratios, type: 'f32', access: 'read_write'},
+          {name: 'ratioExponents', view: ratioExponents, type: 'i32', access: 'read_write'}
         ],
         invocationCount: facilityCount,
         declarations: `const PARTNERS: u32 = ${demandCount}u;
 ${IS_FINITE_BITS_WGSL}
 ${IS_FINITE_VALUE_WGSL}
-${SPATIAL_ANALYSIS_QUOTIENT_WGSL}`,
+${SPATIAL_ANALYSIS_QUOTIENT_WGSL}
+${CATCHMENT_MAGNITUDE_WGSL}
+${isThreeStep ? CATCHMENT_SELECTION_WGSL : ''}`,
         body: `var captured = 0.0;
+  var scaled = false;
+  var scaledCaptured = CatchmentValue(0.0, 0);
   for (var slot = offsets[offsetsOffset + index]; slot < offsets[offsetsOffset + index + 1u]; slot++) {
     let partner = neighbors[neighborsOffset + slot];
-    if (partner < PARTNERS) {
-      let partnerDemand = demand[demandOffset + partner];
-      // A non-finite demand is missing and captures nothing.
-      if (isFiniteBits(partnerDemand)) {
-        ${
+    if (partner >= PARTNERS) { continue; }
+    let partnerDemand = demand[demandOffset + partner];
+    if (!isFiniteBits(partnerDemand)) { continue; }
+    let weight = weights[weightsOffset + slot];
+    ${
+      isThreeStep
+        ? `let total = readCatchmentSelection(partner);
+    if (!(total.mantissa > 0.0)) { continue; }`
+        : ''
+    }
+    if (!scaled) {
+      if (${isThreeStep ? 'total.exponent == 0 && ' : ''}canFormCatchmentTerm(
+          partnerDemand, weight, ${isThreeStep}, ${isThreeStep ? 'total.mantissa' : '1.0'})) {
+        let contribution = ${
           isThreeStep
-            ? `let total = selection[selectionOffset + partner];
-        if (total > 0.0) {
-          // Wan, Zou and Sternberg (2012): selection weight G = w / T times the decay w.
-          let weight = weights[weightsOffset + slot];
-          captured += getSpatialAnalysisQuotient(partnerDemand * weight * weight,total);
-        }`
-            : 'captured += partnerDemand * weights[weightsOffset + slot];'
+            ? 'getSpatialAnalysisQuotient(partnerDemand * weight * weight,total.mantissa)'
+            : 'partnerDemand * weight'
+        };
+        if (canAddCatchmentTerm(captured, contribution)) {
+          captured += contribution;
+          continue;
         }
       }
+      scaledCaptured = getCatchmentValue(captured, 0);
+      scaled = true;
     }
+    let demandParts = getCatchmentValue(partnerDemand, 0);
+    let weightParts = getCatchmentValue(weight, 0);
+    ${
+      isThreeStep
+        ? `let totalParts = getCatchmentValue(total.mantissa, total.exponent);
+    let contribution = getCatchmentValue(
+      demandParts.mantissa * weightParts.mantissa * weightParts.mantissa / totalParts.mantissa,
+      demandParts.exponent + 2 * weightParts.exponent - totalParts.exponent
+    );`
+        : `let contribution = getCatchmentValue(demandParts.mantissa * weightParts.mantissa,
+      demandParts.exponent + weightParts.exponent);`
+    }
+    scaledCaptured = addCatchmentValues(scaledCaptured, contribution);
   }
-  ratios[ratiosOffset + index] = select(0.0, getSpatialAnalysisQuotient(supply[supplyOffset + index],captured), captured > 0.0);`
+  ratios[ratiosOffset + index] = select(captured, scaledCaptured.mantissa, scaled);
+  ratioExponents[ratioExponentsOffset + index] = scaledCaptured.exponent;`
+      }),
+      getSpatialAnalysisPackedKernelNodes<Parameters>(graph, {
+        id: `${id}-ratios`,
+        operation: OPERATION,
+        variant: 'ratios',
+        bindings: [
+          {name: 'supply', view: supply, type: 'f32', access: 'read'},
+          {name: 'ratios', view: ratios, type: 'f32', access: 'read_write'},
+          {name: 'ratioExponents', view: ratioExponents, type: 'i32', access: 'read_write'},
+          ...(output.ratios
+            ? [{name: 'ratiosOut', view: output.ratios, type: 'f32', access: 'read_write'} as const]
+            : [])
+        ],
+        invocationCount: facilityCount,
+        declarations: `${IS_FINITE_BITS_WGSL}
+${IS_FINITE_VALUE_WGSL}
+${SPATIAL_ANALYSIS_QUOTIENT_WGSL}
+${CATCHMENT_MAGNITUDE_WGSL}
+${CATCHMENT_RATIO_WGSL}`,
+        body: `let denominator = CatchmentValue(ratios[ratiosOffset + index],
+    ratioExponents[ratioExponentsOffset + index]);
+  let ratio = getCatchmentRatio(supply[supplyOffset + index], denominator);
+  ratios[ratiosOffset + index] = ratio.mantissa;
+  ratioExponents[ratioExponentsOffset + index] = ratio.exponent;
+  ${output.ratios ? 'ratiosOut[ratiosOutOffset + index] = publishCatchmentRatio(ratio);' : ''}`
       }),
       getSpatialAnalysisPackedKernelNodes<Parameters>(graph, {
         id: `${id}-scores`,
@@ -409,31 +509,66 @@ ${SPATIAL_ANALYSIS_QUOTIENT_WGSL}`,
           {name: 'neighbors', view: demandWeights.neighbors, type: 'u32', access: 'read'},
           {name: 'weights', view: demandWeights.weights, type: 'f32', access: 'read'},
           {name: 'ratios', view: ratios, type: 'f32', access: 'read'},
-          ...selectionBinding,
+          {name: 'ratioExponents', view: ratioExponents, type: 'i32', access: 'read'},
+          ...selectionBindings,
           {name: 'accessibility', view: accessibility, type: 'f32', access: 'read_write'}
         ],
         invocationCount: demandCount,
         declarations: `const PARTNERS: u32 = ${facilityCount}u;
 ${IS_FINITE_BITS_WGSL}
 ${IS_FINITE_VALUE_WGSL}
-${SPATIAL_ANALYSIS_QUOTIENT_WGSL}`,
+${SPATIAL_ANALYSIS_QUOTIENT_WGSL}
+${CATCHMENT_MAGNITUDE_WGSL}
+${isThreeStep ? CATCHMENT_SELECTION_WGSL : ''}`,
         body: `var score = 0.0;
+  var scaledScore = CatchmentValue(0.0, 0);
+  ${
+    isThreeStep
+      ? `let total = readCatchmentSelection(index);
+  if (!(total.mantissa > 0.0)) {
+    accessibility[accessibilityOffset + index] = 0.0;
+    return;
+  }
+  var scaled = total.exponent != 0;`
+      : 'var scaled = false;'
+  }
   for (var slot = offsets[offsetsOffset + index]; slot < offsets[offsetsOffset + index + 1u]; slot++) {
     let partner = neighbors[neighborsOffset + slot];
-    if (partner < PARTNERS) {
-      let ratio = ratios[ratiosOffset + partner];
-      // A non-finite ratio (a non-finite supply) is missing and adds nothing.
-      if (isFiniteBits(ratio)) {
-        let weight = weights[weightsOffset + slot];
-        score += ${isThreeStep ? 'weight * weight' : 'weight'} * ratio;
+    if (partner >= PARTNERS) { continue; }
+    let ratio = CatchmentValue(ratios[ratiosOffset + partner],
+      ratioExponents[ratioExponentsOffset + partner]);
+    // Non-finite supply is missing. A finite supply can have a ratio outside float32 range.
+    if (!isFiniteBits(ratio.mantissa)) { continue; }
+    let weight = weights[weightsOffset + slot];
+    if (!scaled) {
+      if (ratio.exponent == 0 && canFormCatchmentTerm(ratio.mantissa, weight, ${isThreeStep}, 1.0)) {
+        let contribution = ${isThreeStep ? 'weight * weight' : 'weight'} * ratio.mantissa;
+        if (canAddCatchmentTerm(score, contribution)) {
+          score += contribution;
+          continue;
+        }
       }
+      scaledScore = getCatchmentValue(score, 0);
+      scaled = true;
     }
+    let ratioParts = getCatchmentValue(ratio.mantissa, ratio.exponent);
+    let weightParts = getCatchmentValue(weight, 0);
+    let contribution = getCatchmentValue(
+      ${isThreeStep ? 'weightParts.mantissa * weightParts.mantissa' : 'weightParts.mantissa'} * ratioParts.mantissa,
+      ${isThreeStep ? '2 * weightParts.exponent' : 'weightParts.exponent'} + ratioParts.exponent
+    );
+    scaledScore = addCatchmentValues(scaledScore, contribution);
   }
   ${
     isThreeStep
-      ? `let total = selection[selectionOffset + index];
-  score = select(0.0, getSpatialAnalysisQuotient(score,total), total > 0.0);`
-      : ''
+      ? `if (scaled) {
+    score = getCatchmentQuotient(scaledScore, total);
+  } else {
+    score = getSpatialAnalysisQuotient(score, total.mantissa);
+  }`
+      : `if (scaled) {
+    score = getCatchmentQuotient(scaledScore, CatchmentValue(1.0, 0));
+  }`
   }
   accessibility[accessibilityOffset + index] = score;`
       })

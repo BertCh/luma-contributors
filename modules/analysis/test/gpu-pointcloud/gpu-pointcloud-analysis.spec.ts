@@ -10,6 +10,7 @@ import {
   GPUPointCloudStatisticalFilter,
   GPUPointCloudSurfaces,
   GPUPointCloudHeight,
+  GPU_POINT_CLOUD_HEIGHT_STATUS_NONFINITE,
   GPUPointCloudGround,
   GPUPointCloudICP,
   GPUPointCloudChange
@@ -243,6 +244,66 @@ it('cell terrain/surface/canopy and HAG preserve negative heights and missing co
     expect(await readIntegers(coverage.buffer)).toEqual([3, 1, 0]);
     expect(await readFloats(heights.buffer)).toEqual([0, 4, -2, 0, 0]);
     expect(await readIntegers(status.buffer)).toEqual([0, 0, 0, 2, 1]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  {sampling: 'cell', interpolation: undefined},
+  {sampling: 'bilinear', interpolation: {method: 'bilinear'}},
+  {sampling: 'idw', interpolation: {method: 'idw', radius: 1}}
+] as const)('keeps finite endpoint heights in a mixed cell with $sampling sampling', async ({
+  interpolation
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const grid = {origin: [0, 0] as const, cellSize: 1, width: 1, height: 1};
+    const maximum = new Float32Array(Uint32Array.of(0x7f7fffff).buffer)[0];
+    const positions = fixture.view('float32x3', Float32Array.of(0.5, 0.5, maximum, 0.5, 0.5, 0));
+    const classifications = fixture.view('uint32', Uint32Array.of(2, 1));
+    const terrain = fixture.view('float32', new Float32Array(1));
+    const surface = fixture.view('float32', new Float32Array(1));
+    const canopy = fixture.view('float32', new Float32Array(1));
+    const coverage = fixture.view('uint32', new Uint32Array(1));
+    const heights = fixture.view('float32', new Float32Array(2));
+    const status = fixture.view('uint32', new Uint32Array(2).fill(0xffffffff));
+    fixture.graph.add(
+      new GPUPointCloudSurfaces({
+        positions: positions.view,
+        classifications: classifications.view,
+        grid,
+        output: {
+          terrain: terrain.view,
+          surface: surface.view,
+          canopy: canopy.view,
+          coverage: coverage.view
+        }
+      })
+    );
+    fixture.graph.add(
+      new GPUPointCloudHeight({
+        positions: positions.view,
+        grid,
+        terrain: terrain.view,
+        coverage: coverage.view,
+        coverageBit: 2,
+        interpolation,
+        output: {heights: heights.view, status: status.view}
+      })
+    );
+    await fixture.run();
+    expect(await readIntegers(terrain.buffer)).toEqual([0x7f7fffff]);
+    expect(await readIntegers(coverage.buffer)).toEqual([3]);
+    expect(await readIntegers(heights.buffer)).toEqual([0, 0xff7fffff]);
+    expect(await readIntegers(status.buffer)).toEqual([0, 0]);
+
+    positions.buffer.write(Float32Array.of(0.5, 0.5, maximum, 0.5, 0.5, -maximum));
+    await fixture.run();
+    expect(await readIntegers(heights.buffer)).toEqual([0, 0]);
+    expect(await readIntegers(status.buffer)).toEqual([0, GPU_POINT_CLOUD_HEIGHT_STATUS_NONFINITE]);
   } finally {
     fixture.destroy();
   }

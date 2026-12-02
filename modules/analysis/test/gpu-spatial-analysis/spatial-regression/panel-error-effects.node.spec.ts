@@ -179,6 +179,64 @@ it('an exactly fitted panel has no finite Gaussian variance maximum', () => {
   }
 });
 
+it.each([
+  'unit',
+  'time',
+  'twoWay'
+] as const)('%s effects distinguish an exact multivariate within fit from a one-ULP perturbation', effects => {
+  const input = getPanelErrorInput();
+  const {entityCount, predictorCount} = panelErrorFixture;
+  for (let row = 0; row < input.response.length; row++) {
+    const unitEffect = effects === 'time' ? 0 : row % entityCount;
+    const timeEffect = effects === 'unit' ? 0 : 2 * Math.floor(row / entityCount);
+    input.response[row] =
+      16 +
+      2 * input.predictors[row * predictorCount] -
+      3 * input.predictors[row * predictorCount + 1] +
+      unitEffect +
+      timeEffect;
+  }
+  const options = {...panelErrorFixture, effects, maximumPower: 2};
+  const exact = computeSpatialPanelErrorMaximumLikelihoodOnCPU(input, options);
+  expect(exact.status).toEqual(Uint32Array.of(3));
+  expect(exact.diagnosticStatus).toEqual(Uint32Array.of(0));
+
+  // Advance the final positive response by exactly one float32 word step.
+  const responseWords = new Uint32Array(input.response.buffer);
+  responseWords[responseWords.length - 1]++;
+  const perturbed = computeSpatialPanelErrorMaximumLikelihoodOnCPU(input, options);
+  expect(perturbed.status).toEqual(Uint32Array.of(0));
+  expect(perturbed.summary[2]).toBeGreaterThan(0);
+});
+
+it('certifies an exact 2,000-entity panel while retaining pooled tests and trace errors', () => {
+  const entityCount = 2_000;
+  const periodCount = 3;
+  const predictors = Float32Array.from(
+    {length: entityCount * periodCount},
+    (_, row) => ((row % entityCount) + Math.floor(row / entityCount)) % 11
+  );
+  const result = computeSpatialPanelErrorMaximumLikelihoodOnCPU(
+    {
+      predictors,
+      response: Float32Array.from(predictors, (value, row) => 2 * value + (row % entityCount)),
+      weights: {
+        offsets: Uint32Array.from({length: entityCount + 1}, (_, index) => index),
+        neighbors: Uint32Array.from({length: entityCount}, (_, index) => (index + 1) % entityCount),
+        weights: new Float32Array(entityCount).fill(1)
+      }
+    },
+    {periodCount, predictorCount: 1, maximumPower: 2, traceMode: 'stochastic', traceProbeCount: 4}
+  );
+  expect(result.status).toEqual(Uint32Array.of(3));
+  expect(result.table.every(Number.isNaN)).toBe(true);
+  expect(result.diagnosticStatus).toEqual(Uint32Array.of(0));
+  expect(result.diagnosticTests.every(Number.isFinite)).toBe(true);
+  expect(result.powerTraceStandardErrors.every(value => value > 0 && Number.isFinite(value))).toBe(
+    true
+  );
+});
+
 it('an exact pooled affine fit reports degenerate LM information rather than QR rounding noise', () => {
   const predictors = Float32Array.of(0.25, -1, 0.5, 2, -0.75, 0.125, 1.5, -0.5);
   const response = Float32Array.from(predictors, value => 3 + 2 * value);

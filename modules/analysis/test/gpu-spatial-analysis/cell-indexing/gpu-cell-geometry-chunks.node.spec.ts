@@ -351,8 +351,9 @@ it('permits consecutive center chunks in the same aligned storage window', () =>
 
 it('geometry shares the row-dispatch template without specializing unequal chunk shaders (DGGS-115)', () => {
   const graph = new GPUCommandGraph(device);
-  const fields = createFields(graph, [1, 4, 2], 6);
+  const fields = createFields(graph, [1, 4, 2], 10);
   const contributor = new GPUCellGeometry({family: 'h3', ...fields});
+  expect(contributor.maximumVertexCount).toBe(10);
   const nodes = addCellChunkNodes(graph, contributor);
   expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
   expect(nodes.filter(node => node.type === 'compute')).toHaveLength(3);

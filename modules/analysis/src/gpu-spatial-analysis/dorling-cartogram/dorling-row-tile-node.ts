@@ -50,12 +50,28 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
   let index = workgroupIndex * ${DORLING_ROW_WORKGROUP_SIZE}u + localInvocationIndex;
   ${props.body}
 }`;
+  const shaderBindings = Object.freeze(
+    bindings.map((binding, location) =>
+      Object.freeze({
+        name: binding.name,
+        type: binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const),
+        group: 0,
+        location
+      })
+    )
+  );
   return createGPUComputeCommandNode({
     id: props.id,
     resources: bindings.map(binding => ({
       buffer: binding.view,
       usage: binding.access === 'read' ? 'storage-read' : 'storage-read-write'
     })),
+    kernel: Object.freeze({
+      entryPoint: 'main',
+      workgroupSize: Object.freeze([DORLING_ROW_WORKGROUP_SIZE, 1, 1] as const),
+      bindings: shaderBindings,
+      source
+    }),
     workload: {
       operation: props.operation,
       variant: props.variant,
@@ -67,14 +83,7 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
       const kernel = new Kernel(device, {
         id: props.id,
         source,
-        shaderLayout: {
-          bindings: bindings.map((binding, location) => ({
-            name: binding.name,
-            type: binding.access === 'read' ? 'read-only-storage' : 'storage',
-            group: 0,
-            location
-          }))
-        }
+        shaderLayout: {bindings: [...shaderBindings]}
       });
       return {
         encode: ({computePass, getBuffer}) =>

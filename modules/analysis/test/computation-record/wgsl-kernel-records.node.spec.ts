@@ -7,10 +7,12 @@ import {describe, expect, test} from 'vitest';
 import {
   createWGSLKernelNode,
   getWGSLKernelNodeRecord,
-  isRecordingWGSLKernelNodes,
   recordWGSLKernelNodes
 } from '../../src/analysis-core/index';
-import {createFillNode} from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createFillNode,
+  isRecordingWGSLKernelNodes
+} from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   GPUComputationRecorder,
   createGPUComputationRecord,

@@ -4,7 +4,11 @@ These contributors are exported by `@luma-contributors/analysis/raster-analysis`
 
 ## Conservative remapping (RS03)
 
-`GPURasterConservativeRemapping` takes axis-aligned Cartesian source and destination grids, each with positive spacing and a lower-left corner origin. Source values are row-major. Rectangular overlap areas are generated on the GPU into bounded graph scratch and accumulated per destination cell. Cell edges are placed from integers, not from float32 coordinates. What "exact" covers: when, on an axis, the spacing ratio and the origin offset in source cells are both rational with a denominator of at most 4096 (nested grids, `0.1` into `0.3`, `0.1` into `0.25`, a half-cell shift), every edge is an integer number of units and a destination cell gets no weight from a source cell it only touches, at any distance from the origin. Otherwise edges are whole cells plus a `2^-32` fraction, within `destination width * 2^-33` source cells of their binary64 position, and an overlap of at most `max(1e-6 of the smaller cell, destination width * 2^-31)` source cells is dropped. Overlap areas and the accumulated value are float32. The ratio and offset are formed in host double precision. Each destination may examine at most `MAXIMUM_CONSERVATIVE_CANDIDATE_CELLS` (256) source candidates; unsupported ratios fail at construction.
+`GPURasterConservativeRemapping` takes axis-aligned Cartesian source and destination grids, each with positive spacing and a lower-left corner origin. Source values are row-major. The GPU generates rectangular overlap areas in bounded graph scratch and accumulates them per destination cell. Each destination may examine at most `MAXIMUM_CONSERVATIVE_CANDIDATE_CELLS` (256) source candidates. Unsupported ratios fail at construction.
+
+For each axis, the planner computes the spacing ratio and relative origin offset in source-cell units using host double precision. It prefers an exact common denominator of at most 4096 when the resulting integer edges fit the signed 32-bit range. A tolerance in source-cell units also recovers intended alignments for decimal spacings such as `0.1` into `0.3`. Translating both grids leaves the weights unchanged when the represented relative offset is preserved. In the rational plan, every edge is an integer number of units, so a destination cell assigns zero weight to source cells it only touches. Otherwise, the plan uses whole cells plus a `2^-32` fraction. Those fixed-point edge positions are within `(destination axis cell count + 1) * 2^-33` source cells of the positions defined by the binary64 ratio and offset. The plan drops overlaps of at most `max(1e-6 of the smaller cell, destination axis cell count * 2^-31)` source cells. Overlap areas and the accumulated value use float32.
+
+Construction captures both grids, the normalization and weight modes, and the view bindings. The `props` property exposes the read-only snapshot. To change these settings or bind different views, construct a new contributor. The contents of the captured source values and mask views can change between executions.
 
 `normalization` is required:
 
@@ -43,7 +47,7 @@ pair gives contrast `(9 - 8)^2 = 1` in both cells' windows.
 
 `GPURasterTemporal` accepts a cell-major regular-time stack of up to 256 slices, with optional **per-observation** QA. Nonfinite observations or zero QA are omitted without compressing original date indices.
 
-`operation` selects `mean`, `minimum`, `maximum`, `median` or `savitzky-golay`. Composites write one result per cell. Extrema use the earliest original slice on ties. The median is the middle stable-sorted observation for odd counts, or the average of the two middle observations for even counts. `chosenSlice` reports the actual selected acquisition; means, even medians and smoothing write `0xffffffff`. `counts` always reports the valid support.
+`operation` selects `mean`, `minimum`, `maximum`, `median` or `savitzky-golay`. Composites write one result per cell. Extrema use the earliest original slice on ties. The median is the middle stable-sorted observation for odd counts, or the average of the two middle observations for even counts. `chosenSlice` reports the actual selected acquisition; means, even medians and smoothing write `0xffffffff`. `validCount` reports accepted observations per cell or fitting window.
 
 Savitzky–Golay writes one result for every original observation. `windowLength` is odd, 3–15, no longer than the stack; `polynomialOrder` is 0–3 and less than the window length. `edgeMode: 'interp'` (default) shifts a full-width window inward at edges and evaluates the fitted polynomial at the target date; `'truncate'` clips the centered window. Missing observations trigger an actual QR refit on the remaining original time coordinates. Signed coefficients are never renormalized. Status is 0 for a fit, 1 for fewer than degree+1 valid samples, or 2 for rank/nonfinite failure. For composites, status is 0 or 1 for empty support. With `dateAxis` ([irregular date axis](./raster-time-series.md#irregular-date-axis)) the polynomial is fitted on real elapsed time across the same window of neighbouring acquisitions; without it the fit uses slot indices. Composites ignore the dates. There is no implicit resampling.
 
@@ -70,7 +74,7 @@ declare const cellMajorNDVI: GraphDataView<'float32'>;
 declare const cellMajorQA: GraphDataView<'uint32'>;
 // All four composite output ports have two rows, one per cell, in separate buffers.
 declare const values: GraphDataView<'float32'>;
-declare const counts: GraphDataView<'uint32'>;
+declare const validCount: GraphDataView<'uint32'>;
 declare const chosenSlice: GraphDataView<'uint32'>;
 declare const status: GraphDataView<'uint32'>;
 declare const graph: GPUCommandGraph;
@@ -99,7 +103,7 @@ graph.add(new GPUCubeLayoutTranspose({
 }));
 graph.add(new GPURasterTemporal({
   cellCount, sliceCount, values: cellMajorNDVI, mask: cellMajorQA,
-  operation: 'mean', output: {values, counts, chosenSlice, status}
+  operation: 'mean', output: {values, validCount, chosenSlice, status}
 }));
 ```
 
@@ -260,7 +264,7 @@ the two orthogonalization passes and arithmetic order are unchanged.
 
 Construction rejects out-of-range props with a message that starts with the contributor ID and names the prop and the accepted range. The limits are exported constants: `MAXIMUM_PERIODIC_REGISTRATION_DIMENSION` (2048), `MAXIMUM_MASKED_REGISTRATION_DIMENSION` (512), `MAXIMUM_REGISTRATION_UPSAMPLE_FACTOR` (32), `MAXIMUM_TEMPORAL_SLICE_COUNT` (256), `MAXIMUM_SEASONAL_BREAK_SLICE_COUNT` (256), `MAXIMUM_UNMIXING_BAND_COUNT` (256), `MAXIMUM_UNMIXING_ENDMEMBER_COUNT` (8), `UNMIXING_WORKING_MEMORY_FLOAT_COUNT` (2048 floats, 8 KiB), `MAXIMUM_UNMIXING_ITERATIONS` (4096), `MAXIMUM_TEXTURE_LEVELS` (32), `MAXIMUM_TEXTURE_RADIUS` (8), `MAXIMUM_CONSERVATIVE_CANDIDATE_CELLS` (256), `MAXIMUM_REGION_GRAPH_REGION_COUNT` and `MAXIMUM_REGION_GRAPH_ITERATIONS` (256 each; the fixed-linkage Boruvka route allows 65,535 regions, `MAXIMUM_BORUVKA_REGION_GRAPH_REGION_COUNT`).
 
-Masked registration still runs three bounded serial steps: the running means (one invocation over at most 512 x 512 cells; a parallel sum would change float32 rounding), the refinement scoring (one invocation per candidate, each looping over every cell), and the final choice among at most 33 x 33 refinement candidates. The peak search over the search window runs as parallel argmax reductions.
+Masked registration computes its image means and the refinement moments with 256-lane workgroup reductions (per-group partials folded by one workgroup), and the peak search over the search window runs as parallel argmax reductions. Two bounded single-invocation steps remain: reading the coarse peak and the final choice among at most 33 x 33 refinement candidates (the tie rule prefers the candidate nearest the coarse peak); neither loops over raster cells.
 
 The focused remote-sensing specs check independent analytic conservation, exact GLCM counts, polynomial reproduction through QA gaps, original-date provenance, known fractional periodic translations, independent masked linear interpolation/NCC fixtures, ambiguous/flat images, incomplete merge propagation, adaptive mean-updating merges, constrained/unconstrained abundances and known seasonal jumps. Pinned NumPy 2.2.6 / SciPy 1.15.3 fixtures independently verify Savitzky–Golay interpolation, least squares, NNLS and simplex-constrained optimization; regenerate with `modules/analysis/test/oracles/raster-remote-sensing.py`. Independent SciPy 1.15.3 `map_coordinates` plus direct centered correlation and NetworkX 3.5 quotient-graph fixtures cover masked registration and adaptive region updates; regenerate with `modules/analysis/test/oracles/raster-registration-regions.py`. Static graph tests parse all shader variants and audit WGSL identifiers/bindings.
 

@@ -38,6 +38,7 @@ import {
   getFixedPointHeadroomBits
 } from '../../analysis-core/kernels/fixed-point-accumulator';
 import {FINITE_MEAN_WGSL} from '../key-join/finite-mean-wgsl';
+import {FLOAT32_SCALE_DOWN_WGSL} from '../column-classification/float32-scale-down-wgsl';
 import {getSymmetricEigenWGSL} from '../../analysis-core/kernels/symmetric-eigen-wgsl';
 import {
   DECODE_ORDERED_KEY_WGSL,
@@ -859,7 +860,9 @@ const LOADING_TIE_TOLERANCE: f32 = ${GPU_COMPOSITE_SCORE_LOADING_TIE_TOLERANCE};
         ],
         invocationCount: rowCount,
         declarations: `${declarations}
+${FLOAT32_SCALE_DOWN_WGSL}
 ${CENTERED_DEVIATION_WGSL}
+${COMPOSITE_MIN_MAX_WGSL}
 const HAS_RANK: bool = ${enableRank};
 const HAS_PRINCIPAL_COMPONENT: bool = ${enablePrincipalComponent};`,
         body: getScoreBody({hasRanks: enableRank, hasLoadings: Boolean(loadings), hasScaled})
@@ -1056,6 +1059,20 @@ fn getCompositeDeviation(value: f32, reference: f32, meanOffset: f32) -> f32 {
 }
 `;
 
+const COMPOSITE_MIN_MAX_WGSL = /* wgsl */ `
+fn scaleCompositeMinMax(value: f32, minimum: f32, maximum: f32) -> f32 {
+  // Leave room for a finite span and a normal reciprocal in the large endpoint path.
+  let maximumMagnitude = max(bitcast<u32>(minimum) & 0x7fffffffu, bitcast<u32>(maximum) & 0x7fffffffu);
+  if (maximumMagnitude >= 0x7e000000u && maximumMagnitude < 0x7f800000u) {
+    let scaledMinimum = scaleDownFloat32(minimum, 3u);
+    let scaledRange = scaleDownFloat32(maximum, 3u) - scaledMinimum;
+    return select(0.0, (scaleDownFloat32(value, 3u) - scaledMinimum) / scaledRange, scaledRange > 0.0);
+  }
+  let range = maximum - minimum;
+  return select(0.0, (value - minimum) / range, range > 0.0);
+}
+`;
+
 function getScoreBody(props: {
   hasRanks: boolean;
   hasLoadings: boolean;
@@ -1078,6 +1095,19 @@ function getScoreBody(props: {
   if (isPrincipal && !HAS_PRINCIPAL_COMPONENT) {
     isSupported = false;
   }
+  var weightShift = 0u;
+  if (!isPrincipal) {
+    var largestExponent = 0u;
+    for (var column = 0u; column < COLUMN_COUNT; column++) {
+      let exponent = (bitcast<u32>(params[weightBase + column]) >> 23u) & 0xffu;
+      largestExponent = max(largestExponent, exponent);
+    }
+    // Leave 23 exponent bits of headroom for up to 16 products with z-scores
+    // (bounded by sqrt(row count) before rounding) or the logarithm of a positive f32.
+    // Shift only by the excess to retain small weights when the magnitudes differ.
+    let maximumExponent = 127u + 104u;
+    weightShift = max(largestExponent, maximumExponent) - maximumExponent;
+  }
   var weightedSum = 0.0;
   var weightTotal = 0.0;
   var logSum = 0.0;
@@ -1096,9 +1126,7 @@ function getScoreBody(props: {
       scaled = select(scaled, -scaled, isReversed);
     } else {
       if (scaler == 0u) {
-        let minimum = statistics[statisticBase];
-        let range = statistics[statisticBase + 1u] - minimum;
-        scaled = select(0.0, (value - minimum) / range, range > 0.0);
+        scaled = scaleCompositeMinMax(value, statistics[statisticBase], statistics[statisticBase + 1u]);
       } else {
         ${hasRanks ? 'scaled = ranks[ranksOffset + index * COLUMN_COUNT + column];' : ''}
       }
@@ -1106,13 +1134,16 @@ function getScoreBody(props: {
     }
     ${hasScaled ? 'scaledOut[scaledOutOffset + index * COLUMN_COUNT + column] = select(nan, scaled, isSupported);' : ''}
     let weight = params[weightBase + column];
-    weightedSum = weightedSum + weight * scaled;
-    weightTotal = weightTotal + abs(weight);
-    let positiveWeight = max(weight, 0.0);
-    if (positiveWeight > 0.0) {
+    var scaledWeight = weight;
+    if (weightShift != 0u) {
+      scaledWeight = scaleDownFloat32(weight, weightShift);
+    }
+    weightedSum = weightedSum + scaledWeight * scaled;
+    weightTotal = weightTotal + abs(scaledWeight);
+    if (weight > 0.0) {
       let shifted = scaled + epsilon;
-      logSum = logSum + positiveWeight * select(nan, log(shifted), shifted > 0.0);
-      positiveWeightTotal = positiveWeightTotal + positiveWeight;
+      logSum = logSum + scaledWeight * select(nan, log(shifted), shifted > 0.0);
+      positiveWeightTotal = positiveWeightTotal + scaledWeight;
     }
     ${hasLoadings ? 'projection = projection + loadings[loadingsOffset + column] * scaled;' : ''}
   }

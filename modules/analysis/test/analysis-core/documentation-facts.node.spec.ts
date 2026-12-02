@@ -23,9 +23,13 @@ function readNumericConstant(path: string, name: string): number {
 
 it('final2 G9 documents runtime-only exclusions independently from the 8192 MiB default typecheck heap', () => {
   const manifest = JSON.parse(readRepositoryFile('test/kepler-compute-example-specs.json'));
-  const runtimeOnly = 'modules/kepler/test/interpolation-geotiff.node.spec.ts';
-  expect(manifest.excludedFromRuns[runtimeOnly]).toBeDefined();
-  expect(manifest.excludedFromTypecheck[runtimeOnly]).toBeUndefined();
+  // The two lists are independent; the GeoTIFF spec decodes with the example's declared utif, so
+  // it both runs by default and is typechecked.
+  expect(typeof manifest.excludedFromRuns).toBe('object');
+  expect(typeof manifest.excludedFromTypecheck).toBe('object');
+  const geotiffSpec = 'modules/kepler/test/interpolation-geotiff.node.spec.ts';
+  expect(manifest.excludedFromRuns[geotiffSpec]).toBeUndefined();
+  expect(manifest.excludedFromTypecheck[geotiffSpec]).toBeUndefined();
   expect(manifest.description).toContain('runtime only');
   expect(manifest.description).toContain('8192 MiB');
   expect(manifest.description).not.toMatch(/16 GB|left out of vitest and of the test typecheck/);

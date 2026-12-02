@@ -13,6 +13,10 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  createWeightsDescriptionSnapshots,
+  snapshotWeightsDescription
+} from '../spatial-weights/weights-construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   getAccessibilityWeightsLossChecks,
@@ -172,28 +176,24 @@ export class GPUHuffTradeAreas implements GPUCommandNodeProducer {
   readonly demandCount: number;
 
   constructor(props: GPUHuffTradeAreasProps) {
-    const id = props.id ?? 'huff-trade-areas';
+    const captured = captureConstructionFields(props, [
+      'id',
+      'attractiveness',
+      'demandWeights',
+      'facilityWeights',
+      'demand',
+      'parameters',
+      'output'
+    ]);
+    const weightSnapshots = createWeightsDescriptionSnapshots();
+    const id = captured.id ?? 'huff-trade-areas';
     props = {
-      ...captureConstructionFields(props, [
-        'id',
-        'attractiveness',
-        'demandWeights',
-        'facilityWeights',
-        'demand',
-        'parameters',
-        'output'
-      ]),
-      demandWeights: {
-        ...props.demandWeights,
-        status: props.demandWeights.status ? {...props.demandWeights.status} : undefined
-      },
-      facilityWeights: props.facilityWeights
-        ? {
-            ...props.facilityWeights,
-            status: props.facilityWeights.status ? {...props.facilityWeights.status} : undefined
-          }
+      ...captured,
+      demandWeights: snapshotWeightsDescription(captured.demandWeights, weightSnapshots),
+      facilityWeights: captured.facilityWeights
+        ? snapshotWeightsDescription(captured.facilityWeights, weightSnapshots)
         : undefined,
-      output: captureConstructionFields(props.output, [
+      output: captureConstructionFields(captured.output, [
         'tradeArea',
         'probabilities',
         'tradeAreaProbability',

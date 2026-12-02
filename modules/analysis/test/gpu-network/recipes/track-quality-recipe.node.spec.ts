@@ -4,6 +4,10 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
 import {
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
   GPU_MAP_MATCHING_PARAMETER_LENGTH,
   GPUMapMatching
 } from '../../../src/gpu-network/map-matching/index';
@@ -36,6 +40,45 @@ function createProps(graph: GPUCommandGraph): GPUTrackQualityRecipeProps {
     thresholds: createTransientView(graph, 'thresholds', 'float32', 2)
   };
 }
+
+it('lowers the omitted speed mode to the point-centred kernel', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const props = createProps(graph);
+    addTrackQualityRecipe(graph, {...props, id: 'default'});
+    addTrackQualityRecipe(graph, {...props, id: 'point', speedOutlierMode: 'point-centred'});
+    addTrackQualityRecipe(graph, {...props, id: 'step', speedOutlierMode: 'step'});
+    const source = (id: string) => getWGSLKernelNodeRecord(graph, `${id}-quality`)?.source;
+    expect(source('default')).toContain('isOutlier = incoming && outgoing');
+    expect(source('default')).toBe(source('point'));
+    expect(source('step')).toContain('let speed = speeds[speedsOffset + row]');
+    expect(source('step')).not.toContain('isExcessiveStep');
+  } finally {
+    device.destroy();
+  }
+});
+
+it('rejects the unrecognized point-centered mode before adding the recipe', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const props = {...createProps(graph), id: 'quality-mode'};
+    const invalidProps = Object.assign(Object.create({speedOutlierMode: 'point-centered'}), props);
+    expect(() => addTrackQualityRecipe(graph, invalidProps)).toThrow(
+      /^quality-mode speedOutlierMode must be 'point-centred' or 'step'$/
+    );
+    expect(getWGSLKernelNodeRecord(graph, 'quality-mode-quality')).toBeUndefined();
+    addTrackQualityRecipe(graph, {...props, speedOutlierMode: 'point-centred'});
+    expect(getWGSLKernelNodeRecord(graph, 'quality-mode-quality')?.source).toContain(
+      'isExcessiveStep'
+    );
+  } finally {
+    device.destroy();
+  }
+});
 
 it('keeps the published route table horizon and certificate in the track quality matcher', () => {
   const device = createNullWebGPUDevice();

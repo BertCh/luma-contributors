@@ -87,13 +87,7 @@ function createDerivativeFixture(
         slope: importGraphBuffer(graph, 'slope', buffers.slope, 'float32', PIXEL_COUNT),
         aspect: importGraphBuffer(graph, 'aspect', buffers.aspect, 'float32', PIXEL_COUNT),
         hillshade: importGraphBuffer(graph, 'hillshade', buffers.hillshade, 'float32', PIXEL_COUNT),
-        outputValidity: importGraphBuffer(
-          graph,
-          'validity',
-          buffers.validity,
-          'uint32',
-          PIXEL_COUNT
-        )
+        validity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', PIXEL_COUNT)
       },
       // The TypeScript oracle of this file models the 'clamp' border, so the fixture names it.
       // The default 'one-sided' border is pinned by closed forms in

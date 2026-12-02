@@ -176,6 +176,13 @@ export type GPUAnalysisSpacingStatistics = {
 export type GPUAnalysisDataProfile = {
   kind: GPUSpatialAnalysisDataKind;
   rowCount: number;
+  /**
+   * Total geometry vertices. For a `points` profile, omit it only when every row holds at most
+   * one location (point columns or single `Point` geometries): absence then declares one location
+   * per row, the rule `maximum-vertices` and `every-row-has-a-neighbor` read. A profile of
+   * geometries that can hold several or no positions per row (`MultiPoint`, empty geometries)
+   * must supply it.
+   */
   vertexCount?: number;
   /** Exact counts for the selected network topology; absent until that topology is profiled. */
   network?: {nodeCount: number; edgeCount: number; arcCount: number};
@@ -201,10 +208,11 @@ export type GPUAnalysisDataProfile = {
   contiguity?: {minimum: number; median: number; maximum: number; islandCount: number};
 };
 
-/** A scalar comparison; `whenParameter` preserves the original field-role spelling. */
-export type GPUAnalysisParameterComparison =
-  | {parameter: string; equals: readonly (string | number | boolean)[]}
-  | {whenParameter: string; equals: readonly (string | number | boolean)[]};
+/** A comparison of the named parameter with any of the listed scalar values. */
+export type GPUAnalysisParameterComparison = {
+  parameter: string;
+  equals: readonly (string | number | boolean)[];
+};
 
 /** Any branch may activate a setting or require a role, including different controllers. */
 export type GPUAnalysisParameterCondition =

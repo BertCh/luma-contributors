@@ -6,6 +6,9 @@ parameter, status and limitation contracts are in
 The examples declare real GPU work and capture caller-visible results; they are not performance
 benchmarks or claims of complete upstream-library parity.
 
+Kalman and restriction use `timestamps` and `trackOffsets` in the direct GPU, operation, and
+CPU array forms.
+
 ## Constant-velocity filtering and smoothing
 
 {/* lens:GPUTrajectoryKalman */}
@@ -37,7 +40,8 @@ millisecond, microsecond and nanosecond rates. `timesTemporalContext` is availab
 epoch is an integral second. A fractional-second origin remains exact in `timesMetadata` even
 though it cannot be expressed as an integer-second temporal context. `spatialContext` uses
 `units: 'meters'`, and the projection origin is a frozen copy of the supplied longitude/latitude
-degrees. Use the seconds stream directly; supply the word context when using `timeWords`.
+degrees. Pass the prepared `times` as `timestamps` for elapsed seconds. Supply the word context
+when passing `timeWords` as `timestamps`.
 The spatial frame identity includes the WGS84 tangent-plane projection and copied origin: equal
 origins compose, while different origins fail coordinate compatibility.
 

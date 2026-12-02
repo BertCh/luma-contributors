@@ -8,7 +8,10 @@ import {
   GPUCubeLayoutTranspose,
   type GPUCubeLayoutTransposeProps
 } from '../../../src/dataframe-analysis/cube-layout/index';
-import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+import {
+  createNullWebGPUDevice,
+  getGPUCommandNodeKernelSources
+} from '../../utils/gpu-contributor-test-utils';
 
 let serial = 0;
 
@@ -45,6 +48,34 @@ const viewOf = <Format extends 'uint32' | 'float32' | 'sint32'>(
 ) => createTransientView(graph, `v-${serial++}`, format, length);
 
 describe('GPUCubeLayoutTranspose validation', () => {
+  it('uses the original dimensions, layout and views after caller mutation', () => {
+    const device = createNullWebGPUDevice();
+    try {
+      const graph = new GPUCommandGraph(device);
+      const values = viewOf(graph, 'uint32', 6);
+      const output = viewOf(graph, 'uint32', 6);
+      const props = createProps(graph, {cellCount: 2, values, output});
+      const transpose = new GPUCubeLayoutTranspose(props);
+      props.cellCount = 1;
+      props.periodCount = 1;
+      props.from = 'period-major';
+      props.values = viewOf(graph, 'uint32', 1);
+      props.output = viewOf(graph, 'uint32', 1);
+      const nodes = transpose.getCommandNodes(graph);
+      const [kernel] = getGPUCommandNodeKernelSources(nodes);
+      expect(transpose.props.output).toBe(output);
+      expect(nodes[0].workload).toMatchObject({maximumInvocationCount: 6});
+      expect(nodes[0].resources).toEqual([
+        {buffer: values, usage: 'storage-read'},
+        {buffer: output, usage: 'storage-read-write'}
+      ]);
+      expect(kernel.constants).toMatchObject({CELL_COUNT: 2, PERIOD_COUNT: 3});
+      expect(kernel.source).toContain('period * CELL_COUNT + cell');
+    } finally {
+      device.destroy();
+    }
+  });
+
   it('accepts both value formats and both directions', () => {
     const device = createNullWebGPUDevice();
     const graph = new GPUCommandGraph(device);

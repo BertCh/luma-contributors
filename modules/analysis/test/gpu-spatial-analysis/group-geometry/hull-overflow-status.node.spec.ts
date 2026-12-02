@@ -8,6 +8,7 @@ import {
   GPUGroupConvexHull,
   type GPUGroupConvexHullOutput
 } from '../../../src/gpu-spatial-analysis/group-geometry/gpu-group-convex-hull';
+import * as groupGeometry from '../../../src/gpu-spatial-analysis/group-geometry/index';
 import {GPUMinimumBounds} from '../../../src/gpu-spatial-analysis/minimum-bounds/gpu-minimum-bounds';
 import {
   createNullWebGPUDevice,
@@ -193,4 +194,9 @@ it('validates each optional diagnostic, aliasing and graph membership', () => {
     fixture.device.destroy();
     foreign.device.destroy();
   }
+});
+
+it('exposes named hull overflow views without publishing the scratch failure masks', () => {
+  expect(groupGeometry).not.toHaveProperty('GPU_GROUP_CONVEX_HULL_GROUP_OVERFLOW');
+  expect(groupGeometry).not.toHaveProperty('GPU_GROUP_CONVEX_HULL_TOTAL_OVERFLOW');
 });

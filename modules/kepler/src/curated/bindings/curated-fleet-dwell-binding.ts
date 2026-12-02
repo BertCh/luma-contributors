@@ -456,10 +456,10 @@ export const CURATED_FLEET_DWELL_BINDING: CatalogOperationBinding = {
             }
           },
           table: {
-            counts: counts.view,
-            sumValues: totals.view,
-            means: means.view,
-            maximums: maximums.view,
+            rowCount: counts.view,
+            sum: totals.view,
+            mean: means.view,
+            maximum: maximums.view,
             status: {count: tableCount.view, overflow: tableOverflow.view}
           },
           status: {joinOverflow: joinOverflow.view, joinUncertainCount: joinUncertainCount.view}

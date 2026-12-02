@@ -40,12 +40,12 @@ export default defineOperationRun({
     const count = Math.min(points.values.length, current.pointCount);
     const featureCount = tracts.count;
     const statistics = {
-      counts: builder.allocate('counts', 'uint32', featureCount),
-      means: builder.allocate('means', 'float32', featureCount),
-      minima: builder.allocate('minima', 'float32', featureCount),
-      maxima: builder.allocate('maxima', 'float32', featureCount),
-      standardDeviations: builder.allocate('standard-deviations', 'float32', featureCount),
-      sums: builder.allocate('sums', 'float32', featureCount)
+      pointCount: builder.allocate('counts', 'uint32', featureCount),
+      mean: builder.allocate('means', 'float32', featureCount),
+      minimum: builder.allocate('minima', 'float32', featureCount),
+      maximum: builder.allocate('maxima', 'float32', featureCount),
+      standardDeviation: builder.allocate('standard-deviations', 'float32', featureCount),
+      sum: builder.allocate('sums', 'float32', featureCount)
     };
     builder.graph.add(
       new GPUZonalStatistics({
@@ -58,12 +58,12 @@ export default defineOperationRun({
           .view,
         values: builder.upload('values', 'float32', points.values.slice(0, count)).view,
         output: {
-          counts: statistics.counts.view,
-          means: statistics.means.view,
-          minima: statistics.minima.view,
-          maxima: statistics.maxima.view,
-          standardDeviations: statistics.standardDeviations.view,
-          sums: statistics.sums.view,
+          pointCount: statistics.pointCount.view,
+          mean: statistics.mean.view,
+          minimum: statistics.minimum.view,
+          maximum: statistics.maximum.view,
+          standardDeviation: statistics.standardDeviation.view,
+          sum: statistics.sum.view,
           status: {overflow: builder.allocate('overflow', 'uint32', 1).view}
         }
       })
@@ -71,7 +71,7 @@ export default defineOperationRun({
     return {
       outputs: {
         ...statistics,
-        countValues: addSlice(builder, statistics.counts, 0, featureCount, 'count-values'),
+        countValues: addSlice(builder, statistics.pointCount, 0, featureCount, 'count-values'),
         ...uploadTractMesh(builder, tracts),
         dots: builder.upload('dots', 'float32x2', points.positions),
         dotCount: count,
@@ -105,7 +105,7 @@ export default defineOperationRun({
         blockCount++;
       }
       outputs.inside.write(lit);
-      const sum = peek(outputs.sums)?.[tract];
+      const sum = peek(outputs.sum)?.[tract];
       return {
         focus: tract,
         glyphs: [createTractGlyph(inputs.tracts, tract)],
@@ -121,11 +121,11 @@ export default defineOperationRun({
       owners: outputs.owners,
       values: [
         outputs.countValues,
-        outputs.means,
-        outputs.minima,
-        outputs.maxima,
-        outputs.standardDeviations,
-        outputs.sums
+        outputs.mean,
+        outputs.minimum,
+        outputs.maximum,
+        outputs.standardDeviation,
+        outputs.sum
       ][values.statistic],
       triangleCount: inputs.tracts.triangleCount,
       // Workplace counts span orders of magnitude between the Loop and residential tracts.

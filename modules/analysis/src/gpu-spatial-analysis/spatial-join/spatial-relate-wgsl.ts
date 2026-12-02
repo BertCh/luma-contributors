@@ -188,7 +188,7 @@ fn ${p}RelateNextBreak(a: vec2f, b: vec2f, f: u32, t: f32) -> f32 {
     'f',
     'c',
     'd',
-    `if (dot(d - c, d - c) == 0.0 || boxesDisjoint(a, b, c, d)) { continue; }
+    `if ((c.x == d.x && c.y == d.y) || boxesDisjoint(a, b, c, d)) { continue; }
     let breaks = edgeBreaks(a, b, c, d);
     if (breaks.x >= 1.0 && breaks.y > t && breaks.y < best) { best = breaks.y; }
     if (breaks.x >= 2.0 && breaks.z > t && breaks.z < best) { best = breaks.z; }`
@@ -216,7 +216,7 @@ fn ${p}RelateCollectBreaks(a: vec2f, b: vec2f, f: u32) -> u32 {
     'max(a.y, b.y)',
     `if (boxesDisjoint(a, b, c, d)) { continue; }
     if (orient(a, b, c) == 0.0 && orient(a, b, d) == 0.0) { ${p}CoverNeeded = true; }
-    if (dot(d - c, d - c) == 0.0) { continue; }
+    if (c.x == d.x && c.y == d.y) { continue; }
     let breaks = edgeBreaks(a, b, c, d);
     let found = u32(breaks.x);
     for (var index = 0u; index < found; index++) {
@@ -402,8 +402,7 @@ function getDirectionWGSL(
         fx,
         'a',
         'b',
-        `let ab = b - a;
-    if (dot(ab, ab) == 0.0) { continue; }
+        `if (a.x == b.x && a.y == b.y) { continue; }
     if (${y.prefix}NeedsExactPieces(a, b, ${fy})) {
       let cells = ${y.prefix}ExactSegmentCells(a, b, ${fy});
       if ((cells & 1u) != 0u) { ${raiseXY(xEdgeClass, EXTERIOR, 1)} }

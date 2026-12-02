@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-raster.distance-field.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{distance}{d(c)}=\\term{cellSize}{h}\\min_{\\term{seed}{s}\\in S}\\lVert\\term{cell}{c}-s\\rVert_2</pre><p class=\"lens-ascii\">d(c) = 120 * correctlyRoundedSqrt(min over water seed cells s of (column(c)-column(s))^2 + (row(c)-row(s))^2) in metres; exact separable Felzenszwalb-Huttenlocher EDT on this isotropic grid (integer squared-distance keys); no seed or distance &gt; maximumDistance gives +Infinity; distances are cell-centre to cell-centre, ties prefer smallest seed ID. This run uses exact mode, not jump flooding.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-distance-field-compiled:distance-field-finalize\" data-value=\"distance\">d · output · distanceBits</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-distance-field-compiled:distance-field-seed-clear\" data-value=\"cell\">c · input · index</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-distance-field-compiled:distance-field-finalize\" data-value=\"seed\">s · intermediate · nearestCell</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-distance-field-compiled:distance-field-row-bands\" data-value=\"cellSize\">h · parameter · settings</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-raster.distance-field.rule</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{distance}{d(c)}=\\term{cellSize}{h}\\min_{\\term{seed}{s}\\in S}\\lVert\\term{cell}{c}-s\\rVert_2</pre><p class=\"lens-ascii\">d(c) = 120 * correctlyRoundedSqrt(min over water seed cells s of (column(c)-column(s))^2 + (row(c)-row(s))^2) in metres; exact separable Felzenszwalb-Huttenlocher EDT on this isotropic grid (integer squared-distance keys); no seed or distance &gt; maximumDistance gives +Infinity; distances are cell-centre to cell-centre, ties prefer smallest seed ID. This run uses exact mode, not jump flooding.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-distance-field-compiled:distance-field-finalize\" data-value=\"gpu-raster-distance-field-compiled:distance-field-finalize\" data-symbol-id=\"distance\">d · output · distanceBits</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-distance-field-compiled:distance-field-seed-clear\" data-value=\"gpu-raster-distance-field-compiled:distance-field-seed-clear\" data-symbol-id=\"cell\">c · input · index</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-distance-field-compiled:distance-field-finalize\" data-value=\"gpu-raster-distance-field-compiled:distance-field-finalize\" data-symbol-id=\"seed\">s · intermediate · nearestCell</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-raster-distance-field-compiled:distance-field-row-bands\" data-value=\"gpu-raster-distance-field-compiled:distance-field-row-bands\" data-symbol-id=\"cellSize\">h · parameter · settings</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -81,8 +81,8 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:18.842Z",
-    "runId": "run-0197e1ac",
+    "date": "2026-12-02T09:39:43.315Z",
+    "runId": "run-f7fb42b8",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -90,7 +90,7 @@
     ]
   },
   "state": {
-    "runId": "run-0197e1ac",
+    "runId": "run-f7fb42b8",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

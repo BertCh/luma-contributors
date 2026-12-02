@@ -9,10 +9,14 @@ import {
   CPUConstrainedDelaunayTriangulationOperation
 } from '../../../src/gpu-spatial-analysis/polygon-triangulation/cpu-constrained-delaunay-triangulation-operation';
 import {GPUConstrainedDelaunayTriangulationOperation} from '../../../src/gpu-spatial-analysis/polygon-triangulation/gpu-constrained-delaunay-triangulation-operation';
+import {GPUConstrainedDelaunayTriangulation} from '../../../src/gpu-spatial-analysis/polygon-triangulation/gpu-constrained-delaunay-triangulation';
 import {computePolygonTriangulationOnCPU} from '../../../src/analysis-core/polygon-triangulation/cpu-polygon-triangulation-operation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {checkTriangulation, toTriangleRows} from '../delaunay-tessellation/delaunay-reference';
-import {getTilingDefect} from './polygon-triangulation-search-cases';
+import {getTilingDefect, type SearchPoint} from './polygon-triangulation-search-cases';
+import {useCPUExecutorTestHooks} from '../segment-intersection/cpu-executor-test-hooks';
+import {createCPUGraphMemory} from '../segment-intersection/wgsl-graph-executor';
+import {executeGeometryNodesOnCPU} from './geometry-cpu-executor';
 import {
   OPERATION_POLYGONS,
   CLAMPED_RING_END_CASES,
@@ -20,6 +24,8 @@ import {
   packOperationPolygons,
   getTriangulationOperationProps
 } from './polygon-triangulation-operation-cases';
+
+useCPUExecutorTestHooks();
 
 it('flips the illegal diagonal of a hand-computed noncocircular quadrilateral', () => {
   const input = packOperationPolygons([
@@ -33,7 +39,10 @@ it('flips the illegal diagonal of a hand-computed noncocircular quadrilateral', 
     ]
   ]);
   const initial = computePolygonTriangulationOnCPU(input, {indexCapacity: 6});
-  const result = computeConstrainedDelaunayTriangulationOnCPU(input, {indexCapacity: 6});
+  const result = computeConstrainedDelaunayTriangulationOnCPU(input, {
+    indexCapacity: 6,
+    maximumFlips: 1
+  });
   expect(Array.from(result.indices)).not.toEqual(Array.from(initial.indices));
   // The circle through rows 0,2,3 is centred at (3.5,0.5), radius sqrt(12.5): row 1 is inside.
   // The correct diagonal is 1--3 and the kernel's pair/side scan writes these two triangles.
@@ -45,6 +54,111 @@ it('flips the illegal diagonal of a hand-computed noncocircular quadrilateral', 
     areaDifference: 0n
   });
   expect(Array.from(result.converged)).toEqual([1]);
+});
+
+it('matches the serial GPU result when the hexagon exhausts its explicit flip budget', async () => {
+  const hexagon: SearchPoint[][] = [
+    [
+      [0, 0],
+      [4, 0],
+      [6, 1],
+      [6, 5],
+      [1, 6],
+      [-1, 3]
+    ]
+  ];
+  const input = packOperationPolygons([hexagon]);
+  const options = {
+    indexCapacity: 12,
+    largePolygonMethod: 'none',
+    useZOrderHash: false,
+    maximumFlips: 1
+  } as const;
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const inputs = {
+      positions: createTransientView(graph, 'positions', 'float32x2', 6),
+      featureOffsets: createTransientView(graph, 'features', 'uint32', 2),
+      polygonOffsets: createTransientView(graph, 'polygons', 'uint32', 2),
+      ringOffsets: createTransientView(graph, 'rings', 'uint32', 2)
+    };
+    const output = {
+      indices: createTransientView(graph, 'indices', 'uint32', options.indexCapacity),
+      valid: createTransientView(graph, 'valid', 'uint32', 1),
+      status: {converged: createTransientView(graph, 'converged', 'uint32', 1)}
+    };
+    const gpu = new GPUConstrainedDelaunayTriangulation({
+      ...inputs,
+      ...options,
+      flipMethod: 'serial',
+      output
+    });
+    const memory = createCPUGraphMemory();
+    for (const name of Object.keys(inputs) as (keyof typeof inputs)[]) {
+      memory.write(inputs[name], input[name]);
+    }
+    executeGeometryNodesOnCPU(gpu.getCommandNodes(graph), memory);
+    expect(memory.readUint32(output.valid)).toEqual(Uint32Array.of(1));
+    expect(memory.readUint32(output.status.converged)).toEqual(Uint32Array.of(0));
+
+    const result = computeConstrainedDelaunayTriangulationOnCPU(input, options);
+    expect(result.valid).toEqual(memory.readUint32(output.valid));
+    expect(result.converged).toEqual(memory.readUint32(output.status.converged));
+    expect(result.indices).toEqual(memory.readUint32(output.indices));
+    const completed = computeConstrainedDelaunayTriangulationOnCPU(input, {
+      ...options,
+      maximumFlips: undefined
+    });
+    expect(completed.converged).toEqual(Uint32Array.of(1));
+    expect(completed.indices).not.toEqual(result.indices);
+    const repeated = computeConstrainedDelaunayTriangulationOnCPU(
+      packOperationPolygons([hexagon, hexagon]),
+      {...options, indexCapacity: 24}
+    );
+    expect(repeated.converged).toEqual(Uint32Array.of(0, 0));
+    expect(repeated.indices.slice(12).map(index => index - 6)).toEqual(result.indices);
+
+    const operation = new CPUConstrainedDelaunayTriangulationOperation({
+      ...getTriangulationOperationProps(input),
+      ...options,
+      output: {indices: 'indices', valid: 'valid', status: {converged: 'converged'}}
+    });
+    const published = await operation.execute({
+      inputs: Object.fromEntries(
+        Object.entries(input).map(([name, values]) => {
+          const format = name === 'positions' ? ('float32x2' as const) : ('uint32' as const);
+          const length = values.length / (name === 'positions' ? 2 : 1);
+          return [name, {format, length, chunks: [{values, length}], pack: () => values}];
+        })
+      )
+    });
+    expect(published).toEqual({
+      indices: result.indices,
+      valid: result.valid,
+      converged: result.converged
+    });
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  0, 1.5, 0xffffffff
+])('validates a CPU flip budget of %s before execution', maximumFlips => {
+  const input = packOperationPolygons(OPERATION_POLYGONS);
+  const props = getTriangulationOperationProps(input);
+  expect(() =>
+    computeConstrainedDelaunayTriangulationOnCPU(input, {...props, maximumFlips})
+  ).toThrow(/constrained-delaunay maximumFlips.*1, 4294967294/);
+  expect(
+    () =>
+      new CPUConstrainedDelaunayTriangulationOperation({
+        ...props,
+        maximumFlips,
+        output: {...props.output, status: {converged: 'converged'}}
+      })
+  ).toThrow(/polygon-twin maximumFlips.*1, 4294967294/);
 });
 
 it('preserves hole boundaries and polygon slices on the multi-polygon tiling', () => {

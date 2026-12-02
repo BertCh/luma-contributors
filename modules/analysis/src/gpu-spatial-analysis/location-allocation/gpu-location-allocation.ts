@@ -610,7 +610,8 @@ export class GPULocationAllocation implements GPUCommandNodeProducer {
     validateGraphChunkBindingRanges(graph, id, {
       ...Object.fromEntries(this.getCostViews().map((view, index) => [`costs[${index}]`, view])),
       demandWeights: props.demandWeights,
-      coverageDistance: props.coverageDistance,
+      // p-median never binds coverageDistance; only its graph ownership is checked above.
+      ...(props.operation !== 'p-median' ? {coverageDistance: props.coverageDistance} : {}),
       costsComplete: props.costsComplete,
       costLimit: props.costLimit,
       ...output

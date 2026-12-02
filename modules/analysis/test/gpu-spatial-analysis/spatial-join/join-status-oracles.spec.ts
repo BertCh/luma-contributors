@@ -30,7 +30,7 @@ it('direct zonal polygon uncertainty counts an invalid ring and clears after rep
           candidateCapacity: 4,
           boundaryRule: 'closed'
         },
-        output: {counts: counts.view, status: {uncertainCount: uncertainty.view}}
+        output: {pointCount: counts.view, status: {uncertainCount: uncertainty.view}}
       })
     );
     // Each point is in exactly one disjoint finite vertex envelope. A nonfinite

@@ -305,6 +305,137 @@ it('GPUMinimumClearance reports BVH overflow when leafCapacity is below the segm
   expect((await runClearance(device, features, {leafCapacity: 8})).candidateOverflow).toBe(0);
 });
 
+it.each([
+  2 ** 65,
+  2 ** -80
+])('GPUMinimumClearance publishes extreme endpoint and interior projection witnesses at scale %s', async scale => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const result = await runClearance(device, [
+    {
+      kind: 'lines',
+      vertices: [
+        [0, 0],
+        [scale, 0]
+      ]
+    },
+    {
+      kind: 'lines',
+      vertices: [
+        [0, 0],
+        [8 * scale, 0],
+        [8 * scale, 8 * scale],
+        [3 * scale, scale]
+      ]
+    }
+  ]);
+  expect(result.clearances).toEqual([scale, scale]);
+  expect(result.lines).toEqual([0, 0, scale, 0, 3 * scale, scale, 3 * scale, 0]);
+  expect(result.vertexIds).toEqual([0, 5]);
+  expect(result.candidateOverflow).toBe(0);
+});
+
+it.each([
+  0, 30, 60, 80
+])('publishes the clearance and witness when the cross terms cancel at 2^%s', async exponent => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const extent = 2 ** exponent;
+  const shift = 2 ** (exponent - 24);
+  const result = await runClearance(device, [
+    {
+      kind: 'lines',
+      vertices: [
+        [extent, extent],
+        [-extent, -extent + shift],
+        [0, 0]
+      ]
+    }
+  ]);
+  const expected = (extent * shift) / Math.hypot(2 * extent, 2 * extent - shift);
+  expect(result.clearances[0] / expected).toBeCloseTo(1, 6);
+  expect(result.lines.slice(0, 2)).toEqual([0, 0]);
+  expect(result.lines[2] / (shift / 4)).toBeCloseTo(-1, 6);
+  expect(result.lines[3] / (shift / 4)).toBeCloseTo(1, 6);
+  expect(result.vertexIds).toEqual([2]);
+  expect(result.candidateOverflow).toBe(0);
+});
+
+it.each<{label: string; vertices: Point[]; clearance: number; witness: number[]}>([
+  {
+    label: 'a rounded endpoint tie',
+    vertices: [
+      [2 ** 30, 0],
+      [0, 0],
+      [1, 1]
+    ],
+    clearance: 1,
+    witness: [1, 1, 1, 0]
+  },
+  {
+    label: 'a nonzero rounded determinant for a collinear vertex',
+    vertices: [
+      [16777216, 50331648],
+      [-8, -24],
+      [102, 306]
+    ],
+    clearance: 0,
+    witness: [102, 306, 102, 306]
+  }
+])('publishes the clearance and witness for $label', async ({vertices, clearance, witness}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const result = await runClearance(device, [{kind: 'lines', vertices}]);
+  expect(result.clearances).toEqual([clearance]);
+  expect(result.lines).toEqual(witness);
+  expect(result.vertexIds).toEqual([2]);
+  expect(result.candidateOverflow).toBe(0);
+});
+
+it('publishes the clearance and witness for an ordinary determinant of five', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const result = await runClearance(device, [
+    {
+      kind: 'lines',
+      vertices: [
+        [0, 0],
+        [2703, 2704],
+        [2698, 2699]
+      ]
+    }
+  ]);
+  expect(result.clearances[0] / (5 / Math.hypot(2703, 2704))).toBeCloseTo(1, 6);
+  expect(result.lines.slice(0, 2)).toEqual([2698, 2699]);
+  expect(result.lines[2]).toBeCloseTo(2698.0009765625, 3);
+  expect(result.lines[3]).toBeCloseTo(2698.9990234375, 3);
+  expect(result.vertexIds).toEqual([2]);
+  expect(result.candidateOverflow).toBe(0);
+});
+
+it.each([
+  2 ** 65,
+  2 ** -80
+])('GPUMinimumClearance publishes the lowest multipart witness at scale %s', async scale => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const features: OracleSegmentFeature[] = [0, scale, -scale].map(coordinate => ({
+    kind: 'lines',
+    vertices: [
+      [coordinate, coordinate],
+      [coordinate, coordinate]
+    ]
+  }));
+  const result = await runClearance(device, features, {
+    featureOffsets: [0, 3],
+    spatialSort: true
+  });
+  expect(result.clearances[0] / scale).toBeCloseTo(Math.SQRT2, 6);
+  expect(result.lines).toEqual([0, 0, scale, scale]);
+  expect(result.vertexIds).toEqual([0]);
+  expect(result.candidateOverflow).toBe(0);
+});
+
 it('GPUMinimumClearance validates properties', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

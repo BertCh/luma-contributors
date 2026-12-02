@@ -111,7 +111,7 @@ it('B1 and B4 gate inference independently of public occupancy, fixed moments an
 
 function createSpaceTime(
   context: ReturnType<typeof createContext>,
-  occupiedCellsOnly: boolean | null = true
+  occupiedCellsOnly?: boolean | null
 ) {
   const {graph, view} = context;
   const positions = view('float32x2', 5);
@@ -121,7 +121,7 @@ function createSpaceTime(
     calendarParameters: view('sint32', 2),
     slices: {step: 'month', origin: {year: 2023}, count: 3},
     cells: {kind: 'lattice', positions, width: 4, height: 1, bounds: [0, 0, 4, 1]},
-    occupiedCellsOnly: occupiedCellsOnly as boolean,
+    ...(occupiedCellsOnly === undefined ? {} : {occupiedCellsOnly: occupiedCellsOnly as boolean}),
     settings: {radius: 0, temporalWindow: 0},
     scratch: {groupKeys: view('uint32', 2), groupCounts: view('uint32', 2)},
     parameters: new GPUParameterBuffer(graph.device, {

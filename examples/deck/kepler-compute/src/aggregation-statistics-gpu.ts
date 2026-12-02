@@ -24,7 +24,9 @@ import {alignKeplerGraphVectorViews} from './luma-gaps/graph-vector-chunks';
 import {
   GPUColumnQuantiles,
   GPUGroupStatistics,
-  getGPUColumnQuantilesParameterValues
+  getGPUColumnQuantilesParameterValues,
+  type GPUGroupStatisticsColumn,
+  type GPUGroupStatisticsColumnOutput
 } from '@luma-contributors/analysis/dataframe-analysis';
 import {
   GPU_POINT_DENSITY_D3_HEXAGON_WGSL,
@@ -211,17 +213,18 @@ ${d3 ? GPU_POINT_DENSITY_D3_HEXAGON_WGSL : GPU_POINT_DENSITY_HEXAGON_WGSL}`,
   };
 }
 
-const OUTPUT_FIELDS: Record<GroupStatisticName, string> = {
-  mean: 'means',
-  sum: 'sumValues',
-  minimum: 'minimums',
-  maximum: 'maximums',
-  median: 'medians',
-  standardDeviation: 'standardDeviations',
-  variance: 'variances',
+/** Column output port of {@link GPUGroupStatistics} that receives each Kepler aggregation. */
+const OUTPUT_FIELDS = {
+  mean: 'mean',
+  sum: 'sum',
+  minimum: 'minimum',
+  maximum: 'maximum',
+  median: 'median',
+  standardDeviation: 'standardDeviation',
+  variance: 'variance',
   mode: 'modes',
-  uniqueCount: 'uniqueCounts'
-};
+  uniqueCount: 'uniqueCount'
+} as const satisfies Record<GroupStatisticName, keyof GPUGroupStatisticsColumnOutput>;
 
 export type AggregationStatisticsProps = {
   device: Device;
@@ -484,18 +487,20 @@ export class AggregationStatistics {
                 )
             )
           ];
-          const output: Record<string, GraphDataView> = {};
+          const output: GPUGroupStatisticsColumnOutput = {};
           for (const statistic of statistics) {
-            const unique = statistic === 'uniqueCount';
-            const view = transient(
-              `statistic-${columnIndex}-${statistic}`,
-              unique ? 'uint32' : 'float32',
-              cellCount
-            );
-            output[OUTPUT_FIELDS[statistic]] = view;
-            statisticOutputs.set(`${name}:${statistic}`, view);
+            if (statistic === 'uniqueCount') {
+              const view = transient(`statistic-${columnIndex}-${statistic}`, 'uint32', cellCount);
+              output.uniqueCount = view;
+              statisticOutputs.set(`${name}:${statistic}`, view);
+            } else {
+              const view = transient(`statistic-${columnIndex}-${statistic}`, 'float32', cellCount);
+              output[OUTPUT_FIELDS[statistic]] = view;
+              statisticOutputs.set(`${name}:${statistic}`, view);
+            }
           }
-          return {values, statistics, output};
+          const statisticColumn: GPUGroupStatisticsColumn = {values, statistics, output};
+          return statisticColumn;
         });
         groupCounts = transient('group-counts', 'uint32', cellCount);
         graph.add(
@@ -504,10 +509,10 @@ export class AggregationStatistics {
             keys,
             keyCount: cellCount,
             variance: 'sample',
-            columns: statisticColumns as never,
+            columns: statisticColumns,
             output: {
               keys: transient('group-keys', 'uint32', cellCount),
-              counts: groupCounts,
+              rowCount: groupCounts,
               status: {
                 count: transient('group-count', 'uint32', 1),
                 overflow: transient('group-overflow', 'uint32', 1)

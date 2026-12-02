@@ -437,7 +437,7 @@ it('does not impose storage requirements on unused optional views', () => {
       sampleCapacity: 1,
       sunTable: unused(4),
       parameters: unused(8),
-      output: {outputValidity: context.view('uint32', 16)}
+      output: {validity: context.view('uint32', 16)}
     });
     for (const contributor of [flow, relief, irradiance])
       expect(() => contributor.getCommandNodes(context.graph)).not.toThrow();

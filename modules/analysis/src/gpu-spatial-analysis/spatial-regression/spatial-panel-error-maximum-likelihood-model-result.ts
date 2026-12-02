@@ -4,34 +4,50 @@
 import {validateRegressionStatusReadback} from './regression-status-readback';
 
 import type {GPURegressionModelResult} from '../../analysis-core/contracts/model-result';
-import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUSpatialPanelErrorMaximumLikelihoodProps} from './gpu-spatial-panel-error-maximum-likelihood';
 import {
   getGPUSpatialErrorMaximumLikelihoodModelResult,
   type GPUSpatialMaximumLikelihoodReadbackInput,
   type GPUSpatialMaximumLikelihoodModelResultOptions
 } from './spatial-maximum-likelihood-model-result';
 
-/** Balanced-panel shape required to account for the profiled unit intercepts. */
+/** Fitted effects and balanced-panel shape for counting profiled intercepts. */
 export type GPUSpatialPanelErrorMaximumLikelihoodModelResultOptions =
-  GPUSpatialMaximumLikelihoodModelResultOptions & {entityCount: number};
+  GPUSpatialMaximumLikelihoodModelResultOptions & {
+    entityCount: number;
+    /** Fixed-effects mode used by the estimator, including 'unit' for its default fit. */
+    effects: Exclude<GPUSpatialPanelErrorMaximumLikelihoodProps['effects'], 'random' | undefined>;
+    /** Fitted period count. Supplies the count when a failed fit withholds its row count. */
+    periodCount?: number;
+  };
 
-/** The intercept table row is absorbed; parameterCount includes all profiled entity effects. */
+/** The intercept table row is absorbed; parameterCount includes all profiled effects. */
 export type GPUSpatialPanelErrorMaximumLikelihoodModelResult = Omit<
   GPURegressionModelResult,
   'kind'
 > & {
   kind: 'spatial-panel-error-maximum-likelihood';
-  absorbedEntityCount: number;
+  effects: GPUSpatialPanelErrorMaximumLikelihoodModelResultOptions['effects'];
+  /** NaN when the fit withholds its row count and the effects require an unknown period count. */
+  absorbedEffectCount: number;
 };
 
 /**
- * Reads unit fixed-effects panel-error ML, preserving the published Gaussian likelihood
+ * Reads fixed-effects panel-error ML, preserving the published Gaussian likelihood
  * `-NT/2 * (log(2*pi*sigma2) + 1) + T*log|I-lambda*W|` and NaN absorbed-intercept row.
- * This is the NT variance convention, not spreg's reported panel-error `logll` or the panel-lag
- * convention. All information criteria remain unavailable (`null`). With p predictors and N
- * entities, k = N+p+1 includes lambda and all N absorbed intercepts, so residual df = NT-N-p-1.
+ * All information criteria remain unavailable (`null`). With N entities and T periods, the
+ * absorbed effect count is N for 'unit', T for 'time', or N+T-1 for 'twoWay'. `parameterCount`
+ * includes the absorbed effects, predictors and lambda. Residual df = NT - parameterCount.
  * `sigmaSquaredMaximumLikelihood` (RSS/NT) scales the published standard errors; `sigmaSquared`
  * is the descriptive RSS/df form. RSS here is the spatially filtered residual sum of squares.
+ * On a failed fit, an unpublished row count is preserved as NaN with the fit status. When
+ * published, the row count must describe a balanced panel with at least two periods and agree
+ * with any supplied `periodCount`. For failed time and two-way fits without either count,
+ * `absorbedEffectCount` and `parameterCount` are NaN.
  */
 export function getGPUSpatialPanelErrorMaximumLikelihoodModelResult(
   readback: GPUSpatialMaximumLikelihoodReadbackInput,
@@ -45,20 +61,39 @@ export function getGPUSpatialPanelErrorMaximumLikelihoodModelResult(
   const status = new Uint32Array([statusCode]);
   const result = getGPUSpatialErrorMaximumLikelihoodModelResult({table, summary, status}, options);
   const id = 'spatial-panel-error-maximum-likelihood-reader';
-  validateCapacity(id, 'entityCount', options.entityCount);
-  validateCapacity(
+  const {entityCount, effects, periodCount} = options;
+  validateCapacity(id, 'entityCount', entityCount);
+  validateRequirement(
     id,
-    'rowCount / entityCount (balanced panel periods)',
-    result.rowCount / options.entityCount,
-    2
+    ['unit', 'time', 'twoWay'].includes(effects),
+    "effects must be 'unit', 'time' or 'twoWay'"
   );
-  // Replace the single absorbed placeholder intercept by N profiled intercepts.
-  const parameterCount = result.parameterCount - 1 + options.entityCount;
+  if (periodCount !== undefined) {
+    validateCapacity(id, 'periodCount', periodCount, 2);
+  }
+  let fittedPeriodCount = periodCount ?? NaN;
+  if (statusCode === 0 || !Number.isNaN(result.rowCount)) {
+    fittedPeriodCount = result.rowCount / entityCount;
+    validateCapacity(id, 'rowCount / entityCount (balanced panel periods)', fittedPeriodCount, 2);
+    validateRequirement(
+      id,
+      periodCount === undefined || periodCount === fittedPeriodCount,
+      'periodCount must match the published rowCount / entityCount'
+    );
+  }
+  const absorbedEffectCount = {
+    unit: entityCount,
+    time: fittedPeriodCount,
+    twoWay: entityCount + fittedPeriodCount - 1
+  }[effects];
+  // Replace the single placeholder intercept with the rank of the fixed-effects design.
+  const parameterCount = result.parameterCount - 1 + absorbedEffectCount;
   const degreesOfFreedom = result.rowCount - parameterCount;
   return {
     ...result,
     kind: 'spatial-panel-error-maximum-likelihood',
-    absorbedEntityCount: options.entityCount,
+    effects,
+    absorbedEffectCount,
     parameterCount,
     degreesOfFreedom,
     sigmaSquared: degreesOfFreedom > 0 ? result.residualSumOfSquares / degreesOfFreedom : NaN,

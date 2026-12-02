@@ -7,8 +7,10 @@ import {
   validateCapacity,
   validateFiniteNumber,
   validateMaximumCount,
-  validateRequirement
+  validateRequirement,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -22,7 +24,7 @@ import {
   validateCPUTerrainOperationGrid
 } from './cpu-terrain-operation-grid';
 import {
-  GPUTerrainBreachOperation,
+  getTerrainBreachOperationPorts,
   type TerrainBreachOperationProps
 } from './gpu-terrain-breach-operation';
 
@@ -72,22 +74,30 @@ export function computeTerrainBreachOnCPU(
   input: CPUTerrainBreachInput,
   options: CPUTerrainBreachOptions
 ): CPUTerrainBreachResult {
-  const count = validateBreachOptions('computeTerrainBreachOnCPU', options);
-  const {pitCells, validity, burnDepth} = input;
-  if (input.elevation.length !== count)
-    throw new Error('elevation must contain one value per grid cell');
-  if (validity && validity.length !== count)
-    throw new Error('validity must contain one word per grid cell');
-  if (burnDepth && burnDepth.length !== count)
-    throw new Error('burnDepth must contain one value per grid cell');
-  const {grid, maximumSteps, maximumCutDepth, elevationDecrement} = options;
-  const stride = maximumSteps + 1;
+  const id = 'computeTerrainBreachOnCPU';
+  const count = validateBreachOptions(id, options);
   validateMaximumCount(
-    'computeTerrainBreachOnCPU',
+    id,
     'pitCells.length * (maximumSteps + 1)',
-    pitCells.length * stride,
+    input.pitCells.length * (options.maximumSteps + 1),
     TERRAIN_OPERATION_MAXIMUM_WORD_COUNT
   );
+  return runTerrainBreachOnCPU(id, input, options, count);
+}
+
+/** Runs the search with settings and path capacity already checked. */
+function runTerrainBreachOnCPU(
+  id: string,
+  input: CPUTerrainBreachInput,
+  options: CPUTerrainBreachOptions,
+  count: number
+): CPUTerrainBreachResult {
+  const {pitCells, validity, burnDepth} = input;
+  validateViewLength(id, 'elevation', input.elevation, count);
+  if (validity) validateViewLength(id, 'validity', validity, count);
+  if (burnDepth) validateViewLength(id, 'burnDepth', burnDepth, count);
+  const {grid, maximumSteps, maximumCutDepth, elevationDecrement} = options;
+  const stride = maximumSteps + 1;
   const source = Float64Array.from(input.elevation, (value, cell) =>
     (validity?.[cell] ?? 1) !== 0 ? value : NaN
   );
@@ -254,31 +264,35 @@ function validateBreachOptions(id: string, options: CPUTerrainBreachOptions): nu
 
 /** CPU breach twin; searches one pit at a time, without GPU scratch/binding limits. */
 export class CPUTerrainBreachOperation extends GPUCPUOperation {
-  constructor(props: TerrainBreachOperationProps) {
-    const id = props.id ?? 'terrain-breach';
-    validateBreachOptions(id, props);
+  constructor(inputProps: TerrainBreachOperationProps) {
+    const {id, inputs, outputs, props} = getTerrainBreachOperationPorts(inputProps);
+    const count = validateBreachOptions(id, props);
     validateCapacity(id, 'pitCount', props.pitCount);
     validateMaximumCount(
       id,
       'pitCount * (maximumSteps + 1)',
-      props.pitCount * (props.maximumSteps + 1),
+      outputs.pathCells.length,
       TERRAIN_OPERATION_MAXIMUM_WORD_COUNT
     );
-    const operation = new GPUTerrainBreachOperation(props);
+    validateOperationGraphNames(
+      id,
+      inputs,
+      Object.fromEntries(Object.entries(outputs).map(([port, output]) => [port, output.value]))
+    );
     super({
       id,
-      inputs: operation.inputs,
+      inputs,
       outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
+        Object.values(outputs).map(output => [
           output.value,
           gpuGraph.vector(output.format, {length: output.length})
         ])
       ),
       execute({inputs}) {
         const pitCells = getCPUOperationUint32Rows(id, inputs, 'pitCells');
-        if (pitCells.length !== props.pitCount)
-          throw new Error(`${id} pitCells length must equal pitCount`);
-        const result = computeTerrainBreachOnCPU(
+        validateViewLength(id, 'pitCells', pitCells, props.pitCount);
+        const result = runTerrainBreachOnCPU(
+          id,
           {
             elevation: getCPUOperationFloat32Rows(id, inputs, 'elevation'),
             pitCells,
@@ -291,7 +305,8 @@ export class CPUTerrainBreachOperation extends GPUCPUOperation {
                 ? getCPUOperationFloat32Rows(id, inputs, 'burnDepth')
                 : undefined
           },
-          props
+          props,
+          count
         );
         return {
           [props.output.elevation]: result.elevation,

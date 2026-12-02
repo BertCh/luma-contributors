@@ -238,7 +238,7 @@ for (const suppliedFacilities of [false, true]) {
             tableCapacity: 3,
             table: {
               cells: cells.view,
-              counts: counts.view,
+              rowCount: counts.view,
               status: {count: tableCount.view, overflow: tableOverflow.view}
             },
             cellFacilities: suppliedFacilities ? cellFacilities.view : undefined,

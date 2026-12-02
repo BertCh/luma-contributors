@@ -16,7 +16,7 @@ export const NETWORK_CATEGORICAL_OPERATIONS = [
   ['spatial-entropy', 'GPUSpatialEntropy'],
   ['category-pair-counts', 'GPUCategoryPairCounts'],
   ['geographical-detector', 'GPUGeographicalDetector'],
-  ['redcap-single-linkage', 'GPURedcapSingleLinkage'],
+  ['redcap-single-linkage', 'GPUConstrainedSingleLinkageRegions'],
   ['healpix-point-to-cell', 'GPUHealpixPointToCell'],
   ['healpix-cell-aggregation', 'GPUHealpixCellAggregation'],
   ['datum-grid-transform', 'GPUDatumGridTransform'],

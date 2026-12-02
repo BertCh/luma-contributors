@@ -197,12 +197,12 @@ for (const {cellSizeMode, originY, area} of AREA_PACKET_CASES) {
           }
         },
         output: {
-          means: distribution.means.view,
-          populationVariances: distribution.populationVariances.view,
-          sampleVariances: distribution.sampleVariances.view,
+          mean: distribution.means.view,
+          populationVariance: distribution.populationVariances.view,
+          sampleVariance: distribution.sampleVariances.view,
           effectiveSampleSizes: distribution.effectiveSampleSizes.view,
-          weightSums: distribution.weightSums.view,
-          squaredWeightSums: distribution.squaredWeightSums.view,
+          weightSum: distribution.weightSums.view,
+          squaredWeightSum: distribution.squaredWeightSums.view,
           coveredArea: distribution.coveredArea.view,
           validArea: distribution.validArea.view,
           quantiles: distribution.quantiles.view,
@@ -211,16 +211,16 @@ for (const {cellSizeMode, originY, area} of AREA_PACKET_CASES) {
           status: distribution.status.view
         }
       };
-      let means = distributionProps.output.means;
+      let means = distributionProps.output.mean;
       let fractions = distributionProps.coverage.fractions;
       let count = distributionProps.coverage.status.count;
-      const reads = {means: 0, fractions: 0, count: 0};
-      Reflect.deleteProperty(distributionProps.output, 'means');
+      const reads = {mean: 0, fractions: 0, count: 0};
+      Reflect.deleteProperty(distributionProps.output, 'mean');
       Reflect.deleteProperty(distributionProps.coverage, 'fractions');
       Reflect.deleteProperty(distributionProps.coverage.status, 'count');
       Object.setPrototypeOf(distributionProps.output, {
-        get means() {
-          reads.means++;
+        get mean() {
+          reads.mean++;
           return means;
         }
       });
@@ -241,7 +241,7 @@ for (const {cellSizeMode, originY, area} of AREA_PACKET_CASES) {
       fractions = distribution.means.view;
       count = distribution.validity.view;
       rig.graph.add(contributor);
-      expect(reads).toEqual({means: 1, fractions: 1, count: 1});
+      expect(reads).toEqual({mean: 1, fractions: 1, count: 1});
       const patchAreas = rig.output('patch-areas', 1, 'float32');
       rig.graph.add(
         new GPURasterPatchMetrics({

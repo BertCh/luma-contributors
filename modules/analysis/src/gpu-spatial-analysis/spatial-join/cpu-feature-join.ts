@@ -318,18 +318,19 @@ function intersectSegments(
 function doFeaturesIntersect(first: Feature, second: Feature): boolean {
   if (!first.parts.length || !second.parts.length) return false;
   for (const [start, end] of getFeatureEdges(first)) {
-    if (second.kind === 'polygons' && locatePosition(second, start)) return true;
+    if (
+      second.kind === 'polygons' &&
+      (locatePosition(second, start) || locatePosition(second, end))
+    )
+      return true;
     for (const [otherStart, otherEnd] of getFeatureEdges(second))
       if (intersectSegments(start, end, otherStart, otherEnd)) return true;
   }
-  return (
-    first.kind === 'polygons' &&
-    second.parts.some(part =>
-      part.some(
-        position => position.every(Number.isFinite) && locatePosition(first, position) !== 0
-      )
-    )
-  );
+  if (first.kind === 'polygons') {
+    for (const [start, end] of getFeatureEdges(second))
+      if (locatePosition(first, start) || locatePosition(first, end)) return true;
+  }
+  return false;
 }
 
 function doBoundsOverlap(first: number[], second: number[]): boolean {

@@ -51,10 +51,14 @@ it('B1 excludes unrestricted stop assignment from exact time-series discovery', 
   expect(record?.summary).toContain('exact after cell assignment');
 });
 
-it('B2 scopes stop-cube suppression to the supplied negative loss flags', () => {
+it('B2 scopes stop-cube suppression to the supplied loss flags and the required-count check', () => {
   const summary = getGPUAnalysisOperator('addStopValueCubeRecipe')?.summary;
   expect(summary).toContain('supplied overflow and candidateOverflow');
-  expect(summary).toContain('requiredCount alone is not checked');
+  expect(summary).not.toContain('requiredCount alone is not checked');
+  expect(summary).toContain(
+    'requiredCount is checked on its own against the slot capacity, the terminal CSR offset and the supplied live count'
+  );
+  expect(summary).toContain('zeroes every validCount bin');
 });
 
 it('B3 discovers the allocation adapter through matrix attributes, not network topology', () => {
@@ -143,7 +147,7 @@ it('CCK-01 registers the live stop cube and its distinct stage evidence', () => 
       sliceStatuses: [sliceStatus]
     });
     // Hand-worked shape: two dictionary cells x two fixed periods = four cell-major bins.
-    expect(result.outputs.counts.length).toBe(4);
+    expect(result.outputs.validCount.length).toBe(4);
     expect(result.status.stages.map(stage => stage.stage)).toEqual(['stops', 'slice-0', 'cube']);
     expect(result.status.stages[0].status).toEqual(stopStatus);
     expect(result.status.stages[1].status).toEqual(sliceStatus);
@@ -168,7 +172,7 @@ it('CCK-01 registers the live stop cube and its distinct stage evidence', () => 
       result.status.candidateOverflow
     );
     expect(suppress?.bindings.find(binding => binding.name === 'counts')?.view).toBe(
-      result.outputs.counts
+      result.outputs.validCount
     );
     expect(suppress?.body).toContain('counts[countsOffset + index] = 0u');
   } finally {

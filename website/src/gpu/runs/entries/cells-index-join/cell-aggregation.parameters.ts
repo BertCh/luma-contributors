@@ -4,7 +4,7 @@
 import type {GpuSceneParameter} from '../../../types';
 
 // `family` and `resolution` are GPUCellAggregation props (compile time). `measure` picks the output
-// column that is drawn: sumValues, minimums or maximums.
+// column that is drawn: sum, minimum or maximum.
 export const parameters: GpuSceneParameter[] = [
   {id: 'family', label: 'family', min: 0, max: 1, step: 1, default: 0, options: ['h3', 'quadbin']},
   {id: 'resolution', label: 'resolution', min: 3, max: 6, step: 1, default: 5},
@@ -15,6 +15,6 @@ export const parameters: GpuSceneParameter[] = [
     max: 2,
     step: 1,
     default: 0,
-    options: ['sumValues', 'minimums', 'maximums']
+    options: ['sum', 'minimum', 'maximum']
   }
 ];

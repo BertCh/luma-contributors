@@ -119,7 +119,7 @@ it('GPUReliefShading matches the oracle across per-frame styles', async () => {
         hillshade: float('hillshade', outputs[0]),
         relief: float('relief', outputs[1]),
         color: importGraphBuffer(graph, 'color', outputs[2], 'uint32', pixelCount),
-        outputValidity: importGraphBuffer(graph, 'validity', outputs[3], 'uint32', pixelCount)
+        validity: importGraphBuffer(graph, 'validity', outputs[3], 'uint32', pixelCount)
       }
     })
   );
@@ -336,7 +336,7 @@ it('GPUReliefShading imhof swing, curvature, and contrast match the oracle with 
         hillshade: float('hillshade', outputs[0]),
         relief: float('relief', outputs[1]),
         color: importGraphBuffer(graph, 'color', outputs[2], 'uint32', pixelCount),
-        outputValidity: importGraphBuffer(graph, 'validity', outputs[3], 'uint32', pixelCount)
+        validity: importGraphBuffer(graph, 'validity', outputs[3], 'uint32', pixelCount)
       }
     })
   );
@@ -601,7 +601,7 @@ it('GPUReliefShading adds curvature directly in the compose kernel when bindings
       curvature: importGraphBuffer(graph, 'curvature', inputs[1], 'float32', pixelCount),
       output: {
         relief: importGraphBuffer(graph, 'relief', outputs[0], 'float32', pixelCount),
-        outputValidity: importGraphBuffer(graph, 'validity', outputs[1], 'uint32', pixelCount)
+        validity: importGraphBuffer(graph, 'validity', outputs[1], 'uint32', pixelCount)
       }
     })
   );

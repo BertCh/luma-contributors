@@ -2991,8 +2991,9 @@ ${COMPILE_AND_ENCODE}
       },
       {
         name: 'randomization',
-        type: '{replicates, seed, swaps?} | undefined',
-        description: 'Paired label-exchange inference.'
+        type: "GPUSegregationDecompositionProps['randomization']",
+        description:
+          'Optional: {replicates, seed} generates swaps; {replicates, swaps} supplies them.'
       },
       idParameter
     ],
@@ -3004,8 +3005,8 @@ ${COMPILE_AND_ENCODE}
       },
       {
         name: 'outputs.decomposition',
-        type: 'GraphDataView<"float32">',
-        description: 'Composition and spatial shares of the change.'
+        type: 'GraphDataView<"float32x4">',
+        description: 'One row: total change, composition and spatial contributions, and residual.'
       },
       {
         name: 'outputs.validity',
@@ -3014,13 +3015,14 @@ ${COMPILE_AND_ENCODE}
       },
       {
         name: 'randomization',
-        type: '{seed, permutations}',
-        description: 'Randomization distribution and inference.'
+        type: "ReturnType<typeof addSegregationDecompositionRecipe>['randomization']",
+        description: 'Change per replicate; inference row with observed change, p-value and counts.'
       },
       {
         name: 'provenance',
-        type: '{seed, permutations}',
-        description: 'Stage ports that show how the result was built.'
+        type: "ReturnType<typeof addSegregationDecompositionRecipe>['provenance']",
+        description:
+          'Support, counterfactual method, statistic, and generated seed or supplied swaps.'
       }
     ],
     example: `import {addSegregationDecompositionRecipe} from '${IMPORT_PATH}';
@@ -3479,13 +3481,13 @@ ${COMPILE_AND_ENCODE}`,
         description: 'Projected planar observations.'
       },
       {
-        name: 'times',
+        name: 'timestamps',
         type: 'GraphDataView<"float32">',
         required: true,
         description: 'Relative seconds, nondecreasing per track.'
       },
       {
-        name: 'offsets',
+        name: 'trackOffsets',
         type: 'GraphDataView<"uint32">',
         required: true,
         description: 'Track offsets with one terminal entry.'
@@ -3532,9 +3534,9 @@ ${COMPILE_AND_ENCODE}`,
     ],
     example: `import {GPUTrajectoryKalman} from '${IMPORT_PATH}';
 
-// graph: GPUCommandGraph; times are relative seconds (subtract a nearby epoch first)
+// graph: GPUCommandGraph; timestamps are relative seconds (subtract a nearby epoch first)
 graph.add(new GPUTrajectoryKalman({
-  positions, times, offsets,
+  positions, timestamps, trackOffsets,
   parameters: kalmanParameters, // [accelerationDensity, measurementVariance, velocityVariance, maxGap]
   output: {filteredState, filteredCovariance, status, smoothedState, smoothedCovariance}
 }));
@@ -3567,13 +3569,13 @@ ${COMPILE_AND_ENCODE}
         description: 'Planar observations.'
       },
       {
-        name: 'times',
+        name: 'timestamps',
         type: 'GraphDataView<"float32">',
         required: true,
         description: 'Finite relative timestamps.'
       },
       {
-        name: 'offsets',
+        name: 'trackOffsets',
         type: 'GraphDataView<"uint32">',
         required: true,
         description: 'Track offsets with one terminal entry.'
@@ -3636,7 +3638,7 @@ ${COMPILE_AND_ENCODE}
 
 // graph: GPUCommandGraph; parameters = [minTime, maxTime, minX, minY, maxX, maxY, maxGap]
 graph.add(new GPUTrajectoryRestriction({
-  positions, times, offsets,
+  positions, timestamps, trackOffsets,
   parameters: windowParameters,
   timeBoundary: 'left-closed',
   geometryBoundary: 'closed',
@@ -3823,7 +3825,7 @@ ${COMPILE_AND_ENCODE}`,
       {
         name: 'table',
         type: 'GPUFleetDwellZoneTableViews',
-        description: 'Per-zone stop count and dwell totals.'
+        description: 'Per-zone rowCount of stops, with dwell sum, mean and maximum.'
       },
       {
         name: 'contributors',
@@ -3921,7 +3923,7 @@ ${COMPILE_AND_ENCODE}
       {
         name: 'table',
         type: 'GPUFleetDwellZoneTableViews',
-        description: 'Per-zone visits and dwell totals.'
+        description: 'Per-zone rowCount of visiting tracks, with dwell sum, mean and maximum.'
       },
       {
         name: 'contributors',
@@ -4144,7 +4146,8 @@ ${COMPILE_AND_ENCODE}
     kind: 'class',
     importPath: IMPORT_PATH,
     title: 'Trajectory closest approach',
-    summary: 'Exact encounters between raw tracks: when and how close they came, with durations.',
+    summary:
+      'Encounters between raw tracks tested on continuous segments: when and how close they came, with durations.',
     explanation:
       'Best when resampling would miss a brief pass. Tracks move linearly between fixes, a space-time grid prunes pairs, and each hit gets its closest time, minimum distance and duration within range. Same question as MobilityDB tdwithin and nearestApproachDistance.',
     dataTypes: {input: ['trajectories'], output: ['table']},

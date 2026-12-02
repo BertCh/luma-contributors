@@ -6,6 +6,7 @@ import {
   GPUContributorOperation,
   type GPUContributorOperationProps
 } from '../../analysis-core/operations/gpu-contributor-operation';
+import {captureWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   GPUTransitionDiagnostics,
@@ -49,7 +50,15 @@ export function captureTransitionDiagnosticsOperationProps(
       homogeneity,
       steadyStates,
       stateSparsity,
-      status: status ? {converged: status.converged} : undefined
+      status: status
+        ? captureWritableStatusFields(
+            id ?? 'transition-diagnostics',
+            status,
+            ['converged'],
+            'output.status',
+            'resource-names'
+          )
+        : undefined
     }
   };
 }

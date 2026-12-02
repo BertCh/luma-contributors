@@ -37,6 +37,8 @@ producer rebuilds complete weights, clears negative loss flags and sets all supp
 certificates nonzero, the next submission restores the ordinary
 scores/counts without recompilation. Both trade-area demos forward described search ports and
 display unavailable summaries instead of totals computed from suppressed outputs.
+Construction captures both weights descriptions, including getter-backed status views. Each
+submission reads the current words from those views.
 
 - 2SFCA: `R_j = S_j / sum_i P_i w_ji`, `A_i = sum_j w_ij R_j`.
 - 3SFCA (Wan, Zou and Sternberg 2012; PySAL `access` `three_stage_fca`) applies the selection weight
@@ -55,6 +57,12 @@ display unavailable summaries instead of totals computed from suppressed outputs
   demand in range, which is not allocated to anyone. Sums are f32, so the identity holds to rounding. The
   default `demandWeights = facilityWeights` satisfies the condition for symmetric self-join weights.
   3SFCA differs in what `A_i` means, a selection-weighted average of the `R_j`, not in conservation.
+
+When an intermediate product, sum, or selection total goes beyond the normal float32 exponent
+range, the kernels carry mantissas and integer exponents through the relevant sum and division.
+The score pass also retains the exponent of a facility ratio outside the normal float32 range.
+Optional `ratios` publishes the float32 values. A finite ratio that overflows is published as
+signed infinity, and its facility can still contribute a finite amount to accessibility.
 
 `demandValidity` describes finite demand. A row with missing demand is excluded from facility
 ratio denominators and can still have a finite accessibility score from other demand rows. Use the inherited completeness evidence
@@ -167,6 +175,7 @@ reverse weights loss leaves forward probabilities usable. Each orientation's pos
 word is checked independently of its negative flags. The optional `demandValidity` still reports
 finite demand only. Clear negative input flags and restore every supplied positive certificate
 after rebuilding complete weights to recover ordinary results on the next submission of the same graph.
+Construction captures the weights descriptions and their getter-backed status views.
 
 For network costs, pass explicit `costsComplete` and any matrix horizon to both
 `GPUNetworkCostWeights` orientations, requesting each `output.status.complete`. Huff consumes
@@ -430,6 +439,10 @@ total; zero-sum zones fill uniformly. Totals hold to f32 accuracy and values are
 iteration. Zone sums are fixed-order segmented sums over cells sorted once by zone. There is no ancillary
 initial surface and no barrier. `'rook'` on a checkerboard has a -1 eigenmode (Tobler's original); `'box'`
 is smoother. Reference: Tobler (1979), JASA 74(367).
+
+Construction captures the grid and affine, iteration budget, and output and status view bindings.
+The contents of the bound input views are read on every submission. The writable status fields
+are `converged`, `iterationCount`, and `invalidCount`.
 
 - Deviation from Tobler (1979). The restoring step is additive, then clamped, then multiplicative.
   Tobler alternates smoothing with a volume-restoring adjustment; the multiplicative step is kept

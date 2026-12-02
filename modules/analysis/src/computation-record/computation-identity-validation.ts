@@ -1,17 +1,37 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {isPlainRecordPrototype} from '../analysis-core/kernels/construction-snapshot';
+export const GPU_COMPUTATION_ADAPTER_FIELDS = [
+  'backend',
+  'variant',
+  'vendor',
+  'architecture',
+  'description'
+] as const;
+
+export function isGPUComputationParameterMap(value: unknown): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    isPlainRecordPrototype(Object.getPrototypeOf(value))
+  );
+}
+
 /** JSON identity inputs cannot contain values that stringify as null or nested containers. */
-export function getGPUComputationIdentityIssues(props: {
-  parameters?: unknown;
-  seed?: unknown;
-  choices?: unknown;
-  adapter?: unknown;
-  datasetVersion?: unknown;
-  implementationRevision?: unknown;
-  dependencyRevision?: unknown;
-  graphs?: unknown;
-}): {path: string; message: string}[] {
+export function getGPUComputationIdentityIssues(
+  props: {
+    parameters?: unknown;
+    seed?: unknown;
+    choices?: unknown;
+    datasetVersion?: unknown;
+    implementationRevision?: unknown;
+    dependencyRevision?: unknown;
+    graphs?: unknown;
+  },
+  adapter: Readonly<Partial<Record<(typeof GPU_COMPUTATION_ADAPTER_FIELDS)[number], unknown>>>
+): {path: string; message: string}[] {
   const issues: {path: string; message: string}[] = [];
   const checkScalar = (value: unknown, path: string): void => {
     if (
@@ -27,12 +47,7 @@ export function getGPUComputationIdentityIssues(props: {
       });
   };
   if (props.parameters !== undefined) {
-    if (
-      props.parameters === null ||
-      typeof props.parameters !== 'object' ||
-      Array.isArray(props.parameters) ||
-      ![Object.prototype, null].includes(Object.getPrototypeOf(props.parameters))
-    )
+    if (!isGPUComputationParameterMap(props.parameters))
       issues.push({path: 'parameters', message: 'Expected a scalar parameter map'});
     else
       for (const [name, value] of Object.entries(props.parameters))
@@ -53,11 +68,8 @@ export function getGPUComputationIdentityIssues(props: {
     if (props[name] !== undefined) checkString(props[name], name);
   if (props.dependencyRevision === '')
     issues.push({path: 'dependencyRevision', message: 'Expected a nonempty dependency revision'});
-  if (props.adapter && typeof props.adapter === 'object') {
-    const adapter = props.adapter as Record<string, unknown>;
-    for (const name of ['backend', 'variant', 'vendor', 'architecture', 'description'])
-      if (adapter[name] !== undefined) checkString(adapter[name], `adapter.${name}`);
-  }
+  for (const name of GPU_COMPUTATION_ADAPTER_FIELDS)
+    if (adapter[name] !== undefined) checkString(adapter[name], `adapter.${name}`);
   if (Array.isArray(props.graphs))
     props.graphs.forEach((graph, index) => {
       if (!graph || typeof graph !== 'object') return;

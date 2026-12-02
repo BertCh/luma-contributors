@@ -83,6 +83,8 @@ Per-frame (no recompile): the contents of `parameters` (cell width and height, `
 - Grid sides are limited to `GPU_SINKHORN_DIVERGENCE_MAXIMUM_GRID_SIDE` (2048) because one blur invocation walks a row or a column; cells to 2^24 (float32 counts). `estimatedCommandNodeCount` is `10 + 7 * maximumIterations`, an upper bound including both optional publication passes. The two additional fixed nodes find the per-field maxima before the rescaled mass sums.
 
 The direct class publishes resolved destinations at `sinkhorn.output` after `graph.add(sinkhorn)`.
+All three entry points capture declared grid fields and output and status destinations by name
+at construction, including fields supplied through inherited getters.
 Omitted `marginalError` and status destinations receive graph-owned views; explicit destinations are
 preserved. `status.approximation` describes the configured support, including invalid or empty
 frames that perform zero iterations. Bind these views to readback or downstream nodes before compiling the graph. Read `output.status.converged` and `output.status.iterationLimitReached` alongside the

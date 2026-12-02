@@ -630,7 +630,7 @@ for (const minimumTrendSliceCount of [0, 2])
         });
       }
 
-it('publishes the same independent population count through the legacy count alias', async () => {
+it('publishes includedCount independently of the float32 global statistics output', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const rig = new AnalysisRig(device);
@@ -647,10 +647,13 @@ it('publishes the same independent population count through the legacy count ali
         multipleTesting: 'none',
         mask: rig.input(Uint32Array.from(fixture.mask), 'uint32'),
         parameters: rig.input(Float32Array.from(fixture.parameters), 'float32'),
-        output: {...output, includedCount: undefined, count: output.includedCount}
+        output: {...output, globalStatistics: undefined}
       })
     );
-    await compareCube(rig, output, fixture);
+    expectNumericArrayClose(
+      await rig.readUint(output.includedCount),
+      fixture.expected.includedCount
+    );
   } finally {
     rig.destroy();
   }

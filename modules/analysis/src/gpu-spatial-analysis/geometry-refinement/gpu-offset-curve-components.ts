@@ -63,7 +63,7 @@ export type GPUOffsetCurveComponentsProps = {
     /** [firstVertex, vertexCount, sourceLine, sourceFeature] per component; sourceFeature is 0 without featureOffsets. sourceLine remains the input part row. */
     components: GraphDataView<'uint32x4'>;
     sourceEdges: GraphDataView<'uint32'>;
-    /** [writtenComponents,writtenVertices,requiredComponents,requiredVertices], [overflow,incompleteNoding,iterationLimit,0]. */
+    /** [writtenComponents,writtenVertices,requiredComponents,requiredVertices], [overflow,incompleteNoding,iterationLimitReached,0]. */
     status: GraphDataView<'uint32x4'>;
   };
 };
@@ -80,7 +80,7 @@ export function decodeGPUOffsetCurveComponentsStatus(
     requiredVertices: words[3],
     overflow: words[4] !== 0,
     incompleteNoding: words[5] !== 0,
-    iterationLimit: words[6] !== 0,
+    iterationLimitReached: words[6] !== 0,
     complete: (words[4] | words[5] | words[6]) === 0
   };
 }
@@ -93,7 +93,7 @@ export function decodeGPUOffsetCurveComponentsStatus(
  * Incoming-edge census visits at most 256 fragments per invocation/dispatch.
  * Assembly compute passes each record at most 2,048 dispatches. Each composite command declares at
  * most MAXIMUM_OFFSET_ASSEMBLY_SEQUENCE_INVOCATION_COUNT = 4,294,967,295 invocations.
- * If clipping or traversal cannot finish within its bounds, iterationLimit is set and the readable
+ * If clipping or traversal cannot finish within its bounds, iterationLimitReached is set and the readable
  * component and vertex counts are zero.
  * Capacities remain allocation limits; there is no new total fragment cap or CPU readback.
  */

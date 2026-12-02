@@ -57,8 +57,8 @@ for (const sumOrder of ['sorted', 'atomic'] as const) {
           }
         },
         output: {
-          variances: importGraphBuffer(graph, 'variances', owned[2], 'float32', 1),
-          standardDeviations: importGraphBuffer(graph, 'deviations', owned[3], 'float32', 1)
+          sampleVariance: importGraphBuffer(graph, 'variances', owned[2], 'float32', 1),
+          standardDeviation: importGraphBuffer(graph, 'deviations', owned[3], 'float32', 1)
         }
       })
     );

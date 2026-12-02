@@ -29,6 +29,7 @@ it('B2 B3 B4 S3 S4 preserve producer evidence and compatible count views', () =>
   const context = createOracleContext(device);
   const {graph, input, output} = context;
   const count = input('count', 'uint32', [1, 99]);
+  const statusCount = input('status-count', 'uint32', [1]);
   const overflow = input('overflow', 'uint32', [0]);
   const candidate = input('candidate', 'uint32', [1]);
   const pairRows = {
@@ -58,7 +59,7 @@ it('B2 B3 B4 S3 S4 preserve producer evidence and compatible count views', () =>
         return candidate;
       }
     });
-    Object.assign(status, {count, overflow});
+    Object.assign(status, {count: statusCount, overflow});
     const inherited = new GPUKernelFlowSmoothing({...props, flows: {...pairRows, status}});
     expect(
       inherited.props.flows.kind === 'pairs' && inherited.props.flows.status?.candidateOverflow
@@ -66,12 +67,12 @@ it('B2 B3 B4 S3 S4 preserve producer evidence and compatible count views', () =>
     const nodes = new GPUKernelFlowSmoothing({
       ...props,
       id: 'pair-loss',
-      flows: {...pairRows, status: {count, overflow, pairOverflow: candidate} as never}
+      flows: {...pairRows, status: {count: statusCount, overflow, pairOverflow: candidate}}
     }).getCommandNodes(graph);
     const source = getParsedKernelSources(nodes).get('pair-loss-completeness')!;
     const complete = new Uint32Array(1);
     execute(source, {
-      count: Uint32Array.of(1, 99),
+      count: Uint32Array.of(1),
       overflow: Uint32Array.of(0),
       pairOverflow: Uint32Array.of(1),
       complete
@@ -175,7 +176,7 @@ it('B2 S1 certifies complete partial prefixes and reads each loss flag independe
       const device = createNullWebGPUDevice();
       const context = createOracleContext(device);
       const {graph, input, output} = context;
-      const count = input('count', 'uint32', [2, 77]);
+      const count = input('count', 'uint32', [2]);
       const overflow = input('overflow', 'uint32', [0]);
       const candidate = input('candidate', 'uint32', [0]);
       try {
@@ -212,7 +213,7 @@ it('B2 S1 certifies complete partial prefixes and reads each loss flag independe
           const complete = Uint32Array.of(99);
           const smoothed = Float32Array.of(0, 2, 8, 0);
           execute(source, {
-            count: Uint32Array.of(prefix, 77),
+            count: Uint32Array.of(prefix),
             overflow: Uint32Array.of(finalLoss),
             candidateOverflow: Uint32Array.of(candidateLoss),
             pairOverflow: Uint32Array.of(candidateLoss),

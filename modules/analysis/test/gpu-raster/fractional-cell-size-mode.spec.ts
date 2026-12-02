@@ -86,7 +86,7 @@ it('R4 suppresses scalar results when the same graph is repacked with a geograph
       },
       output: {
         totals: output.totals.view,
-        means: output.means.view,
+        mean: output.means.view,
         coveredArea: output.coveredArea.view,
         validArea: output.validArea.view,
         validity: output.validity.view
@@ -269,7 +269,7 @@ async function runCellSizeMode(
           : undefined,
       output: {
         totals: scalar.totals.view,
-        means: scalar.means.view,
+        mean: scalar.means.view,
         coveredArea: scalar.coveredArea.view,
         validArea: scalar.validArea.view,
         validity: scalar.validity.view
@@ -309,12 +309,12 @@ async function runCellSizeMode(
           : undefined,
       probabilities: input([0.5], 'float32'),
       output: {
-        means: distribution.means.view,
-        populationVariances: distribution.populationVariances.view,
-        sampleVariances: distribution.sampleVariances.view,
+        mean: distribution.means.view,
+        populationVariance: distribution.populationVariances.view,
+        sampleVariance: distribution.sampleVariances.view,
         effectiveSampleSizes: distribution.effectiveSampleSizes.view,
-        weightSums: distribution.weightSums.view,
-        squaredWeightSums: distribution.squaredWeightSums.view,
+        weightSum: distribution.weightSums.view,
+        squaredWeightSum: distribution.squaredWeightSums.view,
         coveredArea: distribution.coveredArea.view,
         validArea: distribution.validArea.view,
         quantiles: distribution.quantiles.view,

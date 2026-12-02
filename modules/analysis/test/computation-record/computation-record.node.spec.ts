@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {describe, expect, it} from 'vitest';
+import {readFileSync} from 'node:fs';
+import {describe, expect, it, vi} from 'vitest';
 import {
   createGPUComputationRecord,
   getGPUComputationRunId,
@@ -259,6 +260,16 @@ describe('record construction and references', () => {
       );
     }
   });
+  it('documents the dependency revision used by default', () => {
+    const guide = readFileSync(
+      new URL('../../../../docs/api/computation-record.md', import.meta.url),
+      'utf8'
+    );
+    const documented = guide.match(
+      /defaulting to the concrete integration target\s+`([^`]+)`/
+    )?.[1];
+    expect(documented).toBe(createGPUComputationRecord({...props, graphs: []}).dependencyRevision);
+  });
   it('fills defaults and preserves explicit identity', () => {
     const built = createGPUComputationRecord({...props, graphs: []});
     expect(built.axes).toEqual({axes: [], keySpaces: [], relations: []});
@@ -344,10 +355,15 @@ describe('record construction and references', () => {
     expect(validateGPUComputationRecord(built).valid).toBe(true);
   });
   it('hashes structure, adapter, dataset and typed seed deterministically', () => {
-    const runId = getGPUComputationRunId(props);
-    expect(getGPUComputationRunId(props)).toBe(runId);
-    expect(getGPUComputationRunId({...props, graphs: [...props.graphs].reverse()})).not.toBe(runId);
-    expect(getGPUComputationRunId({...props, graphs: [record.graphs[0]]})).not.toBe(runId);
+    // The revision is pinned so the expected hash does not move when the default revision changes.
+    const pinned = {...props, implementationRevision: 'analysis-2026-11-18-review-1'};
+    const runId = getGPUComputationRunId(pinned);
+    expect(runId).toBe('run-68af678e');
+    expect(createGPUComputationRecord(pinned).runId).toBe(runId);
+    expect(getGPUComputationRunId({...pinned, graphs: [...props.graphs].reverse()})).not.toBe(
+      runId
+    );
+    expect(getGPUComputationRunId({...pinned, graphs: [record.graphs[0]]})).not.toBe(runId);
     expect(
       getGPUComputationRunId({
         ...props,
@@ -368,6 +384,145 @@ describe('record construction and references', () => {
     expect(getGPUComputationRunId({...props, seed: 1})).not.toBe(
       getGPUComputationRunId({...props, seed: '1'})
     );
+  });
+  it('agrees across identity entry points when graph, node and choice getters change', () => {
+    const graph = props.graphs[0];
+    const node = graph.nodes[0];
+    const choice = {stage: 'fit', name: 'radius', value: 1, sweepable: true};
+    const makeInputs = () => {
+      const getGraphId = vi.fn(() => 'changed-graph').mockReturnValueOnce(graph.id);
+      const getNodeId = vi.fn(() => 'changed-node').mockReturnValueOnce(node.id);
+      const nodeWithGetter = Object.defineProperty({...node}, 'id', {
+        enumerable: true,
+        get: getNodeId
+      });
+      const getGraphNodes = vi
+        .fn((): typeof graph.nodes => [])
+        .mockReturnValueOnce([nodeWithGetter, ...graph.nodes.slice(1)]);
+      const getChoiceStage = vi.fn(() => 'changed-stage').mockReturnValueOnce(choice.stage);
+      const getChoiceName = vi.fn(() => 'changed-name').mockReturnValueOnce(choice.name);
+      const getChoiceValue = vi.fn(() => 2).mockReturnValueOnce(choice.value);
+      const graphWithGetters = Object.defineProperties(
+        {...graph},
+        {
+          id: {enumerable: true, get: getGraphId},
+          nodes: {enumerable: true, get: getGraphNodes}
+        }
+      );
+      const choices = [
+        Object.defineProperties(
+          {...choice},
+          {
+            stage: {enumerable: true, get: getChoiceStage},
+            name: {enumerable: true, get: getChoiceName},
+            value: {enumerable: true, get: getChoiceValue}
+          }
+        )
+      ];
+      return {
+        inputs: {...props, graphs: [graphWithGetters], choices},
+        getters: [
+          getGraphId,
+          getGraphNodes,
+          getNodeId,
+          getChoiceStage,
+          getChoiceName,
+          getChoiceValue
+        ]
+      };
+    };
+
+    const standalone = makeInputs();
+    const runId = getGPUComputationRunId(standalone.inputs);
+    const construction = makeInputs();
+    const built = createGPUComputationRecord({
+      ...construction.inputs,
+      graphs: [{graph: construction.inputs.graphs[0], sources: []}]
+    });
+
+    for (const getter of [...standalone.getters, ...construction.getters]) {
+      expect(getter).toHaveBeenCalledTimes(1);
+    }
+    expect(built.graphs[0].id).toBe(graph.id);
+    expect(built.graphs[0].nodes[0].id).toBe(node.id);
+    expect(built.choices).toEqual([choice]);
+    expect(runId).toBe(getGPUComputationRunId({...props, graphs: [graph], choices: [choice]}));
+    expect(built.runId).toBe(runId);
+    expect(getGPUComputationRunId(built)).toBe(runId);
+  });
+  it('preserves ordinary graph, node, adapter and choice field order and presence', () => {
+    const {id: nodeId, ...nodeMetadata} = props.graphs[0].nodes[0];
+    const {id: graphId, ...graphMetadata} = props.graphs[0];
+    const graph = {...graphMetadata, nodes: [{...nodeMetadata, id: nodeId}], id: graphId};
+    const choices = [
+      {
+        alternatives: ['near', 'far'],
+        name: 'distance',
+        sweepable: true,
+        value: 'near',
+        stage: 'fit'
+      },
+      {alternatives: undefined, name: 'radius', sweepable: true, value: 1, stage: 'fit'},
+      {name: 'count', sweepable: true, value: 2, stage: 'fit'}
+    ];
+    const built = createGPUComputationRecord({...props, graphs: [graph], choices});
+    expect(JSON.stringify(built.graphs)).toBe(JSON.stringify([graph]));
+    expect(JSON.stringify(built.adapter)).toBe(JSON.stringify(props.adapter));
+    expect(JSON.stringify(built.choices)).toBe(JSON.stringify(choices));
+    expect(Object.keys(built.choices[1])).toEqual(Object.keys(choices[1]));
+    expect(Object.hasOwn(built.choices[1], 'alternatives')).toBe(true);
+    expect(Object.hasOwn(built.choices[2], 'alternatives')).toBe(false);
+  });
+  it('snapshots adapter fields exposed by prototype getters once per call', () => {
+    const plain = {...props.adapter, description: 'test renderer'};
+    const getters = Object.entries(plain).map(
+      ([field, value]) => [field, {get: vi.fn(() => value)}] as const
+    );
+    const adapter: typeof plain = Object.create(
+      Object.defineProperties({}, Object.fromEntries(getters))
+    );
+    const inputs = {...props, graphs: []};
+    const built = createGPUComputationRecord({...inputs, adapter});
+    expect(built.adapter).toStrictEqual(plain);
+    expect(validateGPUComputationRecord(built).valid).toBe(true);
+    expect(built.runId).toBe(getGPUComputationRunId({...inputs, adapter: plain}));
+    for (const [, {get}] of getters) expect(get).toHaveBeenCalledTimes(1);
+
+    expect(getGPUComputationRunId({...inputs, adapter})).toBe(built.runId);
+    for (const [, {get}] of getters) expect(get).toHaveBeenCalledTimes(2);
+
+    expect(validateGPUComputationRecord({...built, adapter}).valid).toBe(true);
+    for (const [, {get}] of getters) expect(get).toHaveBeenCalledTimes(3);
+  });
+  it('hashes and stores the parameters returned by a prototype getter', () => {
+    const parameters = {radius: 1_500_000};
+    const getParameters = vi.fn(() => parameters);
+    const inputs: typeof props & {parameters: typeof parameters} = Object.assign(
+      Object.create(Object.defineProperty({}, 'parameters', {get: getParameters})),
+      props
+    );
+    const built = createGPUComputationRecord(inputs);
+    expect(getParameters).toHaveBeenCalledTimes(1);
+    expect(built.parameters).toStrictEqual(parameters);
+    expect(built.runId).toBe(getGPUComputationRunId(inputs));
+    expect(getParameters).toHaveBeenCalledTimes(2);
+    expect(built.runId).toBe(getGPUComputationRunId(built));
+  });
+  it('reads an own adapter getter only once while constructing the record', () => {
+    const getAdapter = vi.fn((): typeof props.adapter => {
+      throw new Error('Unexpected second adapter read');
+    });
+    const adapter = {...props.adapter, driverBuild: 'test'};
+    getAdapter.mockReturnValueOnce(adapter);
+    const built = createGPUComputationRecord({
+      ...props,
+      get adapter() {
+        return getAdapter();
+      }
+    });
+    expect(getAdapter).toHaveBeenCalledTimes(1);
+    expect(built.adapter).toStrictEqual(props.adapter);
+    expect(built.runId).toBe(getGPUComputationRunId(built));
   });
   it('reads actual DeviceInfo field names without requiring a Device', () => {
     expect(

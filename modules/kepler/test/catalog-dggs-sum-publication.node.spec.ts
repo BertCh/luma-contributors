@@ -93,7 +93,7 @@ test('DGGS-102: production publishers suppress saturated sums with spare capacit
         const result = await binding.runGpu!({device}, {points: inputs}, parameters);
         const expectedRows = id === 'dggs-cell-rollup' ? 2 : 1;
         expect(result.tables[0].rowCount).toBe(expectedRows);
-        expect(result.tables[0].columns['count']).toEqual(Array(expectedRows).fill(2));
+        expect(result.tables[0].columns['rowCount']).toEqual(Array(expectedRows).fill(2));
         expect(result.tables[0].columns['sum']).toEqual(Array(expectedRows).fill(loss ? null : 6));
         expect(result.tables[0].columns['mean']).toEqual(Array(expectedRows).fill(loss ? null : 3));
         expect(result.tables[0].columns['sum_overflow']).toEqual(Array(expectedRows).fill(loss));

@@ -129,7 +129,7 @@ export async function createElevationPipeline(
         clampBathymetry: state.clampBathymetry,
         output: {
           values: importGraphBuffer(graph, 'decoded', decodedBuffer, 'float32', pixelCount),
-          outputValidity: importGraphBuffer(
+          validity: importGraphBuffer(
             graph,
             'decoded-validity',
             decodedValidity,
@@ -172,7 +172,7 @@ export async function createElevationPipeline(
       },
       output: {
         values: importGraphBuffer(repairSource, 'repaired', repairedBuffer, 'float32', pixelCount),
-        outputValidity: importGraphBuffer(
+        validity: importGraphBuffer(
           repairSource,
           'repaired-validity',
           repairedValidity,

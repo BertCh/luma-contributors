@@ -176,7 +176,7 @@ it('metrics declares double-single for float32 timestamps with timestampsLow', (
   expect(() => create(FLOAT_CONTEXT)).toThrow(/does not support float32-relative/);
 });
 
-it('Kalman takes the port or the legacy props and checks timeUnitsPerSecond against the context', () => {
+it('Kalman takes direct or port timestamps and checks timeUnitsPerSecond against the context', () => {
   const fixture = createFixture();
   const {view} = fixture;
   const output = {
@@ -187,29 +187,20 @@ it('Kalman takes the port or the legacy props and checks timeUnitsPerSecond agai
   const parameters = view('float32', 4);
   const legacy = new GPUTrajectoryKalman({
     positions: view('float32x2', ROWS),
-    times: view('float32', ROWS),
-    offsets: view('uint32', 2),
+    timestamps: view('float32', ROWS),
+    trackOffsets: view('uint32', 2),
     parameters,
     output
   });
-  expect(legacy.props.times.format).toBe('float32');
+  expect(legacy.props.timestamps.format).toBe('float32');
   const port = createPort(fixture, 'uint32x2', WORD_CONTEXT);
   const kalman = new GPUTrajectoryKalman({...port, parameters, output});
-  expect(kalman.props.times).toBe(port.timestamps);
-  expect(kalman.props.offsets).toBe(port.trackOffsets);
+  expect(kalman.props.timestamps).toBe(port.timestamps);
+  expect(kalman.props.trackOffsets).toBe(port.trackOffsets);
   expect(
     () => new GPUTrajectoryKalman({...port, timeUnitsPerSecond: 1000, parameters, output})
   ).not.toThrow();
   expect(
     () => new GPUTrajectoryKalman({...port, timeUnitsPerSecond: 60, parameters, output})
-  ).toThrow();
-  expect(
-    () =>
-      new GPUTrajectoryKalman({
-        ...port,
-        times: port.timestamps,
-        parameters,
-        output
-      } as never)
   ).toThrow();
 });

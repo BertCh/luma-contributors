@@ -32,7 +32,10 @@ export type IsolinesOperationProps = Pick<
   };
 };
 
-/** Isolines with optional stitching. */
+/**
+ * Isolines with optional stitching. Pack the frame grid affine into `parameters` with
+ * `getGPUIsolinesParameterValues` (use the domain grid for tiled operations).
+ */
 export class GPUIsolinesOperation extends GPUContributorOperation {
   constructor(props: IsolinesOperationProps) {
     const {segmentCapacity, output} = props;

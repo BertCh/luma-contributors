@@ -76,6 +76,35 @@ describe('DatumReceipt', () => {
     });
     expect(DATUM_RECEIPT_VIEW.receipt!(model, context)?.rows).toHaveLength(4);
   });
+  test('an unnumbered pinned capture does not substitute a later named output', () => {
+    const context = makeContext({bindings: {entity: 0, buffer: 'unnumbered-result'}});
+    const {record} = context;
+    record.refs.formulas = [
+      {
+        ...record.refs.formulas[0],
+        tex: '\\term{n}{n}',
+        ascii: 'n',
+        symbols: [{id: 'n', role: 'output', binding: 'capture:validCount'}]
+      }
+    ];
+    record.captures!.snapshots = [
+      makeCapture({id: 'unnumbered-result', iteration: undefined}),
+      makeCapture({id: 'count-2', name: 'validCount', role: 'output', iteration: 2, values: [7]})
+    ];
+
+    expect(buildDatumReceiptModel(context).formula?.workedTex).toBe('\\term{n}{n}');
+    record.captures!.snapshots = [
+      ...record.captures!.snapshots,
+      makeCapture({
+        id: 'unnumbered-count',
+        name: 'validCount',
+        role: 'output',
+        iteration: undefined,
+        values: [3]
+      })
+    ];
+    expect(buildDatumReceiptModel(context).formula?.workedTex).toBe('\\term{n}{3}');
+  });
   test('coarsens provisional vectors and retains unknown stages in first-seen order', () => {
     const context = makeContext({
       packs: [

@@ -8,6 +8,9 @@ import {createRandom} from '../segment-intersection/segment-intersection-oracle'
 import {
   evaluateRelationalPredicate,
   getOracleDimension,
+  line,
+  polygonWithRings,
+  rectangle,
   type OracleFeature
 } from './spatial-predicate-oracle';
 import {
@@ -19,6 +22,72 @@ import {SHAPELY_SCALE_RELATE, SHAPELY_SCALE_SCENE_HASHES} from './shapely-scale-
 import {requireTestDevice} from '../../utils/require-test-device';
 
 const SCENE = createRealisticRelateScene(createRandom);
+
+const SHORT_LENGTH = 2 ** -80;
+const LONG_LENGTH = 2 ** 80;
+const STEP = LONG_LENGTH * 0.75;
+const SHORT_LINE = line([0, 0], [SHORT_LENGTH, 0]);
+const LONG_LINE = line([0, 0], [LONG_LENGTH, 0]);
+const SQUARE = rectangle(-1, -1, 2, 2);
+const NARROW_BOX = rectangle(0, -1, SHORT_LENGTH, 2);
+const WIDE_POLYGON = polygonWithRings([
+  [0, 0],
+  [STEP, 0],
+  [STEP, 1],
+  [LONG_LENGTH, 1],
+  [LONG_LENGTH, -1],
+  [0, -1]
+]);
+
+it.each([
+  {
+    name: 'underflow',
+    line: SHORT_LINE,
+    polygon: SQUARE,
+    within: '1FF0FF212',
+    contains: '102FF1FF2'
+  },
+  {
+    name: 'overflow',
+    line: LONG_LINE,
+    polygon: WIDE_POLYGON,
+    within: '11FF0F212',
+    contains: '1F2101FF2'
+  }
+])('cooperative relate preserves line interior with squared-length $name', async fixture => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const predicate of ['within', 'contains'] as const) {
+    const [left, right] =
+      predicate === 'within' ? [fixture.line, fixture.polygon] : [fixture.polygon, fixture.line];
+    const result = await runScaleJoin(device, [left], [right], predicate, {
+      engine: 'relate',
+      matrix: true
+    });
+    expect(result.usesRelateEngine, predicate).toBe(true);
+    expect(result.pairs, predicate).toEqual(['0,0']);
+    expect(result.matrices, predicate).toEqual([fixture[predicate]]);
+    expect(result.overflow, predicate).toBe(0);
+    expect(result.uncertainCount, predicate).toBe(0);
+  }
+});
+
+it.each([
+  {name: 'underflow', line: SHORT_LINE, polygon: NARROW_BOX},
+  {name: 'overflow', line: LONG_LINE, polygon: WIDE_POLYGON}
+])('fast containment preserves line interior with squared-length $name', async fixture => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const predicate of ['within', 'contains'] as const) {
+    const [left, right] =
+      predicate === 'within' ? [fixture.line, fixture.polygon] : [fixture.polygon, fixture.line];
+    const result = await runScaleJoin(device, [left], [right], predicate, {engine: 'fast'});
+    expect(result.usesRelateEngine, predicate).toBe(false);
+    expect(result.pairs, predicate).toEqual(['0,0']);
+    expect(result.overflow, predicate).toBe(0);
+    expect(result.uncertainCount, predicate).toBe(0);
+  }
+});
 
 it('realistic relate scene is the one pinned by the Shapely fixtures', () => {
   for (const [name, features] of Object.entries(SCENE)) {

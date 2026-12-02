@@ -269,7 +269,7 @@ test('actual cell snippets keep producer and consumer status buffers distinct', 
     showCover: true,
     showCompacted: true
   } as unknown as Parameters<typeof scene.snippet>[0]);
-  expect(snippet).toContain('cells: tableCells, counts, status: {count, overflow}');
+  expect(snippet).toContain('cells: tableCells, rowCount, status: {count, overflow}');
   expect(snippet).toContain('source: {cells: tableCells, status: {count, overflow}}');
   expect(snippet).toContain('status: {count: outlineCount, overflow: outlineOverflow}');
   expect(snippet).toContain(

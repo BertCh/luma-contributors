@@ -36,7 +36,7 @@ const cellSizeModeParameter: ParamDoc = {
   description: "Ground cell size: 'uniform' meters, 'geographic' degrees or 'web-mercator'."
 };
 const validityOutput: OutputDoc = {
-  name: 'outputValidity',
+  name: 'validity',
   type: 'GraphDataView<"uint32">',
   description: 'Nonzero where the cell has a valid result.'
 };
@@ -2286,13 +2286,13 @@ parameters.write(getGPUReliefBlendParameterValues(
         name: 'output',
         type: 'GPUTerrainRGBDecodeOutput',
         required: true,
-        description: 'Views for values and outputValidity.'
+        description: 'Views for values and validity.'
       }
     ],
     outputs: [
       {name: 'values', type: 'GraphDataView<"float32">', description: 'Elevation in meters.'},
       {
-        name: 'outputValidity',
+        name: 'validity',
         type: 'GraphDataView<"uint32">',
         description: 'Nonzero for valid pixels.'
       }
@@ -2304,7 +2304,7 @@ ${SETUP_NOTE}
 graph.add(new GPUTerrainRGBDecode({
   grid, encoding: 'terrarium', input: tile,
   alphaNoData: true,
-  output: {values: elevationValues, outputValidity}
+  output: {values: elevationValues, validity}
 }));`,
     preview: {kind: 'raster', caption: 'RGB-encoded tile decoded into heights.', seed: 430},
     related: ['spike-repair', 'slope-aspect-hillshade'],
@@ -2361,13 +2361,13 @@ graph.add(new GPUTerrainRGBDecode({
         name: 'output',
         type: 'GPUTerrainSpikeRepairOutput',
         required: true,
-        description: 'Views for values, outputValidity, labels and statistics.'
+        description: 'Views for values, validity, labels and statistics.'
       }
     ],
     outputs: [
       {name: 'values', type: 'GraphDataView<"float32">', description: 'Repaired elevation.'},
       {
-        name: 'outputValidity',
+        name: 'validity',
         type: 'GraphDataView<"uint32">',
         description: 'Nonzero for valid pixels.'
       },
@@ -2384,7 +2384,7 @@ ${SETUP_NOTE}
 graph.add(new GPUTerrainSpikeRepair({
   grid, elevation,
   maximumComponentIterations: 32,
-  output: {values: repaired, outputValidity, statistics}
+  output: {values: repaired, validity, statistics}
 }));`,
     preview: {
       kind: 'raster',

@@ -103,7 +103,7 @@ export function getKeyOrderNodes<Parameters>(
 
 /**
  * Builds the key words, the stable key sort, group boundaries and offsets, per-row group indices,
- * and writes `output.keys`, `output.counts` and the clamped count / overflow / total.
+ * and writes `output.keys`, `output.rowCount` and the clamped count / overflow / total.
  *
  * @internal
  */
@@ -118,14 +118,14 @@ export function getGroupStructureNodes<Parameters>(
     keyCount?: number;
     output: {
       keys: GraphDataView<'uint32' | 'uint32x2'>;
-      counts: GraphDataView<'uint32'>;
+      rowCount: GraphDataView<'uint32'>;
       status: GPUCardinalityPort & GPUOverflowStatusPort;
     };
   }
 ): {nodes: GPUCommandNode<Parameters>[]; structure: GroupStructure} {
   const {id, operation, output} = props;
   const rowCount = props.keys.length;
-  const capacity = output.counts.length;
+  const capacity = output.rowCount.length;
   const twoWords = props.keys.format === 'uint32x2';
   const keyCount = props.keyCount;
   const dense = keyCount !== undefined;
@@ -377,7 +377,7 @@ const CAPACITY: u32 = ${capacity}u;`,
         bindings: [
           readBinding('offsets', offsets),
           writeBinding('keysOut', output.keys),
-          writeBinding('countsOut', output.counts)
+          writeBinding('countsOut', output.rowCount)
         ],
         invocationCount: capacity,
         body: `keysOut[keysOutOffset + index] = index;
@@ -395,7 +395,7 @@ const CAPACITY: u32 = ${capacity}u;`,
           readBinding('groupTotal', groupTotal),
           ...sortedBindings(),
           writeBinding('keysOut', output.keys),
-          writeBinding('countsOut', output.counts)
+          writeBinding('countsOut', output.rowCount)
         ],
         invocationCount: capacity,
         declarations: `const CAPACITY: u32 = ${capacity}u;
@@ -424,7 +424,7 @@ const GROUP_NONE: u32 = ${GROUP_NONE}u;`,
       operation,
       requiredCount: groupTotal,
       output: {
-        ids: output.counts,
+        ids: output.rowCount,
         status: output.status
       }
     })

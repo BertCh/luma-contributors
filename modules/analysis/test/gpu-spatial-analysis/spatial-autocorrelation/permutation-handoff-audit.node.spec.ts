@@ -151,7 +151,8 @@ it('older contributors capture validated props and nested port maps before calle
             overflow: view('uint32', 1),
             weightsOverflow: view('uint32', 1),
             neighborOverflow: view('uint32', 1),
-            invalidInput: view('uint32', 1)
+            invalidInput: view('uint32', 1),
+            complete: view('uint32', 1)
           }
         }
       }
@@ -161,7 +162,12 @@ it('older contributors capture validated props and nested port maps before calle
       /maximumPermutations/
     );
     const loshNodes = loshContributor.getCommandNodes(graph);
-    for (const name of ['weightsOverflow', 'neighborOverflow', 'invalidInput'] as const) {
+    for (const name of [
+      'weightsOverflow',
+      'neighborOverflow',
+      'invalidInput',
+      'complete'
+    ] as const) {
       const destination = losh.output.inference.status[name];
       expect(loshContributor.props.output.inference.status?.[name]).toBe(destination);
       expect(

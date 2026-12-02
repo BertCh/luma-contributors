@@ -632,3 +632,40 @@ it('General G writes its analytical moments to both inference triples in the GPU
   expect(source).toContain('n >= 4.0 && s0 > 0.0 && denominator > 0.0');
   expect(source).toContain('if (sumSquares == 0.0) { return 0.0; }');
 });
+
+it('rejects unsupported writable status before capturing getter-backed outputs', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const props = createProps(graph, {id: 'global-status'});
+    const overflow = createTransientView(graph, 'output-overflow', 'uint32', 1);
+    const complete = createTransientView(graph, 'output-complete', 'uint32', 1);
+    const replacement = createTransientView(graph, 'replacement-overflow', 'uint32', 2);
+    let reads = 0;
+    const status = {
+      get overflow() {
+        return ++reads === 1 ? overflow : replacement;
+      }
+    };
+    Object.defineProperty(status, 'complete', {value: complete, configurable: true});
+    const output = {...props.output, status};
+    expect(() => new GPUGlobalSpatialStatistics({...props, output})).toThrow(
+      /^global-status output.status.complete has no writer/
+    );
+    expect(reads).toBe(0);
+    Reflect.deleteProperty(status, 'complete');
+
+    const statistics = new GPUGlobalSpatialStatistics({...props, output});
+    expect(statistics.props.output.status?.overflow).toBe(overflow);
+    expect(
+      statistics
+        .getCommandNodes(graph)
+        .some(node =>
+          node.resources?.some(resource => 'buffer' in resource && resource.buffer === overflow)
+        )
+    ).toBe(true);
+    expect(reads).toBe(1);
+  } finally {
+    device.destroy();
+  }
+});

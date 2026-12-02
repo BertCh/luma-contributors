@@ -286,6 +286,33 @@ function expectMatches(testCase: Case, actual: Awaited<ReturnType<typeof runGPU>
   expect(checked - outside).toBeGreaterThan(3);
 }
 
+it.each([
+  70, -80
+])('keeps the threshold and query membership when one predictor is scaled by 2^%s', async exponent => {
+  const testCase = {
+    rows: 4,
+    queryRows: 3,
+    columns: 2,
+    training: [0, 0, 1, 1, 3, 3, 7, 7],
+    query: [0.5, 0.5, 5, 5, 18, 18]
+  };
+  const ordinary = await runGPU(testCase);
+  const rescaleFirstColumn = (values: number[]) =>
+    values.map((value, index) => (index % 2 === 0 ? value * 2 ** exponent : value));
+  const rescaled = await runGPU({
+    ...testCase,
+    training: rescaleFirstColumn(testCase.training),
+    query: rescaleFirstColumn(testCase.query)
+  });
+  expect(ordinary.status).toBe(0);
+  expect(rescaled.status).toBe(0);
+  expect(ordinary.applicable).toEqual([1, 1, 0]);
+  expect(rescaled.applicable).toEqual(ordinary.applicable);
+  for (const field of ['summary', 'trainDissimilarity', 'queryDissimilarity'] as const) {
+    rescaled[field].forEach((value, index) => expect(value).toBeCloseTo(ordinary[field][index], 5));
+  }
+});
+
 it('matches the CAST definition with cross-validation folds, buffered masks and unscored rows', async () => {
   const testCase = buildCase(1, true);
   expectMatches(testCase, await runGPU(testCase));

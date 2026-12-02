@@ -4,14 +4,24 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  captureConstructionFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  snapshotTrajectoryTemporalContext,
+  validateTrajectoryTimeColumns
+} from '../trajectory-analysis/trajectory-common';
 import {GPUTrajectoryKalman, type GPUTrajectoryKalmanProps} from './gpu-trajectory-kalman';
 
 /** Graph-value names replacing Kalman views. Output lengths are explicit observation counts. */
 export type TrajectoryKalmanOperationProps = Omit<
   GPUTrajectoryKalmanProps,
-  'positions' | 'times' | 'offsets' | 'timestamps' | 'trackOffsets' | 'parameters' | 'output'
+  'positions' | 'timestamps' | 'trackOffsets' | 'parameters' | 'output'
 > & {
   positions: string;
+  timestamps: string;
+  trackOffsets: string;
   parameters: string;
   rowCount: number;
   timestampFormat?: 'float32' | 'uint32x2';
@@ -22,10 +32,40 @@ export type TrajectoryKalmanOperationProps = Omit<
     smoothedState?: string;
     smoothedCovariance?: string;
   };
-} & (
-    | {timestamps: string; trackOffsets: string; times?: never; offsets?: never}
-    | {times: string; offsets: string; timestamps?: never; trackOffsets?: never}
-  );
+};
+
+/** @internal Capture the compile-time options shared by both operation forms. */
+export function snapshotKalmanOperationProps(
+  input: TrajectoryKalmanOperationProps
+): TrajectoryKalmanOperationProps {
+  const props = captureConstructionFields(input, [
+    'id',
+    'spatialContext',
+    'temporalContext',
+    'positions',
+    'timestamps',
+    'trackOffsets',
+    'timeUnitsPerSecond',
+    'covarianceMode',
+    'parameters',
+    'rowCount',
+    'timestampFormat',
+    'output'
+  ]);
+  return {
+    ...props,
+    spatialContext:
+      props.spatialContext && snapshotConstructionSpatialContext(props.spatialContext),
+    temporalContext: snapshotTrajectoryTemporalContext(props.temporalContext),
+    output: captureConstructionFields(props.output, [
+      'filteredState',
+      'filteredCovariance',
+      'status',
+      'smoothedState',
+      'smoothedCovariance'
+    ])
+  };
+}
 
 /**
  * Vector operation form. Inputs are per-frame
@@ -33,9 +73,12 @@ export type TrajectoryKalmanOperationProps = Omit<
  * Contributor validation runs when the graph resolves its views.
  */
 export class GPUTrajectoryKalmanOperation extends GPUContributorOperation {
-  constructor(props: TrajectoryKalmanOperationProps) {
+  constructor(input: TrajectoryKalmanOperationProps) {
+    const props = snapshotKalmanOperationProps(input);
+    const id = props.id ?? 'trajectory-kalman';
+    validateTrajectoryTimeColumns(id, props);
     validateRequirement(
-      props.id ?? 'trajectory-kalman',
+      id,
       props.covarianceMode === undefined ||
         props.covarianceMode === 'isotropic' ||
         props.covarianceMode === 'full',
@@ -43,11 +86,11 @@ export class GPUTrajectoryKalmanOperation extends GPUContributorOperation {
     );
     const covarianceLength = props.rowCount * (props.covarianceMode === 'full' ? 4 : 1);
     super({
-      id: props.id ?? 'trajectory-kalman',
+      id,
       inputs: {
         positions: props.positions,
-        timestamps: (props.timestamps ?? props.times)!,
-        trackOffsets: (props.trackOffsets ?? props.offsets)!,
+        timestamps: props.timestamps,
+        trackOffsets: props.trackOffsets,
         parameters: props.parameters
       },
       outputs: {

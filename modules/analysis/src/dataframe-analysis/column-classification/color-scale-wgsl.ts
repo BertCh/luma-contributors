@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {FLOAT32_SCALE_DOWN_WGSL} from './float32-scale-down-wgsl';
+
 /**
  * WGSL helpers shared by the colour contributors: the d3 scale transforms, and `rgba8` unpacking and blending. Requires `COLUMN_ORDERED_KEY_WGSL`.
  *
  * @internal
  */
 export const COLOR_SCALE_WGSL = /* wgsl */ `
+${FLOAT32_SCALE_DOWN_WGSL}
 const NO_CLASS: u32 = 0xffffffffu;
 
 fn signedPower(x: f32, exponent: f32) -> f32 {
@@ -60,9 +63,14 @@ fn transformColorValue(x: f32, scale: u32, exponent: f32, logFloor: f32, negativ
 fn normalizeColorValue(value: f32, first: f32, last: f32) -> f32 {
   if (first == last && (bitcast<u32>(first) & 0x7f800000u) != 0x7f800000u) { return 0.5; }
   let magnitude = max(max(abs(first), abs(last)), abs(value));
-  // Scale large finite values before subtracting: prevents f32 overflow and subnormal reciprocals.
-  let normalization = select(1.0, 1e-20, magnitude > 1e19 && (bitcast<u32>(magnitude) & 0x7f800000u) != 0x7f800000u);
-  return (value * normalization - first * normalization) / (last * normalization - first * normalization);
+  // Scale large finite values by 2^-66 exactly, preserving adjacent endpoints.
+  // This keeps the subtraction finite and avoids subnormal reciprocals.
+  let magnitudeBits = bitcast<u32>(magnitude);
+  if (magnitudeBits > bitcast<u32>(1e19f) && magnitudeBits < 0x7f800000u) {
+    let scaledFirst = scaleDownFloat32(first, 66u);
+    return (scaleDownFloat32(value, 66u) - scaledFirst) / (scaleDownFloat32(last, 66u) - scaledFirst);
+  }
+  return (value - first) / (last - first);
 }
 
 fn unpackChannel(color: u32, channel: u32) -> f32 {

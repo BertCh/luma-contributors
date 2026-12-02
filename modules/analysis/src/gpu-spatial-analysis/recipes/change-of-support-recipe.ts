@@ -333,7 +333,6 @@ function declareChangeOfSupportRecipe<Parameters>(
     'unresolvedCount',
     'invalidCount',
     'invalidInput',
-    'iterationLimit',
     'converged',
     'uncertainCount',
     'iterationCount',

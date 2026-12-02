@@ -11,8 +11,10 @@ import {
 import {WgslReflect} from 'wgsl_reflect';
 import {expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
+import * as spatialAnalysis from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   GPUGeographicallyTemporallyWeightedRegression,
+  GPU_GTWR_INDEXED_COMMAND_NODE_ALLOWANCE,
   GPU_GTWR_MAXIMUM_INDEXED_ROW_COUNT,
   GPU_GTWR_MAXIMUM_ROW_COUNT,
   getGPUGTWRParameterValues,
@@ -22,10 +24,6 @@ import {
   GPUMultiscaleGeographicallyTemporallyWeightedRegression,
   type GPUMultiscaleGeographicallyTemporallyWeightedRegressionProps
 } from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-multiscale-geographically-temporally-weighted-regression';
-import {
-  GPU_GTWR_MAXIMUM_INDEXED_ROW_COUNT as PUBLIC_GPU_GTWR_MAXIMUM_INDEXED_ROW_COUNT,
-  GPU_GTWR_INDEXED_COMMAND_NODE_ALLOWANCE as PUBLIC_GPU_GTWR_INDEXED_COMMAND_NODE_ALLOWANCE
-} from '../../../src/gpu-spatial-analysis/spatial-regression';
 import {createGTWRIndexedSummaryNodes} from '../../../src/gpu-spatial-analysis/spatial-regression/gtwr-indexed-summary';
 import {
   createNullWebGPUDevice,
@@ -516,7 +514,7 @@ it('selects exact adaptive bandwidths across many empty shells, degenerate axes 
         /const GRID_DIMENSION: u32 = \d+u;/,
         'const GRID_DIMENSION: u32 = 32u;'
       ),
-      body: 'fits[fitsOffset + index * RECORD_WORDS] = getAdaptiveBandwidth(index, parameters[parametersOffset], parameters[parametersOffset + 1u]);'
+      body: 'let bandwidth = getAdaptiveBandwidth(index, parameters[parametersOffset], parameters[parametersOffset + 1u]);\n  fits[fitsOffset + index * RECORD_WORDS] = ldexp(bandwidth.value, bandwidth.exponent);'
     });
     for (const timeScale of [0, 1])
       for (const requested of [1, 8, 128, 129, 130, 2.5]) {
@@ -598,8 +596,11 @@ it('rejects unsupported MGTWR options instead of silently fitting a different mo
       ? false
       : true = true;
     expect(excludesCutoff && excludesRoute).toBe(true);
-    expect(PUBLIC_GPU_GTWR_MAXIMUM_INDEXED_ROW_COUNT).toBe(GPU_GTWR_MAXIMUM_INDEXED_ROW_COUNT);
-    expect(PUBLIC_GPU_GTWR_INDEXED_COMMAND_NODE_ALLOWANCE).toBe(256);
+    expect(spatialAnalysis.GPU_GTWR_MAXIMUM_INDEXED_ROW_COUNT).toBe(
+      GPU_GTWR_MAXIMUM_INDEXED_ROW_COUNT
+    );
+    expect(spatialAnalysis).not.toHaveProperty('GPU_GTWR_INDEXED_COMMAND_NODE_ALLOWANCE');
+    expect(GPU_GTWR_INDEXED_COMMAND_NODE_ALLOWANCE).toBe(256);
   } finally {
     scene.device.destroy();
   }

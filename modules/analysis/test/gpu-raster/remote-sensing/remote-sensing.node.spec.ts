@@ -73,7 +73,7 @@ it('RS03/04/06/07/08/10/11 construct native graph kernels within eight storage b
           operation,
           output: {
             values: view('float32'),
-            counts: view('uint32'),
+            validCount: view('uint32'),
             chosenSlice: view('uint32'),
             status: view('uint32')
           }
@@ -214,7 +214,7 @@ it('remote-sensing rejects unsupported topology, insufficient capacities, aliase
     operation: 'savitzky-golay' as const,
     output: {
       values: view('float32'),
-      counts: view('uint32'),
+      validCount: view('uint32'),
       chosenSlice: view('uint32'),
       status: view('uint32')
     }

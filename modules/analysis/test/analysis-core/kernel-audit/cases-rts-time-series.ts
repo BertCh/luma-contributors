@@ -412,7 +412,7 @@ export const RTS_TIME_SERIES_AUDIT_CASES: KernelAuditCase[] = [
           dateAxis: makeAxis(context, 256),
           output: {
             values: view('float32', CELLS * 256),
-            counts: view('uint32', CELLS * 256),
+            validCount: view('uint32', CELLS * 256),
             chosenSlice: view('uint32', CELLS * 256),
             status: view('uint32', CELLS * 256)
           }

@@ -213,8 +213,12 @@ it('N2: runtime coverage uses exponent bits to distinguish missing values from f
     const finalizer = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph)).find(
       kernel => kernel.id === 'gpu-pointcloud-surfaces-finalize'
     )!;
-    expect(finalizer.source).toContain('(bitcast<u32>(minimum) & 0x7f800000u) != 0x7f800000u');
-    expect(finalizer.source).toContain('(bitcast<u32>(maximum) & 0x7f800000u) != 0x7f800000u');
+    // The shared finiteness helper tests exponent bits, so NaN marks a missing value and zero stays finite.
+    expect(finalizer.source).toContain(
+      'fn isFiniteValue(value: f32) -> bool { return (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u; }'
+    );
+    expect(finalizer.source).toContain('let hasGround = isFiniteValue(minimum);');
+    expect(finalizer.source).toContain('let hasPoint = isFiniteValue(maximum);');
   } finally {
     device.destroy();
   }

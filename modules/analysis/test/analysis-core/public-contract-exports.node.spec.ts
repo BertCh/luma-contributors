@@ -239,14 +239,21 @@ it('publishes panel-error absorbed effects and preserves its independent likelih
     summary,
     status: Uint32Array.of(0)
   };
-  const options: GPUSpatialPanelErrorMaximumLikelihoodModelResultOptions = {entityCount: 6};
+  const options: GPUSpatialPanelErrorMaximumLikelihoodModelResultOptions = {
+    entityCount: 6,
+    effects: 'unit'
+  };
+  expectTypeOf<{
+    entityCount: number;
+  }>().not.toExtend<GPUSpatialPanelErrorMaximumLikelihoodModelResultOptions>();
   const result: GPUSpatialPanelErrorMaximumLikelihoodModelResult =
     spatial.getGPUSpatialPanelErrorMaximumLikelihoodModelResult(readback, options);
   expectTypeOf<GPUSpatialPanelErrorMaximumLikelihoodModelResult>().toExtend<GPURegressionModelResult>();
   const commonResult: GPURegressionModelResult = result;
   expect(commonResult).toBe(result);
   expect(result.kind).toBe('spatial-panel-error-maximum-likelihood');
-  expect(result.absorbedEntityCount).toBe(6);
+  expect(result.effects).toBe('unit');
+  expect(result.absorbedEffectCount).toBe(6);
   // Six absorbed intercepts + slope + lambda => k=8, df=48-8=40.
   expect(result.parameterCount).toBe(8);
   expect(result.degreesOfFreedom).toBe(40);
@@ -263,13 +270,17 @@ it('publishes panel-error absorbed effects and preserves its independent likelih
   expect(crossSectionalAkaike).toBe(4 - 2 * Math.fround(-56.584351089654));
 });
 
-it('keeps the six GWR result bindings behind a whole-leaf barrel export (review B1)', () => {
+it('exports the six GWR result bindings from the spatial entry (review B1, D5 explicit lists)', () => {
+  // D5: the entry re-exports barrels only; the bindings reach it through the spatial-regression
+  // barrel's explicit list and the pinned inventory (public-export-inventory.node.spec.ts).
   const barrel = readFileSync('modules/analysis/src/gpu-spatial-analysis/index.ts', 'utf8');
-  const leaf = './spatial-regression/geographically-weighted-regression-model-result';
-  expect(barrel).toContain(`export * from '${leaf}';`);
-  expect(
-    [...barrel.matchAll(/export\s+(?:type\s+)?\{[^}]*\}\s+from\s+'([^']*)'/g)].map(
-      match => match[1]
-    )
-  ).not.toContain(leaf);
+  expect(barrel).not.toMatch(/export \* from '\.\/spatial-regression\/(?!index')/);
+  expect(spatial).toMatchObject({
+    getGPUGeographicallyWeightedRegressionModelResult: expect.any(Function),
+    getGPUGeographicallyTemporallyWeightedRegressionModelResult: expect.any(Function)
+  });
+  expectTypeOf<spatial.GPUGeographicallyWeightedRegressionReadback>().not.toBeAny();
+  expectTypeOf<spatial.GPUGeographicallyWeightedRegressionModelResult>().not.toBeAny();
+  expectTypeOf<spatial.GPUGeographicallyTemporallyWeightedRegressionReadback>().not.toBeAny();
+  expectTypeOf<spatial.GPUGeographicallyTemporallyWeightedRegressionModelResult>().not.toBeAny();
 });

@@ -16,6 +16,7 @@ import {makeGPURasterMetadata} from '../../src/raster-analysis/raster-grid/index
 import {getGPUPolygonRasterizationParameterValues} from '../../src/raster-analysis/polygon-rasterization/polygon-rasterization-parameters';
 import {decodeStreamlineCase, streamlineCases} from '../oracles/parity-wp4-round3-fixtures';
 import {createCensusRasterJoinFixture, expectCensusValues} from './census-raster-oracle-utils';
+import {makeContourTestGrid} from './isolines/isolines-oracle';
 
 it('census point-zone-only fixture distinguishes query rows, cells and zone IDs', () => {
   const {grid, points, zones} = createCensusRasterJoinFixture();
@@ -79,7 +80,10 @@ for (const vertexCapacity of [2, 3]) {
       {
         values: Float32Array.of(0, 2, 0, 2, 0, 2),
         levels: Float32Array.of(1),
-        parameters: getGPUIsolinesParameterValues({levelCount: 1, extent: [0, 0, 2, 3]}, grid)
+        parameters: getGPUIsolinesParameterValues(
+          {levelCount: 1},
+          makeContourTestGrid(grid, [0, 0, 2, 3])
+        )
       },
       {grid, segmentCapacity: 2, vertexCapacity}
     );
@@ -135,7 +139,10 @@ it('census closed diamond distinguishes level index two from closure one', () =>
     {
       values: Float32Array.of(0, 0, 0, 0, 2, 0, 0, 0, 0),
       levels: Float32Array.of(-2, -1, 1),
-      parameters: getGPUIsolinesParameterValues({levelCount: 3, extent: [0, 0, 3, 3]}, grid)
+      parameters: getGPUIsolinesParameterValues(
+        {levelCount: 3},
+        makeContourTestGrid(grid, [0, 0, 3, 3])
+      )
     },
     {grid, segmentCapacity: 4, vertexCapacity: 5}
   );

@@ -94,7 +94,7 @@ export function createMapCenters(
 }
 
 /** Statistic shown: row 0 of the selection buffer. */
-export const CUBE_STATISTICS = ['counts', 'sums', 'means'] as const;
+export const CUBE_STATISTICS = ['validCount', 'sum', 'mean'] as const;
 
 /** The selection buffer: statistic, selected period, selected cell. */
 export function addCubeSelection(builder: RunBuilder): RunBuffer<'uint32'> {
@@ -111,9 +111,9 @@ export function addCubeHeatmap(
   builder: RunBuilder,
   options: {
     frame: CubeFrame;
-    counts: RunBuffer<'uint32'>;
-    sums: RunBuffer<'float32'>;
-    means: RunBuffer<'float32'>;
+    validCount: RunBuffer<'uint32'>;
+    sum: RunBuffer<'float32'>;
+    mean: RunBuffer<'float32'>;
     selection: RunBuffer<'uint32'>;
   }
 ): RunBuffer<'float32'> {
@@ -125,9 +125,9 @@ export function addCubeHeatmap(
       operation: 'display-cube-heatmap',
       invocationCount: frame.columns * frame.rows,
       bindings: [
-        {name: 'counts', view: options.counts.view, type: 'u32', access: 'read'},
-        {name: 'sums', view: options.sums.view, type: 'f32', access: 'read'},
-        {name: 'means', view: options.means.view, type: 'f32', access: 'read'},
+        {name: 'counts', view: options.validCount.view, type: 'u32', access: 'read'},
+        {name: 'sums', view: options.sum.view, type: 'f32', access: 'read'},
+        {name: 'means', view: options.mean.view, type: 'f32', access: 'read'},
         {name: 'selection', view: options.selection.view, type: 'u32', access: 'read'},
         {name: 'raster', view: raster.view, type: 'f32', access: 'read_write'}
       ],
@@ -160,9 +160,9 @@ export function addPeriodSlice(
   builder: RunBuilder,
   options: {
     frame: CubeFrame;
-    counts: RunBuffer<'uint32'>;
-    sums: RunBuffer<'float32'>;
-    means: RunBuffer<'float32'>;
+    validCount: RunBuffer<'uint32'>;
+    sum: RunBuffer<'float32'>;
+    mean: RunBuffer<'float32'>;
     selection: RunBuffer<'uint32'>;
   }
 ): RunBuffer<'float32'> {
@@ -174,9 +174,9 @@ export function addPeriodSlice(
       operation: 'display-period-slice',
       invocationCount: frame.cellCount,
       bindings: [
-        {name: 'counts', view: options.counts.view, type: 'u32', access: 'read'},
-        {name: 'sums', view: options.sums.view, type: 'f32', access: 'read'},
-        {name: 'means', view: options.means.view, type: 'f32', access: 'read'},
+        {name: 'counts', view: options.validCount.view, type: 'u32', access: 'read'},
+        {name: 'sums', view: options.sum.view, type: 'f32', access: 'read'},
+        {name: 'means', view: options.mean.view, type: 'f32', access: 'read'},
         {name: 'selection', view: options.selection.view, type: 'u32', access: 'read'},
         {name: 'slice', view: slice.view, type: 'f32', access: 'read_write'}
       ],

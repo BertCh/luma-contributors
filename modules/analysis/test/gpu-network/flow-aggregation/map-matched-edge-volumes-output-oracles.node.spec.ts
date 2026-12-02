@@ -21,7 +21,11 @@ it('edge-volume transition refusals accept omitted and undefined outputs includi
         const {input, output} = context;
         const transitions = {
           ids: output('ids', 'uint32', 2),
-          status: {count: output('count', 'uint32'), overflow: output('overflow', 'uint32')}
+          status: {
+            count: output('count', 'uint32'),
+            overflow: output('overflow', 'uint32'),
+            candidateOverflow: output('candidate-overflow', 'uint32')
+          }
         };
         const fields = {
           [name]: mode.endsWith('view') ? output('weights', 'float32', 8) : undefined
@@ -82,7 +86,11 @@ it('edge-volume transition zone weight ports currently refuse because no weight 
           status: {candidateOverflow: output('loss', 'uint32')},
           transitions: {
             ids: output('ids', 'uint32', 2),
-            status: {count: output('count', 'uint32'), overflow: output('overflow', 'uint32')},
+            status: {
+              count: output('count', 'uint32'),
+              overflow: output('overflow', 'uint32'),
+              candidateOverflow: output('candidate-overflow', 'uint32')
+            },
             [name]: output('weights', 'float32', 8)
           }
         }

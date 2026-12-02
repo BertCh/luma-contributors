@@ -118,8 +118,8 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 
 Whole-cell `GPURasterZonalStatistics` geographic outputs use the authalic-sphere latitude-strip
 formula `R² |Δlongitude (sin(latitudeTop) - sin(latitudeBottom))|`, with
-`R = 6371007.180918475` meters. `sums` multiply values by these square-meter weights;
-`weightSums` report their sum, and means and variances use those weights. Counts remain cell counts.
+`R = 6371007.180918475` meters. `sum`, `mean`, and `sampleVariance` use those square-meter weights.
+`weightSum` reports the total weight. `cellCount` reports the number of assigned cells.
 
 Grid-derived fractional area uses WGS84 ellipsoidal meters per degree at the row center:
 `|det(affine)| × (N cos(latitude) π/180) × (M π/180)`, where `N` and `M` are the prime-vertical

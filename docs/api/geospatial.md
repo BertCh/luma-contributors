@@ -25,16 +25,20 @@ family folders; the package entry re-exports each family index.
 
 ## `GPUDatumGridTransform`
 
-Shifts longitude, latitude and height with ordered regular grids. The first grid covering a
-position wins; nodata in that grid fails the row rather than falling through. Each row gets a
-status word from `GPU_DATUM_GRID_TRANSFORM_STATUS` (`success`, `invalid`, `noCoverage`, `nodata`,
+Shifts longitude, latitude and height with ordered regular grids. Coverage extends `1e-5` beyond
+the grid bounds in grid coordinates. Covered positions outside the bounds are clamped to the
+grid edge for interpolation. The first covering grid wins, so the shared edge of adjacent grids
+belongs to the earlier grid, including positions within that margin on the other side of the
+edge. Nodata in the selected grid fails the row. Each row gets a status word from
+`GPU_DATUM_GRID_TRANSFORM_STATUS` (`success`, `invalid`, `noCoverage`, `nodata`,
 `inverseExhausted`). Grid samples are decoded by the caller. Inverse transforms iterate a bounded
 number of times until the residual `forward(result) - input` is within `tolerance` degrees
 (default `5e-9`, about 0.56 mm; never less than four f32 spacings of the shift itself). The
 inverse always takes at least one update, so a shift smaller than the tolerance is still applied.
 Pass `positionsLow` and `output.positionsLow` to keep detail below the f32 spacing of a coordinate.
 
-The constructor copies and validates the ordered grid records and their origin and spacing tuples. The samples and mask remain borrowed GPU views.
+The constructor copies and validates the ordered grid records. Each origin and spacing tuple must
+contain two components. The samples and mask remain borrowed GPU views.
 
 ```ts
 import {Buffer, type Device} from '@luma.gl/core';
@@ -151,7 +155,11 @@ clockwise from north. Geographic offsets are degrees of longitude and latitude, 
 float64 centers adds them without losing the float32 precision of a small radius. The radius is a
 per-frame parameter. In planar mode both radius and offsets use the input XY unit. In geographic
 mode centers are longitude/latitude degrees, radius is metres, and offsets are degrees. The
-spherical formula uses `GPU_POINT_BUFFER_EARTH_RADIUS_METERS = 6371008.8`.
+spherical formula uses `GPU_POINT_BUFFER_EARTH_RADIUS_METERS = 6371008.8`. For radii above 10 km,
+the kernel computes the latitude offset from the destination's horizontal projection. This
+preserves precision for small latitude changes, including eastward and westward vertices on large
+rings. The contributor exposes a frozen `props` snapshot for ring resolution, spatial context and
+view bindings. The radius can be updated by writing to the borrowed `parameters` view's buffer.
 
 ```ts
 import {createTransientView, type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';

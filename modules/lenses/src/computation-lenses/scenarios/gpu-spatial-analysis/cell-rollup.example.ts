@@ -18,7 +18,7 @@ export async function runExample(
   const usage = Buffer.STORAGE | Buffer.COPY_SRC;
   const parents = {
     cells: createTransientView(graph, 'cells', 'uint32x2', capacity, usage),
-    counts: createTransientView(graph, 'counts', 'uint32', capacity, usage),
+    rowCount: createTransientView(graph, 'counts', 'uint32', capacity, usage),
     status: {
       count: createTransientView(graph, 'cellCount', 'uint32', 1, usage),
       overflow: createTransientView(graph, 'overflow', 'uint32', 1, usage),
@@ -35,7 +35,7 @@ export async function runExample(
     })
   );
   // Parent counts are integer sums of their child counts, so they equal a direct zoom-16 aggregation.
-  const {cells, counts} = parents;
+  const {cells, rowCount} = parents;
   // #endregion example
-  return {...parents, cells, counts};
+  return {...parents, cells, rowCount};
 }

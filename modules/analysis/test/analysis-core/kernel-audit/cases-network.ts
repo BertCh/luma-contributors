@@ -2814,14 +2814,14 @@ function driveTimeOverrides(
       demandBands: view('uint32', demand),
       bands: {
         keys: view('uint32', bandCapacity),
-        counts: view('uint32', bandCapacity),
+        rowCount: view('uint32', bandCapacity),
         status: {
           count: view('uint32', 1),
           overflow: view('uint32', 1),
           requiredCount: view('uint32', 1)
         },
-        sumValues: view('float32', bandCapacity),
-        means: view('float32', bandCapacity)
+        sum: view('float32', bandCapacity),
+        mean: view('float32', bandCapacity)
       },
       ...(joinDemand
         ? {

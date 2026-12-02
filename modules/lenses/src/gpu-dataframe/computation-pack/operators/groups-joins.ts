@@ -24,14 +24,14 @@ export const GROUPS_JOINS_OPERATORS: DataFrameFamilyOperators = {
     formula: {
       id: 'gpu-dataframe:GPUGroupStatistics',
       derivation: 'curated',
-      tex: String.raw`\term{m2}{M_2}=\max\left(\term{momentSums}{S_2-S_1^2/n},0\right),\quad \term{m2}{M_2}\leftarrow0\ \text{if }\term{m2}{M_2}\leq2^{-19}\term{momentSums}{S_2},\quad \term{variances}{v}=\frac{\term{m2}{M_2}}{\term{counts}{n}-\mathbf{1}[\term{sampleVariance}{\mathrm{sample}}]}`,
+      tex: String.raw`\term{m2}{M_2}=\max\left(\term{momentSums}{S_2-S_1^2/n},0\right),\quad \term{m2}{M_2}\leftarrow0\ \text{if }\term{m2}{M_2}\leq2^{-19}\term{momentSums}{S_2},\quad \term{variance}{v}=\frac{\term{m2}{M_2}}{\term{validCount}{n}-\mathbf{1}[\term{sampleVariance}{\mathrm{sample}}]}`,
       ascii:
         'mean0 is the adaptive 96-bit total divided by the exact integer count; the caller-scale sum is independent and uses sumScale. d=x-mean0; M2=max(sum(d*d)-sum(d)^2/n,0), snapped to 0 if <=2^-19*sum(d*d); variance=M2/(n-(variance==sample)).',
       symbols: [
         {id: 'm2', role: 'intermediate', binding: 'wgsl:m2'},
         {id: 'momentSums', role: 'intermediate', binding: 'wgsl:momentSums'},
-        {id: 'variances', role: 'output', binding: 'wgsl:variancesOut'},
-        {id: 'counts', role: 'output', binding: 'wgsl:countsOut'},
+        {id: 'variance', role: 'output', binding: 'wgsl:variancesOut'},
+        {id: 'validCount', role: 'output', binding: 'capture:validCount'},
         {id: 'sampleVariance', role: 'constant', binding: 'wgsl:SAMPLE_VARIANCE'}
       ]
     },
@@ -46,8 +46,8 @@ export const GROUPS_JOINS_OPERATORS: DataFrameFamilyOperators = {
     variables: {
       keys: {level: 'nominal'},
       values: {level: 'ratio', extent: 'intensive'},
-      counts: {level: 'ratio', extent: 'extensive'},
-      means: {level: 'ratio', extent: 'intensive'}
+      validCount: {level: 'ratio', extent: 'extensive'},
+      mean: {level: 'ratio', extent: 'intensive'}
     },
     sourceFiles: [
       'modules/analysis/src/dataframe-analysis/group-statistics/group-statistics-moments.ts',

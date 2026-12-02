@@ -8,13 +8,13 @@ import {
   type GPUCommandNode
 } from '@luma.gl/graph/gpu-core';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPUTrajectoryRestrictionResolvedProps} from './gpu-trajectory-restriction';
+import type {GPUTrajectoryRestrictionProps} from './gpu-trajectory-restriction';
 
 /** Stable source-order compaction and interval union, including the legacy track-cursor rule. @internal */
 export function createRestrictionCompactionNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUTrajectoryRestrictionResolvedProps
+  props: GPUTrajectoryRestrictionProps
 ): GPUCommandNode<Parameters>[] {
   const output = props.output;
   if (
@@ -30,7 +30,7 @@ export function createRestrictionCompactionNodes<Parameters>(
   const length = Math.max(slotCount, 1);
   const capacity = output.compactIntervals.length;
   const slots = props.intervalsPerSegment ?? 1;
-  const trackBoundaryCount = Math.max(props.offsets.length - 2, 0);
+  const trackBoundaryCount = Math.max(props.trackOffsets.length - 2, 0);
   const boundaryLength = Math.max(trackBoundaryCount, 1);
   const view = (name: string, size = length) =>
     createTransientView(graph, `${id}-compact-${name}`, 'uint32', size);
@@ -163,7 +163,7 @@ export function createRestrictionCompactionNodes<Parameters>(
       operation,
       invocationCount: boundaryLength,
       bindings: [
-        {name: 'offsets', view: props.offsets, type: 'u32', access: 'read'},
+        {name: 'offsets', view: props.trackOffsets, type: 'u32', access: 'read'},
         {name: 'boundaries', view: boundaryBuffers[0], type: 'u32', access: 'read_write'}
       ],
       body: `var boundary = 0xffffffffu;

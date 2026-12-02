@@ -58,8 +58,9 @@ const readback: TrackQualityReadback = {
   trackLengths: new Float32Array([1002, 1, 0]),
   trackDurations: new Float32Array([4000, 120000, 0]),
   maximumSpeeds: new Float32Array([0.501, 1 / 120000, 0]),
-  flags: new Uint32Array([0, 0, 4, 4, 0, 0, 8, 0]),
-  flaggedCounts: new Uint32Array([2, 1, 0])
+  // Default point-centred mode: the displaced fix is flagged, its recovery fix is not.
+  flags: new Uint32Array([0, 0, 4, 0, 0, 0, 8, 0]),
+  flaggedCounts: new Uint32Array([1, 1, 0])
 };
 
 function profileTracks(collection: CatalogFeatureCollection, renamed: boolean) {
@@ -214,6 +215,12 @@ describe('curated track quality', () => {
 
   it('publishes fixture metrics, independent flag bits, counts and source identities with Arrow readiness', () => {
     const {trajectory, settings} = prepareTrackQuality(createTrackQualitySample(), parameters);
+    // Decision D2: an omitted speed check resolves to the point-centred recipe default, which the
+    // readback fixture models.
+    expect(settings.speedOutlierMode).toBe('point-centred');
+    expect(
+      binding.parameters.find(parameter => parameter.name === 'speedOutlierMode')?.defaultValue
+    ).toBe('point-centred');
     const result = publishTrackQuality(trajectory, settings, readback);
     const [fixes, summary] = result.tables;
     expect(fixes.coordinateSystem).toBe('planar');
@@ -232,12 +239,12 @@ describe('curated track quality', () => {
     expect(fixes.rowCount).toBe(8);
     expect(fixes.columns['source_index']).toEqual([2, 7, 4, 0, 6, 5, 1, 3]);
     expect(fixes.columns['vertex_index']).toEqual(Array(8).fill(0));
-    expect(fixes.columns['quality_flags']).toEqual([0, 0, 4, 4, 0, 0, 8, 0]);
+    expect(fixes.columns['quality_flags']).toEqual([0, 0, 4, 0, 0, 0, 8, 0]);
     expect(fixes.columns['excessive_speed']).toEqual([
       false,
       false,
       true,
-      true,
+      false,
       false,
       false,
       false,
@@ -257,11 +264,11 @@ describe('curated track quality', () => {
     expect(fixes.columns['step_speed'][2]).toBeCloseTo(501, 4);
     expect(summary.columns['track_length']).toEqual([1002, 1, 0]);
     expect(summary.columns['duration_seconds']).toEqual([4, 120, 0]);
-    expect(summary.columns['flagged_count']).toEqual([2, 1, 0]);
+    expect(summary.columns['flagged_count']).toEqual([1, 1, 0]);
     expect(result.summary).toMatchObject({
       fixCount: 8,
       trackCount: 3,
-      flaggedCount: 3,
+      flaggedCount: 2,
       unknownCount: 0,
       speedUnit: 'coordinate units/second',
       durationUnit: 'seconds'

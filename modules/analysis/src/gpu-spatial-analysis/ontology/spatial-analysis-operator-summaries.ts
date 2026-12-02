@@ -390,7 +390,7 @@ export const SPATIAL_ANALYSIS_OPERATOR_SUMMARIES: Readonly<Record<string, string
   GPUTrackSimilaritySearch:
     'Batched planar threshold search composing the existing tiled dynamic programs.',
   GPUTrajectoryClosestApproach:
-    'Exact encounters between trajectories, the MobilityDB `tdwithin` / `nearestApproachDistance` question on the raw samples: tracks move linearly between their samples, and two tracks are an encounter while their positions at the same instant are at most `distance` apart.',
+    'Encounters between trajectories in float32, the MobilityDB `tdwithin` / `nearestApproachDistance` question on the raw samples: tracks move linearly between their samples, and two tracks are an encounter while their positions at the same instant are at most `distance` apart.',
   GPUTrajectoryEncounters:
     'Finds pairs of tracks that come within a distance of each other in the same time bucket, the MobilityDB `tdwithin` question for resampled trajectories.',
   GPUTrajectoryKalman:
@@ -468,7 +468,7 @@ export const SPATIAL_ANALYSIS_OPERATOR_SUMMARIES: Readonly<Record<string, string
   addSegregationCounterfactualRecipe:
     'Generates both replacement orders before the existing Shapley decomposition, without host readback.',
   addSegregationDecompositionRecipe:
-    'Two-factor Shapley decomposition of the dissimilarity-index change, without randomization inference.',
+    'Two-factor Shapley decomposition of the dissimilarity-index change with optional paired-exchange randomization inference: `{replicates, seed}` generates Philox swaps, `{replicates, swaps}` uses a supplied mask (seed ignored); both return `randomization.distribution` and `randomization.inference`, with `provenance.randomization.source` `generated` or `supplied`.',
   addSpaceTimeHotSpotsRecipe:
     'Space-time hot spot recipe: timestamped events to an ArcGIS-style emerging hot spot map.',
   addSparseResistanceConnectivityRecipe:

@@ -535,7 +535,7 @@ graph.add(new GPURasterZonalStatistics({
   producerOverflow: overflow,          // exact view written by GPUPolygonRasterization
   values: slopeBand, zoneCapacity: 2 * fireCount,
   sumOrder: '${state.sumOrder}',
-  output: {cellCounts, valueCounts, sums, maximums, status: {incomplete}}
+  output: {cellCount, validCount, sum, maximum, status: {incomplete}}
 }));
 // The live scene applies this guard separately to slope, southness, steepness,
 // elevation and rose reductions; all five incomplete words are read before publication.

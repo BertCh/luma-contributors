@@ -50,14 +50,14 @@ export const TEMPORAL_OPERATORS: DataFrameFamilyOperators = {
    */
   GPUTemporalReduction: {
     family: 'temporal',
-    // A slot groups arbitrary rows by cell and time; the primary aggregation counts rows.
+    // A slot groups arbitrary rows by cell and time; the primary aggregation validCount rows.
     descriptor: {scope: 'zonal', reduction: 'count'},
     formula: {
       id: 'gpu-dataframe:GPUTemporalReduction',
       derivation: 'curated',
-      tex: String.raw`\operatorname{R}(\term{bucket}{b}\term{width}{w})\leq\operatorname{R}(\term{timestamps}{t}-\term{origin}{o})<\operatorname{R}((\term{bucket}{b}+1)\term{width}{w}),\quad \term{rowSlots}{s}=\term{cellIds}{c}\term{bucketCount}{B}+\term{bucket}{b},\quad \term{counts}{N_s}=\sum_{\text{included rows}}\mathbf{1}[\term{rowSlots}{s_{\rm row}}=\term{slot}{s}]`,
+      tex: String.raw`\operatorname{R}(\term{bucket}{b}\term{width}{w})\leq\operatorname{R}(\term{timestamps}{t}-\term{origin}{o})<\operatorname{R}((\term{bucket}{b}+1)\term{width}{w}),\quad \term{rowSlots}{s}=\term{cellIds}{c}\term{bucketCount}{B}+\term{bucket}{b},\quad \term{validCount}{N_s}=\sum_{\text{included rows}}\mathbf{1}[\term{rowSlots}{s_{\rm row}}=\term{slot}{s}]`,
       ascii:
-        'R(b*w)<=R(t-origin)<R((b+1)*w); slot=cell*bucketCount+b; counts[slot]=number of accepted rows (Int64: b=(t-origin) div width).',
+        'R(b*w)<=R(t-origin)<R((b+1)*w); slot=cell*bucketCount+b; validCount[slot]=number of accepted rows (Int64: b=(t-origin) div width).',
       symbols: [
         {id: 'bucket', role: 'intermediate', binding: 'wgsl:bucket'},
         {id: 'width', role: 'parameter', binding: 'wgsl:width'},
@@ -66,7 +66,7 @@ export const TEMPORAL_OPERATORS: DataFrameFamilyOperators = {
         {id: 'rowSlots', role: 'intermediate', binding: 'wgsl:rowSlots'},
         {id: 'cellIds', role: 'input', binding: 'wgsl:cellIds'},
         {id: 'bucketCount', role: 'constant', binding: 'wgsl:BUCKET_COUNT'},
-        {id: 'counts', role: 'output', binding: 'wgsl:counts'},
+        {id: 'validCount', role: 'output', binding: 'wgsl:counts'},
         {id: 'slot', role: 'index', binding: 'wgsl:slot'}
       ]
     },
@@ -80,7 +80,7 @@ export const TEMPORAL_OPERATORS: DataFrameFamilyOperators = {
     variables: {
       timestamps: {level: 'interval', extent: 'intensive'},
       values: {level: 'ratio', extent: 'intensive'},
-      counts: {level: 'ratio', extent: 'extensive'},
+      validCount: {level: 'ratio', extent: 'extensive'},
       cellIds: {level: 'nominal'}
     },
     sourceFiles: [

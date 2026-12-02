@@ -5,13 +5,20 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
+import * as compositeIndicators from '../../../src/dataframe-analysis/composite-indicators/index';
+import {
+  createWGSLKernelNode,
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   GPUCompositeScore,
   type GPUCompositeScoreProps
 } from '../../../src/dataframe-analysis/composite-indicators/gpu-composite-score';
 import {
   getGPUCompositeScoreParameterValues,
-  GPU_COMPOSITE_SCORE_PARAMETER_LENGTH
+  GPU_COMPOSITE_SCORE_PARAMETER_LENGTH,
+  type GPUCompositeScoreSettings
 } from '../../../src/dataframe-analysis/composite-indicators/composite-score-parameters';
 import {
   createNullWebGPUDevice,
@@ -19,6 +26,14 @@ import {
   getGPUCommandNodePipelineKeys
 } from '../../utils/gpu-contributor-test-utils';
 import {computeCompositeScoreOnCPU} from './composite-score-oracle';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
+
+it('the composite score barrel omits the retired power-iteration setting', () => {
+  expect(compositeIndicators).not.toHaveProperty('GPU_COMPOSITE_SCORE_POWER_ITERATIONS');
+});
 
 /**
  * Largest eigenpair of a symmetric positive semi-definite matrix by a long float64 power
@@ -438,5 +453,167 @@ it('S2: composite packer rejects JavaScript coercions before modifying a target'
       )
     ).toThrow();
     expect(Array.from(target)).toEqual(new Array(target.length).fill(17));
+  }
+});
+
+/** Replay the score kernel with the exact extrema that the preceding reductions supply. */
+function runMinMaxScore(
+  indicators: Float32Array,
+  extrema: readonly (readonly [number, number])[],
+  settings: GPUCompositeScoreSettings
+) {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const rowCount = indicators.length / extrema.length;
+    const props: GPUCompositeScoreProps = {
+      id: 'numeric-score',
+      indicatorCount: extrema.length,
+      indicators: createTransientView(graph, 'indicators-in', 'float32', indicators.length),
+      parameters: createTransientView(
+        graph,
+        'parameters-in',
+        'float32',
+        GPU_COMPOSITE_SCORE_PARAMETER_LENGTH
+      ),
+      output: {
+        score: createTransientView(graph, 'score-out', 'float32', rowCount),
+        scaled: createTransientView(graph, 'scaled-out', 'float32', indicators.length),
+        columnStatistics: createTransientView(
+          graph,
+          'statistics-out',
+          'float32',
+          4 * extrema.length
+        )
+      }
+    };
+    new GPUCompositeScore(props).getCommandNodes(graph);
+    const kernel = getWGSLKernelNodeRecord(graph, 'numeric-score-score')!;
+    const validityView = kernel.bindings.find(binding => binding.name === 'rowValid')!.view;
+    const memory = createCPUGraphMemory();
+    memory.write(props.indicators, indicators);
+    memory.write(props.parameters, getGPUCompositeScoreParameterValues(settings));
+    memory.write(validityView, new Uint32Array(rowCount).fill(1));
+    memory.write(
+      props.output.columnStatistics!,
+      Float32Array.from(extrema.flatMap(([minimum, maximum]) => [minimum, maximum, 0, 0]))
+    );
+    const replay = createWGSLKernelNode(graph, {
+      id: 'numeric-score-arithmetic',
+      operation: kernel.operation,
+      bindings: [...kernel.bindings],
+      invocationCount: kernel.invocationCount,
+      declarations: kernel.declarations,
+      body: kernel.body
+    });
+    executeCommandNodesOnCPU([replay], memory);
+    return {
+      score: memory.readFloat32(props.output.score),
+      scaled: memory.readFloat32(props.output.scaled!),
+      declarations: kernel.declarations,
+      body: kernel.body
+    };
+  } finally {
+    device.destroy();
+  }
+}
+
+it('preserves composite scores under large common weight multipliers', () => {
+  const indicators = Float32Array.of(0, 1, 1, 0);
+  const extrema = [
+    [0, 1],
+    [0, 1]
+  ] as const;
+  for (const [aggregation, weights, expected] of [
+    ['weighted-sum', [1, 1], [0.5, 0.5]],
+    ['weighted-sum', [1, -1], [-0.5, 0.5]],
+    // ln(0 + epsilon) is about -13.8, so a weight of 2^127 overflows the old log product.
+    ['weighted-geometric-mean', [1, 1], null]
+  ] as const) {
+    const ordinary = runMinMaxScore(indicators, extrema, {aggregation, weights});
+    if (expected) expect(Array.from(ordinary.score)).toEqual(expected);
+    const extreme = runMinMaxScore(indicators, extrema, {
+      aggregation,
+      weights: weights.map(weight => weight * 2 ** 127)
+    });
+    expect(extreme.score).toEqual(ordinary.score);
+    expect(extreme.scaled).toEqual(indicators);
+    expect(extreme.body).toContain('scaledWeight = scaleDownFloat32(weight, weightShift);');
+  }
+  for (const aggregation of ['weighted-sum', 'weighted-geometric-mean'] as const) {
+    expect(
+      Array.from(runMinMaxScore(indicators, extrema, {aggregation, weights: [0, 0]}).score)
+    ).toEqual([NaN, NaN]);
+  }
+});
+
+it('publishes both min-max scaled values and scores across an overflowing span', () => {
+  const magnitude = 2 ** 127;
+  const result = runMinMaxScore(
+    Float32Array.of(-magnitude, -magnitude / 2, 0, magnitude / 2, magnitude),
+    [[-magnitude, magnitude]],
+    {weights: [1]}
+  );
+  expect(Array.from(result.scaled)).toEqual([0, 0.25, 0.5, 0.75, 1]);
+  expect(Array.from(result.score)).toEqual([0, 0.25, 0.5, 0.75, 1]);
+  expect(result.declarations).toContain('bitcast<f32>(bits - (shift << 23u))');
+  // Halving the original span would leave a subnormal reciprocal (2^-127).
+  expect(result.declarations).toContain('let scaledMinimum = scaleDownFloat32(minimum, 3u);');
+  expect(result.declarations).toContain(
+    'let scaledRange = scaleDownFloat32(maximum, 3u) - scaledMinimum;'
+  );
+  expect(result.declarations).toContain('(scaleDownFloat32(value, 3u) - scaledMinimum)');
+});
+
+it('preserves the previous float32 score and scaled words across ordinary inputs', () => {
+  const extrema = [
+    [-3, 5],
+    [2, 7],
+    [11, 11]
+  ] as const;
+  const indicators = Float32Array.from({length: 33 * extrema.length}, (_, index) => {
+    const [minimum, maximum] = extrema[index % extrema.length];
+    const fraction =
+      ((Math.floor(index / extrema.length) * ((index % extrema.length) + 1)) % 33) / 32;
+    return minimum + (maximum - minimum) * fraction;
+  });
+  const round = Math.fround;
+  const words = (values: Float32Array) => new Uint32Array(values.buffer);
+  for (const aggregation of ['weighted-sum', 'weighted-geometric-mean'] as const) {
+    const settings = {
+      aggregation,
+      weights: [0.3, aggregation === 'weighted-sum' ? -0.7 : 0.7, 1.25],
+      directions: [1, -1, 1],
+      epsilon: 0.007
+    };
+    const packed = getGPUCompositeScoreParameterValues(settings);
+    const oldScaled = indicators.map((value, index) => {
+      const column = index % extrema.length;
+      const [minimum, maximum] = extrema[column];
+      const range = round(maximum - minimum);
+      const scaled = range > 0 ? round(round(value - minimum) / range) : 0;
+      return settings.directions[column] < 0 ? round(1 - scaled) : scaled;
+    });
+    const oldScore = Float32Array.from({length: 33}, (_, row) => {
+      let total = 0;
+      let numerator = 0;
+      for (let column = 0; column < extrema.length; column++) {
+        const weight = packed[4 + column];
+        const scaled = oldScaled[row * extrema.length + column];
+        if (aggregation === 'weighted-sum') {
+          numerator = round(numerator + round(weight * scaled));
+          total = round(total + Math.abs(weight));
+        } else if (weight > 0) {
+          numerator = round(numerator + round(weight * round(Math.log(round(scaled + packed[2])))));
+          total = round(total + weight);
+        }
+      }
+      const quotient = round(numerator / total);
+      return aggregation === 'weighted-sum' ? quotient : Math.exp(quotient);
+    });
+    const actual = runMinMaxScore(indicators, extrema, settings);
+    expect(words(actual.scaled)).toEqual(words(oldScaled));
+    expect(words(actual.score)).toEqual(words(oldScore));
   }
 });

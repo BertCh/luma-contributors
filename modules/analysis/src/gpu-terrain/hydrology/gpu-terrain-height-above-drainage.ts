@@ -364,7 +364,7 @@ export class GPUTerrainHeightAboveDrainage implements GPUCommandNodeProducer {
         operation: OPERATION,
         width,
         height,
-        maxIterations: props.maximumIterations ?? 32,
+        maximumIterations: props.maximumIterations ?? 32,
         flowDirections,
         directionEncoding: props.directionEncoding,
         pointer,

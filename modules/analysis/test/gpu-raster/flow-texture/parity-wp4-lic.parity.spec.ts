@@ -12,7 +12,6 @@ import {
   getGPULineIntegralConvolutionParameterValues,
   getGPULineIntegralConvolutionUint32ParameterValues
 } from '../../../src/raster-analysis/flow-texture/index';
-import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {licCases} from '../../oracles/parity-wp4-round2-fixtures';
 import {compareRasterParity} from '../../oracles/parity-wp4-compare';
@@ -37,9 +36,8 @@ for (const scene of licCases) {
     const length = scene.width * scene.height;
     const valuesBuffer = trackBuffer(createOutputBuffer(device, length));
     const speedsBuffer = trackBuffer(createOutputBuffer(device, length));
-    const parameters = getGPULineIntegralConvolutionParameterValues(
-      decodeSavedLICSettings(scene.settings)
-    );
+    const {settings, grid} = decodeSavedLICSettings(scene.settings, scene.width, scene.height);
+    const parameters = getGPULineIntegralConvolutionParameterValues(settings, grid);
     const words = getGPULineIntegralConvolutionUint32ParameterValues(scene.settings);
     const fieldBuffer = trackBuffer(createInputBuffer(device, new Float32Array(scene.field)));
     graph.add(
@@ -53,7 +51,7 @@ for (const scene of licCases) {
         ),
         fieldWidth: scene.fieldWidth,
         fieldHeight: scene.fieldHeight,
-        grid: makeGPURasterMetadata({width: scene.width, height: scene.height}),
+        grid,
         stepCount: scene.stepCount,
         parameters: importGraphBuffer(
           graph,

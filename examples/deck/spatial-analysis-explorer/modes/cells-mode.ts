@@ -523,7 +523,7 @@ export const cellsMode: SpatialAnalysisModeDefinition = {
             cells: rawCellsView,
             output: {
               cells: tableCellsView,
-              counts: tableCountsView,
+              rowCount: tableCountsView,
               status: {
                 count: tableCountView,
                 overflow: importCellBuffer(

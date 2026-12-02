@@ -73,8 +73,8 @@ class Fixture {
 type InputTable = {
   capacity: number;
   cells: Buffer;
-  counts: Buffer;
-  sums: Buffer;
+  rowCount: Buffer;
+  fixedPointSum: Buffer;
   count: Buffer;
   overflow: Buffer;
   candidateOverflow: Buffer;
@@ -85,8 +85,8 @@ function createInputTable(fixture: Fixture, capacity: number): InputTable {
   return {
     capacity,
     cells: fixture.input(new Uint32Array(2 * capacity)),
-    counts: fixture.input(new Uint32Array(capacity)),
-    sums: fixture.input(new Uint32Array(2 * capacity)),
+    rowCount: fixture.input(new Uint32Array(capacity)),
+    fixedPointSum: fixture.input(new Uint32Array(2 * capacity)),
     count: fixture.input(new Uint32Array(1)),
     overflow: fixture.input(new Uint32Array(1)),
     candidateOverflow: fixture.input(new Uint32Array(1)),
@@ -116,8 +116,8 @@ function writeInputTable(
     sums[2 * row + 1] = sumHigh;
   }
   table.cells.write(cells);
-  table.counts.write(counts);
-  table.sums.write(sums);
+  table.rowCount.write(counts);
+  table.fixedPointSum.write(sums);
   table.count.write(new Uint32Array([rows.length]));
   table.overflow.write(new Uint32Array([overflow]));
   table.candidateOverflow.write(new Uint32Array([candidateOverflow]));
@@ -127,8 +127,14 @@ function importInputTable(graph: GPUCommandGraph, name: string, table: InputTabl
   const {capacity} = table;
   return {
     cells: importGraphBuffer(graph, `${name}-cells`, table.cells, 'uint32x2', capacity),
-    counts: importGraphBuffer(graph, `${name}-counts`, table.counts, 'uint32', capacity),
-    sums: importGraphBuffer(graph, `${name}-sums`, table.sums, 'uint32x2', capacity),
+    rowCount: importGraphBuffer(graph, `${name}-counts`, table.rowCount, 'uint32', capacity),
+    fixedPointSum: importGraphBuffer(
+      graph,
+      `${name}-sums`,
+      table.fixedPointSum,
+      'uint32x2',
+      capacity
+    ),
     status: {
       count: importGraphBuffer(graph, `${name}-count`, table.count, 'uint32', 1),
       sumOverflow: importGraphBuffer(graph, `${name}-sum-overflow`, table.sumOverflow, 'uint32', 1),
@@ -391,6 +397,72 @@ const cell = (key: bigint, count: number, sum = 0n): CompareInputCell => ({
   key,
   count,
   sum
+});
+
+it('standardizes only retained keys and gives identical finite deltas a score of zero', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = new Fixture(device);
+  const comparison = (capacity: number) =>
+    createCompareFixture(fixture, {
+      beforeCapacity: 1,
+      afterCapacity: 3,
+      capacity,
+      measure: 'count',
+      zScore: 'standardized'
+    });
+  const prefix = comparison(1);
+  const full = comparison(3);
+  try {
+    const rows = [cell(1n, 1), cell(2n, 3)];
+    const bounded = await prefix.run([], rows);
+    expect([bounded.count, bounded.total, bounded.overflow]).toEqual([1, 2, 1]);
+    expect(bounded.columns.zScore).toEqual([0]);
+    const complete = await full.run([], rows);
+    expect([complete.count, complete.total, complete.overflow]).toEqual([2, 2, 0]);
+    expect(complete.columns.zScore.slice(0, 2)).toEqual([-1, 1]);
+    const equal = await full.run(
+      [],
+      [1n, 2n, 3n].map(key => cell(key, 16_777_186))
+    );
+    expect(equal.columns.zScore).toEqual([0, 0, 0]);
+  } finally {
+    prefix.compiled.destroy();
+    full.compiled.destroy();
+    fixture.destroy();
+  }
+});
+
+it('invalidates the whole standardized population when a retained delta overflows in another workgroup', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = new Fixture(device);
+  const rowCount = 257;
+  const compare = createCompareFixture(fixture, {
+    beforeCapacity: rowCount,
+    afterCapacity: rowCount,
+    capacity: rowCount + 1,
+    measure: 'sum',
+    zScore: 'standardized',
+    sumScale: 2 ** -126
+  });
+  try {
+    const rows = Array.from({length: rowCount - 1}, (_, row) => cell(BigInt(row), 1));
+    const lastKey = BigInt(rows.length);
+    const before = [...rows, cell(lastKey, 1, -2n)];
+    const after = [...rows, cell(lastKey, 1, 2n)];
+    const overflowed = await compare.run(before, after);
+    expect(overflowed.count).toBe(rowCount);
+    expect(overflowed.columns.delta[0]).toBe(0);
+    expect(overflowed.columns.delta[rowCount - 1]).toBe(Infinity);
+    expect(overflowed.columns.zScore).toEqual(Array<number>(rowCount + 1).fill(NaN));
+
+    const finite = await compare.run(before, before);
+    expect(finite.columns.zScore).toEqual([...Array<number>(rowCount).fill(0), NaN]);
+  } finally {
+    compare.compiled.destroy();
+    fixture.destroy();
+  }
 });
 
 it('GPUCellTableCompare preserves full-width signed differences and near cancellation', async () => {
@@ -813,8 +885,8 @@ it('GPUCellTableCompare compares two real GPUCellAggregation periods in one grap
         );
       return {
         cells: view('cells', 'uint32x2', tableCapacity),
-        counts: view('counts', 'uint32', tableCapacity),
-        sums: view('sums', 'uint32x2', tableCapacity),
+        rowCount: view('counts', 'uint32', tableCapacity),
+        fixedPointSum: view('sums', 'uint32x2', tableCapacity),
         status: {
           count: view('count', 'uint32', 1),
           sumOverflow: view('sumOverflow', 'uint32', 1),

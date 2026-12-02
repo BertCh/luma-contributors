@@ -241,7 +241,7 @@ it('table audit site 2: temporal composites choose the right slice', async () =>
           operation,
           output: {
             values: harness.output('values', 'float32', cellCount),
-            counts: harness.output('counts', 'uint32', cellCount),
+            validCount: harness.output('counts', 'uint32', cellCount),
             chosenSlice: harness.output('chosenSlice', 'uint32', cellCount),
             status: harness.output('status', 'uint32', cellCount)
           }

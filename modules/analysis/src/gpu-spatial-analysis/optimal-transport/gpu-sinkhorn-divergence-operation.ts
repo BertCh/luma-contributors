@@ -4,11 +4,28 @@
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/index';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPUContributorOperation,
   type GPUContributorOperationOutput
 } from '../../analysis-core/operations/gpu-contributor-operation';
-import {GPUSinkhornDivergence} from './gpu-sinkhorn-divergence';
+import {
+  captureSinkhornGrid,
+  captureSinkhornOutput,
+  GPUSinkhornDivergence
+} from './gpu-sinkhorn-divergence';
+
+const SINKHORN_OPERATION_FIELDS = [
+  'id',
+  'spatialContext',
+  'grid',
+  'source',
+  'target',
+  'parameters',
+  'maximumIterations',
+  'transportRadius',
+  'output'
+] as const;
 
 /** Shared graph-value props. Grid metadata is static; masses and packed parameters are vectors. */
 export type SinkhornDivergenceOperationProps = {
@@ -34,43 +51,48 @@ export type SinkhornDivergenceOperationProps = {
   };
 };
 
+/** Captures the shared graph-value props while the operation selects its destination fields. @internal */
+export function captureSinkhornOperationFields(props: SinkhornDivergenceOperationProps) {
+  const fields = captureConstructionFields(props, SINKHORN_OPERATION_FIELDS);
+  return {...fields, grid: captureSinkhornGrid(fields.grid)};
+}
+
 /** Vector operation form. */
 export class GPUSinkhornDivergenceOperation extends GPUContributorOperation {
   constructor(props: SinkhornDivergenceOperationProps) {
-    props = {
-      ...props,
-      grid: {...props.grid},
-      output: {...props.output, status: {...props.output.status}}
-    };
+    const fields = captureSinkhornOperationFields(props);
+    const output = captureSinkhornOutput(
+      fields.id ?? 'sinkhorn-divergence',
+      fields.output,
+      'resource-names'
+    );
     const outputs: Record<string, GPUContributorOperationOutput> = {
-      divergence: {value: props.output.divergence, format: 'float32', length: 1}
+      divergence: {value: output.divergence, format: 'float32', length: 1}
     };
-    if (props.output.components !== undefined)
-      outputs['components'] = {value: props.output.components, format: 'float32', length: 3};
-    if (props.output.marginalError !== undefined)
-      outputs['marginalError'] = {value: props.output.marginalError, format: 'float32', length: 1};
-    for (const [port, value] of Object.entries(props.output.status ?? {}))
+    if (output.components !== undefined)
+      outputs['components'] = {value: output.components, format: 'float32', length: 3};
+    if (output.marginalError !== undefined)
+      outputs['marginalError'] = {value: output.marginalError, format: 'float32', length: 1};
+    for (const [port, value] of Object.entries(output.status))
       if (value !== undefined) outputs[port] = {value, format: 'uint32', length: 1};
     super({
-      id: props.id ?? 'sinkhorn-divergence',
-      inputs: {source: props.source, target: props.target, parameters: props.parameters},
+      id: fields.id ?? 'sinkhorn-divergence',
+      inputs: {source: fields.source, target: fields.target, parameters: fields.parameters},
       outputs,
       createContributor: getView =>
         new GPUSinkhornDivergence({
-          ...props,
+          ...fields,
           source: getView('source', 'float32'),
           target: getView('target', 'float32'),
           parameters: getView('parameters', 'float32'),
           output: {
             divergence: getView<'float32'>('divergence'),
             components:
-              props.output.components !== undefined ? getView<'float32'>('components') : undefined,
+              output.components !== undefined ? getView<'float32'>('components') : undefined,
             marginalError:
-              props.output.marginalError !== undefined
-                ? getView<'float32'>('marginalError')
-                : undefined,
+              output.marginalError !== undefined ? getView<'float32'>('marginalError') : undefined,
             status: Object.fromEntries(
-              Object.entries(props.output.status ?? {})
+              Object.entries(output.status)
                 .filter(([, value]) => value !== undefined)
                 .map(([port]) => [port, getView<'uint32'>(port)])
             )

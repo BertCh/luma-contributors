@@ -78,7 +78,7 @@ it('CCK-01 producer declares signed times and its glue propagates compact rows a
     // Cooperative primitives and chunk-group dispatch need a real device. Execute only the
     // recipe-owned time/loss/suppression glue here; the device spec runs the complete chain.
     const run = () => {
-      memory.write(result.outputs.counts, Uint32Array.of(0, 0, 1, 1, 0, 0));
+      memory.write(result.outputs.validCount, Uint32Array.of(0, 0, 1, 1, 0, 0));
       executeCommandNodesOnCPU(
         nodes.filter(node =>
           /stop-value-cube-(stop-time$|overflow-|candidateOverflow-|suppress$)/.test(node.id)
@@ -90,7 +90,7 @@ it('CCK-01 producer declares signed times and its glue propagates compact rows a
     expect(Array.from(memory.readUint32(result.intermediates.times))).toEqual([5, 0, 15, 0, 0, 0]);
     expect(Array.from(memory.readUint32(result.intermediates.live))).toEqual([1, 1, 0]);
     // SE dictionary row 0 has stop at t=15 (period 2); NW row 1 has t=-5 (period 0).
-    expect(Array.from(memory.readUint32(result.outputs.counts))).toEqual([0, 0, 1, 1, 0, 0]);
+    expect(Array.from(memory.readUint32(result.outputs.validCount))).toEqual([0, 0, 1, 1, 0, 0]);
     expect(result.weights.offsets).toBe(props.weights.offsets);
     for (const [input, output] of [
       [props.stops.status.overflow!, result.status.overflow],
@@ -103,10 +103,10 @@ it('CCK-01 producer declares signed times and its glue propagates compact rows a
       memory.write(input, Uint32Array.of(1));
       run();
       expect(Array.from(memory.readUint32(output)), input.buffer.id).toEqual([1]);
-      expect(Array.from(memory.readUint32(result.outputs.counts))).toEqual([0, 0, 0, 0, 0, 0]);
+      expect(Array.from(memory.readUint32(result.outputs.validCount))).toEqual([0, 0, 0, 0, 0, 0]);
       memory.write(input, Uint32Array.of(0));
       run();
-      expect(Array.from(memory.readUint32(result.outputs.counts))).toEqual([0, 0, 1, 1, 0, 0]);
+      expect(Array.from(memory.readUint32(result.outputs.validCount))).toEqual([0, 0, 1, 1, 0, 0]);
     }
   } finally {
     device.destroy();
@@ -153,13 +153,13 @@ it('B6 cardinality-only weights loss suppresses the cube and recovers at the ret
     );
     for (const required of [2, 3, 2]) {
       memory.write(requiredCount, Uint32Array.of(required));
-      memory.write(result.outputs.counts, Uint32Array.of(0, 0, 1, 1, 0, 0));
+      memory.write(result.outputs.validCount, Uint32Array.of(0, 0, 1, 1, 0, 0));
       executeCommandNodesOnCPU(nodes, memory);
       expect(Array.from(memory.readUint32(result.status.overflow))).toEqual([
         required === 3 ? 1 : 0
       ]);
       expect(Array.from(memory.readUint32(result.status.candidateOverflow))).toEqual([0]);
-      expect(Array.from(memory.readUint32(result.outputs.counts))).toEqual(
+      expect(Array.from(memory.readUint32(result.outputs.validCount))).toEqual(
         required === 3 ? [0, 0, 0, 0, 0, 0] : [0, 0, 1, 1, 0, 0]
       );
     }

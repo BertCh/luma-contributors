@@ -15,7 +15,7 @@ it('B1 FLT-10 rounds oblique normalization before flooring the landing', () => {
     4,
     4,
     1,
-    [0, 0, 3, 3, 0, 0, 3, 3, 2.5, 0, 0, 0],
+    [0, 0, 3, 3, 0, 0, 3, 3, 2.5, 0, 0, 0, 0, 0, 9, 0],
     31
   );
   // The 3-4-5 direction travels [1.5,2] cells from [.5,.5], reaching [2,2.5].
@@ -31,12 +31,11 @@ it.each([
 ] as const)('FLT-10 traces decimal cells in output coordinates with a %s packet', frame => {
   const parameters =
     frame === 'world'
-      ? Float32Array.of(13, -5, 0.1, 1, 13, -5, 0.1, 1, 0.5, 0, 0, 0)
-      : getGPULineIntegralConvolutionParameterValues({
-          fieldPlacement: {origin: [13, -5], cellSize: [0.1, 1]},
-          outputPlacement: {origin: [13, -5], cellSize: [0.1, 1]},
-          localOrigin: [13, -5]
-        });
+      ? Float32Array.of(13, -5, 0.1, 1, 13, -5, 0.1, 1, 0.5, 0, 0, 0, 0, 0, 0.1, 0)
+      : getGPULineIntegralConvolutionParameterValues(
+          {fieldPlacement: {origin: [13, -5], cellSize: [0.1, 1]}, localOrigin: [13, -5]},
+          {width: 7, height: 1, affine: [0.1, 0, 13, 0, 1, -5], pixelInterpretation: 'area'}
+        );
   const result = convolveLineIntegralOnCPU(
     {
       width: 7,
@@ -71,11 +70,10 @@ it('FLT-10 preserves the seven-cell reviewer fixture at local origin [22,-8]', (
     7,
     1,
     1,
-    getGPULineIntegralConvolutionParameterValues({
-      fieldPlacement: {origin: [22, -8], cellSize: [0.1, 1]},
-      outputPlacement: {origin: [22, -8], cellSize: [0.1, 1]},
-      localOrigin: [22, -8]
-    }),
+    getGPULineIntegralConvolutionParameterValues(
+      {fieldPlacement: {origin: [22, -8], cellSize: [0.1, 1]}, localOrigin: [22, -8]},
+      {width: 7, height: 1, affine: [0.1, 0, 22, 0, 1, -8], pixelInterpretation: 'area'}
+    ),
     51
   );
   // Independent Python integer Philox4x32-10 gives noise[3]=.24642854928970337
@@ -98,7 +96,7 @@ it('RT-124 rejects a slow RK2 landing before adding its noise weight', () => {
     4,
     1,
     1,
-    [0, 0, 1, 1, 0, 0, 1, 1, 1.375, 0.75, 0, 0],
+    [0, 0, 1, 1, 0, 0, 1, 1, 1.375, 0.75, 0, 0, 0, 0, 1, 0],
     17
   );
   // Centre x=.5 and midpoint x=1.1875 both have speed 1. The landing x=1.875
@@ -123,7 +121,7 @@ it('B2 RT-124 admits a landing whose float32 speed equals minimumSpeed', () => {
     3,
     1,
     1,
-    [0, 0, 1, 1, 0, 0, 1, 1, 2, 1, 0, 0],
+    [0, 0, 1, 1, 0, 0, 1, 1, 2, 1, 0, 0, 0, 0, 1, 0],
     9
   );
   // Landing x=2.5 is the third centre. In binary32, .5^2 + f32(sqrt(3)/2)^2

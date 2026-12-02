@@ -27,13 +27,18 @@ test('DGGS-102: actual showcase sum selection reads loss words while count selec
   };
   const spy = vi.spyOn(kernels, 'addKernelPass').mockImplementation(() => {});
   try {
-    addShowcaseCellTableColumnsNode(graph, 'sums', {counts, sumValues, status}, output);
+    addShowcaseCellTableColumnsNode(
+      graph,
+      'sums',
+      {rowCount: counts, sum: sumValues, status},
+      output
+    );
     const sum = spy.mock.calls[0][1];
     expect(sum.bindings.map(binding => binding.view)).toContain(status.sumOverflow);
     expect(sum.body).toContain('index < rowCount[rowCountOffset]');
     expect(sum.body).toContain('complete &&');
     expect(sum.body).toContain('var value = 0.0;');
-    addShowcaseCellTableColumnsNode(graph, 'counts', {counts, status}, output);
+    addShowcaseCellTableColumnsNode(graph, 'counts', {rowCount: counts, status}, output);
     const count = spy.mock.calls[1][1];
     for (const variant of [sum, count])
       expect(scanSource(variant.body, 'selector.wgsl').hits).toEqual([]);

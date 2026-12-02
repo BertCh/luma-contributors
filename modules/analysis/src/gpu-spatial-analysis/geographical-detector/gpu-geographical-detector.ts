@@ -383,7 +383,23 @@ ${DETECTOR_NORMALIZATION_WGSL}`,
   let finiteRatio = select(nan, ratio, isFiniteFloat(ratio));
   let fStatistic = select(nan, select(finiteRatio, infinity, perfect), fDefined);
   let variance = total / max(observations, 1.0);
-  let nonCentrality = select(nan, (squares - roots * roots / observations) / variance, defined);
+  var nonCentrality = nan;
+  if (defined) {
+    // Squaring is finite below 2^64 (biased f32 exponent 191). For larger
+    // finite roots scale one factor and the divisor by the same 2^-64.
+    // Rebias the factor in integer bits so reassociation cannot square roots.
+    let rootsBits = bitcast<u32>(roots);
+    let rootsExponent = (rootsBits >> 23u) & 255u;
+    var meanCorrection = 0.0;
+    if (rootsExponent >= 191u && rootsExponent < 255u) {
+      let scaledRoots = bitcast<f32>(rootsBits - (64u << 23u));
+      let scaledObservations = observations * bitcast<f32>(0x1f800000u);
+      meanCorrection = roots * scaledRoots / scaledObservations;
+    } else {
+      meanCorrection = roots * roots / observations;
+    }
+    nonCentrality = (squares - meanCorrection) / variance;
+  }
   summary[summaryOffset + ${GPU_GEOGRAPHICAL_DETECTOR_LAYOUT.q}u] = q;
   summary[summaryOffset + ${GPU_GEOGRAPHICAL_DETECTOR_LAYOUT.fStatistic}u] = fStatistic;
   summary[summaryOffset + ${GPU_GEOGRAPHICAL_DETECTOR_LAYOUT.nonCentrality}u] = nonCentrality;

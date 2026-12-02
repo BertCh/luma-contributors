@@ -26,7 +26,7 @@ await a summary on the CPU; use the contributor when the result must compose int
 | API | Execution and transfer cost | Ownership |
 | --- | --- | --- |
 | `GPUWideNumericScan` | Declares nodes in the caller's graph over resident word vectors; no implicit upload, submission or readback. | Caller owns input vectors, initialized output words, compilation, encoding, submission and optional readback. |
-| `runWideNumericKernel` | Allocates and initializes a result buffer, compiles a new graph, encodes, submits, and awaits readback of `max(16, resultWordCount * 4)` bytes; returns `resultWordCount` words. | Borrows resident inputs; destroys its compiled graph and result buffer in `finally`. |
+| `runWideNumericKernel` | Creates a graph, allocates and initializes its result buffer, compiles, encodes, submits, and awaits readback of `max(16, resultWordCount * 4)` bytes. Returns `resultWordCount` words. | Borrows resident inputs. Releases its compiled graph and result buffer on exit and destroys an unfinished encoder if encoding fails. |
 | `aggregateInteger64OnGpu`, `aggregateInteger64Range` | Resident-vector one-shot aggregation through `runWideNumericKernel`; reads 44 bytes and returns a CPU summary. | Borrows input vectors and validity; releases its graph and result buffer. |
 | `scanWideNumericColumnOnGpu` | Resident-vector one-shot narrowing diagnostics; reads 24 bytes and returns a CPU report. | Borrows input vectors and validity; releases its graph and result buffer. |
 | `aggregateDecimal128OnGpu` | Resident-vector one-shot decimal aggregation; reads 76 bytes and returns a CPU summary. | Borrows word vectors and validity; releases its graph and result buffer. |
@@ -751,7 +751,7 @@ for (const rationalProbabilities of [undefined, ratios]) {
   float column. `GPUColorScale.values` accepts `sint32` (always numeric) and `uint32` with
   `integerValues: 'numeric'`, which reads the integers as numbers and applies the `scale` parameter; the
   default `'ordinal'` keeps `uint32` as category codes. The value format is topology (fixed at compile
-  time). This is what lets a count column (for example dense `GPUGroupStatistics` `counts`) feed a
+  time). This is what lets a count column (for example dense `GPUGroupStatistics` `rowCount`) feed a
   choropleth without a float copy.
 - `GPUClassBreaksOperation` and `CPUClassBreaksOperation` infer the values format and row count
   from the input vector. Optional `valuesFormat` and `rowCount` assert that inferred schema;
@@ -800,7 +800,7 @@ A logical total is distinct from a physical binding size. “Chunkable” below 
 | GPUClassBreaks, chunk-compatible methods | values and mask for approximate natural breaks, extrema, quantiles, class counts, standard deviation/head-tail | parameters, breaks, classCount, classCounts | Total <=16,777,216; maximumClassCount <=64. Standard-deviation/head-tail preserve global moment order with packed row scratch; integer conversion also uses packed f32 scratch. Approximate histogram/refinement reductions span chunks. Node budget for compiled approximate natural breaks (methods ['natural-breaks'], naturalBreaksMode 'approximate') bounds chunk count: 18 classes and 659 nonempty chunks estimate 32,725; 660 estimate 32,771 and reject. Equal-interval-only at 660 one-row chunks estimates 5,384 nodes and is feasible. |
 | GPUClassBreaks, maximum-breaks and exact/monotone natural breaks | None for the compiled global-sort routes, even if inactive this frame | All inputs, controls and outputs packed | Global row sorts remain packed. Exact natural breaks: <=8,192 total rows, materialized storage <=1,024; monotone <=262,144. General class-break total remains <=16,777,216 when those smaller route limits do not apply. |
 | GPUColorScale | values, mask, output.colors/classIndices | domain, classCount, palette, parameters, classCounts | Independent row chunks; optional class counts aggregate globally as uint32. Counted total <=4,294,967,295; each scalar chunk separately fits a binding. Controls/class counts are never chunked. |
-| GPUScalarScale | values, mask (retained validity spelling), output.values/validity | domain, range, parameters | Independent row chunks, no global order scratch. Shared logical chunk total <=4,294,967,295; domain capacity 2..256; scalar bindings separately fit the device. |
+| GPUScalarScale | values, mask, output.values/validity | domain, range, parameters | Independent row chunks, no global order scratch. Shared logical chunk total <=4,294,967,295; domain capacity 2..256; scalar bindings separately fit the device. |
 | GPUBivariateClassification | valuesX, valuesY, alphaValues, mask, output.classIds/colors | breaksX/breaksY, palette, parameters, classCounts | Per-chunk row scratch, global class counts. Counted total <=4,294,967,295; each axis maximumClassCount <=16. Every chunk and its scratch separately fits one binding. |
 | GPUColumnProfile | None | All numeric/category columns, mask, parameters and all profile outputs | Packed inputs; logical total <=4,294,967,295 but every source and moments/category/histogram/HLL scratch binding fits the device. Up to 16 columns, 1,048,576 histogram bins, HLL precision 4..16, top category count 1..64; category counts <=16,777,216 per category column, plus device total-category limit. Chunked Arrow ingress does not imply this fused panel accepts vectors. |
 | GPUWideNumericScan | Resident GPUVector words (uint32x2 or uint32x4), matching resident validity chunks | output result words; captured phase/selection program | Scans every physical word chunk in phases, no packed full-column row sort. Logical total <=4,294,967,295; 64-bit chunk <=16,777,216 rows, 128-bit chunk <=8,388,608 at default binding. Unlike the aligned-view checks elsewhere, this producer checks the entire backing buffer byteLength for every words chunk, every validity chunk and output, not only its live view. A one-row slice backed by 160 MiB still fails a 128 MiB device limit: use smaller backing allocations. This resident GPUVector contract differs from GraphVectorView props. |
@@ -892,11 +892,21 @@ Parameter-buffer settings packed by `getGPUClassBreaksParameterValues`:
 
 ### `GPUScalarScale`
 
-[`GPUScalarScale`](#gpuscalarscale) maps prepared numeric columns to scalar rendering
-attributes using replayable linear, signed square-root, same-sign logarithmic, native fixed,
-and categorical point scales. It preserves source chunks and validity without source readback.
+Map prepared numeric columns to rendering attributes such as radius, width, and height using
+replayable linear, signed square-root, same-sign logarithmic, native fixed, and categorical
+point scales. The mapping preserves source chunks and runs without source readback.
 
-The optional input row filter is `mask` (`uint32`, one entry per source row; nonzero keeps the row, zero maps the row to `nullValue` with output validity 0). `validity` is accepted as a `@deprecated` alias with the same meaning; `mask` wins when both are set. Output `validity` is unchanged. Construction errors start with the contributor ID and name the failed limit, for example `scalar-scale mask must hold exactly one entry per source row`.
+The optional input row filter `mask` has one `uint32` entry per source row. Nonzero keeps the
+row. A masked row, nonfinite input, unknown category, or unsupported log input writes `nullValue`
+with `output.validity` set to zero when that output is supplied. Construction errors start with
+the contributor ID and name the failed limit, as in `scalar-scale mask must hold exactly one entry
+per source row`.
+
+Numeric mapping interpolates between range endpoints and can extrapolate beyond them. Large
+transformed coordinates are rescaled by an exact power of two before forming the normalization
+differences. This preserves adjacent large float32 linear endpoints and keeps spans such as
+`[-2^127, 2^127]` usable. Construction captures the input and output view bindings. The contents
+of those borrowed views can change between submissions.
 
 Prepare scalar controls with matching formats and separate live counts from allocation:
 
@@ -918,6 +928,17 @@ for (const domain of [[], [7]]) {
 `minimumDomainCapacity` is at least two even for empty and singleton point domains. Use it as
 `maximumDomainCount` for a minimal instance, retain `counts.domainCount` as the live count and
 write the returned parameters unchanged. Allocating capacity two does not invent two categories.
+
+::lens{scenario=gpu-dataframe.scalar-scale rung=result caption="Poverty share mapped to a square-root radius between 1 and 20 pixels; suppressed tracts get the fallback and validity zero."}
+
+#### How it computes
+
+{/* lens:GPUScalarScale */}
+
+::lens{scenario=gpu-dataframe.scalar-scale rung=datum bind=page datum=1 caption="Tract 1 maps its poverty share through the signed square root to a radius."}
+::lens{scenario=gpu-dataframe.scalar-scale rung=formula bind=page datum=1}
+::lens{scenario=gpu-dataframe.scalar-scale rung=kernel caption="Look at the normalization: the transformed value is placed between the transformed domain endpoints, then the range endpoints are interpolated."}
+::lens{scenario=gpu-dataframe.scalar-scale rung=graph caption="A single scalar-scale kernel reading values, domain, range and parameters."}
 
 {/* parameters: GPUScalarScale generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -946,7 +967,12 @@ Continuous domains may ascend or descend. `extrapolate: true` extends the first 
 palette segments, matching native RGB interpolation with saturated output bytes; class indices
 remain clamped. `clamp: true` takes precedence. The existing default (`clamp: false`, no
 extrapolation) continues to mark out-of-domain rows as no-data. Signed square-root and power
-transforms preserve negative values.
+transforms preserve negative values. `symlog` evaluates `sign(x) * log(1 + |x|)` in float32, so
+stops in very small or nearly equal domains (for example `[0, 2^-26]`) can round to the same
+transformed value; every input then maps to the ramp midpoint. Use a linear scale for such
+domains. Continuous and
+quantize normalization rescale large finite coordinates by an exact power of two before
+subtraction to keep the span and its reciprocal representable.
 
 `logMode: 'domain-sign'` selects `log(x)` for a positive domain or `-log(-x)` for a negative
 domain. Use finite, nonzero, same-sign domain stops. Zero or wrong-sign inputs are no-data,
@@ -1008,23 +1034,6 @@ Parameter-buffer settings packed by `getGPUColorScaleParameterValues(settings)` 
 | `domainCount` (optional) | `never` | Forbidden for this settings branch. |
 
 {/* /parameters */}
-
-### `GPUScalarScale`
-
-Map a prepared scalar column to numeric rendering values (radius, width, height) with a native-style `linear`, `sqrt`, `log`, `identity` or `point` scale. See [`GPUScalarScale`](#gpuscalarscale) for the full contract.
-
-Each mode normalizes the transformed value between the transformed domain endpoints and interpolates the two range endpoints, extrapolating without a clamp. Rows with null or nonfinite input, unknown categories, or unsupported log inputs write the fallback value with output validity zero.
-
-::lens{scenario=gpu-dataframe.scalar-scale rung=result caption="Poverty share mapped to a square-root radius between 1 and 20 pixels; suppressed tracts get the fallback and validity zero."}
-
-#### How it computes
-
-{/* lens:GPUScalarScale */}
-
-::lens{scenario=gpu-dataframe.scalar-scale rung=datum bind=page datum=1 caption="Tract 1 maps its poverty share through the signed square root to a radius."}
-::lens{scenario=gpu-dataframe.scalar-scale rung=formula bind=page datum=1}
-::lens{scenario=gpu-dataframe.scalar-scale rung=kernel caption="Look at the normalization: the transformed value is placed between the transformed domain endpoints, then the range endpoints are interpolated."}
-::lens{scenario=gpu-dataframe.scalar-scale rung=graph caption="A single scalar-scale kernel reading values, domain, range and parameters."}
 
 ### `GPUColumnQuantiles`
 
@@ -1111,6 +1120,9 @@ domainParameters.write(getGPUColumnProfileParameterValues([[0, 100], [NaN, NaN]]
 - Moments are a fixed-order two-level Chan/Welford reduction (workgroup trees, then one
   fixed-order merge), with no float atomics: bitwise identical across runs and stable for large
   offsets (values near 1e6 with a spread of 100).
+  Very small and very large finite values use power-of-two units for the centered moments.
+  Standard deviation is computed before converting back to the original units, so it can
+  remain representable even when the published variance rounds to zero or infinity.
 - Histograms: equal-width bins over a per-frame `[minimum, maximum]` per column (a
   `GPUColumnProfileDomain`: a pair or `{minimum, maximum}`), or the frame's finite minimum and
   maximum when a bound is NaN; the last bin includes the maximum and values outside are not counted.
@@ -1171,10 +1183,10 @@ import {GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis
 declare const keys: import('@luma.gl/graph').GraphDataView<"uint32x2" | "uint32">;
 declare const mask: import('@luma.gl/graph').GraphDataView<'uint32'>;
 declare const values: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const counts: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const means: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const variances: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const medians: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const validCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const mean: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const variance: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const median: import('@luma.gl/graph').GraphDataView<'float32'>;
 declare const quantiles: import('@luma.gl/graph').GraphDataView<'float32'>;
 declare const modes: import('@luma.gl/graph').GraphDataView<'float32'>;
 declare const zScores: import('@luma.gl/graph').GraphDataView<'float32'>;
@@ -1192,12 +1204,12 @@ graph.add(
       {
         values, // float32 per row; non-finite rows are excluded for this column only
         statistics: ['count', 'mean', 'variance', 'median', 'percentiles', 'mode', 'zScore'],
-        output: {counts, means, variances, medians, quantiles, modes, zScores}
+        output: {validCount, mean, variance, median, quantiles, modes, zScores}
       }
     ],
     variance: 'sample', // or 'population'
     probabilities: fractions.importToGraph(graph),
-    output: {keys: groupKeys, counts: groupCounts, status: {count, overflow, requiredCount}} // GPUGroupStatisticsOutput
+    output: {keys: groupKeys, rowCount: groupCounts, status: {count, overflow, requiredCount}} // GPUGroupStatisticsOutput
   })
 );
 fractions.write(Float32Array.of(0.1, 0.5, 0.9)); // no recompile
@@ -1238,12 +1250,14 @@ gather of x is still missing. Preserve that NaN (or gather its validity alongsid
 that the key exists.
 
 - Output groups are ascending by key, capacity is `output.keys.length`, at most `getGPUGroupStatisticsMaximumGroupCount(device)` (2^23 on a default device; the 16-byte moment sums per group fit one 128 MiB binding) and, with `probabilities`, `capacity * P` at most `getGPUGroupStatisticsMaximumPercentileTotal(device)` (2^25 on a default device). When more groups exist, the smallest keys are kept, `status.overflow` is 1 and `status.requiredCount` is the unclamped number. Tail rows hold the all-ones key, count 0, sums 0 and NaN for every other float statistic.
-- `output.counts` counts valid rows (mask set, key valid); each column's `counts` counts finite values. Zero to four columns; each column lists the statistics it needs (a compile-time set) and supplies exactly the matching output views: `counts`, `sums` (signed 64-bit fixed point, `uint32x2`, the sum of `roundHalfEven(value * sumScale)`, default scale 65536: each value is rounded to `1 / sumScale` first) and/or `sumValues` (the sum of the values themselves as float32, from a 96-bit fixed-point accumulator whose unit follows the largest value of the column; it does not depend on `sumScale`) for `sum`, `means`, `minimums`, `maximums`, `variances`, `standardDeviations`, `skewness`, `kurtosis`, `medians`, `quantiles` (`capacity * P`, group-major), `modes`, `uniqueCounts`, and `zScores` (one row per source row).
-- Optional `columns[i].output.status.sumOverflow` is one `uint32` word and requires `sums`. It reports
+- `output.rowCount` counts admitted rows (mask set, key valid). Each column uses `validCount` for its finite values. Zero to four columns; each column lists the statistics it needs (a compile-time set) and supplies exactly the matching output views: `validCount`, `fixedPointSum` (signed 64-bit fixed point, `uint32x2`, the sum of `roundHalfEven(value * sumScale)`, default scale 65536: each value is rounded to `1 / sumScale` first) and/or `sum` (the sum of the values themselves as float32, from a 96-bit fixed-point accumulator whose unit follows the largest value of the column; it does not depend on `sumScale`) for `sum`, `mean`, `minimum`, `maximum`, `variance`, `standardDeviation`, `skewness`, `kurtosis`, `median`, `quantiles` (`capacity * P`, group-major), `modes`, `uniqueCount`, and `zScores` (one row per source row).
+- Optional `columns[i].output.status.sumOverflow` is one `uint32` word and requires `fixedPointSum`. It reports
   caller-scale row clamping or a final signed-64-bit total outside its range for retained groups,
-  independently of compact capacity overflow. The `sums` words retain their clamp/wrap semantics;
-  float `sumValues` and `means` are independent. Requesting the flag adds parallel guarded reductions.
-- Exactness: counts, the fixed-point `sums` words, minimum, maximum, median, percentiles, mode and unique counts are bit-identical to a CPU reference. `sumValues` rounds the accumulated quantized integer total once to float32; shared-scale quantization can lose small values across keys (see below). `means` divides the fixed-point total by the exact integer finite count before rounding to float32 (a few float32 units in the last place), independently of the published `sumValues`: values 1.0e-4, 1.2e-4, 1.4e-4 have mean 1.2e-4. When the sum is past the float32 range, `sumValues` is infinite but `means` is taken from the exact accumulator and stays finite (four values of 1e38 have mean 1e38). A value keeps all its bits in the sum while its magnitude is at least `max * 2^(h - 71)`, where `max` is the largest value of the column in a kept group and `h` the bit length of the row count. Percentiles use the numpy `linear` rule (`h = (n - 1) p`, `lo + (hi - lo) * (h - floor h)` in f32) and the order-statistic policy shared with `GPUColumnQuantiles`, with `p` read per frame; a fraction that is NaN or outside [0, 1] gives NaN (it is no longer clamped). Mode is the longest run of equal values (ties: smallest value). `-0` is treated as `+0`; NaN and infinities are excluded.
+  independently of compact capacity overflow. The `fixedPointSum` words retain their clamp/wrap semantics;
+  float `sum` and `mean` are independent. Requesting the flag adds parallel guarded reductions.
+- Exactness: counts, the fixed-point `fixedPointSum` words, minimum, maximum, median, percentiles, mode and unique counts are bit-identical to a CPU reference. `sum` rounds the accumulated quantized integer total once to float32; shared-scale quantization can lose small values across keys (see below). `mean` divides the fixed-point total by the exact integer finite count before rounding to float32 (a few float32 units in the last place), independently of the published `sum`: values 1.0e-4, 1.2e-4, 1.4e-4 have mean 1.2e-4. When the sum is past the float32 range, `sum` is infinite but `mean` is taken from the exact accumulator and stays finite (four values of 1e38 have mean 1e38). A value keeps all its bits in the sum while its magnitude is at least `max * 2^(h - 71)`, where `max` is the largest value of the column in a kept group and `h` the bit length of the row count. Percentiles use the numpy `linear` rule (`h = (n - 1) p`, `lo + (hi - lo) * (h - floor h)` in f32) and the order-statistic policy shared with `GPUColumnQuantiles`, with `p` read per frame; a fraction that is NaN or outside [0, 1] gives NaN (it is no longer clamped). Mode is the longest run of equal values (ties: smallest value). `-0` is treated as `+0`; NaN and infinities are excluded.
+- Percentiles at `p = 0` and `p = 1` read the smallest and largest finite values by integer index,
+  including for groups above float32 integer precision. Interior probabilities use float32 ranks.
 - Shared-scale precision (also used by [key lookups](#gpukeylookup) and [value cubes](#gpuvaluecube)):
   with row-count bit length `h` and maximum binary exponent `E`, the shared unit is
   `2^(E + 1 + h - 95)`. Each term rounds to the nearest unit; the total error is at most
@@ -1257,11 +1271,11 @@ that the key exists.
   unrelated keys' maxima and derive headroom from each group's or bin's **local finite count**,
   rather than the full column count; each route retains its quantization bound.
   Means divide the accumulated integer total by a separate exact integer count, independently
-  of rounded `sumValues`; identical finite maxima have finite means even if `sumValues`
+  of rounded `sum`; identical finite maxima have finite means even if `sum`
   overflows. Empty means are NaN. Quantization loss still affects the mean.
 
 - Moments are corrected two-pass: `d = v - mean` is summed in a fixed order (a binary tree over sorted row blocks), so a second encode is bitwise identical. The signed first and third powers are scaled by a power of two chosen from each group's extremes before reduction and restored afterwards, preventing same-sign branches from overflowing before opposite signs cancel. Values with binary exponent at most 30 use no scaling. Even powers retain their float32 range limits. Each level merges only the group crossing each block midpoint; the work is O(rows), the depth is O(log rows), and a dominant group spreads across workgroups. The four power sums use separate scalar scratch bindings (16 bytes per input row in total); each binding must fit the device storage limit. The row count is also bounded by the published sort maximum of 2^31. `estimatedCommandNodeCount` includes the merge levels and conservative allowances for published sorts, scans and gathers, checked against the shared command-node budget. Central moments about the true mean come from the shifted power sums. Oracle specs require relative tolerances of 1e-6 for means, 2e-5 for variance, and 1e-4 for skewness, kurtosis and z-scores, with small absolute tolerances near zero. Skewness is Fisher-Pearson `g1`, kurtosis is excess `g2`; both are NaN for constant groups, a group whose variance is under 2^-19 of its shifted sum of squares is treated as constant (the shift mean is rounded to float32). Sample variance of one value is NaN; the z-score is `(v - mean) / sd` with the same corrected mean the variance uses, and is 0 when the deviation is 0 or a sample group has one value, NaN for masked, invalid-key, non-finite or capacity-dropped rows.
-- Dense mode: `keyCount` (compile-time) requires `uint32` keys in `[0, keyCount)`. `output.keys.length` and every per-group output hold exactly `keyCount` rows, and row `k` is key `k` (`output.keys[k] = k`, `output.status.count` and `status.requiredCount` are `keyCount`, `status.overflow` is 0). Keys with no rows keep a row: `counts` 0, `sums` and `uniqueCounts` 0, and NaN for mean, minimum, maximum, variance, standard deviation, skewness, kurtosis, median, percentiles and mode. Keys outside the range and the reserved all-ones key are skipped like masked rows and are not reported as overflow. It costs one binary search per key instead of a group scan, and suits region IDs or other small dense key spaces (the choropleth recipe uses it so empty polygons keep a row). The default compact table of occupied keys is unchanged.
+- Dense mode: `keyCount` (compile-time) requires `uint32` keys in `[0, keyCount)`. `output.keys.length` and every per-group output hold exactly `keyCount` rows, and row `k` is key `k` (`output.keys[k] = k`, `output.status.count` and `status.requiredCount` are `keyCount`, `status.overflow` is 0). Keys with no rows keep a row: `rowCount`, `validCount`, `fixedPointSum`, `sum` and `uniqueCount` are 0, and NaN for mean, minimum, maximum, variance, standard deviation, skewness, kurtosis, median, percentiles and mode. Keys outside the range and the reserved all-ones key are skipped like masked rows and are not reported as overflow. It costs one binary search per key instead of a group scan, and suits region IDs or other small dense key spaces (the choropleth recipe uses it so empty polygons keep a row). The default compact table of occupied keys is unchanged.
 - Cost: one stable key sort (two 32-bit radix sorts for 64-bit keys); each column that asks for median, percentiles, mode or unique count adds a value sort plus a key re-sort. Chunked reducible inputs use fixed tile scratch; exact order statistics still require device-bound packed scratch. Approximate distinct counts (HyperLogLog) are not included.
 
 ### Reading signed sums
@@ -1273,7 +1287,7 @@ const {scaledInteger, value} = decodeGPUGroupSum(words, 0, 65536);
 // scaledInteger === -65536n; value === -1 (the source measure's units).
 ```
 
-Each `sums` row is a signed two's-complement 64-bit integer in low/high word order.
+Each `fixedPointSum` row is a signed two's-complement 64-bit integer in low/high word order.
 Pass the producer's `sumScale`; the decoder rounds the **exact integer/scale quotient once**
 to binary64, ties to even. This can differ from rounding the bigint to Number before dividing:
 `scaledInteger = 36028797018963969n`, scale 3 gives `12009599006321324`, while
@@ -1284,7 +1298,7 @@ using a clamped/wrapped total: the per-row scaled limit is `±(2**62 - 2**38)`
 (`4611685743549480960n` in magnitude), separately from the final signed-64 total wrap.
 For example, one `2**46` at scale 65536 clamps to `4611685743549480960n`, even though
 its mathematical scaled value `2**62` fits signed int64. The final total wraps to signed 64 bits. This numeric loss is independent of compact capacity overflow.
-Floating `sumValues` uses a separate adaptive accumulator and is not decoded with `sumScale`.
+Floating `sum` uses a separate adaptive accumulator and is not decoded with `sumScale`.
 [Key lookup sums](#gpukeylookup) and [cell-table sums](./gpu-spatial-analysis/operators-cells.md)
 use the same signed low/high representation.
 
@@ -1363,11 +1377,13 @@ See [Arrow preparation](./reused-analysis-preparation.md#preparearrowtableforgpu
 Compact `rows.status` destinations, including optional `candidateOverflow`, are writable outputs:
 they must not overlap other outputs or share buffers with input keys. A standalone exact lookup has
 no candidate loss and writes zero there; final overflow reports only compact capacity. When the
-right table may be incomplete, supply `rightTable: {keys: rightKeys, status: {overflow,
-candidateOverflow}}`, retaining both available producer loss views. This requires
-`output.status.complete`: it is 1 only when neither supplied loss word nor local compact overflow
-is set. Requested table/compact `candidateOverflow` forwards either upstream loss word. A retained
-table can have `overflow = 0` and `candidateOverflow = 1`; exact lookup cannot recover its missing keys.
+right table may be incomplete, pass the producer handle as `rightTable` and its keys as
+`rightKeys`. If you construct `rightTable` explicitly, pass the required `overflow` view and
+retain any producer `candidateOverflow` and `complete` views. This requires
+`output.status.complete`. It is 1 when the supplied loss flags and local compact overflow
+are clear and any supplied producer certificate is 1. Requested table or compact
+`candidateOverflow` forwards either upstream loss word. For example, a producer can report
+`overflow = 0` and `candidateOverflow = 1` when it lost keys before writing the table.
 
 `count-distinct` counts distinct finite values among matching right rows; missing and nonfinite
 values do not contribute. Right tables are bounded by 2,147,483,648 rows, subject to sort and device
@@ -1406,6 +1422,14 @@ each left row binary-searches them on the unsigned `(high, low)` order.
   clamped to capacity, `status.overflow` flags insufficient capacity, and optional
   `status.requiredCount` reports the full match count in left rows. Entries past `status.count`
   are `0xffffffff`. Supply `output.rows` only when compaction is enabled.
+- With `rightTable`, `output.status.complete` is required. It is 1 when right-table
+  `overflow`, any supplied right-table `candidateOverflow`, and any local compact
+  `overflow` are all zero, and a supplied right-table `complete` is 1. An overflow-only
+  right table is supported. Both writable `candidateOverflow` fields report inherited
+  capacity loss only.
+- Writable status destinations are limited to `output.status.{complete,candidateOverflow}`,
+  `output.rows.status.{count,overflow,candidateOverflow,requiredCount}`, and
+  `aggregates[i].status.sumOverflow`. Each map rejects unsupported destinations.
 
 The shared-scale bound and unmatched `2**100` example under
 [GPUGroupStatistics](#gpugroupstatistics) apply to this lookup too. The numeric-loss flag
@@ -1422,8 +1446,12 @@ import {GPUGather} from '@luma.gl/graph/gpu-core';
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph';
 declare const graph: GPUCommandGraph;
 declare const table: {
-  keys: GraphDataView<'uint32'>; counts: GraphDataView<'uint32'>;
-  status: {overflow: GraphDataView<'uint32'>; candidateOverflow?: GraphDataView<'uint32'>};
+  keys: GraphDataView<'uint32'>; rowCount: GraphDataView<'uint32'>;
+  status: {
+    overflow: GraphDataView<'uint32'>;
+    candidateOverflow?: GraphDataView<'uint32'>;
+    complete?: GraphDataView<'uint32'>;
+  };
 };
 declare const leftKeys: GraphDataView<'uint32'>;
 declare const rightRows: GraphDataView<'uint32'>;
@@ -1433,22 +1461,22 @@ declare const plane: GraphDataView<'uint32'>;
 declare const directPlane: GraphDataView<'uint32'>;
 graph.add(new GPUKeyLookup({
   id: 'event-count-lookup', leftKeys, rightKeys: table.keys, rightTable: table,
-  gather: [{column: table.counts, output: directPlane, unmatchedValue: 0}],
+  gather: [{column: table.rowCount, output: directPlane, unmatchedValue: 0}],
   output: {rightRows, status: {complete}}
 }));
-graph.add(new GPUGather({id: 'event-count-gather', source: table.counts, indices: rightRows, output: plane}));
+graph.add(new GPUGather({id: 'event-count-gather', source: table.rowCount, indices: rightRows, output: plane}));
 // After submit/readback, require complete[0] === 1 before interpreting either plane's misses as zero.
 // Observed keys [4,9], capacity 1 => retained [4], table overflow 1 => complete 0.
 // The zero for key 9 is unusable in this control: key 9 actually had an event.
 // Inherited-loss-only control: overflow 0, candidateOverflow 1 also gives complete 0.
-// Only overflow 0 AND every supplied candidateOverflow 0 can certify these missing-key zeros.
+// A supplied complete of 0 also withholds certification, even with both capacity flags clear.
 ```
 
 Missing observation coverage remains missing even when table completeness is 1. A zero-fill
 value alone never certifies observation coverage or table completeness.
 
 The lookup's gather defaults to `0xffffffff` for missing unsigned values. Set
-`gather: [{column: table.counts, output: plane, unmatchedValue: 0}]` to fill them with zero.
+`gather: [{column: table.rowCount, output: plane, unmatchedValue: 0}]` to fill them with zero.
 
 ### Grouped predictors into OLS
 
@@ -2134,17 +2162,21 @@ parameters.write(
   (population standard deviation, 0 for a constant column), `'rank'` (percentile rank
   `r / (n - 1)` with tied ranks averaged, exact; needs `enableRank`). A negative direction flips the
   scaled value (`1 - s`, or `-s` for z-scores).
+  Large finite min-max endpoints and their values are rescaled before subtraction to keep
+  the span and its reciprocal representable.
 - Aggregations: `'weighted-sum'` (`sum(w * s) / sum(|w|)`), `'weighted-geometric-mean'`
   (`exp(sum(w * ln(s + epsilon)) / sum(w))`; pair it with min-max or rank; the packer refuses a
   negative weight here, use a direction to flip an indicator),
   `'principal-component'` (projection of direction-adjusted z-scores on the first eigenvector of
   their correlation matrix; needs `enablePrincipalComponent`; weights are ignored).
-- The first component of two indicators is the closed form: `(1, 1) / sqrt(2)` with eigenvalue
-  `1 + r` for a correlation `r >= 0`, `(1, -1) / sqrt(2)` with `1 - r` for `r < 0` (at `r = 0`
-  the two tie and `(1, 1)` is taken). For more indicators it is the last eigenvector of a cyclic
-  Jacobi decomposition in one thread, which separates close eigenvalues; when the largest
-  eigenvalue is repeated, any unit vector of its eigenspace is a first component and the one
-  returned is fixed by the rotation order. No power iteration is used.
+  Weighted aggregations rescale extreme weights by a common power of two before accumulating
+  their products and totals. A zero weight total gives NaN.
+- When the input has exactly two indicators and both are non-constant, the first component
+  has a closed form. It is `(1, 1) / sqrt(2)` with eigenvalue `1 + r` for a correlation
+  `r >= 0`, and `(1, -1) / sqrt(2)` with eigenvalue `1 - r` for `r < 0`. For other input
+  shapes with at least one non-constant indicator, a cyclic Jacobi decomposition in one thread
+  separates close eigenvalues. The rotation order determines the leading eigenvector in a
+  repeated eigenspace. Up to four power steps refine that vector to reduce float32 rounding error.
   The loadings are signed so that they sum to a positive value; when they sum to zero the first
   loading that ties the largest magnitude is positive. `principalComponentSummary` holds
   `[eigenvalue, explainedVarianceRatio, residual]`; the ratio divides by the number of
@@ -2325,9 +2357,9 @@ declare const mask: import('@luma.gl/graph').GraphDataView<'uint32'>;
 declare const bucketParameters: GPUParameterBuffer<'float32'>;
 declare const cellCount: number;
 declare const bucketCount: number;
-declare const counts: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const minimums: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const maximums: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const validCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const minimum: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const maximum: import('@luma.gl/graph').GraphDataView<'float32'>;
 declare const first: import('@luma.gl/graph').GraphDataView<'float32'>;
 declare const last: import('@luma.gl/graph').GraphDataView<'float32'>;
 declare const ids: import('@luma.gl/graph').GraphDataView<'uint32'>;
@@ -2344,13 +2376,13 @@ graph.add(
     parameters: bucketParameters.importToGraph(graph), // [origin, width]
     cellCount,
     bucketCount,
-    output: {counts, minimums, maximums, first, last, occupiedSlots: {ids, status: {count, overflow}}}
+    output: {validCount, minimum, maximum, first, last, occupiedSlots: {ids, status: {count, overflow}}}
   })
 );
 bucketParameters.write(getGPUTemporalReductionParameterValues(origin, width)); // no recompile
 ```
 
-- Outputs are dense columns of `cellCount * bucketCount` rows. Empty slots have count 0 and NaN minimums, maximums, first and last. `occupiedSlots.ids` lists occupied slots in ascending order (`cell = Math.floor(id / bucketCount)`, `bucket = id % bucketCount`), clamped to its length with `overflow` set when more are occupied.
+- Outputs are dense columns of `cellCount * bucketCount` rows. Empty slots have `validCount` 0 and NaN for `minimum`, `maximum`, `first` and `last`. `occupiedSlots.ids` lists occupied slots in ascending order (`cell = Math.floor(id / bucketCount)`, `bucket = id % bucketCount`), clamped to its length with `overflow` set when more are occupied.
 Decode a nontrivial occupied slot with integer division:
 
 ```ts
@@ -2633,7 +2665,9 @@ graph.add(
 ### `GPUCubeLayoutTranspose` parameters
 
 - Per frame (no recompile): the contents of `values` and `output`.
-- Compile-time (needs a new graph): `from`, `cellCount`, `periodCount` and the value format.
+- Construction captures `from`, `cellCount`, `periodCount`, and the original `values` and
+  `output` views. Replacing a property on the caller's descriptor leaves those bindings and
+  dimensions fixed.
 - Packer: none.
 
 ## `GPUTimeWordsRelative`
@@ -2692,9 +2726,9 @@ declare const cells: import('@luma.gl/graph').GraphDataView<'uint32'>;
 declare const periodIndexOutput: import('@luma.gl/graph').GraphDataView<'uint32'>;
 declare const values: import('@luma.gl/graph').GraphDataView<'float32'>;
 declare const filterOutputMask: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const counts: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const sums: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const means: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const validCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const sum: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const mean: import('@luma.gl/graph').GraphDataView<'float32'>;
 declare const invalidCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
 graph.add(
   new GPUValueCube({
@@ -2705,9 +2739,9 @@ graph.add(
     values, // GraphDataView<'float32'>
     mask: filterOutputMask, // optional, for example outputMask of GPUTimeWindowFilter
     output: {
-      counts, // GraphDataView<'uint32'>, cellCount * periodCount rows
-      sums, // GraphDataView<'float32'>
-      means, // GraphDataView<'float32'>, NaN where a bin is empty
+      validCount, // GraphDataView<'uint32'>, cellCount * periodCount rows
+      sum, // GraphDataView<'float32'>
+      mean, // GraphDataView<'float32'>, NaN where a bin is empty
       status: {invalidCount} // optional
     }
   })
@@ -2716,8 +2750,8 @@ graph.add(
 
 - Sums are deterministic and independent of thread order. Each value is quantized to the shared 96-bit fixed-point accumulator (`analysis-core/kernels/fixed-point-accumulator.ts`) and added with integer atomics; the exact integer is rounded once to float32. There are no float atomics. For `1e8 + 1 - 1e8` the shared unit retains the `1`; a float32 running sum loses it. This does not guarantee exact real sums over arbitrary dynamic ranges.
 - The unit is a power of two set by the largest magnitude among the rows that are binned and by the bit length of the row count. A value keeps all 24 significand bits while it is at least `max * 2^(h - 71)` (`h` the bit length of the row count; about 1e15 of dynamic range at a million rows); smaller values round to the nearest unit, so a sum of `n` terms is off by at most `n / 2` units before the final rounding. Because the unit follows the binned rows, the rounding of a bin can change when another set of rows is binned, for example another time window.
-- `means` is computed separately from the accumulated integer total and integer count, not
-  by dividing published `sums`. Empty means are NaN. The shared-scale bound and cross-bin
+- `mean` divides the retained integer total by `validCount` before rounding to float32.
+  Empty means are NaN. The shared-scale bound and cross-bin
   small-value loss described under [GPUGroupStatistics](#gpugroupstatistics) apply here too;
   set `scaleMode: 'per-bin'` when independent bin precision is required. Identical finite maxima retain finite means even when the independent sum overflows.
 - Not binned: masked rows (silent), rows whose period is `0xffffffff` (`GPU_PERIOD_INDEX_INVALID`, excluded upstream, silent), and rows with a cell or period out of range (including `GPU_PERIOD_INDEX_OUT_OF_RANGE`) or a non-finite value. The last group is counted in `status.invalidCount`.
@@ -2743,9 +2777,9 @@ declare const mask: import('@luma.gl/graph').GraphDataView<'uint32'>;
 declare const packedKeys: import('@luma.gl/graph').GraphDataView<'uint32x2'>;
 declare const invalidCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
 declare const values: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const counts: import('@luma.gl/graph').GraphDataView<'uint32'>;
-declare const sumValues: import('@luma.gl/graph').GraphDataView<'float32'>;
-declare const means: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const validCount: import('@luma.gl/graph').GraphDataView<'uint32'>;
+declare const sum: import('@luma.gl/graph').GraphDataView<'float32'>;
+declare const mean: import('@luma.gl/graph').GraphDataView<'float32'>;
 declare const groupKeys: import('@luma.gl/graph').GraphDataView<"uint32x2" | "uint32">;
 declare const groupCounts: import('@luma.gl/graph').GraphDataView<'uint32'>;
 declare const count: import('@luma.gl/graph').GraphDataView<'uint32'>;
@@ -2764,8 +2798,8 @@ graph.add(
 graph.add(
   new GPUGroupStatistics({
     keys: packedKeys,
-    columns: [{values, statistics: ['count', 'sum', 'mean'], output: {counts, sumValues, means}}],
-    output: {keys: groupKeys, counts: groupCounts, status: {count, overflow}}
+    columns: [{values, statistics: ['count', 'sum', 'mean'], output: {validCount, sum, mean}}],
+    output: {keys: groupKeys, rowCount: groupCounts, status: {count, overflow}}
   })
 );
 ```
@@ -2797,7 +2831,7 @@ if (decoded !== undefined) {
 
 - What happens to the key bits: the cell key stays 64 bits, nothing is truncated to 32. The `b` replaced bits must hold the `fill` pattern. At the resolution of the cells they do: unused H3 digits are 7 (`3 * (15 - resolution)` low bits, all ones), the Quadbin footer is all ones (`52 - 2 * zoom` bits), an S2 id has a lone sentinel one above `60 - 2 * level` zero bits. Within that many free bits the packing is lossless and injective. A cell with any other bits where the period goes (a finer cell) is not packed: its key becomes the reserved all-ones key, which `GPUGroupStatistics` skips, and it is counted in `status.invalidCount`; cells are never merged silently. A finer cell whose extra bits happen to equal the fill pattern is packed and unpacks to itself. `getGPUCellKeyFreeBits('h3' | 'quadbin' | 's2', resolution)` gives the free bits. 365 daily periods need 9 bits: H3 resolution 12 or coarser, Quadbin zoom 21 or coarser, S2 level 25 or coarser. Hourly periods over a year (8,760) need 14 bits: H3 resolution 10, Quadbin zoom 19, S2 level 23.
 - Rows are skipped silently when masked, when the cell is the all-ones "no cell" key, or when the period is `0xffffffff`. A period at or above `periodCount` is skipped and counted.
-- Limits: `periodCount` at most 4294967293 (32 period bits). Corresponding `cells`, `periods`, mask and output key chunks must have aligned row lengths, and each binding must fit the device. At 128 MiB a uint32x2 chunk holds 16,777,216 rows; this is not a total-column cap. Aligned chunks `[10_000_000, 9_000_000, 11_000_000]` admit 30 million rows. Keep optional `status.invalidCount` as one packed word. Downstream, `GPUGroupStatistics` keeps at most `getGPUGroupStatisticsMaximumGroupCount` (8,388,608 on a default device) distinct (cell, period) groups and keeps the smallest keys on overflow, and its `sums` words are fixed point with a resolution of `1 / sumScale` (65536 by default); its `sumValues` and `means` use a unit that follows the data, as `GPUValueCube` does.
+- Limits: `periodCount` at most 4294967293 (32 period bits). Corresponding `cells`, `periods`, mask and output key chunks must have aligned row lengths, and each binding must fit the device. At 128 MiB a uint32x2 chunk holds 16,777,216 rows; this is not a total-column cap. Aligned chunks `[10_000_000, 9_000_000, 11_000_000]` admit 30 million rows. Keep optional `status.invalidCount` as one packed word. Downstream, `GPUGroupStatistics` keeps at most `getGPUGroupStatisticsMaximumGroupCount` (8,388,608 on a default device) distinct (cell, period) groups and keeps the smallest keys on overflow, and its column `fixedPointSum` words have resolution `1 / sumScale` (`sumScale` defaults to 65536). The column's `sum` and `mean` use a unit that follows the data, as `GPUValueCube` does.
 
 ### `GPUCellPeriodKeys` parameters
 
@@ -3008,6 +3042,9 @@ the graph compiler lowers the GPU operation directly with the same graph propert
 
 The lens example uses three hand-derived lag matrices from `B = [[2, -1], [-1, 3]]` and a unit-sill spherical structure of range 2. A fourth, unrelated matrix has zero pairs and is excluded. When run, the scenario uses an eight-sweep budget and records GPU matrices, factors, residual diagnostics and every named status port.
 
+The parameter packer validates every indexed structure before writing a supplied target.
+It rejects sparse structure arrays and preserves any unused trailing words.
+
 {/* parameters: GPUCoregionalizationFit generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
 ### `GPUCoregionalizationFit` parameters
@@ -3034,8 +3071,11 @@ parameters, output scores and leaf indices, limits and validation.
 ## `GPUWideNumericScan`
 
 Low-level word-phase execution shared by exact Int64/Decimal128 aggregates and Float32 narrowing
-diagnostics. All rows run in parallel; validity chunks must match the packed word chunks. Its
-caller initializes the result and owns the bounded readback. See
-[the public preparation and profiling contracts](reused-analysis-preparation.md) for precision,
-row limits, CPU references and the exact bigint integer-error representation. This execution
-helper has no standalone lens; consumers use the domain aggregate and diagnostic functions.
+diagnostics. All rows run in parallel, with validity chunks matching the packed word chunks.
+Construction captures the phase list, chunk layout and output binding. The captured input and
+output buffers remain caller-owned and can be updated between submissions.
+Each phase and chunk publishes its WGSL, bindings, and workgroup size for inspection before
+compilation. The word and validity bindings are read-only storage. The caller initializes the
+result and owns the bounded readback. The aggregate and diagnostic functions use this helper.
+Precision, row limits, CPU references and the exact bigint integer-error representation are
+described in the [public preparation and profiling contracts](reused-analysis-preparation.md).

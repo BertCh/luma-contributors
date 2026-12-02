@@ -643,13 +643,13 @@ export async function createIsochrones(
           demandBands: view(demandBandsBuffer, 'uint32', demand.count),
           bands: {
             keys: view(bandKeys, 'uint32', BAND_TABLE_CAPACITY),
-            counts: view(bandCounts, 'uint32', BAND_TABLE_CAPACITY),
+            rowCount: view(bandCounts, 'uint32', BAND_TABLE_CAPACITY),
             status: {
               count: view(bandCount, 'uint32', 1),
               overflow: view(bandOverflow, 'uint32', 1)
             },
-            sumValues: view(bandSums, 'float32', BAND_TABLE_CAPACITY),
-            means: view(bandMeans, 'float32', BAND_TABLE_CAPACITY)
+            sum: view(bandSums, 'float32', BAND_TABLE_CAPACITY),
+            mean: view(bandMeans, 'float32', BAND_TABLE_CAPACITY)
           }
         },
         isochrones: {
@@ -733,7 +733,7 @@ boundary[boundaryOffset + index] = select(0u, 1u, sourceFinite && targetFinite &
             resolution: choice.resolution,
             table: {
               cells: view(tableCells, 'uint32x2', nodeCount),
-              counts: view(tableCounts, 'uint32', nodeCount),
+              rowCount: view(tableCounts, 'uint32', nodeCount),
               status: {
                 count: view(tableCount, 'uint32', 1),
                 overflow: view(tableOverflow, 'uint32', 1)
@@ -843,12 +843,12 @@ boundary[boundaryOffset + index] = select(0u, 1u, sourceFinite && targetFinite &
           allocation: view(allocationBuffer, 'uint32', straightCellCount),
           distances: view(distancesBuffer, 'float32', straightCellCount),
           statistics: {
-            cellCounts: view(statistics[0], 'uint32', facilityCount),
-            valueCounts: view(statistics[1], 'uint32', facilityCount),
-            sums: view(statistics[2], 'float32', facilityCount),
-            means: view(statistics[3], 'float32', facilityCount),
-            minimums: view(statistics[4], 'float32', facilityCount),
-            maximums: view(statistics[5], 'float32', facilityCount)
+            cellCount: view(statistics[0], 'uint32', facilityCount),
+            validCount: view(statistics[1], 'uint32', facilityCount),
+            sum: view(statistics[2], 'float32', facilityCount),
+            mean: view(statistics[3], 'float32', facilityCount),
+            minimum: view(statistics[4], 'float32', facilityCount),
+            maximum: view(statistics[5], 'float32', facilityCount)
           }
         }
       });

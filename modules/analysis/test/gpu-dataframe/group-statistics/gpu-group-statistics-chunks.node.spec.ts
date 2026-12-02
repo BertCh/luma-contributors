@@ -74,13 +74,13 @@ function createProps(
         statistics,
         output: {
           ...(statistics.includes('mean')
-            ? {means: createTransientView(graph, 'means', 'float32', 8)}
+            ? {mean: createTransientView(graph, 'means', 'float32', 8)}
             : {}),
           ...(statistics.includes('variance')
-            ? {variances: createTransientView(graph, 'variances', 'float32', 8)}
+            ? {variance: createTransientView(graph, 'variances', 'float32', 8)}
             : {}),
           ...(statistics.includes('median')
-            ? {medians: createTransientView(graph, 'medians', 'float32', 8)}
+            ? {median: createTransientView(graph, 'medians', 'float32', 8)}
             : {}),
           ...(statistics.includes('zScore')
             ? {zScores: createTransientView(graph, 'z-scores', 'float32', 1031)}
@@ -90,7 +90,7 @@ function createProps(
     ],
     output: {
       keys: createTransientView(graph, 'output-keys', 'uint32x2', 8),
-      counts: createTransientView(graph, 'output-counts', 'uint32', 8),
+      rowCount: createTransientView(graph, 'output-counts', 'uint32', 8),
       status: {
         count: createTransientView(graph, 'output-count', 'uint32', 1),
         overflow: createTransientView(graph, 'output-overflow', 'uint32', 1)
@@ -200,7 +200,7 @@ it('accepts end-of-buffer empty key, mask and independent value chunks without b
             values,
             statistics: scratchTileSize ? ['mean', 'variance'] : props.columns[0].statistics,
             output: scratchTileSize
-              ? {means: props.columns[0].output.means, variances: props.columns[0].output.variances}
+              ? {mean: props.columns[0].output.mean, variance: props.columns[0].output.variance}
               : props.columns[0].output
           }
         ]
@@ -426,7 +426,7 @@ it('keeps shader and pipeline counts constant as chunk count grows, including un
             values,
             output: {
               ...props.columns[0].output,
-              sums: createTransientView(graph, 'pipeline-sums', 'uint32x2', 8),
+              fixedPointSum: createTransientView(graph, 'pipeline-fixedPointSum', 'uint32x2', 8),
               status: {
                 sumOverflow: createTransientView(graph, 'pipeline-sum-overflow', 'uint32', 1)
               },
@@ -478,8 +478,8 @@ it('rejects overlapping output byte ranges across status, columns and table fiel
     });
     const adjacent = {
       ...props,
-      output: {...props.output, counts},
-      columns: [{...props.columns[0], output: {means}}]
+      output: {...props.output, rowCount: counts},
+      columns: [{...props.columns[0], output: {mean: means}}]
     };
     expect(() => new GPUGroupStatistics(adjacent)).not.toThrow();
     for (const overlapping of [
@@ -489,7 +489,7 @@ it('rejects overlapping output byte ranges across status, columns and table fiel
           {
             ...props.columns[0],
             output: {
-              means: graph.createDataView(backing.buffer, {
+              mean: graph.createDataView(backing.buffer, {
                 format: 'float32',
                 length: 8,
                 byteOffset: 28
@@ -549,14 +549,14 @@ it('checks aligned view prefixes and derived group scratch before declaring any 
               ...props.columns[0],
               output:
                 failure === 'moment-scratch'
-                  ? {variances: createTransientView(graph, 'large-variances', 'float32', capacity)}
-                  : {means: createTransientView(graph, 'large-means', 'float32', capacity)}
+                  ? {variance: createTransientView(graph, 'large-variances', 'float32', capacity)}
+                  : {mean: createTransientView(graph, 'large-means', 'float32', capacity)}
             }
           ],
           output: {
             ...props.output,
             keys: createTransientView(graph, 'large-out-keys', 'uint32x2', capacity),
-            counts: createTransientView(graph, 'large-out-counts', 'uint32', capacity)
+            rowCount: createTransientView(graph, 'large-out-counts', 'uint32', capacity)
           }
         };
       }
@@ -593,15 +593,15 @@ it('checks all generated statistic branches against the full W3C reserved-word l
         'zScore'
       ];
       const floatFields = [
-        'sumValues',
-        'means',
-        'minimums',
-        'maximums',
-        'variances',
-        'standardDeviations',
+        'sum',
+        'mean',
+        'minimum',
+        'maximum',
+        'variance',
+        'standardDeviation',
         'skewness',
         'kurtosis',
-        'medians',
+        'median',
         'quantiles',
         'modes',
         'zScores'
@@ -626,16 +626,16 @@ it('checks all generated statistic branches against the full W3C reserved-word l
             statistics,
             output: {
               ...floatOutputs,
-              counts: createTransientView(graph, 'all-finite-counts', 'uint32', capacity),
-              sums: createTransientView(graph, 'all-sums', 'uint32x2', capacity),
-              uniqueCounts: createTransientView(graph, 'all-unique-counts', 'uint32', capacity)
+              validCount: createTransientView(graph, 'all-finite-counts', 'uint32', capacity),
+              fixedPointSum: createTransientView(graph, 'all-sums', 'uint32x2', capacity),
+              uniqueCount: createTransientView(graph, 'all-unique-counts', 'uint32', capacity)
             }
           }
         ],
         output: {
           ...props.output,
           keys: createTransientView(graph, 'all-output-keys', 'uint32x2', capacity),
-          counts: createTransientView(graph, 'all-output-counts', 'uint32', capacity)
+          rowCount: createTransientView(graph, 'all-output-counts', 'uint32', capacity)
         }
       });
       const kernels = getParsedKernelSources(contributor.getCommandNodes(graph));
@@ -668,19 +668,19 @@ it('rejects adjacent packed outputs whose aligned writable bindings overlap in o
           ...props.columns[0],
           statistics: ['count', 'mean'],
           output: {
-            counts,
-            means: graph.createDataView(backing.buffer, {format: 'float32', length: 1, byteOffset})
+            validCount: counts,
+            mean: graph.createDataView(backing.buffer, {format: 'float32', length: 1, byteOffset})
           }
         }
       ],
       output: {
         ...props.output,
         keys: createTransientView(graph, `one-key-${byteOffset}`, 'uint32x2', 1),
-        counts: createTransientView(graph, `one-count-${byteOffset}`, 'uint32', 1)
+        rowCount: createTransientView(graph, `one-count-${byteOffset}`, 'uint32', 1)
       }
     });
     expect(() => new GPUGroupStatistics(createNextProps(4))).toThrow(
-      /group-statistics columns\[0\].output.counts chunk 0 and columns\[0\].output.means chunk 0 aligned binding byte ranges must not overlap/
+      /group-statistics columns\[0\].output.validCount chunk 0 and columns\[0\].output.mean chunk 0 aligned binding byte ranges must not overlap/
     );
     expect(() => new GPUGroupStatistics(createNextProps(256))).not.toThrow();
   } finally {
@@ -734,12 +734,12 @@ it('recognizes physical buffer aliases across separate dispatches while permitti
     const meansHandle = importGraphBuffer(graph, 'aliased-column-means', buffer, 'float32', 8);
     const createAliasedProps = (byteOffset: number): GroupStatisticsTestProps => ({
       ...props,
-      output: {...props.output, counts},
+      output: {...props.output, rowCount: counts},
       columns: [
         {
           ...props.columns[0],
           output: {
-            means: graph.createDataView(meansHandle.buffer, {
+            mean: graph.createDataView(meansHandle.buffer, {
               format: 'float32',
               length: 8,
               byteOffset
@@ -759,11 +759,11 @@ it('recognizes physical buffer aliases across separate dispatches while permitti
 });
 
 it('keeps public group outputs packed for packed and chunked input callers', () => {
-  expectTypeOf<GPUGroupStatisticsOutput['counts']>().toEqualTypeOf<GraphDataView<'uint32'>>();
+  expectTypeOf<GPUGroupStatisticsOutput['rowCount']>().toEqualTypeOf<GraphDataView<'uint32'>>();
   expectTypeOf<GPUGroupStatisticsOutput['keys']>().toEqualTypeOf<
     GraphDataView<'uint32' | 'uint32x2'>
   >();
-  expectTypeOf<GPUGroupStatisticsColumnOutput['means']>().toEqualTypeOf<
+  expectTypeOf<GPUGroupStatisticsColumnOutput['mean']>().toEqualTypeOf<
     GraphDataView<'float32'> | undefined
   >();
   expectTypeOf<GPUGroupStatisticsColumnOutput['zScores']>().toEqualTypeOf<
@@ -786,8 +786,8 @@ it('keeps public group outputs packed for packed and chunked input callers', () 
     };
     for (const props of [packed, chunked]) {
       const contributor = new GPUGroupStatistics(props);
-      expectTypeOf(contributor.props.output.counts).toEqualTypeOf<GraphDataView<'uint32'>>();
-      expect(contributor.props.output.counts.buffer).toBe(props.output.counts.buffer);
+      expectTypeOf(contributor.props.output.rowCount).toEqualTypeOf<GraphDataView<'uint32'>>();
+      expect(contributor.props.output.rowCount.buffer).toBe(props.output.rowCount.buffer);
     }
   } finally {
     device.destroy();
@@ -819,14 +819,14 @@ it('keeps real buffer and graph device ownership under the synthetic binding lim
             ...props.columns[0],
             statistics: ['count'],
             output: {
-              counts: graph.createDataView(counts.buffer, {format: 'uint32', length: 1})
+              validCount: graph.createDataView(counts.buffer, {format: 'uint32', length: 1})
             }
           }
         ],
         output: {
           ...props.output,
           keys: createTransientView(graph, 'ownership-output-key', 'uint32x2', 1),
-          counts: createTransientView(graph, 'ownership-output-count', 'uint32', 1)
+          rowCount: createTransientView(graph, 'ownership-output-count', 'uint32', 1)
         }
       });
       expect(contributor.getCommandNodes(graph).length).toBeGreaterThan(0);

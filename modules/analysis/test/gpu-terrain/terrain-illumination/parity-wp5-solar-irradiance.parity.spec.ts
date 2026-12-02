@@ -90,7 +90,7 @@ for (const fixture of IRRADIANCE_CASES) {
             output: {
               sunHours: importFloat('sun-hours', outputs[0]),
               insolation: importFloat('insolation', outputs[1]),
-              outputValidity: importGraphBuffer(graph, 'validity', outputs[2], 'uint32', pixelCount)
+              validity: importGraphBuffer(graph, 'validity', outputs[2], 'uint32', pixelCount)
             }
           })
         );

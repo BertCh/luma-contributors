@@ -4,6 +4,7 @@
 import {
   captureConstructionFields,
   captureConstructionFieldSubset,
+  isRootObjectPrototype,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {SpatialWeightsValidationOperationProps} from './gpu-spatial-weights-validation-operation';
@@ -14,7 +15,7 @@ export function getWeightsPortKeys(object: object): PropertyKey[] {
   const keys = new Set<PropertyKey>();
   for (
     let port: object | null = object;
-    port && port !== Object.prototype;
+    port && !isRootObjectPrototype(port);
     port = Object.getPrototypeOf(port)
   ) {
     for (const key of Reflect.ownKeys(port)) {
@@ -42,10 +43,15 @@ type WeightsDescriptionSnapshots = {
   statuses: WeakMap<object, Readonly<Partial<Record<PropertyKey, unknown>>>>;
 };
 
+/** Create the shared memo for several `snapshotWeightsDescription` calls of one construction. @internal */
+export function createWeightsDescriptionSnapshots(): WeightsDescriptionSnapshots {
+  return {ports: new WeakMap(), statuses: new WeakMap()};
+}
+
 /** Capture the public shape, including prototype getters, without traversing opaque graph values. @internal */
 export function snapshotWeightsDescription<Value extends object>(
   value: Value,
-  snapshots: WeightsDescriptionSnapshots = {ports: new WeakMap(), statuses: new WeakMap()}
+  snapshots: WeightsDescriptionSnapshots = createWeightsDescriptionSnapshots()
 ): Value {
   const existing = snapshots.ports.get(value);
   if (existing) return existing as Value;

@@ -77,7 +77,7 @@ async function runRuggedness(
         ),
         terrainRuggednessIndex: importGraphBuffer(graph, 'rug', outputs.rug, 'float32', pixelCount),
         roughness: importGraphBuffer(graph, 'roughness', outputs.roughness, 'float32', pixelCount),
-        outputValidity: importGraphBuffer(graph, 'validity', outputs.validity, 'uint32', pixelCount)
+        validity: importGraphBuffer(graph, 'validity', outputs.validity, 'uint32', pixelCount)
       },
       ...options
     })

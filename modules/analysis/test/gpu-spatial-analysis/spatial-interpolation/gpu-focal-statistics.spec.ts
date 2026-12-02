@@ -274,6 +274,103 @@ it('GPUFocalStatistics clips windows at raster edges and skips nodata', async ()
   fixture.destroy();
 });
 
+it('GPUFocalStatistics caps circle membership before testing diagonal offsets', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createFixture(device, {
+    values: new Float32Array(9).fill(1),
+    width: 3,
+    height: 3,
+    maximumRadius: 1
+  });
+  try {
+    const result = await fixture.run({radius: 2, shape: 'circle'});
+    expect([result.count[4], result.sum[4]]).toEqual([5, 5]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  {values: [-(2 ** 65), 2 ** 65], expectedMean: 0, expectedDeviation: 2 ** 65},
+  {values: [2 ** 127, 2 ** 127], expectedMean: 2 ** 127, expectedDeviation: 0},
+  {values: [2 ** -81, 2 ** -80], expectedMean: 3 * 2 ** -82, expectedDeviation: 2 ** -82},
+  {values: [0, 3 * 2 ** -74], expectedMean: 3 * 2 ** -75, expectedDeviation: 3 * 2 ** -75}
+])('GPUFocalStatistics keeps representable moments finite for $values', async ({
+  values,
+  expectedMean,
+  expectedDeviation
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createFixture(device, {
+    values: Float32Array.from(values),
+    width: 2,
+    height: 1,
+    maximumRadius: 1
+  });
+  try {
+    const result = await fixture.run({radius: 1});
+    expect(Array.from(result.count)).toEqual([2, 2]);
+    expect(Array.from(result.mean)).toEqual([expectedMean, expectedMean]);
+    for (const deviation of result.standardDeviation) {
+      if (expectedDeviation === 0) {
+        expect(deviation).toBe(0);
+      } else {
+        expect(deviation / expectedDeviation).toBeCloseTo(1, 5);
+      }
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('GPUFocalStatistics preserves a small sum and mean after large samples cancel', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const large = 2 ** 127;
+  const small = 2 ** -80;
+  const fixture = createFixture(device, {
+    values: Float32Array.of(large, -large, small),
+    width: 3,
+    height: 1,
+    maximumRadius: 1
+  });
+  try {
+    const result = await fixture.run({radius: 1});
+    expect(result.count[1]).toBe(3);
+    expect(result.sum[1]).toBe(small);
+    expect(result.mean[1]).toBe(Math.fround(small / 3));
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  2, 4
+])('GPUFocalStatistics retains a residual at index %i across overflow and cancellation', async residualIndex => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const large = 2 ** 127;
+  const small = 2 ** -80;
+  const values = [large, large, -large, -large];
+  values.splice(residualIndex, 0, small);
+  const fixture = createFixture(device, {
+    values: Float32Array.from(values),
+    width: 5,
+    height: 1,
+    maximumRadius: 2
+  });
+  try {
+    const result = await fixture.run({radius: 2});
+    expect(result.count[2]).toBe(5);
+    expect(result.sum[2]).toBe(small);
+    expect(getUlpDistance(result.mean[2], Math.fround(small / 5))).toBeLessThanOrEqual(3);
+  } finally {
+    fixture.destroy();
+  }
+});
+
 it('GPUFocalStatistics treats an infinity as nodata, like NaN (raster-fields-07)', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

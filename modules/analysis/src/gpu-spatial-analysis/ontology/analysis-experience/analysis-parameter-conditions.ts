@@ -22,8 +22,7 @@ export function evaluateGPUAnalysisParameterCondition(
       evaluateGPUAnalysisParameterCondition(branch, parameters)
     );
   }
-  const parameter = 'parameter' in condition ? condition.parameter : condition.whenParameter;
-  const value = parameters[parameter];
+  const value = parameters[condition.parameter];
   return (
     (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') &&
     condition.equals.includes(value)

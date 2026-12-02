@@ -246,3 +246,18 @@ it('executes every CPU graph port and honors the explicit iteration budget', asy
     new CPUConvexStraightSkeletonOperation({...getProps(), polygonCount: 2}).execute({inputs})
   ).toThrow(/ringOffsets/);
 });
+
+it('rejects a twice-traversed square while allowing one closing vertex', () => {
+  const square = [0, 0, 2, 0, 2, 2, 0, 2];
+  const options = {maximumVertices: 8, segmentCapacity: 16, offsetDistance: 0.25};
+  const closed = computeConvexStraightSkeletonOnCPU(
+    {positions: Float32Array.of(...square, 0, 0), ringOffsets: Uint32Array.of(0, 5)},
+    options
+  );
+  expect([...closed.status]).toEqual([4, 4, 4, 0]);
+  const doubled = computeConvexStraightSkeletonOnCPU(
+    {positions: Float32Array.of(...square, ...square), ringOffsets: Uint32Array.of(0, 8)},
+    options
+  );
+  expect([...doubled.status]).toEqual([0, 0, 0, 1]);
+});

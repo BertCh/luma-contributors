@@ -479,7 +479,7 @@ export default defineScene<RainfallOptions>({
     {
       id: 'leaveOneOutStatus',
       label: 'Conditional LOO status',
-      help: 'The leading counts are valid gauge predictions and standardized gauge residuals with positive prediction variance. Kriging invalid/uncertain counts refer to output raster cells; the summary invalid count refers to the LOO metric summary stage. Leave-one-out diagnostics fit the variogram on the full selected gauge set first, so they are conditional diagnostics, not spatial cross-validation or calibrated deployment error.'
+      help: 'The leading counts are valid gauge predictions and standardized gauge residuals with positive prediction variance. Kriging invalid/unresolved counts refer to output raster cells; the summary invalid count refers to the LOO metric summary stage. Leave-one-out diagnostics fit the variogram on the full selected gauge set first, so they are conditional diagnostics, not spatial cross-validation or calibrated deployment error.'
     },
     {id: 'leaveOneOutMetrics', label: 'Conditional LOO errors'},
     {

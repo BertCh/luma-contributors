@@ -13,7 +13,7 @@
     "value": "3/5"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>s3.geometry-measures</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{lengths}{L_f}=\\sum_{\\term{edge}{e}\\in\\term{edges}{E_f}}\\term{distance}{d}(\\term{positions}{p_e},\\term{positions}{p_{e+1}})</pre><p class=\"lens-ascii\">Length/perimeter component: L[f] = sum over feature edges e of d(p[e],p[e+1]), using compensated f32 sums. Lines are open; polygon rings close implicitly, including hole perimeters; points have no edges. d is Euclidean, spherical central-angle distance, or capped Vincenty inverse with Lambert reduced-latitude fallback, as selected by spatialContext. Area and centroid use separate model-specific kernels.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-geometry-measures-compiled:geometry-measures-features\" data-value=\"lengths\">lengths · output · lengths</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-geometry-measures-compiled:geometry-measures-features\" data-value=\"positions\">positions · input · positions</button><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"edges\">Feature edge ranges derived from offsets · input · unknown — wgsl featureOffsets not found in this record</span><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-geometry-measures-compiled:geometry-measures-features\" data-value=\"distance\">distance · intermediate · getEdgeLength</button><span class=\"lens-symbol-chip lens-symbol-chip--unbound\" data-value=\"edge\">edge · index · unbound — no binding declared</span></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>s3.geometry-measures</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{lengths}{L_f}=\\sum_{\\term{edge}{e}\\in\\term{edges}{E_f}}\\term{distance}{d}(\\term{positions}{p_e},\\term{positions}{p_{e+1}})</pre><p class=\"lens-ascii\">Length/perimeter component: L[f] = sum over feature edges e of d(p[e],p[e+1]), using compensated f32 sums. Lines are open; polygon rings close implicitly, including hole perimeters; points have no edges. d is Euclidean, spherical central-angle distance, or capped Vincenty inverse with Lambert reduced-latitude fallback, as selected by spatialContext. Area and centroid use separate model-specific kernels.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-geometry-measures-compiled:geometry-measures-features\" data-value=\"gpu-spatial-analysis-geometry-measures-compiled:geometry-measures-features\" data-symbol-id=\"lengths\">lengths · output · lengths</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-geometry-measures-compiled:geometry-measures-features\" data-value=\"gpu-spatial-analysis-geometry-measures-compiled:geometry-measures-features\" data-symbol-id=\"positions\">positions · input · positions</button><span class=\"lens-symbol-chip lens-symbol-chip--unknown\" data-value=\"edges\">Feature edge ranges derived from offsets · input · unknown — wgsl featureOffsets not found in this record</span><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-geometry-measures-compiled:geometry-measures-features\" data-value=\"gpu-spatial-analysis-geometry-measures-compiled:geometry-measures-features\" data-symbol-id=\"distance\">distance · intermediate · getEdgeLength</button><span class=\"lens-symbol-chip lens-symbol-chip--unbound\" data-value=\"edge\">edge · index · unbound — no binding declared</span></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -90,12 +90,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:24.624Z",
-    "runId": "run-a90aaed9",
+    "date": "2026-12-02T09:40:08.523Z",
+    "runId": "run-fc60fad7",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-a90aaed9",
+    "runId": "run-fc60fad7",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

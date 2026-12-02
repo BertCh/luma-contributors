@@ -9,6 +9,8 @@ import {
   getGPULineIntegralConvolutionParameterValues,
   getGPULineIntegralConvolutionUint32ParameterValues,
   GPULineIntegralConvolution,
+  GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH,
+  GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
@@ -21,14 +23,30 @@ const OUTPUT_SCALE = 2;
 export default defineOperationRun({
   parameters,
   caption: 'White noise smeared along the flow reveals eddies and saddles.',
-  // LIC produces a row-major image. March with y increasing toward its bottom edge.
-  createInputs: context => createWindField(context, 'raster'),
+  // The raster layer draws row zero at the top, matching the north-up output grid.
+  createInputs: context => createWindField(context, 'north-first'),
   build(builder, field, current) {
     const outputColumns = field.columns * OUTPUT_SCALE;
     const outputRows = field.rows * OUTPUT_SCALE;
     const velocities = builder.upload('velocities', 'float32x2', field.velocities);
-    const parameterBuffer = builder.allocate('parameters', 'float32', 12);
-    const wordBuffer = builder.allocate('words', 'uint32', 4);
+    const parameterBuffer = builder.allocate(
+      'parameters',
+      'float32',
+      GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH
+    );
+    const wordBuffer = builder.allocate(
+      'words',
+      'uint32',
+      GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH
+    );
+    const north = field.rows * field.cellSize;
+    const grid = makeGPURasterMetadata({
+      width: outputColumns,
+      height: outputRows,
+      origin: [0, north],
+      cellSize: field.cellSize / OUTPUT_SCALE,
+      rowDirection: 'south'
+    });
     const values = builder.allocate('values', 'float32', outputColumns * outputRows);
     const speeds = builder.allocate('speeds', 'float32', outputColumns * outputRows);
     builder.graph.add(
@@ -36,7 +54,7 @@ export default defineOperationRun({
         velocities: velocities.view,
         fieldWidth: field.columns,
         fieldHeight: field.rows,
-        grid: makeGPURasterMetadata({width: outputColumns, height: outputRows}),
+        grid,
         stepCount: Math.round(current.stepCount),
         parameters: parameterBuffer.view,
         uint32Parameters: wordBuffer.view,
@@ -47,15 +65,14 @@ export default defineOperationRun({
       outputs: {values, speeds},
       update: next => {
         const settings = {
-          fieldPlacement: {origin: [0, 0], cellSize: [field.cellSize, field.cellSize]} as const,
-          outputPlacement: {
-            origin: [0, 0],
-            cellSize: [field.cellSize / OUTPUT_SCALE, field.cellSize / OUTPUT_SCALE]
+          fieldPlacement: {
+            origin: [0, north],
+            cellSize: [field.cellSize, -field.cellSize]
           } as const,
           stepLength: next.stepLength,
           seed: Math.round(next.seed)
         };
-        parameterBuffer.write(getGPULineIntegralConvolutionParameterValues(settings));
+        parameterBuffer.write(getGPULineIntegralConvolutionParameterValues(settings, grid));
         wordBuffer.write(getGPULineIntegralConvolutionUint32ParameterValues(settings));
       }
     };

@@ -1172,7 +1172,7 @@ it('R3 raster validity is a value filter, not an assigned-row mask', () => {
     ) as GPUGroupStatistics;
     expect(group.props.mask).toBeUndefined();
     expect(group.props.keys).toBe(result.intermediates.zones);
-    expect(group.props.output.counts).toBe(result.outputs.rowCounts);
+    expect(group.props.output.rowCount).toBe(result.outputs.rowCounts);
   } finally {
     context.destroy();
   }

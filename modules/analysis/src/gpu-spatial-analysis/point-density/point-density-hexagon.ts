@@ -33,7 +33,9 @@ fn getPointDensityHexagonCell(x: f32, y: f32, originX: f32, originY: f32, radius
   }
   let axialQ = i32(roundedQ);
   let axialR = i32(roundedR);
-  return vec2<i32>(axialQ + (axialR - (axialR & 1)) / 2, axialR);
+  let column = axialQ + (axialR - (axialR & 1)) / 2;
+  // Rounding near the left edge can pick the negative column on an odd row.
+  return vec2<i32>(select(column, 0, column < 0 && x >= originX), axialR);
 }
 
 // Center of odd-r hexagon (column, row).
@@ -72,7 +74,7 @@ export function getGPUPointDensityHexagonCell(
   const row = roundedR + 0;
   // Odd-r conversion with floor division, matching the WGSL two's-complement expression.
   const column = roundedQ + Math.trunc((row - (row & 1)) / 2) + 0;
-  return [column, row];
+  return [column < 0 && x >= originX ? 0 : column, row];
 }
 
 /** Center of odd-r hexagon `(column, row)`. */

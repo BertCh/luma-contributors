@@ -18,6 +18,7 @@ import {
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 
@@ -70,11 +71,19 @@ export class GPUCubeLayoutTranspose implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUCubeLayoutTransposeProps;
+  readonly props: Readonly<GPUCubeLayoutTransposeProps>;
   /** Number of values in the cube. */
   readonly elementCount: number;
 
-  constructor(props: GPUCubeLayoutTransposeProps) {
+  constructor(inputProps: GPUCubeLayoutTransposeProps) {
+    const props = captureConstructionFields(inputProps, [
+      'id',
+      'values',
+      'from',
+      'cellCount',
+      'periodCount',
+      'output'
+    ]);
     this.id = props.id ?? 'cube-layout-transpose';
     this.props = props;
     const id = this.id;

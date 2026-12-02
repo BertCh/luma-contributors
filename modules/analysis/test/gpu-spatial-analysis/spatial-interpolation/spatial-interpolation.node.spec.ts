@@ -466,10 +466,10 @@ it('GPUKriging validates its props', () => {
       graph => ({
         output: {
           values: view(graph, 'float32', 12),
-          status: {uncertainCount: view(graph, 'uint32', 0)}
+          status: {unresolvedCount: view(graph, 'uint32', 0)}
         }
       }),
-      /uncertainCount must contain one uint32 row/
+      /unresolvedCount must contain one uint32 row/
     ],
     [
       graph => ({
@@ -512,7 +512,7 @@ it('GPUKriging schedules only requested nodes within eight storage bindings', ()
           crossValidationVariance: view(graph, 'float32', 10),
           status: {
             invalidCount: view(graph, 'uint32', 1),
-            uncertainCount: view(graph, 'uint32', 1)
+            unresolvedCount: view(graph, 'uint32', 1)
           }
         }
       })

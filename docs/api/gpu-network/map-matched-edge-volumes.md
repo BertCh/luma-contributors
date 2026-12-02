@@ -30,10 +30,12 @@ reads that list and its status:
   conditional on the retained match: another road can win, increasing some edge counts and
   decreasing others. Lower bounds apply only to omissions from an otherwise fixed traversal,
   such as list capacity or failed recovery after an exact match. This replaces `output.truncated`.
-  A requested `transitions.status.candidateOverflow` combines traversal loss with pair-table loss,
-  so it can be checked when the transition output is consumed separately. Allocate this nested
-  flag and the volume flag on separate physical buffers; their publication pass reads one while
-  writing the other.
+- `output.transitions.status.candidateOverflow` is required with transitions and must be a one-row
+  uint32 view. Each encoding writes 1 when traversal loss or pair-table loss occurred, and 0
+  otherwise. Forward it with the transition status when consuming the table separately.
+  The optional `output.transitions.status.pairOverflow` reports only pair-table loss.
+  Allocate the combined flag and the volume flag on separate physical buffers because the
+  publication pass reads one while writing the other.
 
 | Prop | Meaning |
 | --- | --- |

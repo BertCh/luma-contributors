@@ -41,7 +41,7 @@ it('reports improvement exhaustion without claiming convergence and decodes offs
   expect(decodeGPUMaxPRegionsEvidence(bytes.subarray(4))).toMatchObject({
     improvementEnabled: true,
     improvementConverged: false,
-    iterationLimit: true
+    iterationLimitReached: true
   });
   expect(() => decodeGPUMaxPRegionsEvidence(new Uint8Array(19))).toThrow(/whole/);
 });

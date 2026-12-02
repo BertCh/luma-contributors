@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 
 import type {
   GPUCommandGraph,
@@ -148,7 +149,7 @@ export type GPUPointCloudGroundOutput = {
   outputClassifications: GraphDataView<'uint32'> | GraphVectorView<'uint32'>;
   /**
    * Per-point bit set, zero when clean. Bit 1 (`GPU_POINT_CLOUD_GROUND_STATUS_UNSUPPORTED`): the
-   * point is outside the grid, not finite, or in a cell with no coverage. Bit 2
+   * point is outside the grid, not finite, or in a cell with no finite covered elevation. Bit 2
    * (`..._INCOMPLETE_WINDOW`): the final morphology window around the point's cell reached past the
    * covered cells. Bit 1 excludes bit 2. Bits above 2 are zero.
    */
@@ -162,7 +163,7 @@ type GPUPointCloudGroundSharedProps = {
   positions: GraphDataView<'float32x3'> | GraphVectorView<'float32x3'>;
   classifications: GraphDataView<'uint32'> | GraphVectorView<'uint32'>;
   grid: PointCloudRasterGrid;
-  /** Input minimum elevation per occupied cell, before classification. */
+  /** Input minimum elevation per occupied cell, before classification. Nonfinite cells are unsupported. */
   minimumSurface: GraphDataView<'float32'>;
   coverage: GraphDataView<'uint32'>;
   /** Strictly increasing square-window radii in cells, each 1–32. */
@@ -399,39 +400,48 @@ export class GPUPointCloudGround implements GPUCommandNodeProducer {
       body: 'writeGroundMask(index, 1u);'
     });
     for (const [iteration, radius] of radii.entries()) {
-      for (const operation of ['erode', 'dilate'] as const)
+      for (const operation of ['erode', 'dilate'] as const) {
+        const erode = operation === 'erode';
         nodes.push(
           ...getPointCloudRuntimeKernelNodes(graph, {
             id: `${this.id}-${operation}-${iteration}`,
             length: minimumSurface.length,
             runtimeWords: [radius],
-            inputs: {
-              surface: operation === 'erode' ? minimumSurface : erosion,
-              coverage,
-              ...(operation === 'dilate' ? {partial: erosionSupport} : {})
-            },
-            outputs:
-              operation === 'erode'
-                ? {result: erosion, support: erosionSupport}
-                : {result: opening, support},
+            inputs: erode
+              ? {surface: minimumSurface, coverage}
+              : {surface: erosion, erosionSupport},
+            outputs: erode
+              ? {result: erosion, support: erosionSupport}
+              : {result: opening, support},
+            declarations: erode ? IS_FINITE_VALUE_WGSL : undefined,
             body: `let column = i32(index % ${grid.width}u); let row = i32(index / ${grid.width}u);
 let radius = i32(readDispatchParameter(0u));
-var value = ${operation === 'erode' ? '' : '-'}3.402823e38; var count = 0u; var complete = true;
+var value = bitcast<f32>(${erode ? '0x7f7fffffu' : '0xff7fffffu'}); var count = 0u; var complete = true;
 for (var vertical = -radius; vertical <= radius; vertical++) {
   for (var horizontal = -radius; horizontal <= radius; horizontal++) {
     let otherColumn = column + horizontal; let otherRow = row + vertical;
     if (otherColumn < 0 || otherColumn >= ${grid.width} || otherRow < 0 || otherRow >= ${grid.height}) { continue; }
     let other = u32(otherRow) * ${grid.width}u + u32(otherColumn);
-    if (readCoverage(other) == 0u) { continue; }
-    ${operation === 'dilate' ? 'complete = complete && readPartial(other) == 0u;' : ''}
-    value = ${operation === 'erode' ? 'min' : 'max'}(value, readSurface(other)); count++;
+    ${
+      erode
+        ? `if (readCoverage(other) == 0u) { continue; }
+    let elevation = readSurface(other);
+    if (!isFiniteValue(elevation)) { continue; }`
+        : `let otherSupport = readErosionSupport(other);
+    if ((otherSupport & ${POINT_CLOUD_GROUND_UNSUPPORTED_CELL}u) != 0u) { continue; }
+    complete = complete && otherSupport == 0u;
+    let elevation = readSurface(other);`
+    }
+    value = ${erode ? 'min' : 'max'}(value, elevation); count++;
   }
 }
 let fullSupport = (2u * u32(radius) + 1u) * (2u * u32(radius) + 1u);
 writeResult(index, select(0.0, value, count > 0u));
-writeSupport(index, select(${GPU_POINT_CLOUD_GROUND_STATUS_INCOMPLETE_WINDOW}u, 0u, count == fullSupport && complete) | select(0u, ${POINT_CLOUD_GROUND_UNSUPPORTED_CELL}u, readCoverage(index) == 0u));`
+let unsupported = ${erode ? 'readCoverage(index) == 0u || !isFiniteValue(readSurface(index))' : `(readErosionSupport(index) & ${POINT_CLOUD_GROUND_UNSUPPORTED_CELL}u) != 0u`};
+writeSupport(index, select(${GPU_POINT_CLOUD_GROUND_STATUS_INCOMPLETE_WINDOW}u, 0u, count == fullSupport && complete) | select(0u, ${POINT_CLOUD_GROUND_UNSUPPORTED_CELL}u, unsupported));`
           })
         );
+      }
       const radiusIncrement = radius - (radii[iteration - 1] ?? 0);
       // Keep the literal dispatch words when supplied, even if the shader reads resident thresholds.
       const thresholdWords = thresholdSettings
@@ -458,9 +468,10 @@ writeSupport(index, select(${GPU_POINT_CLOUD_GROUND_STATUS_INCOMPLETE_WINDOW}u, 
             ...(gridParameters ? {gridParameters} : {})
           },
           outputs: {groundMask, status},
+          declarations: IS_FINITE_VALUE_WGSL,
           body: `let position = readPositions(index);
 ${getPointCloudCellSource(grid, 'position', Boolean(gridParameters))}
-let valid = inside && all(abs(position) <= vec3f(3.402823e38)) && (readSupport(cellIndex) & ${POINT_CLOUD_GROUND_UNSUPPORTED_CELL}u) == 0u;
+let valid = inside && isFiniteValue(position.x) && isFiniteValue(position.y) && isFiniteValue(position.z) && (readSupport(cellIndex) & ${POINT_CLOUD_GROUND_UNSUPPORTED_CELL}u) == 0u;
 let ground = valid && readGroundMask(index) != 0u && position.z - readOpening(cellIndex) <= ${parameters ? 'readParameters(readDispatchParameter(0u))' : gridParameters ? 'min(bitcast<f32>(readDispatchParameter(4u)), bitcast<f32>(readDispatchParameter(2u)) + bitcast<f32>(readDispatchParameter(3u)) * readGridParameters(3u) * f32(readDispatchParameter(5u)))' : 'bitcast<f32>(readDispatchParameter(1u))'};
 writeGroundMask(index, u32(ground));
 writeStatus(index, select(${GPU_POINT_CLOUD_GROUND_STATUS_UNSUPPORTED}u, readSupport(cellIndex) & ${GPU_POINT_CLOUD_GROUND_STATUS_INCOMPLETE_WINDOW}u, valid));`

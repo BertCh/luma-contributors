@@ -138,7 +138,7 @@ export class LocalCloudProvider extends Provider {
   override async getMapThumbnail(map: MapListItem): Promise<string | undefined> {
     return map.thumbnail;
   }
-  override async downloadMap(loadParams: {id: string}) {
+  override async downloadMap(loadParams: {id: string}): ReturnType<Provider['downloadMap']> {
     const {record, nativeConfig, datasets} = await this.service.loadMap(loadParams.id);
     this.lastMapId = record.id;
     // Resident data was restored by the bundle replay; only datasets the bundle explicitly supplies

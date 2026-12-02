@@ -65,16 +65,23 @@ Sphere only: healpix-geo's WGS84 mode applies an authalic latitude conversion th
 ## Aggregation: `GPUHealpixCellAggregation`
 
 Takes the keys of `GPUHealpixPointToCell` (with `order` and `scheme`), an optional `mask` (pass `validity`) and optional `values`, and writes the distinct cells in ascending key order with
-`counts` and optional `sums`, `minimums`, `maximums`, plus `status.count`, `requiredCount`, `overflow`, `invalidCount`. A stable lexicographic radix sort over only the key bits the order needs, a run-start inclusive scan and the
-sorted segment sums of the other aggregation contributors; no atomics, so sums are reproducible (row order within a cell).
+`rowCount` and optional `sum`, `minimum`, `maximum`. The writable status fields are `count`,
+`requiredCount`, `overflow` and `invalidCount`, each a one-row uint32 view. Construction rejects
+other writable fields, including `status.complete`.
+
+The lexicographic radix sort preserves source-row order within a cell. After a run-start inclusive
+scan, each cell uses 256 lanes to sum its float32 values. Lane `j` sums cell rows
+`j, j + 256, ...` in order, and the lane sums merge in a fixed binary tree with strides
+`128, 64, ..., 1`. For example, one cell with values `[16777216, 1, -16777216]` sums to `1`.
 
 Pass point-to-cell `output.validity` as the aggregation `mask`. For nested keys, invalid rows
 and real pixel zero both have key 0: without the mask both are grouped into pixel zero. For UNIQ
 keys, zero is impossible and is always excluded, even without a mask. `status.invalidCount`
-counts each excluded row once, including zero UNIQ keys, masked rows and non-finite values.
+counts each excluded row once, including zero UNIQ keys, masked-out rows and non-finite values.
+Each cell's `rowCount` includes the rows that remain after these exclusions.
 For example, one invalid row and one valid order-0 pixel zero produce keys `[0, 0]` (nested) or
-`[0, 4]` (UNIQ), with validity `[0, 1]`. Passing validity retains one cell with count 1 in either
-scheme; omitting it retains count 2 for nested and count 1 for UNIQ.
+`[0, 4]` (UNIQ), with validity `[0, 1]`. Passing validity retains one cell with `rowCount[0] = 1`
+in either scheme. Omitting it gives `rowCount[0] = 2` for nested and `rowCount[0] = 1` for UNIQ.
 Use `createHealpixDGGSJSONFromReadback` for aggregation export: request and read `count`,
 `requiredCount` and `overflow`, and pass them with the packed cell words. It refuses overflow
 and reports `requiredCount` so dropped cells cannot become ordinary missing data. It bounds-checks

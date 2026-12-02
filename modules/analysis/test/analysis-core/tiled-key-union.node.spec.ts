@@ -156,7 +156,7 @@ for (const family of ['cells', 'groups'] as const) {
                 family: 'quadbin',
                 resolution: 26,
                 scratchTileSize: 16,
-                output: {cells: output.keys, counts: output.counts, status}
+                output: {cells: output.keys, rowCount: output.counts, status}
               })
             : new GPUGroupStatistics({
                 keys: createTransientView(graph, 'input-keys', 'uint32', 49),
@@ -164,7 +164,7 @@ for (const family of ['cells', 'groups'] as const) {
                 scratchTileSize: 16,
                 output: {
                   keys: createTransientView(graph, 'group-keys', 'uint32', 4),
-                  counts: output.counts,
+                  rowCount: output.counts,
                   status
                 }
               });

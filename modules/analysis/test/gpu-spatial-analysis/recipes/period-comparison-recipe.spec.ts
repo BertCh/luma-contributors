@@ -40,6 +40,20 @@ it('addPeriodComparisonRecipe preserves a one-cell change at its selected sum sc
     const delta = fixture.output('delta', 'float32', 1);
     const count = fixture.output('count', 'uint32', 1);
     const overflow = fixture.output('overflow', 'uint32', 1);
+    const sumValues = fixture.output('after-sum-values', 'float32', 1);
+    const minimums = fixture.output('after-minimums', 'float32', 1);
+    const maximums = fixture.output('after-maximums', 'float32', 1);
+    const sharedValues = fixture.output('adjacent-period-values', 'float32', 2);
+    sharedValues.buffer.write(Float32Array.of(99, 2 ** -18));
+    const beforeSum = fixture.graph.createDataView(sharedValues.view.buffer, {
+      format: 'float32',
+      length: 1
+    });
+    const afterValues = fixture.graph.createDataView(sharedValues.view.buffer, {
+      format: 'float32',
+      length: 1,
+      byteOffset: Float32Array.BYTES_PER_ELEMENT
+    });
     addPeriodComparisonRecipe(fixture.graph, {
       family: 'quadbin',
       resolution: 0,
@@ -53,7 +67,11 @@ it('addPeriodComparisonRecipe preserves a one-cell change at its selected sum sc
       },
       after: {
         positions: fixture.input('after-positions', new Float32Array([0, 0]), 'float32x2', 1),
-        values: fixture.input('after-values', new Float32Array([2 ** -18]), 'float32', 1)
+        values: afterValues
+      },
+      scratch: {
+        before: {sum: beforeSum},
+        after: {sum: sumValues.view, minimum: minimums.view, maximum: maximums.view}
       },
       output: {
         comparison: {delta: delta.view, status: {count: count.view, overflow: overflow.view}}
@@ -77,6 +95,10 @@ it('addPeriodComparisonRecipe preserves a one-cell change at its selected sum sc
     expect(await fixture.readUint32(count, 1)).toEqual([1]);
     expect(await fixture.readUint32(overflow, 1)).toEqual([0]);
     expect(await fixture.readFloat32(delta, 1)).toEqual([2 ** -18]);
+    expect(await fixture.readFloat32(sharedValues, 2)).toEqual([0, 2 ** -18]);
+    for (const column of [sumValues, minimums, maximums]) {
+      expect(await fixture.readFloat32(column, 1)).toEqual([2 ** -18]);
+    }
   } finally {
     fixture.destroy();
   }
@@ -125,6 +147,7 @@ it('addPeriodComparisonRecipe aggregates two periods, compares them and colors t
     const zScore = fixture.output('z-score', 'float32', UNION_CAPACITY);
     const ratio = fixture.output('ratio', 'float32', UNION_CAPACITY);
     const percentChange = fixture.output('percent-change', 'float32', UNION_CAPACITY);
+    const mask = fixture.output('union-mask', 'uint32', UNION_CAPACITY);
     const count = fixture.output('union-count', 'uint32', 1);
     const overflow = fixture.output('union-overflow', 'uint32', 1);
     const breaks = fixture.output('breaks', 'float32', 6);
@@ -159,6 +182,7 @@ it('addPeriodComparisonRecipe aggregates two periods, compares them and colors t
           zScore: zScore.view,
           ratio: ratio.view,
           percentChange: percentChange.view,
+          mask: mask.view,
           status: {count: count.view, overflow: overflow.view}
         },
         breaks: breaks.view,
@@ -193,6 +217,9 @@ it('addPeriodComparisonRecipe aggregates two periods, compares them and colors t
     expect((await fixture.readUint32(overflow, 1))[0]).toBe(0);
     const [unionCount] = await fixture.readUint32(count, 1);
     expect(unionCount).toBe(oracle.rows.length);
+    expect(await fixture.readUint32(mask, UNION_CAPACITY)).toEqual(
+      Array.from({length: UNION_CAPACITY}, (_, row) => Number(row < unionCount))
+    );
     const words = await fixture.readUint32(cells, 2 * UNION_CAPACITY);
     const gpuDelta = await fixture.readFloat32(delta, UNION_CAPACITY);
     const gpuZ = await fixture.readFloat32(zScore, UNION_CAPACITY);
@@ -279,13 +306,13 @@ it('period comparison turns input-generated sum saturation into the no-data colo
         values: fixture.input('after-values', Float32Array.of(2 ** 47), 'float32', 1)
       },
       scratch: {
-        mask: mask.view,
         before: {status: {sumOverflow: beforeFlag.view}},
         after: {status: {sumOverflow: afterFlag.view}}
       },
       output: {
         comparison: {
           delta: delta.view,
+          mask: mask.view,
           status: {count: count.view, sumOverflow: comparisonFlag.view}
         },
         colors: colors.view

@@ -207,9 +207,8 @@ function certifyResidualDependency(
  *   mode threshold, Philox seed/probe order, sampling errors and approximation flag are retained.
  *   P-values use the public float64 chi-square survival helper, including its stopping rule.
  * - Stationarity is checked from unrounded float64 residuals with a binary64 spacing allowance.
- *   A finite rejected iterate is published with status 3 and converged 0; the GPU clears its table
- *   and summary in this branch, retaining only residuals. A zero-RSS pole has no finite maximizer
- *   and returns status 3 with NaN fit rows. S = 0 outside the bound and e1'e1 = 0 remain admissible.
+ *   A zero-RSS pole has no finite maximizer and returns status 3 with NaN fit rows.
+ *   S = 0 outside the bound and e1'e1 = 0 remain admissible.
  *   An exact integer rank certificate on the original float32 data distinguishes true poles
  *   from positive residual minima, even when the QR leaves a positive rounding residual.
  * - Non-finite data/eigenvalues/active weights return status 3 (too few rows takes precedence).
@@ -220,6 +219,8 @@ function certifyResidualDependency(
  *   The CPU still normalizes in float64 when its published infinityNorm rounds to infinity.
  *   The bundled GPU trace contributor uses the same exponent gate as standalone GPU traces
  *   when computing cubic and quartic Gram probe moments.
+ * - A rejected stationarity candidate returns status 3 and converged 0. Only the row count is
+ *   defined in the fit summary. The table is NaN, and the residuals and trace diagnostics survive.
  *
  * @throws If weights, predictors, response, eigenvalues or traceParameters arrays are inconsistent.
  */
@@ -446,8 +447,36 @@ export function computeSpatialLagMaximumLikelihoodOnCPU(
   if (!Number.isFinite(parameter))
     return fail(likelihood.GPU_SPATIAL_MAXIMUM_LIKELIHOOD_STATUS_NON_FINITE);
   const residuals = residualZero.map((value, row) => value - parameter * residualOne[row]);
+  result.residuals.set(residuals);
   const residualSquares = getCPUErrorDot(residuals, residuals);
   const sigmaSquared = residualSquares / rowCount;
+  const traceOne = eigenvalues
+    ? eigenvalues.reduce((sum, value) => sum + value / (1 - parameter * value), 0)
+    : likelihood.getSpatialMaximumLikelihoodTraceOne(
+        parameter,
+        traces,
+        1,
+        options.tailExtrapolation
+      );
+  const traceTwo = eigenvalues
+    ? eigenvalues.reduce((sum, value) => sum + (value / (1 - parameter * value)) ** 2, 0)
+    : likelihood.getSpatialMaximumLikelihoodTraceTwo(
+        parameter,
+        traces,
+        1,
+        options.tailExtrapolation
+      );
+  // Like the GPU finish pass, retain diagnostics and publish a fit only after certification.
+  if (!atBoundary) {
+    const laggedRatio = getCPUErrorDot(residuals, residualOne) / residualSquares;
+    const score = rowCount * laggedRatio - traceOne;
+    const curvature =
+      rowCount * (laggedSquares / residualSquares - 2 * laggedRatio ** 2) + traceTwo;
+    const allowance =
+      Math.sqrt(0.25 * curvature) + curvature * 4 * Number.EPSILON * Math.abs(parameter);
+    if (!(curvature > 0) || !(Math.abs(score) <= allowance))
+      return fail(likelihood.GPU_SPATIAL_MAXIMUM_LIKELIHOOD_STATUS_NON_FINITE);
+  }
   const centeredCoefficients = first.estimate.map(
     (value, column) => value - parameter * second.estimate[column]
   );
@@ -467,22 +496,6 @@ export function computeSpatialLagMaximumLikelihoodOnCPU(
   const weightedPrediction = multiply(spatialPrediction);
   const weightedMean = getCPUErrorMean(weightedPrediction);
   const centeredWeighted = weightedPrediction.map(value => value - weightedMean);
-  const traceOne = eigenvalues
-    ? eigenvalues.reduce((sum, value) => sum + value / (1 - parameter * value), 0)
-    : likelihood.getSpatialMaximumLikelihoodTraceOne(
-        parameter,
-        traces,
-        1,
-        options.tailExtrapolation
-      );
-  const traceTwo = eigenvalues
-    ? eigenvalues.reduce((sum, value) => sum + (value / (1 - parameter * value)) ** 2, 0)
-    : likelihood.getSpatialMaximumLikelihoodTraceTwo(
-        parameter,
-        traces,
-        1,
-        options.tailExtrapolation
-      );
   let traceThree = 0;
   for (let probe = 0; probe < probeCount; probe++) {
     const initial = getProbe(probe);
@@ -540,7 +553,6 @@ export function computeSpatialLagMaximumLikelihoodOnCPU(
       row * likelihood.GPU_SPATIAL_MAXIMUM_LIKELIHOOD_TABLE_STRIDE
     );
   });
-  result.residuals.set(residuals);
   const correlationSquared = (prediction: number[]) => {
     const mean = getCPUErrorMean(prediction);
     const centered = prediction.map(value => value - mean);
@@ -561,16 +573,7 @@ export function computeSpatialLagMaximumLikelihoodOnCPU(
   const predictionVariance = getCPUErrorDot(centeredPrediction, centeredPrediction);
   const conditioning = getCPUErrorConditioning(design, means);
   const logLikelihood = bestObjective - 0.5 * rowCount * (Math.log(2 * Math.PI) + 1);
-  const laggedRatio = getCPUErrorDot(residuals, residualOne) / residualSquares;
-  const score = rowCount * laggedRatio - traceOne;
-  const curvature = rowCount * (laggedSquares / residualSquares - 2 * laggedRatio ** 2) + traceTwo;
-  const stationary =
-    atBoundary ||
-    (curvature > 0 &&
-      Math.abs(score) <=
-        Math.sqrt(0.25 * curvature) + curvature * 4 * Number.EPSILON * Math.abs(parameter));
-  const converged = stationary && !atBoundary;
-  result.status[0] = stationary ? 0 : likelihood.GPU_SPATIAL_MAXIMUM_LIKELIHOOD_STATUS_NON_FINITE;
+  const converged = !atBoundary;
   result.converged[0] = Number(converged);
   result.summary.set([
     rowCount,

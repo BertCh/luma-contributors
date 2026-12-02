@@ -40,7 +40,7 @@ describe('GPUValueCube validation', () => {
       cells: view(graph, 'uint32', 10),
       periods: view(graph, 'uint32', 10),
       values: view(graph, 'float32', 10),
-      output: {means: view(graph, 'float32', 12)},
+      output: {mean: view(graph, 'float32', 12)},
       ...overrides
     } as never);
 
@@ -49,9 +49,9 @@ describe('GPUValueCube validation', () => {
       const cube = create(graph, {
         mask: view(graph, 'uint32', 10),
         output: {
-          counts: view(graph, 'uint32', 12),
-          sums: view(graph, 'float32', 12),
-          means: view(graph, 'float32', 12),
+          validCount: view(graph, 'uint32', 12),
+          sum: view(graph, 'float32', 12),
+          mean: view(graph, 'float32', 12),
           status: {invalidCount: view(graph, 'uint32', 1)}
         }
       });
@@ -84,16 +84,16 @@ describe('GPUValueCube validation', () => {
     throws(graph => ({periods: view(graph, 'uint32', 9)}), /periods must have 10 rows/);
     throws(graph => ({values: view(graph, 'uint32', 10)}), /values/);
     throws(graph => ({mask: view(graph, 'uint32', 9)}), /mask must have 10 rows/);
-    throws(() => ({output: {}}), /output needs at least one of counts, sums and means/);
+    throws(() => ({output: {}}), /output needs at least one of validCount, sum and mean/);
     throws(
-      graph => ({output: {means: view(graph, 'float32', 11)}}),
-      /output.means must have 12 rows/
+      graph => ({output: {mean: view(graph, 'float32', 11)}}),
+      /output.mean must have 12 rows/
     );
-    throws(graph => ({output: {counts: view(graph, 'float32', 12)}}), /output.counts/);
+    throws(graph => ({output: {validCount: view(graph, 'float32', 12)}}), /output.validCount/);
     withGraph(graph => {
       const values = view(graph, 'float32', 10);
       expect(() =>
-        create(graph, {cellCount: 10, periodCount: 1, values, output: {means: values}})
+        create(graph, {cellCount: 10, periodCount: 1, values, output: {mean: values}})
       ).toThrow(/outputs must not share buffers with inputs/);
     });
   });
@@ -111,7 +111,7 @@ describe('GPUValueCube validation', () => {
             cells: view(graph, 'uint32', 4),
             periods: view(graph, 'uint32', 4),
             values: view(graph, 'float32', 4),
-            output: {counts: view(graph, 'uint32', bins)}
+            output: {validCount: view(graph, 'uint32', bins)}
           })
         );
       expect(() => add(maximum)).not.toThrow();
@@ -216,11 +216,11 @@ it('DPC-124 cube oracle keeps a finite populated-bin mean and an empty-bin NaN',
   );
   // mean([x,x]) = x. IEEE binary32(3e38) = 3.0000000054977558e38;
   // binary32(2*x) exceeds the largest finite value and rounds to Infinity.
-  expect(result.counts).toEqual([2, 0]);
-  expect(result.sums).toEqual([Infinity, 0]);
-  expect(Number.isFinite(result.means[0])).toBe(true);
-  expect(result.means).toEqual([3.0000000054977558e38, NaN]);
-  expect(Number.isNaN(result.means[1])).toBe(true);
+  expect(result.validCount).toEqual([2, 0]);
+  expect(result.sum).toEqual([Infinity, 0]);
+  expect(Number.isFinite(result.mean[0])).toBe(true);
+  expect(result.mean).toEqual([3.0000000054977558e38, NaN]);
+  expect(Number.isNaN(result.mean[1])).toBe(true);
 });
 
 it('S4 cube oracle rounds the exact rational mean directly to binary32', () => {
@@ -231,7 +231,7 @@ it('S4 cube oracle rounds the exact rational mean directly to binary32', () => {
     1,
     2
   );
-  expect(result.means).toEqual([0.5000000596046448, NaN]);
+  expect(result.mean).toEqual([0.5000000596046448, NaN]);
 });
 
 it('B5 composition bin means use the wide total before narrowing', async () => {
@@ -258,21 +258,21 @@ it('DPC-125 permits separately published slices but rejects logical and co-bound
       () =>
         new GPUValueCube({
           ...props,
-          output: {sums: slice('float32', 0), means: slice('float32', 4)}
+          output: {sum: slice('float32', 0), mean: slice('float32', 4)}
         })
     ).not.toThrow();
     expect(
       () =>
         new GPUValueCube({
           ...props,
-          output: {sums: slice('float32', 0), means: slice('float32', 0)}
+          output: {sum: slice('float32', 0), mean: slice('float32', 0)}
         })
     ).toThrow(/overlap/);
     expect(
       () =>
         new GPUValueCube({
           ...props,
-          output: {counts: slice('uint32', 0), means: slice('float32', 4)}
+          output: {validCount: slice('uint32', 0), mean: slice('float32', 4)}
         })
     ).toThrow(/overlap/);
   }));

@@ -233,7 +233,7 @@ const cases: {name: string; prepare: (fixture: Fixture) => PreparedContributor}[
         cellAreas: view('float32'),
         output: {
           totals: view('float32', 1),
-          means: view('float32', 1),
+          mean: view('float32', 1),
           coveredArea: view('float32', 1),
           validArea: view('float32', 1),
           validity: view('uint32', 1)

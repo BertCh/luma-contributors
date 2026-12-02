@@ -113,9 +113,9 @@ export const CELL_BINDINGS: readonly CatalogOperationBinding[] = (
               cellCapacity: capacity,
               output: {
                 cells: aggregateCells.view,
-                counts: counts.view,
+                rowCount: counts.view,
                 ...(numericValues
-                  ? {sums: sums.view, minimums: minimums.view, maximums: maximums.view}
+                  ? {sum: sums.view, minimum: minimums.view, maximum: maximums.view}
                   : {}),
                 status: {
                   count: count.view,

@@ -107,12 +107,12 @@ it('addStraightLineCatchmentsRecipe allocates cells to the nearest facility and 
         allocation: outputs.allocation.view,
         distances: outputs.distances.view,
         statistics: {
-          cellCounts: outputs.cellCounts.view,
-          valueCounts: outputs.valueCounts.view,
-          sums: outputs.sums.view,
-          means: outputs.means.view,
-          minimums: outputs.minimums.view,
-          maximums: outputs.maximums.view
+          cellCount: outputs.cellCounts.view,
+          validCount: outputs.valueCounts.view,
+          sum: outputs.sums.view,
+          mean: outputs.means.view,
+          minimum: outputs.minimums.view,
+          maximum: outputs.maximums.view
         }
       }
     });

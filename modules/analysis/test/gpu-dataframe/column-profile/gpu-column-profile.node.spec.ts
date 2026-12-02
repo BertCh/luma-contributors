@@ -6,6 +6,12 @@ import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {
+  createWGSLKernelNode,
+  getWGSLKernelBinding,
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
   getGPUColumnProfileParameterLength,
   getGPUColumnProfileParameterValues,
   GPU_COLUMN_PROFILE_STATISTIC,
@@ -25,6 +31,10 @@ import {
   getOracleBin,
   resolveOracleDomain
 } from './column-profile-oracle';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 
 let serial = 0;
 
@@ -453,4 +463,196 @@ it('review LUMA-102: a finite domain whose float32 span overflows still counts e
     topCategoryCount: 1
   });
   expect(Array.from(wide.histogram)).toEqual([2, 0, 2, 1]);
+});
+
+/** Runs the recorded lane fold, pairwise merge, record write and numeric publication arithmetic. */
+function runProfileMomentPairs(pairs: readonly (readonly [number, number])[], sameLane: boolean) {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const profile = new GPUColumnProfile({
+      id: 'moment-pairs',
+      columns: [{values: createTransientView(graph, 'column', 'float32', 257)}],
+      histogramBinCount: 2,
+      output: {
+        statistics: createTransientView(
+          graph,
+          'profile',
+          'float32',
+          GPU_COLUMN_PROFILE_STATISTIC_COUNT
+        )
+      }
+    });
+    profile.getCommandNodes(graph);
+    const tile = getWGSLKernelNodeRecord(graph, 'moment-pairs-column-0-moments-tile')!;
+    const finish = getWGSLKernelNodeRecord(graph, 'moment-pairs-column-0-finish')!;
+    // The interpreter cannot synchronize workgroup lanes. Run the same moment update and
+    // merge directly, retaining the production moment record and its publication code.
+    const declarations = tile.declarations!.split('var<workgroup> sharedMoments')[0];
+    const writeRecord = tile.body
+      .slice(tile.body.indexOf('partials[base] ='), tile.body.indexOf('let keyBase ='))
+      .replaceAll('partials', 'records');
+    const publish = finish.body.slice(
+      finish.body.indexOf('let recordBase ='),
+      finish.body.indexOf('let registerCountFloat =')
+    );
+    const pairView = createTransientView(graph, 'pairs', 'float32', pairs.length * 2);
+    const statistics = createTransientView(
+      graph,
+      'probe-statistics',
+      'float32',
+      pairs.length * GPU_COLUMN_PROFILE_STATISTIC_COUNT
+    );
+    const memory = createCPUGraphMemory();
+    memory.write(pairView, Float32Array.from(pairs.flat()));
+    const probe = createWGSLKernelNode(graph, {
+      id: 'run-moment-pairs',
+      operation: tile.operation,
+      bindings: [
+        getWGSLKernelBinding('pairs', pairView),
+        getWGSLKernelBinding('statistics', statistics, 'read_write')
+      ],
+      invocationCount: pairs.length,
+      declarations,
+      body: `let first = pairs[pairsOffset + 2u * index];
+  let second = pairs[pairsOffset + 2u * index + 1u];
+  let leftMoment = appendFiniteMoment(emptyMoments(), first);
+  let record = ${
+    sameLane
+      ? 'appendFiniteMoment(leftMoment, second)'
+      : 'mergeMoments(leftMoment, appendFiniteMoment(emptyMoments(), second))'
+  };
+  var records: array<u32, 8>;
+  var keys: array<u32, 4>;
+  let base = 0u;
+  let recordsOffset = 0u;
+  let keysOffset = 0u;
+  // Publish from one local moment record per invocation.
+  let column = 0u;
+  ${writeRecord}
+  ${publish.replace('statisticsOffset + column', `statisticsOffset + index`)}`
+    });
+    executeCommandNodesOnCPU([probe], memory);
+    const published = memory.readFloat32(statistics);
+    const statistic = GPU_COLUMN_PROFILE_STATISTIC;
+    return Float32Array.from(
+      pairs.flatMap((_, index) => {
+        const base = index * GPU_COLUMN_PROFILE_STATISTIC_COUNT;
+        return [
+          statistic.mean,
+          statistic.variance,
+          statistic.sampleVariance,
+          statistic.standardDeviation
+        ].map(field => published[base + field]);
+      })
+    );
+  } finally {
+    device.destroy();
+  }
+}
+
+it.each([false, true])('publishes extreme profile moments (same lane: %s)', sameLane => {
+  const sampleMagnitude = 2 ** 63;
+  const firstMagnitude = 3 * 2 ** 62;
+  const secondMagnitude = 2 ** 127;
+  const pairs = [
+    [-sampleMagnitude, sampleMagnitude],
+    [-firstMagnitude, firstMagnitude],
+    [-secondMagnitude, secondMagnitude],
+    [0, secondMagnitude],
+    [secondMagnitude, secondMagnitude]
+  ] as const;
+  expect(Array.from(runProfileMomentPairs(pairs, sameLane))).toEqual([
+    0,
+    sampleMagnitude ** 2,
+    2 * sampleMagnitude ** 2,
+    sampleMagnitude,
+    0,
+    firstMagnitude ** 2,
+    Infinity,
+    firstMagnitude,
+    0,
+    Infinity,
+    Infinity,
+    secondMagnitude,
+    secondMagnitude / 2,
+    Infinity,
+    Infinity,
+    secondMagnitude / 2,
+    secondMagnitude,
+    0,
+    0,
+    0
+  ]);
+});
+
+it.each([
+  false,
+  true
+])('retains a normal standard deviation when variance underflows (same lane: %s)', sameLane => {
+  const extent = 2 ** -80;
+  expect([
+    ...runProfileMomentPairs(
+      [
+        [-extent, extent],
+        [0, extent],
+        [extent, 0],
+        [extent, extent]
+      ],
+      sameLane
+    )
+  ]).toEqual([
+    0,
+    0,
+    0,
+    extent,
+    extent / 2,
+    0,
+    0,
+    extent / 2,
+    extent / 2,
+    0,
+    0,
+    extent / 2,
+    extent,
+    0,
+    0,
+    0
+  ]);
+});
+
+it.each([
+  false,
+  true
+])('preserves the previous ordinary profile moment words (same lane: %s)', sameLane => {
+  const pairs = Array.from(
+    {length: 65},
+    (_, index) =>
+      [
+        Math.fround(1e6 + (index - 32) * 0.77),
+        Math.fround(1e6 + ((index % 11) - 5) * 11.13)
+      ] as const
+  ).concat(
+    Array.from(
+      {length: 65},
+      (_, index) =>
+        [Math.fround((index - 32) * 0.013), Math.fround(((index % 11) - 5) * 0.17)] as const
+    )
+  );
+  const round = Math.fround;
+  const previous = Float32Array.from(
+    pairs.flatMap(([first, second]) => {
+      const delta = round(second - first);
+      const center = round(delta / 2);
+      const squares = sameLane
+        ? round(delta * round(delta - center))
+        : round(round(delta * delta) * 0.5);
+      const variance = round(squares / 2);
+      return [round(first + center), variance, squares, Math.sqrt(variance)];
+    })
+  );
+  expect(new Uint32Array(runProfileMomentPairs(pairs, sameLane).buffer)).toEqual(
+    new Uint32Array(previous.buffer)
+  );
 });

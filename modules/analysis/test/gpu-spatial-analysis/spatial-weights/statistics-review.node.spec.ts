@@ -85,7 +85,7 @@ for (const kind of [
           ? new GPUEmpiricalBayesRates({
               events: invalidFloat,
               populations: view('float32', 5),
-              output: {count: view('uint32', 1)}
+              output: {includedCount: view('uint32', 1)}
             })
           : kind === 'spatial-rates'
             ? new GPUSpatialEmpiricalBayesRates({
@@ -525,7 +525,7 @@ function createEmergingScene(sizes: number[] = [512, 512], invalidUsage = false)
       category: view('uint32', cells),
       hotSliceCount: view('uint32', cells),
       coldSliceCount: view('uint32', cells),
-      count: view('uint32', 1),
+      includedCount: view('uint32', 1),
       globalStatistics: view('float32', 4)
     }
   };

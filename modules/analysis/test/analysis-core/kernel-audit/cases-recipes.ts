@@ -509,7 +509,7 @@ export const RECIPES_CASES: KernelAuditCase[] = [
               candidateOverflow: view('uint32', 1, 'slice-candidate-overflow')
             }
           ],
-          output: {counts: view('uint32', 6, 'cube-counts')}
+          output: {validCount: view('uint32', 6, 'cube-counts')}
         });
       }
     })

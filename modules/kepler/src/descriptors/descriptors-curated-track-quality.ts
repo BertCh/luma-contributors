@@ -49,7 +49,7 @@ export const CURATED_TRACK_QUALITY_DESCRIPTOR: KeplerOperationDescriptor = {
   notes: [
     ...(trajectory.notes ?? []).slice(0, 4),
     'Track and time columns are explicit curated roles. Direct timed-line execution also accepts embedded times and feature IDs. Preparation rejects invalid observations and duplicate times before GPU execution.',
-    'Speed and gaps are compared strictly above the limits. Zero is a literal threshold. Step mode can flag both an outlier and the observation after it; point-centred mode applies the recipe adjacent-step rule.',
+    'Speed and gaps are compared strictly above the limits. Zero is a literal threshold. Point-centred mode (the default) applies the recipe adjacent-step rule; step mode can flag both an outlier and the observation after it.',
     'The map colors flagged observations, with unknown quality excluded. Inspect quality_flags for the independent speed and gap bits, step_speed in length/second and time_gap_seconds. First fixes have no elapsed step.',
     'Summary metrics describe all raw observations, including flagged ones. Flags are plausibility checks, not statistical significance. Turning angles and acceleration are not computed.'
   ]

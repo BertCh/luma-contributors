@@ -4,7 +4,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {GPURedcapSingleLinkage} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+import {GPUConstrainedSingleLinkageRegions} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {AnalysisRig} from '../catchment-accessibility/rig';
 import {requireTestDevice} from '../../utils/require-test-device';
 
@@ -26,7 +26,7 @@ it('writes labels, region count and convergence in one buffer across separate di
         ? rig.graph.createDataView(storage.buffer, {format: 'uint32', length: 1, byteOffset: 36})
         : rig.output('uint32', 1);
       rig.run(
-        new GPURedcapSingleLinkage({
+        new GPUConstrainedSingleLinkageRegions({
           values: rig.input(Float32Array.of(0, 1, 2, 3, 20, 21, 22, 23), 'float32'),
           weights: rig.weights({
             offsets: [0, 1, 3, 5, 7, 9, 11, 13, 14],

@@ -30,8 +30,22 @@ for (const multiscale of [false, true]) {
       {multiscale},
       {multiscale, straightLine: true, indexed: !multiscale && model.kernel === 'bisquare'},
       {multiscale, rescaled: true, indexed: !multiscale && model.kernel === 'bisquare'},
-      {multiscale, search: true}
+      {multiscale, search: true},
+      {multiscale, coordinateScale: 2 ** 65},
+      ...(!multiscale ? [{indexed: true, coordinateScale: 2 ** 65}] : []),
+      {multiscale, search: true, coordinateScale: 2 ** 65},
+      {multiscale, coordinateScale: 2 ** -85},
+      ...(!multiscale ? [{indexed: true, coordinateScale: 2 ** -85}] : []),
+      {multiscale, search: true, coordinateScale: 2 ** -85},
+      {
+        multiscale,
+        indexed: !multiscale,
+        centerSites: true,
+        coordinateScale: model.adaptive ? 2 ** 127 : 2 ** 65,
+        timeCoordinateScale: 2 ** 127
+      }
     ]) {
+      const optionCase = JSON.stringify(options);
       const graph: GPUCommandGraph = new GPUCommandGraph(device);
       const buffers = new Map<GraphBufferHandle, Buffer>();
       let serial = 0;
@@ -66,11 +80,12 @@ for (const multiscale of [false, true]) {
             view.format === 'uint32'
               ? await readUint32(buffer, view.length)
               : await readFloat32(buffer, view.length);
-          expect(actual.length).toBe(values.length);
+          expect(actual.length, `${name}.length for ${optionCase}`).toBe(values.length);
           values.forEach((value, index) => {
-            if (Number.isNaN(value)) expect(actual[index], `${name}[${index}]`).toBeNaN();
+            const label = `${name}[${index}] for ${optionCase}`;
+            if (Number.isNaN(value)) expect(actual[index], label).toBeNaN();
             else {
-              expect(Number.isFinite(actual[index]), `${name}[${index}]`).toBe(true);
+              expect(Number.isFinite(actual[index]), label).toBe(true);
               // Short f32 local reductions and summary statistics; SOC absolute error 1e-4.
               const tolerance = [
                 'localStatus',
@@ -81,9 +96,7 @@ for (const multiscale of [false, true]) {
               ].includes(name)
                 ? 0
                 : 1e-4;
-              expect(Math.abs(actual[index] - value), `${name}[${index}]`).toBeLessThanOrEqual(
-                tolerance
-              );
+              expect(Math.abs(actual[index] - value), label).toBeLessThanOrEqual(tolerance);
             }
           });
         }

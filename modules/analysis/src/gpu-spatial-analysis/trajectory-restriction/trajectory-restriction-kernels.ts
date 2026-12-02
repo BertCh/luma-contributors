@@ -18,7 +18,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {TIME_WORDS_WGSL} from '../../dataframe-analysis/time-window-filter/time-words';
 import {getEffectiveMaximumGapWGSL} from '../trajectory-analysis/trajectory-common';
-import type {GPUTrajectoryRestrictionResolvedProps} from './gpu-trajectory-restriction';
+import type {GPUTrajectoryRestrictionProps} from './gpu-trajectory-restriction';
 
 /** Word-mode time table: `[relative time, elapsed to the next row]` f32 pairs per row. @internal */
 export type RestrictionTimeTable = {
@@ -33,7 +33,7 @@ export type RestrictionTimeTable = {
  * exactly before the f32 conversion. @internal
  */
 export function getRestrictionTimeSource(
-  props: GPUTrajectoryRestrictionResolvedProps,
+  props: GPUTrajectoryRestrictionProps,
   timeTable?: RestrictionTimeTable
 ): {
   bindings: WGSLKernelBinding[];
@@ -42,7 +42,7 @@ export function getRestrictionTimeSource(
 } {
   if (!timeTable) {
     return {
-      bindings: [{name: 'times', view: props.times, type: 'f32', access: 'read'}],
+      bindings: [{name: 'times', view: props.timestamps, type: 'f32', access: 'read'}],
       source: `fn rowTime(row: u32) -> f32 { return times[timesOffset + row]; }
 fn rowElapsed(second: u32, first: u32) -> f32 { return times[timesOffset + second] - times[timesOffset + first]; }`,
       suffix: ''
@@ -65,7 +65,7 @@ fn rowElapsed(second: u32, first: u32) -> f32 { _ = second; return timeTable[tim
 export function createRestrictionWordTimeNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUTrajectoryRestrictionResolvedProps
+  props: GPUTrajectoryRestrictionProps
 ): {timeTable: RestrictionTimeTable; nodes: GPUCommandNode<Parameters>[]} {
   const rowCount = props.positions.length;
   const view = createTransientView(graph, `${id}-word-times`, 'float32', Math.max(2 * rowCount, 1));
@@ -74,12 +74,12 @@ export function createRestrictionWordTimeNodes<Parameters>(
       id: `${id}-word-times`,
       operation: 'GPUTrajectoryRestriction',
       variant: 'word-times',
-      invocationCount: props.offsets.length - 1,
+      invocationCount: props.trackOffsets.length - 1,
       workgroupSize: 32,
       bindings: [
-        {name: 'times', view: props.times, type: 'u32', access: 'read'},
+        {name: 'times', view: props.timestamps, type: 'u32', access: 'read'},
         {name: 'timeOrigin', view: props.timeOrigin as GraphDataView, type: 'u32', access: 'read'},
-        {name: 'offsets', view: props.offsets, type: 'u32', access: 'read'},
+        {name: 'offsets', view: props.trackOffsets, type: 'u32', access: 'read'},
         {name: 'timeTable', view, type: 'f32', access: 'read_write'}
       ],
       declarations: `const OBSERVATION_COUNT: u32 = ${rowCount}u;
@@ -100,7 +100,7 @@ for (var row = start; row < end; row++) {
 export function createTrajectoryRestrictionNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUTrajectoryRestrictionResolvedProps,
+  props: GPUTrajectoryRestrictionProps,
   timeTable?: RestrictionTimeTable
 ): GPUCommandNode<Parameters>[] {
   const rings = props.polygonRingVertexCounts ?? [];
@@ -155,12 +155,12 @@ export function createTrajectoryRestrictionNodes<Parameters>(
       id: `${id}-intervals`,
       operation: 'GPUTrajectoryRestriction',
       variant: `${vertexCount ? 'polygon-intervals' : 'rectangle-intervals'}${time.suffix}`,
-      invocationCount: props.offsets.length - 1,
+      invocationCount: props.trackOffsets.length - 1,
       workgroupSize: 32,
       bindings: [
         {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
         ...time.bindings,
-        {name: 'offsets', view: props.offsets, type: 'u32', access: 'read'},
+        {name: 'offsets', view: props.trackOffsets, type: 'u32', access: 'read'},
         {name: 'parameters', view: props.parameters, type: 'f32', access: 'read'},
         {name: 'intervals', view: props.output.intervals, type: 'f32', access: 'read_write'},
         {name: 'clipped', view: props.output.positions, type: 'f32', access: 'read_write'},

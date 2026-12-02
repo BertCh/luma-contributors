@@ -56,7 +56,7 @@ const STREET_COLUMN_FIELDS: readonly KeplerOperationFieldDescriptor[] = [
     label: 'Travel cost along the line',
     accepts: ['number', 'integer'],
     measurement: ['amount'],
-    required: {whenParameter: 'costMode', equals: ['property']}
+    required: {parameter: 'costMode', equals: ['property']}
   },
   {
     parameter: 'reverseCostProperty',
@@ -922,7 +922,7 @@ export const NETWORK_OPERATION_DESCRIPTORS: readonly KeplerOperationDescriptor[]
         STREET_COLUMN_FIELDS.map(field =>
           field.role === 'one-way'
             ? field
-            : {...field, required: {whenParameter: 'costMode', equals: ['property']}}
+            : {...field, required: {parameter: 'costMode', equals: ['property']}}
         )
       ),
       {name: 'points', kind: 'points', rowSemantics: ['events'], fields: []}

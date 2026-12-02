@@ -104,11 +104,11 @@ export function createCellRig(device: Device) {
     };
     const view: GPUCellTable = {
       cells: columns.cells.view,
-      counts: columns.counts.view,
-      sums: columns.sums.view,
-      sumValues: columns.sumValues.view,
-      minimums: columns.minimums.view,
-      maximums: columns.maximums.view,
+      rowCount: columns.counts.view,
+      fixedPointSum: columns.sums.view,
+      sum: columns.sumValues.view,
+      minimum: columns.minimums.view,
+      maximum: columns.maximums.view,
       status: {
         count: columns.count.view,
         requiredCount: columns.requiredCount.view,

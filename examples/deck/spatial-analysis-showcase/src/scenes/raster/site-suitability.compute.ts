@@ -381,7 +381,7 @@ export async function createSiteSuitability(
           minimum: f('minimum', statistics.minimum),
           maximum: f('maximum', statistics.maximum),
           range: f('range', statistics.range),
-          counts: view('count', statistics.count, 'uint32', cellCount)
+          validCount: view('count', statistics.count, 'uint32', cellCount)
         }
       })
     );
@@ -445,12 +445,12 @@ export async function createSiteSuitability(
           zoneCapacity: ZONE_CAPACITY,
           sumOrder,
           output: {
-            cellCounts: column('cell-counts', target.outputs.cellCounts, 'uint32'),
-            valueCounts: column('value-counts', target.outputs.valueCounts, 'uint32'),
-            sums: column('sums', target.outputs.sums, 'float32'),
-            means: column('means', target.outputs.means, 'float32'),
-            minimums: column('minimums', target.outputs.minimums, 'float32'),
-            maximums: column('maximums', target.outputs.maximums, 'float32'),
+            cellCount: column('cell-counts', target.outputs.cellCounts, 'uint32'),
+            validCount: column('value-counts', target.outputs.valueCounts, 'uint32'),
+            sum: column('sums', target.outputs.sums, 'float32'),
+            mean: column('means', target.outputs.means, 'float32'),
+            minimum: column('minimums', target.outputs.minimums, 'float32'),
+            maximum: column('maximums', target.outputs.maximums, 'float32'),
             status: {
               overflow: view(`${target.name}-overflow`, target.outputs.overflow, 'uint32', 1)
             }

@@ -541,11 +541,12 @@ graph.add(new GPUWeightedOverlay({
   output: {score, scoreRange}
 }));
 graph.add(new GPURasterCellStatistics({stack: normalizedStack, layerCount: 5, cellCount,
-  parameters: statisticsParameters, output: {mean, standardDeviation, minimum, maximum, range, counts}}));
+  parameters: statisticsParameters, output: {mean, standardDeviation, minimum, maximum, range, validCount}}));
 graph.add(new GPURasterSampling({grid, values: score, positions: sites, pointCount,
   parameters: samplingParameters, output: {values: siteScores}}));
 graph.add(new GPURasterZonalStatistics({grid, zones, values: scoreBand, zoneCapacity: 8,
-  sumOrder: '${state.zonalOrder}', output: {cellCounts, means, minimums, maximums, status: {overflow}}}));
+  sumOrder: '${state.zonalOrder}',   // eight-row zonal views, separate from the per-cell statistics above
+  output: {cellCount: zoneCellCounts, mean: zoneMeans, minimum: zoneMinimums, maximum: zoneMaximums, status: {overflow}}}));
 const compiled = await graph.compileAsync();  // once
 
 // per frame, no recompile

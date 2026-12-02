@@ -7,9 +7,9 @@ import {expect, it} from 'vitest';
 import {
   GPUEdgeBundling,
   getGPUEdgeBundlingParameterValues,
-  getGPUEdgeBundlingFixedPointExponent,
   type GPUEdgeBundlingProps
 } from '../../../src/gpu-network/edge-bundling/index';
+import {getGPUEdgeBundlingFixedPointExponent} from '../../../src/gpu-network/edge-bundling/gpu-edge-bundling';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 function createProps(

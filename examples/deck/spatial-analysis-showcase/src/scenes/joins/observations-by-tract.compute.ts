@@ -349,7 +349,7 @@ export async function createObservationsByTract(
     ) => importGraphBuffer(graph, name, buffer, format, featureCount);
     const usesValues = statistic !== 'count' && statistic !== 'density';
     const output: ConstructorParameters<typeof GPUZonalStatistics>[0]['output'] = {
-      counts: view('counts', zonalCounts, 'uint32'),
+      pointCount: view('counts', zonalCounts, 'uint32'),
       extent: importGraphBuffer(graph, 'extent', zonalExtent, 'float32', 2),
       extentStatistic: (statistic === 'count'
         ? 'count'
@@ -368,19 +368,19 @@ export async function createObservationsByTract(
     let statisticBuffer = zonalCounts;
     let statisticFormat: 'uint32' | 'float32' = 'uint32';
     if (statistic === 'sum') {
-      output.sums = view('sums', zonalSums, 'float32');
+      output.sum = view('sums', zonalSums, 'float32');
       statisticBuffer = zonalSums;
       statisticFormat = 'float32';
     } else if (statistic === 'mean') {
-      output.means = view('means', zonalMeans, 'float32');
+      output.mean = view('means', zonalMeans, 'float32');
       statisticBuffer = zonalMeans;
       statisticFormat = 'float32';
     } else if (statistic === 'minimum') {
-      output.minima = view('minima', zonalMinima, 'float32');
+      output.minimum = view('minima', zonalMinima, 'float32');
       statisticBuffer = zonalMinima;
       statisticFormat = 'float32';
     } else if (statistic === 'maximum') {
-      output.maxima = view('maxima', zonalMaxima, 'float32');
+      output.maximum = view('maxima', zonalMaxima, 'float32');
       statisticBuffer = zonalMaxima;
       statisticFormat = 'float32';
     } else if (statistic === 'density') {

@@ -71,7 +71,7 @@ for (const subject of ['envelope', 'periods', 'keys', 'cube'] as const) {
                   values: view('float32', 1),
                   cellCount: 1,
                   periodCount: 1,
-                  output: {counts: view('uint32', 1), status: {invalidCount: status}}
+                  output: {validCount: view('uint32', 1), status: {invalidCount: status}}
                 });
       const clear = contributor
         .getCommandNodes(graph)

@@ -79,7 +79,7 @@ it.each([
         zones,
         candidateCapacity: 8,
         trackEventCapacity: 4,
-        output: {table: {counts: zoneCounts.view, sumValues: zoneDwell.view}}
+        output: {table: {rowCount: zoneCounts.view, sum: zoneDwell.view}}
       });
     } else {
       addFleetDwellRecipe(fixture.graph, {
@@ -120,7 +120,7 @@ it.each([
               : {})
           },
           status: {joinOverflow: joinOverflow.view},
-          table: {counts: zoneCounts.view, sumValues: zoneDwell.view}
+          table: {rowCount: zoneCounts.view, sum: zoneDwell.view}
         },
         scratch: sharedOutput
           ? {
@@ -186,12 +186,12 @@ it('addFleetDwellRecipe joins stop centroids to zones and summarises dwell per z
       zones: fixture.output('stop-zones', 'uint32', stopCapacity),
       joinOverflow: fixture.output('join-overflow', 'uint32', 1),
       keys: fixture.output('zone-keys', 'uint32', 32),
-      counts: fixture.output('zone-counts', 'uint32', 32),
+      rowCount: fixture.output('zone-counts', 'uint32', 32),
       tableCount: fixture.output('zone-count', 'uint32', 1),
       tableOverflow: fixture.output('zone-overflow', 'uint32', 1),
-      sums: fixture.output('zone-sums', 'float32', 32),
-      means: fixture.output('zone-means', 'float32', 32),
-      maximums: fixture.output('zone-maximums', 'float32', 32)
+      sum: fixture.output('zone-sums', 'float32', 32),
+      mean: fixture.output('zone-means', 'float32', 32),
+      maximum: fixture.output('zone-maximums', 'float32', 32)
     };
     const recipe = addFleetDwellRecipe(fixture.graph, {
       trajectories: {
@@ -233,10 +233,10 @@ it('addFleetDwellRecipe joins stop centroids to zones and summarises dwell per z
         },
         table: {
           keys: outputs.keys.view,
-          counts: outputs.counts.view,
-          sumValues: outputs.sums.view,
-          means: outputs.means.view,
-          maximums: outputs.maximums.view,
+          rowCount: outputs.rowCount.view,
+          sum: outputs.sum.view,
+          mean: outputs.mean.view,
+          maximum: outputs.maximum.view,
           status: {count: outputs.tableCount.view, overflow: outputs.tableOverflow.view}
         },
         status: {joinOverflow: outputs.joinOverflow.view}
@@ -285,24 +285,24 @@ it('addFleetDwellRecipe joins stop centroids to zones and summarises dwell per z
     const [rows] = await fixture.readUint32(outputs.tableCount, 1);
     expect(rows).toBe(32);
     const keys = await fixture.readUint32(outputs.keys, rows);
-    const counts = await fixture.readUint32(outputs.counts, rows);
-    const sums = await fixture.readFloat32(outputs.sums, rows);
-    const means = await fixture.readFloat32(outputs.means, rows);
-    const maximums = await fixture.readFloat32(outputs.maximums, rows);
+    const zoneRowCount = await fixture.readUint32(outputs.rowCount, rows);
+    const sum = await fixture.readFloat32(outputs.sum, rows);
+    const mean = await fixture.readFloat32(outputs.mean, rows);
+    const maximum = await fixture.readFloat32(outputs.maximum, rows);
     expect((await fixture.readUint32(outputs.tableOverflow, 1))[0]).toBe(0);
     for (let key = 0; key < rows; key++) {
       const want = expected.get(key);
       expect(keys[key]).toBe(key);
       if (!want) {
-        expect(counts[key], `zone ${key} empty`).toBe(0);
-        expect(sums[key]).toBe(0);
-        expect(means[key]).toBeNaN();
+        expect(zoneRowCount[key], `zone ${key} empty`).toBe(0);
+        expect(sum[key]).toBe(0);
+        expect(mean[key]).toBeNaN();
         continue;
       }
-      expect(counts[key], `zone ${key} stops`).toBe(want.count);
-      expect(isClose(sums[key], want.sum, 1e-3, 1e-4), `zone ${key} sum`).toBe(true);
-      expect(isClose(means[key], want.sum / want.count, 1e-3, 1e-4), `zone ${key} mean`).toBe(true);
-      expect(maximums[key]).toBeCloseTo(want.max, 3);
+      expect(zoneRowCount[key], `zone ${key} stops`).toBe(want.count);
+      expect(isClose(sum[key], want.sum, 1e-3, 1e-4), `zone ${key} sum`).toBe(true);
+      expect(isClose(mean[key], want.sum / want.count, 1e-3, 1e-4), `zone ${key} mean`).toBe(true);
+      expect(maximum[key]).toBeCloseTo(want.max, 3);
     }
   } finally {
     fixture.destroy();
@@ -349,11 +349,11 @@ it('addFleetDwellZoneEventsRecipe rolls dwell per (track, zone) up per zone', as
       dwell: fixture.output('dwell', 'float32', cellCount),
       visits: fixture.output('visits', 'uint32', cellCount),
       keys: fixture.output('zone-keys', 'uint32', zoneCount),
-      counts: fixture.output('zone-counts', 'uint32', zoneCount),
+      rowCount: fixture.output('zone-counts', 'uint32', zoneCount),
       count: fixture.output('zone-count', 'uint32', 1),
-      sums: fixture.output('zone-sums', 'float32', zoneCount),
-      means: fixture.output('zone-means', 'float32', zoneCount),
-      maximums: fixture.output('zone-maximums', 'float32', zoneCount)
+      sum: fixture.output('zone-sums', 'float32', zoneCount),
+      mean: fixture.output('zone-means', 'float32', zoneCount),
+      maximum: fixture.output('zone-maximums', 'float32', zoneCount)
     };
     const recipe = addFleetDwellZoneEventsRecipe(fixture.graph, {
       trajectories: {
@@ -386,10 +386,10 @@ it('addFleetDwellZoneEventsRecipe rolls dwell per (track, zone) up per zone', as
         visitCounts: outputs.visits.view,
         table: {
           keys: outputs.keys.view,
-          counts: outputs.counts.view,
-          sumValues: outputs.sums.view,
-          means: outputs.means.view,
-          maximums: outputs.maximums.view,
+          rowCount: outputs.rowCount.view,
+          sum: outputs.sum.view,
+          mean: outputs.mean.view,
+          maximum: outputs.maximum.view,
           status: {count: outputs.count.view}
         }
       }
@@ -426,22 +426,22 @@ it('addFleetDwellZoneEventsRecipe rolls dwell per (track, zone) up per zone', as
     const [rows] = await fixture.readUint32(outputs.count, 1);
     expect(rows).toBe(zoneCount);
     const keys = await fixture.readUint32(outputs.keys, rows);
-    const counts = await fixture.readUint32(outputs.counts, rows);
-    const sums = await fixture.readFloat32(outputs.sums, rows);
-    const means = await fixture.readFloat32(outputs.means, rows);
-    const maximums = await fixture.readFloat32(outputs.maximums, rows);
+    const zoneRowCount = await fixture.readUint32(outputs.rowCount, rows);
+    const sum = await fixture.readFloat32(outputs.sum, rows);
+    const mean = await fixture.readFloat32(outputs.mean, rows);
+    const maximum = await fixture.readFloat32(outputs.maximum, rows);
     for (let zone = 0; zone < zoneCount; zone++) {
       const want = expected.get(zone);
       expect(keys[zone]).toBe(zone);
       if (!want) {
-        expect(counts[zone]).toBe(0);
-        expect(means[zone]).toBeNaN();
+        expect(zoneRowCount[zone]).toBe(0);
+        expect(mean[zone]).toBeNaN();
         continue;
       }
-      expect(counts[zone], `zone ${zone} tracks`).toBe(want.count);
-      expect(isClose(sums[zone], want.sum, 1e-1, 1e-3), `zone ${zone} sum`).toBe(true);
-      expect(isClose(means[zone], want.sum / want.count, 1e-1, 1e-3)).toBe(true);
-      expect(isClose(maximums[zone], want.max, 1e-2, 1e-3)).toBe(true);
+      expect(zoneRowCount[zone], `zone ${zone} tracks`).toBe(want.count);
+      expect(isClose(sum[zone], want.sum, 1e-1, 1e-3), `zone ${zone} sum`).toBe(true);
+      expect(isClose(mean[zone], want.sum / want.count, 1e-1, 1e-3)).toBe(true);
+      expect(isClose(maximum[zone], want.max, 1e-2, 1e-3)).toBe(true);
     }
   } finally {
     fixture.destroy();

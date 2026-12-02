@@ -159,6 +159,48 @@ it('validates declared contexts, capacities, rank, packed inputs and output owne
   ).toThrow(/positions.length \* neighborRank scratch/);
 });
 
+it('keeps the validated summary destination and every status alias after caller mutation', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    recordWGSLKernelNodes(graph);
+    const props = createProps(graph);
+    const backing = createTransientView(
+      graph,
+      'summary-backing',
+      'uint32',
+      GPU_ANALYSIS_SPACING_SUMMARY_LENGTH + 1
+    );
+    const summary = graph.createDataView(backing.buffer, {
+      format: 'uint32',
+      length: GPU_ANALYSIS_SPACING_SUMMARY_LENGTH,
+      byteOffset: 4
+    });
+    props.output.summary = summary;
+    const contributor = new GPUAnalysisSpacing(props);
+    props.output.summary = createTransientView(
+      graph,
+      'replacement-summary',
+      'uint32',
+      GPU_ANALYSIS_SPACING_SUMMARY_LENGTH
+    );
+    contributor.getCommandNodes(graph);
+    expect(contributor.output.summary).toBe(summary);
+    const offsets = {candidateOverflow: 27, overflow: 2, invalidCount: 1} as const;
+    for (const field of Object.keys(offsets) as (keyof typeof offsets)[]) {
+      const alias = contributor.output.status[field];
+      expect(alias.buffer).toBe(summary.buffer);
+      expect(alias.byteOffset).toBe(summary.byteOffset + offsets[field] * 4);
+    }
+    for (const stage of ['publish-summary', 'publish-curve']) {
+      const writer = getWGSLKernelNodeRecord(graph, `${contributor.id}-${stage}`);
+      expect(writer?.bindings.find(binding => binding.name === 'summary')?.view).toBe(summary);
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
 it('audits generated kernels, graph primitives and node budgets at small and million-row capacities', () => {
   for (const geographic of [false, true]) {
     const graph = new GPUCommandGraph(createNullWebGPUDevice());

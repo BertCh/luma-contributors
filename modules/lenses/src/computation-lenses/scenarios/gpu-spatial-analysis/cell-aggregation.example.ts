@@ -25,7 +25,7 @@ export async function runExample(
   const usage = Buffer.STORAGE | Buffer.COPY_SRC;
   const table = {
     cells: createTransientView(graph, 'cells', 'uint32x2', capacity, usage),
-    counts: createTransientView(graph, 'counts', 'uint32', capacity, usage),
+    rowCount: createTransientView(graph, 'counts', 'uint32', capacity, usage),
     status: {
       count: createTransientView(graph, 'cellCount', 'uint32', 1, usage),
       overflow: createTransientView(graph, 'overflow', 'uint32', 1, usage)
@@ -35,7 +35,7 @@ export async function runExample(
     new GPUCellAggregation({family: 'quadbin', resolution: 18, positions: places, output: table})
   );
   // Rows [0, status.count) are occupied cells in ascending key order; capacity bounds the table.
-  const {cells, counts} = table;
+  const {cells, rowCount} = table;
   // #endregion example
-  return {...table, cells, counts};
+  return {...table, cells, rowCount};
 }

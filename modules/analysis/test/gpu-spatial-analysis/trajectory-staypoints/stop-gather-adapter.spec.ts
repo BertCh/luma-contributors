@@ -91,7 +91,7 @@ it('gathers stop event times and live masks so spare capacity contributes no cel
       mask: live.view,
       output: {
         cells: cellKeys,
-        counts: cellCounts.view,
+        rowCount: cellCounts.view,
         status: {count: cellCount.view, overflow: harness.output('cell-overflow', 'uint32', 1).view}
       }
     })

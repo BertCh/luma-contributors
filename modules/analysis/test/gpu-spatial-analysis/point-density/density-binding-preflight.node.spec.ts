@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
+import {Kernel} from '@luma.gl/graph';
 import {
   createTransientView,
   GPUCommandGraph,
@@ -10,6 +11,8 @@ import {
   type GPUCommandNode
 } from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
+import {describeGPUCommandGraph} from '../../../src/computation-record/describe-command-graph';
+import {createDensityPointPass} from '../../../src/gpu-spatial-analysis/point-density/density-point-passes';
 import {GPUPointDensity} from '../../../src/gpu-spatial-analysis/point-density/gpu-point-density';
 import {GPUKernelDensity} from '../../../src/gpu-spatial-analysis/point-density/gpu-kernel-density';
 import {GPUAdaptiveBandwidthKernelDensity} from '../../../src/gpu-spatial-analysis/point-density/gpu-adaptive-bandwidth-kernel-density';
@@ -25,6 +28,131 @@ import {makeExtentGrid} from '../spatial-interpolation/extent-grid';
 
 const CONTRIBUTORS = ['point', 'kernel', 'adaptive', 'space-time', 'risk'] as const;
 type Contributor = (typeof CONTRIBUTORS)[number];
+
+function createCompilationDevice() {
+  const device = createNullWebGPUDevice();
+  Object.defineProperty(device, 'props', {
+    value: {...device.props, _cacheShaders: false, _cachePipelines: false}
+  });
+  Object.defineProperty(device, 'createComputePipeline', {
+    value: (props: {id?: string}) => ({id: props.id ?? '', hash: '', destroy: () => {}})
+  });
+  return device;
+}
+
+it('releases the dispatch buffer on each failed compile and after successful teardown', () => {
+  const device = createCompilationDevice();
+  const createBuffer = device.createBuffer.bind(device);
+  const dispatchBuffers: Buffer[] = [];
+  const destroyDispatch = vi.fn();
+  device.createBuffer = props => {
+    const buffer = createBuffer(props);
+    if (buffer.id === 'density-allocation-test-dispatch') {
+      const destroy = buffer.destroy.bind(buffer);
+      buffer.destroy = () => {
+        destroyDispatch(buffer);
+        destroy();
+      };
+      dispatchBuffers.push(buffer);
+    }
+    return buffer;
+  };
+  const createShader = vi.spyOn(device, 'createShader');
+  const shaderError = new Error('injected density shader failure');
+  const compile = () => {
+    const graph = new GPUCommandGraph(device);
+    graph.add(
+      createDensityPointPass(graph, {
+        id: 'density-allocation-test',
+        operation: 'GPUPointDensity',
+        bindings: [],
+        invocationCount: 1,
+        body: ''
+      })
+    );
+    return graph.compile();
+  };
+  try {
+    createShader.mockImplementationOnce(() => {
+      throw shaderError;
+    });
+    expect(compile).toThrow(shaderError);
+    expect(dispatchBuffers).toHaveLength(1);
+
+    createShader.mockImplementationOnce(() => {
+      throw shaderError;
+    });
+    expect(compile).toThrow(shaderError);
+    expect(dispatchBuffers).toHaveLength(2);
+
+    const compiled = compile();
+    try {
+      expect(dispatchBuffers).toHaveLength(3);
+      expect(destroyDispatch.mock.calls.flat()).toEqual(dispatchBuffers.slice(0, 2));
+    } finally {
+      compiled.destroy();
+    }
+    expect(destroyDispatch.mock.calls.flat()).toEqual(dispatchBuffers);
+
+    const destroyKernel = Kernel.prototype.destroy;
+    const teardownError = new Error('injected density kernel teardown failure');
+    const compiledWithTeardownFailure = compile();
+    const teardown = vi.spyOn(Kernel.prototype, 'destroy').mockImplementationOnce(function (
+      this: Kernel
+    ) {
+      destroyKernel.call(this);
+      throw teardownError;
+    });
+    try {
+      expect(() => compiledWithTeardownFailure.destroy()).toThrow(teardownError);
+      expect(dispatchBuffers).toHaveLength(4);
+      expect(destroyDispatch.mock.calls.flat()).toEqual(dispatchBuffers);
+    } finally {
+      teardown.mockRestore();
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('records the generated hexagon keys kernel in a compiled density graph', () => {
+  const device = createCompilationDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    graph.add(
+      new GPUPointDensity({
+        positions: createTransientView(graph, 'positions', 'float32x2', 1),
+        bounds: [0, 0, 1, 1],
+        binning: 'hexagon',
+        hexagonRadius: 1,
+        gridSize: [2, 2],
+        output: {values: createTransientView(graph, 'values', 'float32', 4)}
+      })
+    );
+    const compiled = graph.compile({kernelMetadata: 'source'});
+    try {
+      const {graph: described, sources} = describeGPUCommandGraph(compiled, {sourceText: true});
+      const keys = described.nodes.find(node => node.workload?.variant === 'hexagon-keys');
+      expect(keys).toMatchObject({
+        workgroupSize: [64, 1, 1],
+        declaredBindings: [
+          {name: 'positions', type: 'read-only-storage', group: 0, location: 0},
+          {name: 'keys', type: 'storage', group: 0, location: 1},
+          {name: 'densityDispatch', type: 'uniform', group: 0, location: 2}
+        ]
+      });
+      const source = sources.find(source => source.id === keys?.source);
+      expect(source?.text).toContain('var<uniform> densityDispatch: DensityDispatch;');
+      expect(source?.text).toContain(
+        'getPointDensityHexagonCell(x, y, minimumX, minimumY, radius)'
+      );
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
+});
 
 function createFixture(kind: Contributor, nestedScratch = false, rowCount = 8) {
   const device = createNullWebGPUDevice();

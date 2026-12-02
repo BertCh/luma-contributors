@@ -191,8 +191,8 @@ function buildCompare(
 ) {
   const table = (cells: number) => ({
     cells: view('uint32x2', cells),
-    counts: view('uint32', cells),
-    sums: view('uint32x2', cells),
+    rowCount: view('uint32', cells),
+    fixedPointSum: view('uint32x2', cells),
     status: {count: view('uint32', 1), overflow: view('uint32', 1)}
   });
   graph.add(
@@ -2746,15 +2746,15 @@ function zonalProps(
     areas: polygons ? undefined : view('float32', featureCount, 'areas'),
     sumOrder: options.sumOrder,
     output: {
-      counts: view('uint32', featureCount, 'counts'),
-      valueCounts: view('uint32', featureCount, 'value-counts'),
-      sums: view('float32', featureCount, 'sums'),
-      weightSums: view('float32', featureCount, 'weight-sums'),
-      means: view('float32', featureCount, 'means'),
-      minima: view('float32', featureCount, 'minima'),
-      maxima: view('float32', featureCount, 'maxima'),
-      variances: view('float32', featureCount, 'variances'),
-      standardDeviations: view('float32', featureCount, 'standard-deviations'),
+      pointCount: view('uint32', featureCount, 'counts'),
+      validCount: view('uint32', featureCount, 'value-counts'),
+      sum: view('float32', featureCount, 'sums'),
+      weightSum: view('float32', featureCount, 'weight-sums'),
+      mean: view('float32', featureCount, 'means'),
+      minimum: view('float32', featureCount, 'minima'),
+      maximum: view('float32', featureCount, 'maxima'),
+      variance: view('float32', featureCount, 'variances'),
+      standardDeviation: view('float32', featureCount, 'standard-deviations'),
       densities: view('float32', featureCount, 'densities'),
       weightedDensities: view('float32', featureCount, 'weighted-densities'),
       featureAreas: polygons ? view('float32', featureCount, 'feature-areas') : undefined,

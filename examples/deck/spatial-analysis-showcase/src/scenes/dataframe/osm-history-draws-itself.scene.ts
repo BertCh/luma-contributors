@@ -442,7 +442,7 @@ export default defineScene<OsmDrawsItselfOptions>({
   values: ones,
   parameters: bucketParameters.importToGraph(graph),
   cellCount, bucketCount: 80,
-  output: {counts, minimums, maximums, first, last, occupiedSlots}
+  output: {validCount: counts, minimum: minimums, maximum: maximums, first, last, occupiedSlots}
 });
 // per frame, no recompile
 bucketParameters.write(getGPUTemporalReductionParameterValues(0, ${state.bucket === 'year' ? '365.2425' : state.bucket === 'half' ? '182.62' : '91.31'}));

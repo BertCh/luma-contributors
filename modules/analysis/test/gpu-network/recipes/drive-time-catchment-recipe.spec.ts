@@ -88,11 +88,11 @@ it('addDriveTimeCatchmentRecipe bands demand by drive time to the nearest facili
       times: fixture.output('demand-times', 'float32', demandCount),
       bands: fixture.output('demand-bands', 'uint32', demandCount),
       keys: fixture.output('band-keys', 'uint32', 8),
-      counts: fixture.output('band-counts', 'uint32', 8),
+      rowCount: fixture.output('band-counts', 'uint32', 8),
       count: fixture.output('band-count', 'uint32', 1),
       overflow: fixture.output('band-overflow', 'uint32', 1),
-      sums: fixture.output('band-sums', 'float32', 8),
-      means: fixture.output('band-means', 'float32', 8),
+      sum: fixture.output('band-sums', 'float32', 8),
+      mean: fixture.output('band-means', 'float32', 8),
       triangles: fixture.output('triangles', 'float32x2', 3 * 4000),
       triangleBands: fixture.output('triangle-bands', 'uint32', 4000),
       triangleCount: fixture.output('triangle-count', 'uint32', 1),
@@ -118,13 +118,13 @@ it('addDriveTimeCatchmentRecipe bands demand by drive time to the nearest facili
         demandBands: outputs.bands.view,
         bands: {
           keys: outputs.keys.view,
-          counts: outputs.counts.view,
+          rowCount: outputs.rowCount.view,
           status: {
             count: outputs.count.view,
             overflow: outputs.overflow.view
           },
-          sumValues: outputs.sums.view,
-          means: outputs.means.view
+          sum: outputs.sum.view,
+          mean: outputs.mean.view
         }
       },
       isochrones: {
@@ -196,8 +196,8 @@ it('addDriveTimeCatchmentRecipe bands demand by drive time to the nearest facili
 
     const [bandCount] = await fixture.readUint32(outputs.count, 1);
     const keys = await fixture.readUint32(outputs.keys, bandCount);
-    const groupCounts = await fixture.readUint32(outputs.counts, bandCount);
-    const sums = await fixture.readFloat32(outputs.sums, bandCount);
+    const groupCounts = await fixture.readUint32(outputs.rowCount, bandCount);
+    const sum = await fixture.readFloat32(outputs.sum, bandCount);
     const expectedKeys = [...new Set(gpuBands.filter(band => band !== NONE))].sort((a, b) => a - b);
     expect(keys).toEqual(expectedKeys);
     for (const [index, key] of keys.entries()) {
@@ -205,7 +205,7 @@ it('addDriveTimeCatchmentRecipe bands demand by drive time to the nearest facili
       if (expected && !gpuBands.some((band, row) => band === key && times[row] !== times[row])) {
         // Rows near a break may sit on either side; only exact when none were skipped.
         expect(Math.abs(groupCounts[index] - expected.count)).toBeLessThanOrEqual(3);
-        expect(sums[index]).toBeGreaterThan(0);
+        expect(sum[index]).toBeGreaterThan(0);
       }
     }
     expect(groupCounts.reduce((total, value) => total + value, 0)).toBe(

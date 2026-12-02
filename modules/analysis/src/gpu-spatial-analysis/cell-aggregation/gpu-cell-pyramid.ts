@@ -183,7 +183,7 @@ export class GPUCellPyramid implements GPUCommandNodeProducer {
       id,
       Boolean(props.values) ||
         !output.levels.some(
-          table => table.sums || table.sumValues || table.minimums || table.maximums
+          table => table.fixedPointSum || table.sum || table.minimum || table.maximum
         ),
       'values is required for sums and extremes at every output level'
     );
@@ -215,10 +215,10 @@ export class GPUCellPyramid implements GPUCommandNodeProducer {
         hasValues: Boolean(props.values),
         includeLevelCounts: Boolean(output.levelCounts),
         levelColumns: output.levels.map(table => ({
-          sums: Boolean(table.sums),
-          sumValues: Boolean(table.sumValues),
-          minimums: Boolean(table.minimums),
-          maximums: Boolean(table.maximums),
+          fixedPointSum: Boolean(table.fixedPointSum),
+          sum: Boolean(table.sum),
+          minimum: Boolean(table.minimum),
+          maximum: Boolean(table.maximum),
           requiredCount: Boolean(table.status.requiredCount)
         }))
       },
@@ -226,7 +226,10 @@ export class GPUCellPyramid implements GPUCommandNodeProducer {
     );
   }
 
-  /** Row offset of each level's `cells` within its buffer, for {@link GPUCellLevelSelection}. */
+  /**
+   * Row offset of each level's `cells` within its buffer, for {@link GPUCellLevelSelection}.
+   * Each level's `cells.byteOffset` must be cell-row-aligned to use this getter.
+   */
   get levelFirstRows(): number[] {
     return this.props.output.levels.map(getCellTableFirstRow);
   }
@@ -358,10 +361,10 @@ export class GPUCellPyramid implements GPUCommandNodeProducer {
   /** Level tables with graph-transient sums and extremes where a coarser level needs them. */
   private getLevelTables<Parameters>(graph: GPUCommandGraph<Parameters>): GPUCellTable[] {
     const tables = this.props.output.levels.map(table => ({...table}));
-    let needsSums = false;
+    let needsFixedPointSum = false;
     let needsSumOverflow = false;
-    let needsMinimums = false;
-    let needsMaximums = false;
+    let needsMinimum = false;
+    let needsMaximum = false;
     for (let levelIndex = tables.length - 1; levelIndex >= 0; levelIndex--) {
       const table = tables[levelIndex];
       const capacity = table.cells.length;
@@ -372,19 +375,19 @@ export class GPUCellPyramid implements GPUCommandNodeProducer {
           sumOverflow: createTransientView(graph, `${prefix}-sum-overflow`, 'uint32', 1)
         };
       }
-      if (needsSums && !table.sums) {
-        table.sums = createTransientView(graph, `${prefix}-sums`, 'uint32x2', capacity);
+      if (needsFixedPointSum && !table.fixedPointSum) {
+        table.fixedPointSum = createTransientView(graph, `${prefix}-sums`, 'uint32x2', capacity);
       }
-      if (needsMinimums && !table.minimums) {
-        table.minimums = createTransientView(graph, `${prefix}-minimums`, 'float32', capacity);
+      if (needsMinimum && !table.minimum) {
+        table.minimum = createTransientView(graph, `${prefix}-minimums`, 'float32', capacity);
       }
-      if (needsMaximums && !table.maximums) {
-        table.maximums = createTransientView(graph, `${prefix}-maximums`, 'float32', capacity);
+      if (needsMaximum && !table.maximum) {
+        table.maximum = createTransientView(graph, `${prefix}-maximums`, 'float32', capacity);
       }
       needsSumOverflow ||= Boolean(table.status.sumOverflow);
-      needsSums ||= Boolean(table.sums || table.sumValues);
-      needsMinimums ||= Boolean(table.minimums);
-      needsMaximums ||= Boolean(table.maximums);
+      needsFixedPointSum ||= Boolean(table.fixedPointSum || table.sum);
+      needsMinimum ||= Boolean(table.minimum);
+      needsMaximum ||= Boolean(table.maximum);
     }
     return tables;
   }

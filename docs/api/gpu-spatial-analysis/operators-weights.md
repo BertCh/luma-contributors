@@ -284,6 +284,14 @@ graph.add(new GPUContiguityWeights({
 ::lens{scenario=gpu-spatial-analysis.contiguity-weights rung=kernel caption="Inspect the key sort, pair emission and CSR compaction kernels with their retained WGSL bindings."}
 ::lens{scenario=gpu-spatial-analysis.contiguity-weights rung=graph caption="Trace the command graph from tract vertices to the CSR neighbour lists."}
 
+### `GPUFuzzyContiguity`
+
+The final CSR pass reads `output.offsets` from a separate physical buffer from
+`output.neighbors`, `output.weights`, `output.added` and optional `output.distances`.
+Those four writable views can share a buffer when their storage-binding byte ranges,
+including alignment prefixes, are disjoint. Construction checks these requirements.
+See [fuzzy contiguity inputs, outputs and limits](./coverage-statistics.md#fuzzy-contiguity-contract).
+
 ### `GPULatticeWeights`
 
 Connect the cells of a width by height grid to their rook or queen neighbours as binary CSR weights.
@@ -304,6 +312,8 @@ nondecreasing across a uint32 carry.
 values between encodings to update distances on the same compiled graph. Width, height,
 criterion, radius, capacities and optional views remain compile-time; changing the distance
 scale keeps the same neighbors and capacity status.
+The distance kernel scales extreme displacement components before squaring to avoid intermediate
+underflow and overflow, while retaining the original float32 arithmetic at ordinary scales.
 
 The capacity plan includes 8 bytes for uploaded numeric cell sizes when `output.distances` is
 present. Borrowed parameter views and configurations without distance output add no parameter
@@ -461,11 +471,21 @@ requested cause. Each submission overwrites each word with the OR of that cause 
 weights and every chunk. `overflow` describes final-edge loss; `candidateOverflow` describes
 intermediate loss. Either suppresses the entire lag. These words do not certify CSR validity or
 diagnose deliberately excluded coordinates and values.
+If a weights port supplies `status.requiredCount`, it must also supply a final
+`status.overflow` word covering the same slots. For example, a one-slot CSR with
+`requiredCount = 2` needs the producer's final overflow word so the lag can suppress the
+incomplete result. A chunk's count may be covered by its own final overflow word or by the
+outer port's aggregate final overflow word. `candidateOverflow` reports a separate cause
+and cannot cover a required count. Construction also rejects `converged`,
+`iterationLimitReached`, and `unresolvedCount` at either scope.
 `GPUSpatialLag` rejects supplied `weights.status.complete` certificates at outer or chunk scope,
 even when failure-polarity flags are also supplied. Its current loss gate is not completeness-aware.
 Do not strip a certificate to make construction succeed. Establish complete input with a
 completeness-aware upstream stage or on the host before constructing an appropriate lag input;
 retain the original diagnostics alongside the result.
+
+Construction captures the props, packed or chunked weights bindings, and output destinations.
+The contents of the captured GPU views, including loss words, can change between submissions.
 
 Average neighbouring values through row-standardised weights, turning a tract variable into its spatial lag.
 
@@ -488,8 +508,12 @@ shares of `GPUArealInterpolation` transfer values between zone systems. `values`
 
 Empty rows and rows whose included weights sum to zero produce zero in every normalized
 column. Out-of-range neighbors contribute to neither the weighted sum nor its normalization
-denominator. With chunked weights, masks and neighbor IDs remain global; a chunk boundary
-does not renumber either. Slots beyond each CSR's terminal offset are unused.
+denominator. Normalization uses the ordinary float32 reduction and division when the sums stay
+in range. If a sum overflows or tiny products leave a sum below the normal range, the reduction
+can retry with power-of-two scaling. Scaling is selected per weight sum and per value column so
+finite sums after cancellation retain their small contributions. With chunked weights, masks and
+neighbor IDs stay global across chunk boundaries. Slots beyond each CSR's terminal offset are
+unused.
 
 For an affine change of values `y' = a*y + b`, the raw lag becomes
 `a*lag + b*sum(included weights)`. The normalized lag becomes `a*lag + b` on rows with a
@@ -687,7 +711,6 @@ targets (mask, non-finite, outside the per-frame bounds) get empty boxes, so per
 never recompile. `'auto'` now uses exactly the grid graph, without allocating or building a BVH or
 computing an occupancy gate. All four measured 200k-point cases (clustered/uniform, kNN/radius)
 favored the grid; occupancy alone did not predict traversal cost. `'bvh'` remains opt-in.
-`GPU_NEIGHBOR_SEARCH_BVH_OCCUPANCY_THRESHOLD` is retained for compatibility but no longer used.
 `GPUNeighborSearch.getExecutionPlan(shape, device.limits)` exposes this actual route and numeric
 grid/list admission without allocating buffers. `GPUNeighborSearch.limits` and
 `GPU_NEIGHBOR_SEARCH_ROUTES` use the catalog route descriptor, including planner identity and
@@ -818,7 +841,8 @@ offsets; it must not alias an input). `operation` is one of:
   (intermediate capacity, default the output capacity). Writes the neighbors exactly `order` steps away
   by shortest path, excluding the diagonal, with weight 1; `cumulative` matches `lower_order=True`.
   Cost grows with the squared frontier degree per row, so it suits sparse contiguity and kNN weights.
-- `'selfWeight'` with `weights` and `selfWeight` (a number at least 0, or a per-row `float32` view).
+- `'selfWeight'` with `weights` and `selfWeight` (a nonnegative number that remains finite when
+  rounded to float32, or one packed `float32` view with one element per row).
   Inserts or replaces `w_ii` with distance 0. It relaxes the `w_ii = 0` invariant. `GPUSpatialLag`,
   `GPUSpatialWeightsTransform`, `GPUSpatialWeightsAlgebra` and `GPUSpatialWeightsSummary` accept it;
   `GPUGlobalSpatialStatistics`, the permutation tests and the local autocorrelation kernels ignore the
@@ -1245,6 +1269,9 @@ graph.add(new GPUChunkedSpatialWeightsTransform({operation: 'row', weights: chun
 Combine chunked CSR weights with row-local set algebra.
 
 Supports `union`, `intersection`, `difference`, `symmetric-difference`, `selfWeight` and `subgraph` of `GPUSpatialWeightsAlgebra`. One count, scan and emit pipeline runs per chunk and writes the matching chunk of a `GPUChunkedSpatialWeightsOutput`, so output rows do not depend on the chunking, there is no repacking, and overflow is reported per chunk. Binary operands and the output must be chunked identically. `higherOrder` and `block` are not chunked; use `GPUSpatialWeightsAlgebra`.
+
+`selfWeight` takes a nonnegative number that remains finite when rounded to float32 or one
+packed `float32` view spanning all rows in global row order.
 
 Requested distance outputs require distances on each corresponding input chunk. Binary operations
 always require left distances; union and symmetric difference also require right distances.

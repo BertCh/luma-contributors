@@ -42,6 +42,7 @@ import {
   createGTWRBandwidthSearchNodes,
   getGTWRBandwidthSearchNodeCount,
   getGTWRAdaptiveBandwidthWGSL,
+  getGTWRWeightWGSL,
   validateGTWRBandwidthSearch,
   type GPUGTWRBandwidthSearch
 } from './gtwr-bandwidth-search';
@@ -58,10 +59,7 @@ import {
 } from '../../analysis-core/contracts/temporal-context';
 import {createGTWRIndexedNodes, validateGTWRIndexedBindings} from './gtwr-indexed-nodes';
 import {getCholeskyWGSL} from './spatial-regression-solve';
-import {
-  getEquilibratedCholeskyWGSL,
-  getLocalKernelWeightWGSL
-} from './local-weighted-least-squares-wgsl';
+import {getEquilibratedCholeskyWGSL} from './local-weighted-least-squares-wgsl';
 import {
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS,
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_SUMMARY_LENGTH
@@ -756,10 +754,10 @@ ${IS_FINITE_VALUE_WGSL}
 ${GET_NAN_WGSL}
 ${getCholeskyWGSL(size, size)}
 ${getEquilibratedCholeskyWGSL(size)}
-${getLocalKernelWeightWGSL(props.gaussianCutoff ?? null)}
+${getGTWRWeightWGSL(props.gaussianCutoff ?? null)}
 ${props.adaptive ? getGTWRAdaptiveBandwidthWGSL(rows) : ''}`,
         body: `let timeScale = parameters[parametersOffset + 1u];
-  let bandwidth = ${props.adaptive ? 'getAdaptiveBandwidth(index, parameters[parametersOffset], timeScale)' : 'parameters[parametersOffset]'};
+  let bandwidth = ${props.adaptive ? 'getAdaptiveBandwidth(index, parameters[parametersOffset], timeScale)' : 'getGTWRFixedBandwidth(parameters[parametersOffset])'};
   let originX = points[pointsOffset + 3u * index];
   var code = ${STATUS.SINGULAR}u;
   var coefficient: array<f32, ${size}>;
@@ -772,7 +770,7 @@ ${props.adaptive ? getGTWRAdaptiveBandwidthWGSL(rows) : ''}`,
   var hat = getNaN();
   if (!isFiniteBits(originX)) {
     code = ${STATUS.EXCLUDED}u;
-  } else if (bandwidth > 0.0 && isFiniteBits(bandwidth) && timeScale >= 0.0 && isFiniteBits(timeScale)) {
+  } else if (isValidGTWRBandwidth(bandwidth) && timeScale >= 0.0 && isFiniteBits(timeScale)) {
     let originY = points[pointsOffset + 3u * index + 1u];
     let originTime = points[pointsOffset + 3u * index + 2u];
     let originBase = predictorsOffset + index * ${columns}u;
@@ -783,11 +781,10 @@ ${props.adaptive ? getGTWRAdaptiveBandwidthWGSL(rows) : ''}`,
     for (var row = 0u; row < ${rows}u; row++) {
       let rowX = points[pointsOffset + 3u * row];
       if (!isFiniteBits(rowX)) { continue; }
-      let deltaX = rowX - originX;
-      let deltaY = points[pointsOffset + 3u * row + 1u] - originY;
-      let deltaTime = points[pointsOffset + 3u * row + 2u] - originTime;
-      let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-      if (!(getLocalKernelWeight(distance, bandwidth, ${props.kernel === 'bisquare' ? 'true' : 'false'}) > 0.0)) { continue; }
+      let distance = getGTWRDistance(
+        vec3f(rowX, points[pointsOffset + 3u * row + 1u], points[pointsOffset + 3u * row + 2u]),
+        vec3f(originX, originY, originTime), timeScale);
+      if (!(getGTWRKernelWeight(distance, bandwidth, ${props.kernel === 'bisquare' ? 'true' : 'false'}) > 0.0)) { continue; }
       responseMinimum = min(responseMinimum, response[responseOffset + row]);
       responseMaximum = max(responseMaximum, response[responseOffset + row]);
     }
@@ -805,11 +802,10 @@ ${props.adaptive ? getGTWRAdaptiveBandwidthWGSL(rows) : ''}`,
     for (var row = 0u; row < ${rows}u; row++) {
       let rowX = points[pointsOffset + 3u * row];
       if (!isFiniteBits(rowX)) { continue; }
-      let deltaX = rowX - originX;
-      let deltaY = points[pointsOffset + 3u * row + 1u] - originY;
-      let deltaTime = points[pointsOffset + 3u * row + 2u] - originTime;
-      let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-      let weight = getLocalKernelWeight(distance, bandwidth, ${props.kernel === 'bisquare' ? 'true' : 'false'});
+      let distance = getGTWRDistance(
+        vec3f(rowX, points[pointsOffset + 3u * row + 1u], points[pointsOffset + 3u * row + 2u]),
+        vec3f(originX, originY, originTime), timeScale);
+      let weight = getGTWRKernelWeight(distance, bandwidth, ${props.kernel === 'bisquare' ? 'true' : 'false'});
       if (!(weight > 0.0)) { continue; }
       let rowBase = predictorsOffset + row * ${columns}u;
       for (var column = 0u; column < ${columns}u; column++) {
@@ -837,11 +833,10 @@ ${props.adaptive ? getGTWRAdaptiveBandwidthWGSL(rows) : ''}`,
         for (var row = 0u; row < ${rows}u; row++) {
           let rowX = points[pointsOffset + 3u * row];
           if (!isFiniteBits(rowX)) { continue; }
-          let deltaX = rowX - originX;
-          let deltaY = points[pointsOffset + 3u * row + 1u] - originY;
-          let deltaTime = points[pointsOffset + 3u * row + 2u] - originTime;
-          let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-          let weight = getLocalKernelWeight(distance, bandwidth, ${props.kernel === 'bisquare' ? 'true' : 'false'});
+          let distance = getGTWRDistance(
+            vec3f(rowX, points[pointsOffset + 3u * row + 1u], points[pointsOffset + 3u * row + 2u]),
+            vec3f(originX, originY, originTime), timeScale);
+          let weight = getGTWRKernelWeight(distance, bandwidth, ${props.kernel === 'bisquare' ? 'true' : 'false'});
           if (!(weight > 0.0)) { continue; }
           var predicted = b[0];
           for (var column = 0u; column < ${columns}u; column++) {

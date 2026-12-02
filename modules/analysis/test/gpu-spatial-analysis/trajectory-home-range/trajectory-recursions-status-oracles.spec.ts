@@ -241,3 +241,50 @@ for (const Operation of [GPUTrajectoryRecursionsOperation, CPUTrajectoryRecursio
     expect(Array.from(result['censored'])).toEqual([0, 0, 0, 1]);
   });
 }
+
+it('counts tangency and stationary residence in GPU recursion', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const scenario of [
+    {
+      positions: [0, 0, 0, 1, 8192, 1, -8192, 1],
+      times: [0, 1, 8193, 24577],
+      residence: 1,
+      revisits: 1,
+      passage: 1,
+      censored: 0
+    },
+    {positions: [0, 0, 0, 0], times: [0, 3], residence: 3, revisits: 0, passage: 3, censored: 1}
+  ]) {
+    const rowCount = scenario.times.length;
+    const operation = new GPUTrajectoryRecursionsOperation({
+      positions: 'positions',
+      timestamps: 'timestamps',
+      trackOffsets: 'offsets',
+      radii: 'radii',
+      rowCount,
+      radiusCount: 1,
+      timestampFormat: 'float32',
+      output: {
+        revisits: 'revisits',
+        residenceTimes: 'residence',
+        firstPassageTimes: 'passage',
+        firstPassageCensored: 'censored'
+      }
+    });
+    const result = await runOperationGraph(device, {
+      inputs: {
+        positions: {format: 'float32x2', values: Float32Array.from(scenario.positions)},
+        timestamps: {format: 'float32', values: Float32Array.from(scenario.times)},
+        offsets: {format: 'uint32', values: Uint32Array.of(0, rowCount)},
+        radii: {format: 'float32', values: Float32Array.of(1)}
+      },
+      operations: [operation],
+      outputs: ['revisits', 'residence', 'passage', 'censored']
+    });
+    expect(result['residence'][0]).toBe(scenario.residence);
+    expect(result['revisits'][0]).toBe(scenario.revisits);
+    expect(result['passage'][0]).toBe(scenario.passage);
+    expect(result['censored'][0]).toBe(scenario.censored);
+  }
+});

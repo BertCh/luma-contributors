@@ -83,7 +83,7 @@ test('kriging publishes separate prediction and variance cells with exact hits, 
       count: 3,
       nullCount: 1,
       interpolation: {width: 4, height: 1, validSourceCount: 2, cellCount: 4},
-      kriging: {invalidCount: 1, uncertainCount: 0, variance: {count: 3, nullCount: 1, minimum: 0}}
+      kriging: {invalidCount: 1, unresolvedCount: 0, variance: {count: 3, nullCount: 1, minimum: 0}}
     });
     const cells = await analysis.readInterpolationPage(0, 4);
     for (const cell of cells) {
@@ -131,7 +131,7 @@ test('kriging publishes separate prediction and variance cells with exact hits, 
       interpolation: {validSourceCount: 1},
       kriging: {
         invalidCount: 3,
-        uncertainCount: 0,
+        unresolvedCount: 0,
         variance: {count: 1, nullCount: 3, minimum: 0, maximum: 0}
       }
     });
@@ -158,7 +158,7 @@ test('kriging publishes separate prediction and variance cells with exact hits, 
     expect(analysis.summary).toMatchObject({
       count: 2,
       nullCount: 2,
-      kriging: {invalidCount: 1, uncertainCount: 1}
+      kriging: {invalidCount: 1, unresolvedCount: 1}
     });
     const uncertainCells = await analysis.readInterpolationPage(0, 4);
     for (const cellIndex of [0, 2])

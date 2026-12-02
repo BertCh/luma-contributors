@@ -7,6 +7,7 @@
 
 const f = Math.fround;
 const WORKGROUP_SIZE = 256;
+const MAXIMUM_WORKGROUPS = 256;
 
 /** One input table row: key, count, and exact fixed-point sum. */
 export type CompareInputCell = {key: bigint; count: number; sum: bigint};
@@ -60,22 +61,35 @@ export function convertInt64ToFloat32(value: bigint): number {
   return value < 0n ? -result : result;
 }
 
-/** Fixed-order f32 sum of `values`: strided partials per thread, then a binary tree. */
-export function sumFixedOrder(values: readonly number[]): number {
-  const partials = new Array<number>(WORKGROUP_SIZE).fill(0);
-  for (let thread = 0; thread < WORKGROUP_SIZE; thread++) {
-    let sum = 0;
-    for (let row = thread; row < values.length; row += WORKGROUP_SIZE) {
-      sum = f(sum + values[row]);
-    }
-    partials[thread] = sum;
-  }
-  for (let stride = WORKGROUP_SIZE / 2; stride > 0; stride = Math.floor(stride / 2)) {
-    for (let thread = 0; thread < stride; thread++) {
-      partials[thread] = f(partials[thread] + partials[thread + stride]);
+function reduceWorkgroup(lanes: Float32Array): number {
+  for (let stride = WORKGROUP_SIZE / 2; stride >= 1; stride /= 2) {
+    for (let lane = 0; lane < stride; lane++) {
+      lanes[lane] += lanes[lane + stride];
     }
   }
-  return partials[0];
+  return lanes[0];
+}
+
+/** Replays the capacity-sized dispatch and the binary tree within and across workgroups. */
+export function sumFixedOrder(values: readonly number[], capacity: number): number {
+  const groupCount = Math.min(
+    MAXIMUM_WORKGROUPS,
+    Math.max(1, Math.ceil(capacity / WORKGROUP_SIZE))
+  );
+  const rowStride = groupCount * WORKGROUP_SIZE;
+  const groupPartials = new Float32Array(WORKGROUP_SIZE);
+  const lanes = new Float32Array(WORKGROUP_SIZE);
+  for (let group = 0; group < groupCount; group++) {
+    for (let lane = 0; lane < WORKGROUP_SIZE; lane++) {
+      let sum = 0;
+      for (let row = group * WORKGROUP_SIZE + lane; row < values.length; row += rowStride) {
+        sum = f(sum + values[row]);
+      }
+      lanes[lane] = sum;
+    }
+    groupPartials[group] = reduceWorkgroup(lanes);
+  }
+  return reduceWorkgroup(groupPartials);
 }
 
 /** Outer-joins two ascending, distinct-key tables and derives the compare columns. */
@@ -127,28 +141,42 @@ export function compareCellTablesOnCPU(
   let deviation = 0;
   let normalizationScale = 1;
   if (options.zScore === 'standardized' && base.length > 0) {
-    const maximum = base.reduce((largest, row) => Math.max(largest, Math.abs(row.delta)), 0);
-    const exponent = maximum === 0 ? 0 : Math.floor(Math.log2(maximum)) + 1;
-    normalizationScale = 2 ** -exponent;
-    const count = base.length;
-    mean = f(sumFixedOrder(base.map(row => f(row.delta * normalizationScale))) / count);
-    const squares = base.map(row => {
-      const centered = f(f(row.delta * normalizationScale) - mean);
-      return f(centered * centered);
-    });
-    deviation = f(Math.sqrt(f(sumFixedOrder(squares) / count)));
+    if (!base.every(row => Number.isFinite(row.delta))) {
+      deviation = NaN;
+    } else if (!base.every(row => row.delta === base[0].delta)) {
+      const maximum = base.reduce((largest, row) => Math.max(largest, Math.abs(row.delta)), 0);
+      const exponent = maximum === 0 ? 0 : Math.floor(Math.log2(maximum)) + 1;
+      normalizationScale = 2 ** -exponent;
+      const count = base.length;
+      mean = f(
+        sumFixedOrder(
+          base.map(row => f(row.delta * normalizationScale)),
+          options.capacity
+        ) / f(count)
+      );
+      const squares = base.map(row => {
+        const centered = f(f(row.delta * normalizationScale) - mean);
+        return f(centered * centered);
+      });
+      deviation = f(Math.sqrt(f(sumFixedOrder(squares, options.capacity) / f(count))));
+    }
   }
   const rows: CompareRow[] = base.map(row => {
     let zScore: number;
     if (options.zScore === 'poisson') {
       const denominator = f(row.before + row.after);
       // Defined for a positive denominator, 0 when both values are 0, otherwise no value.
-      zScore =
-        denominator > 0
-          ? f(row.delta / f(Math.sqrt(denominator)))
-          : row.before === 0 && row.after === 0
-            ? 0
-            : NaN;
+      if (denominator === Infinity && Number.isFinite(row.before) && Number.isFinite(row.after)) {
+        const quarterDenominator = f((row.before + row.after) / 4);
+        zScore = f(row.delta / (2 * f(Math.sqrt(quarterDenominator))));
+      } else {
+        zScore =
+          denominator > 0
+            ? f(row.delta / f(Math.sqrt(denominator)))
+            : row.before === 0 && row.after === 0
+              ? 0
+              : NaN;
+      }
     } else {
       zScore = deviation === 0 ? 0 : f(f(f(row.delta * normalizationScale) - mean) / deviation);
     }

@@ -3,6 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {GPURankMarkov} from './gpu-rank-markov';
 
 /** Shared graph-value properties. All properties are compile-time; vector contents are per-frame. */
@@ -33,12 +37,26 @@ export type RankMarkovOperationProps = {
  * Homogeneity is unavailable: the contributor has one unconditional chain.
  */
 export class GPURankMarkovOperation extends GPUContributorOperation {
-  constructor(props: RankMarkovOperationProps) {
-    props = {
-      ...props,
-      output: {...props.output, status: props.output.status ? {...props.output.status} : undefined}
+  constructor(inputProps: RankMarkovOperationProps) {
+    const {output: inputOutput, ...props} = inputProps;
+    const {status, ...outputFields} = captureConstructionFields(inputOutput, [
+      'ranks',
+      'counts',
+      'probabilities',
+      'rowTotals',
+      'ignored',
+      'mobility',
+      'steadyStates',
+      'stateSparsity',
+      'status'
+    ]);
+    const id = props.id ?? 'rank-markov';
+    const output = {
+      ...outputFields,
+      status: status
+        ? captureWritableStatusFields(id, status, ['converged'], 'output.status', 'resource-names')
+        : undefined
     };
-    const output = props.output;
     const ports = {
       ranks: {
         value: output.ranks,
@@ -87,7 +105,7 @@ export class GPURankMarkovOperation extends GPUContributorOperation {
         : {})
     };
     super({
-      id: props.id ?? 'rank-markov',
+      id,
       inputs: {values: props.values, ...(props.mask !== undefined ? {mask: props.mask} : {})},
       outputs: ports,
       createContributor: getView =>

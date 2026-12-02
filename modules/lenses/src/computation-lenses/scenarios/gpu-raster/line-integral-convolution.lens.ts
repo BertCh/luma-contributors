@@ -52,7 +52,7 @@ export async function run(device: Device): Promise<LensScenarioResult> {
     origin: [west, south],
     rowDirection: 'north'
   });
-  // Wind in degrees per hour with row 0 at the southern edge, as the contributor expects.
+  // Wind in degrees per hour with row 0 at the southern edge, to match the signed source field placement.
   const velocities = new Float32Array(2 * field.width * field.height);
   for (let row = 0; row < field.height; row++) {
     const latitude = south + (row + 0.5) * fieldCell;

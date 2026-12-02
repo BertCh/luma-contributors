@@ -6,6 +6,10 @@ import {expect, it} from 'vitest';
 import {GPUCellAggregation} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-aggregation';
 import {GPUCellPyramid} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-pyramid';
 import {
+  GPUCellRollup,
+  type GPUCellRollupProps
+} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-rollup';
+import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources,
   getParsedKernelSources
@@ -19,8 +23,8 @@ function createScene() {
     createTransientView(graph, `round1-${serial++}`, format, length);
   const table = (flag: boolean) => ({
     cells: view('uint32x2', 4),
-    counts: view('uint32', 4),
-    sums: view('uint32x2', 4),
+    rowCount: view('uint32', 4),
+    fixedPointSum: view('uint32x2', 4),
     status: {
       count: view('uint32'),
       overflow: view('uint32'),
@@ -30,6 +34,55 @@ function createScene() {
   });
   return {device, graph, view, table};
 }
+
+it('rejects an unsupported rollup family from JavaScript configuration', () => {
+  const {device, table} = createScene();
+  try {
+    const family = JSON.parse('"s2"') as GPUCellRollupProps['family'];
+    expect(
+      () =>
+        new GPUCellRollup({
+          id: 'checked-rollup',
+          family,
+          sourceResolution: 0,
+          resolution: 0,
+          source: table(false),
+          output: table(false)
+        })
+    ).toThrow(/^checked-rollup family must be 'quadbin' or 'h3'/);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('keeps cell key layouts private while exposing the captured family and resolution', () => {
+  const {device, view, table} = createScene();
+  try {
+    const source = table(false);
+    const aggregation = new GPUCellAggregation({
+      family: 'h3',
+      resolution: 1,
+      cells: view('uint32x2'),
+      values: view('float32'),
+      output: source
+    });
+    const rollup = new GPUCellRollup({
+      family: 'h3',
+      sourceResolution: 1,
+      resolution: 0,
+      source,
+      output: table(false)
+    });
+    // @ts-expect-error The internal cell key layout is private.
+    expect(aggregation.layout).toBeUndefined();
+    // @ts-expect-error The internal cell key layout is private.
+    expect(rollup.layout).toBeUndefined();
+    expect(aggregation.props).toMatchObject({family: 'h3', resolution: 1});
+    expect(rollup.props).toMatchObject({family: 'h3', resolution: 0});
+  } finally {
+    device.destroy();
+  }
+});
 
 it('tiles retain full signed accumulators until final publication (B5)', () => {
   const {device, graph, view, table} = createScene();

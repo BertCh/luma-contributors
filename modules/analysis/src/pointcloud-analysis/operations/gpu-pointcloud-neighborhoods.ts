@@ -485,7 +485,7 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
     const workgroupSize = Math.min(128, 2 ** Math.floor(Math.log2(1024 / capacity)));
     let gridInputs: Record<string, GraphDataView<'uint32'>> = {};
     let querySetup = '';
-    let validQuery = 'all(abs(position) <= vec3f(3.402823e38))';
+    let validQuery = 'all((bitcast<vec3u>(position) & vec3u(0x7f800000u)) != vec3u(0x7f800000u))';
     let startCandidates = cooperative
       ? `for (var candidateRound = 0u; candidateRound < ${Math.ceil(positions.length / workgroupSize)}u; candidateRound++) {
     let candidate = candidateRound * ${workgroupSize}u + localInvocationIndex;
@@ -715,10 +715,7 @@ writeStatus(index, select(${GPU_NEIGHBORHOOD_STATUS_INVALID_QUERY}u, 0u, validQu
   }
 }
 
-/** Higher precision resolves overlapping float32 rounding-error intervals. Scaling by an exact power of two keeps
- * squared norms finite, including the maximum legal radius. Published integer fp64 arithmetic
- * prevents Metal reassociation from erasing the low words that decide membership and order.
- */
+/** Order overlapping float32 rounding-error intervals by exact squared norm, then by row ID. */
 function getPointCloudNeighborComparisonWGSL(): string {
   return `
 ${POINT_CLOUD_NORM_COMPARISON_WGSL}

@@ -13,6 +13,7 @@ import {validateRasterGrid} from '../../raster-analysis/raster-band-utils';
 import {GPU_SINKHORN_DIVERGENCE_DEFAULT_MAXIMUM_ITERATIONS} from './gpu-sinkhorn-divergence';
 import {GPU_SINKHORN_DIVERGENCE_PARAMETER_LENGTH} from './sinkhorn-divergence-parameters';
 import {
+  captureSinkhornOperationFields,
   GPUSinkhornDivergenceOperation,
   type SinkhornDivergenceOperationProps
 } from './gpu-sinkhorn-divergence-operation';
@@ -306,14 +307,10 @@ export function computeSinkhornDivergenceOnCPU(
 /** CPU twin with optional transport truncation and without GPU unroll/storage caps; retains the explicit solver budget. */
 export class CPUSinkhornDivergenceOperation extends GPUCPUOperation {
   constructor(props: SinkhornDivergenceOperationProps) {
-    const id = props.id ?? 'sinkhorn-divergence';
-    props = {
-      ...props,
-      grid: {...props.grid},
-      output: {...props.output, status: {...props.output.status}}
-    };
-    validateTransportOptions(id, props);
-    const operation = new GPUSinkhornDivergenceOperation(props);
+    const fields = captureSinkhornOperationFields(props);
+    const id = fields.id ?? 'sinkhorn-divergence';
+    validateTransportOptions(id, fields);
+    const operation = new GPUSinkhornDivergenceOperation(fields);
     super({
       id,
       inputs: operation.inputs,
@@ -328,7 +325,7 @@ export class CPUSinkhornDivergenceOperation extends GPUCPUOperation {
           getCPUOperationFloat32Rows(id, inputs, 'source'),
           getCPUOperationFloat32Rows(id, inputs, 'target'),
           getCPUOperationFloat32Rows(id, inputs, 'parameters'),
-          props
+          fields
         );
         return Object.fromEntries(
           Object.entries(operation.outputs).map(([port, output]) => [

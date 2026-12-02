@@ -3,7 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getCaptureMetadataIssues, isMatchingCaptureArray} from './capture-value-validation';
-import {getGPUComputationIdentityIssues} from './computation-identity-validation';
+import {snapshotCapture} from './capture-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {
+  getGPUComputationIdentityIssues,
+  GPU_COMPUTATION_ADAPTER_FIELDS
+} from './computation-identity-validation';
 import {
   GPU_COMPUTATION_RECORD_SCHEMA,
   GPU_COMPUTATION_METRICS_SCHEMA,
@@ -101,20 +106,26 @@ export function validateGPUComputationRecord(record: unknown): GPUComputationVal
     if (root['schema'] !== GPU_COMPUTATION_RECORD_SCHEMA)
       issue('schema', 'Unsupported record schema');
     strings(root, ['id', 'runId', 'createdAt'], '');
-    for (const identityIssue of getGPUComputationIdentityIssues({
-      parameters: root['parameters'],
-      choices: root['choices'],
-      seed: root['seed'],
-      adapter: root['adapter'],
-      datasetVersion: root['datasetVersion'],
-      implementationRevision: root['implementationRevision'],
-      dependencyRevision: root['dependencyRevision']
-    }))
+    const adapter = captureConstructionFields(
+      object(root['adapter'], 'adapter'),
+      GPU_COMPUTATION_ADAPTER_FIELDS
+    );
+    for (const identityIssue of getGPUComputationIdentityIssues(
+      {
+        parameters: root['parameters'],
+        choices: root['choices'],
+        seed: root['seed'],
+        datasetVersion: root['datasetVersion'],
+        implementationRevision: root['implementationRevision'],
+        dependencyRevision: root['dependencyRevision']
+      },
+      adapter
+    ))
       issue(identityIssue.path, identityIssue.message);
     for (const field of ['executionId', 'implementationRevision', 'dependencyRevision']) {
       if (root[field] !== undefined) strings(root, [field], '');
     }
-    strings(object(root['adapter'], 'adapter'), ['backend'], 'adapter');
+    strings(adapter, ['backend'], 'adapter');
     array(root['domains'], 'domains').forEach((domain, index) => {
       if (typeof domain !== 'string' || !domain)
         issue(`domains[${index}]`, 'Expected a domain string');
@@ -484,8 +495,9 @@ export function validateGPUComputationSidecars(
       );
     const captureIds = new Set<string>();
     for (const category of ['snapshots', 'stamps', 'replays'] as const) {
-      captures[category].forEach((capture, index) => {
+      captures[category].forEach((input, index) => {
         const path = `captures.${category}[${index}]`;
+        const capture = snapshotCapture(input);
         if (captureIds.has(capture.id)) issue(`${path}.id`, 'Duplicate capture id across sidecar');
         captureIds.add(capture.id);
         const graphs =

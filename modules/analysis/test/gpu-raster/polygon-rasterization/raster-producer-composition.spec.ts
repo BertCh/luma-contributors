@@ -103,8 +103,8 @@ it('RT-137 overflow suppresses join and zonal outputs and resets on the same gra
         }
       },
       output: {
-        cellCounts: cellCounts.view,
-        sums: cellSums.view,
+        cellCount: cellCounts.view,
+        sum: cellSums.view,
         status: {incomplete: zonalIncomplete.view}
       }
     })
@@ -144,7 +144,7 @@ it('RT-137 overflow suppresses join and zonal outputs and resets on the same gra
         format: 'float32',
         storage: {kind: 'buffer', values: cellValuesView}
       },
-      output: {cellCounts: zonalCountOnly.view, status: {incomplete: zonalCountOnlyIncomplete.view}}
+      output: {cellCount: zonalCountOnly.view, status: {incomplete: zonalCountOnlyIncomplete.view}}
     })
   );
   const atomicCounts = output('atomic-counts', 'uint32', 1);
@@ -164,8 +164,8 @@ it('RT-137 overflow suppresses join and zonal outputs and resets on the same gra
         storage: {kind: 'buffer', values: cellValuesView}
       },
       output: {
-        cellCounts: atomicCounts.view,
-        sums: atomicSums.view,
+        cellCount: atomicCounts.view,
+        sum: atomicSums.view,
         status: {incomplete: atomicIncomplete.view}
       }
     })

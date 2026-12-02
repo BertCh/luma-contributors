@@ -260,6 +260,35 @@ it('GPUTrajectoryResample validates and builds arc-length nodes', () => {
   ).toThrow(/requires elevations/);
 });
 
+it('GPUTrajectoryResample rejects an empty maximumGap view with backing storage', () => {
+  const graph = new GPUCommandGraph(createNullWebGPUDevice());
+  const gapStorage = createTransientView(graph, 'gap-storage', 'float32', 1);
+  const maximumGap = graph.createDataView(gapStorage.buffer, {format: 'float32', length: 0});
+  expect(() => new GPUTrajectoryResample(createResampleProps(graph, {maximumGap}))).toThrow(
+    /maximumGap.*at least one row/
+  );
+});
+
+it('GPUTrajectoryResample schedules the sample count validated at construction', () => {
+  const graph = new GPUCommandGraph(createNullWebGPUDevice());
+  const props = createResampleProps(graph);
+  const resample = new GPUTrajectoryResample(props);
+  props.sampleCount = 1;
+  const [samplesNode] = resample.getCommandNodes(graph);
+  expect(samplesNode.workload?.maximumInvocationCount).toBe(8);
+});
+
+it('GPUTrajectoryResample writes to the sample view validated at construction', () => {
+  const graph = new GPUCommandGraph(createNullWebGPUDevice());
+  const props = createResampleProps(graph);
+  const samples = props.output.samples;
+  const resample = new GPUTrajectoryResample(props);
+  props.output.samples = createTransientView(graph, 'replacement', 'float32x2', 8);
+  const [samplesNode] = resample.getCommandNodes(graph);
+  const destination = samplesNode.resources?.find(use => use.usage === 'storage-read-write');
+  expect(destination && 'buffer' in destination && destination.buffer).toBe(samples);
+});
+
 it('playhead oracle: exact sample times, duplicates, single points, empty tracks, outside range', () => {
   const tracks = packTracks(EDGE_CASE_TRACKS);
   const at = (playhead: number, maximumGap = 0) =>

@@ -36,9 +36,9 @@ type Scene = {
 };
 
 type Columns = {
-  counts: number[];
-  minimums: number[];
-  maximums: number[];
+  validCount: number[];
+  minimum: number[];
+  maximum: number[];
   first: number[];
   last: number[];
   occupiedCount: number;
@@ -87,9 +87,9 @@ function createFixture(device: Device, scene: Scene, sorted: boolean): Fixture {
     length: 4
   });
   const outputs = {
-    counts: output(slotCount),
-    minimums: output(slotCount),
-    maximums: output(slotCount),
+    validCount: output(slotCount),
+    minimum: output(slotCount),
+    maximum: output(slotCount),
     first: output(slotCount),
     last: output(slotCount),
     ids: output(slotCount),
@@ -118,9 +118,9 @@ function createFixture(device: Device, scene: Scene, sorted: boolean): Fixture {
       cellCount: scene.cellCount,
       bucketCount: scene.bucketCount,
       output: {
-        counts: importGraphBuffer(graph, 'o-counts', outputs.counts, 'uint32', slotCount),
-        minimums: importGraphBuffer(graph, 'o-min', outputs.minimums, 'float32', slotCount),
-        maximums: importGraphBuffer(graph, 'o-max', outputs.maximums, 'float32', slotCount),
+        validCount: importGraphBuffer(graph, 'o-counts', outputs.validCount, 'uint32', slotCount),
+        minimum: importGraphBuffer(graph, 'o-min', outputs.minimum, 'float32', slotCount),
+        maximum: importGraphBuffer(graph, 'o-max', outputs.maximum, 'float32', slotCount),
         first: importGraphBuffer(graph, 'o-first', outputs.first, 'float32', slotCount),
         last: importGraphBuffer(graph, 'o-last', outputs.last, 'float32', slotCount),
         occupiedSlots: {
@@ -149,10 +149,10 @@ function createFixture(device: Device, scene: Scene, sorted: boolean): Fixture {
       submitGraph(device, compiled, undefined);
       const [occupiedCount] = await readUint32(outputs.count, 1);
       return {
-        counts: await readUint32(outputs.counts, slotCount),
+        validCount: await readUint32(outputs.validCount, slotCount),
         // Bit patterns, so -0 and NaN compare exactly.
-        minimums: bits(await readFloat32(outputs.minimums, slotCount)),
-        maximums: bits(await readFloat32(outputs.maximums, slotCount)),
+        minimum: bits(await readFloat32(outputs.minimum, slotCount)),
+        maximum: bits(await readFloat32(outputs.maximum, slotCount)),
         first: bits(await readFloat32(outputs.first, slotCount)),
         last: bits(await readFloat32(outputs.last, slotCount)),
         occupiedCount,
@@ -354,13 +354,13 @@ it.each([
   try {
     const result = await fixture.run(0, 1e38);
     console.log('temporal large-width readback', {sorted, ...result});
-    expect(result.counts).toEqual([0, 0, 0, 1]);
+    expect(result.validCount).toEqual([0, 0, 0, 1]);
     expect(result.occupiedCount).toBe(1);
     expect(result.occupiedIds).toEqual([3]);
     expect(result.occupiedRequired).toBe(1);
     expect(result.occupiedOverflow).toBe(0);
     // This fixture reads numeric outputs as float32 bit patterns: 7 = 0x40e00000.
-    for (const values of [result.minimums, result.maximums, result.first, result.last]) {
+    for (const values of [result.minimum, result.maximum, result.first, result.last]) {
       expect(values[3]).toBe(0x40e00000);
     }
   } finally {

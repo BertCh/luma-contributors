@@ -32,8 +32,8 @@ async function runComparison(
   const props: TrajectoryKalmanOperationProps = {
     rowCount,
     positions: 'positions',
-    times: 'times',
-    offsets: 'offsets',
+    timestamps: 'timestamps',
+    trackOffsets: 'trackOffsets',
     parameters: 'parameters',
     timestampFormat: wordTime ? 'uint32x2' : 'float32',
     timeUnitsPerSecond: wordTime ? 1000 : undefined,
@@ -82,8 +82,8 @@ for (const covarianceMode of ['isotropic', 'full'] as const) {
           format: 'float32x2',
           values: Float32Array.from(testCase.positions, value => (value === null ? NaN : value))
         },
-        times: {format: 'float32', values: Float32Array.from(testCase.timestamps)},
-        offsets: {format: 'uint32', values: Uint32Array.from(testCase.trackOffsets)},
+        timestamps: {format: 'float32', values: Float32Array.from(testCase.timestamps)},
+        trackOffsets: {format: 'uint32', values: Uint32Array.from(testCase.trackOffsets)},
         parameters: {format: 'float32', values: Float32Array.from(testCase.parameters)}
       },
       covarianceMode,
@@ -101,8 +101,8 @@ for (const covarianceMode of ['isotropic', 'full'] as const) {
           format: 'float32x2',
           values: Float32Array.of(NaN, 0, 0, 0, NaN, NaN, 4, 0, 5, 0, 6, 0, 7, 0, 8, 0)
         },
-        times: {format: 'float32', values: Float32Array.of(0, 1, 2, 1, 4, 10, NaN, 11)},
-        offsets: {format: 'uint32', values: Uint32Array.of(0, 5, 8)},
+        timestamps: {format: 'float32', values: Float32Array.of(0, 1, 2, 1, 4, 10, NaN, 11)},
+        trackOffsets: {format: 'uint32', values: Uint32Array.of(0, 5, 8)},
         parameters: {
           format: 'float32',
           values:
@@ -120,8 +120,8 @@ for (const covarianceMode of ['isotropic', 'full'] as const) {
   it(`compares ${covarianceMode} singular smoothing and invalid parameters`, async () => {
     const inputs: Record<string, OperationGraphInput> = {
       positions: {format: 'float32x2', values: Float32Array.of(0, 2, 4, 0, 2, 4)},
-      times: {format: 'float32', values: Float32Array.of(0, 1, 2)},
-      offsets: {format: 'uint32', values: Uint32Array.of(0, 3)},
+      timestamps: {format: 'float32', values: Float32Array.of(0, 1, 2)},
+      trackOffsets: {format: 'uint32', values: Uint32Array.of(0, 3)},
       parameters: {
         format: 'float32',
         values:
@@ -154,8 +154,8 @@ it('compares the reviewed simultaneous-fix singular smoothing fallback', async (
   const rows = await runComparison(
     {
       positions: {format: 'float32x2', values: Float32Array.of(2, 4, 6, 8)},
-      times: {format: 'float32', values: Float32Array.of(0, 0)},
-      offsets: {format: 'uint32', values: Uint32Array.of(0, 2)},
+      timestamps: {format: 'float32', values: Float32Array.of(0, 0)},
+      trackOffsets: {format: 'uint32', values: Uint32Array.of(0, 2)},
       parameters: {format: 'float32', values: Float32Array.of(0, 0, 0, 2, 0, 2, 0, 0, 0, 0)}
     },
     'full',
@@ -195,8 +195,8 @@ it('compares Int64 time differences near the signed endpoint with millisecond sc
         format: 'float32x2',
         values: Float32Array.from(testCase.positions, value => (value === null ? NaN : value))
       },
-      times: {format: 'uint32x2', values: words},
-      offsets: {format: 'uint32', values: Uint32Array.from(testCase.trackOffsets)},
+      timestamps: {format: 'uint32x2', values: words},
+      trackOffsets: {format: 'uint32', values: Uint32Array.from(testCase.trackOffsets)},
       parameters: {format: 'float32', values: parameters}
     },
     'full',

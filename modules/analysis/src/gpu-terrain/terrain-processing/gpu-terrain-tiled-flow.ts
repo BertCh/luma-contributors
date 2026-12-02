@@ -5,7 +5,10 @@
 import {clamp} from '@math.gl/core/matrix';
 import type {Device} from '@luma.gl/core';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   type GPUCommandGraph,
   type GPUCommandNode,
@@ -84,7 +87,7 @@ export type GPUTerrainFlowTile = {
   streams: GraphDataView<'uint32'>;
   output: {
     accumulation: GraphDataView<'float32'>;
-    /** 0 halo/invalid, 1 resolved, 2 cycle, invalid dependency or exhausted budget. */
+    /** Per-cell resolution code. Zero marks halo or invalid cells, one marks resolved cells and two marks unresolved cells. */
     status: GraphDataView<'uint32'>;
     /** Global source cell of each stream chain. Branch receivers and confluences start new IDs; 0xffffffff for nonstreams/unresolved. */
     reachIds: GraphDataView<'uint32'>;
@@ -118,9 +121,11 @@ export type GPUTerrainTiledFlowProps = {
   output?: {
     /**
      * `invalidCount` counts invalid owned cells (state 0). `converged` is 1 when no owned cell
-     * remains unresolved (state 2). `iterationLimitReached` is 1 only when the solver exhausts
-     * maximumIterations before its no-progress stop. A stalled cycle can report both flags 0.
-     * An entirely invalid domain converges with its invalidCount.
+     * remains unresolved (state 2). `iterationLimitReached` is 1 only when cells remain unresolved
+     * and the resident solver exhausts maximumIterations before its no-progress stop.
+     * A stalled cycle can report both flags 0.
+     * An entirely invalid domain converges with its invalidCount. The tiled D8 route always
+     * writes 0 to `iterationLimitReached`. These three scalar destinations are the supported fields.
      */
     status: TerrainResolutionStatusPort;
   };
@@ -175,6 +180,15 @@ type GPUTerrainTiledFlowSnapshot = Readonly<
   }
 >;
 
+function snapshotTerrainTiledFlowStatus(id: string, status: TerrainResolutionStatusPort) {
+  validateRequirement(
+    id,
+    status != null && typeof status === 'object',
+    'output.status must be an object'
+  );
+  return captureWritableStatusFields(id, status, STATUS_FIELDS);
+}
+
 /**
  * Owned-cell GPU exchange into a resident global DAG, with atomic transport and pointer-jumped
  * reach identity. Accumulation is in runoff units: it is a transport sum, so no length or area
@@ -200,6 +214,10 @@ export class GPUTerrainTiledFlow implements GPUCommandNodeProducer {
   private readonly tiledPlan?: TerrainD8TilePlan;
   constructor(inputProps: GPUTerrainTiledFlowProps) {
     const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? 'terrain-tiled-flow';
+    const output = captured.output && {
+      status: snapshotTerrainTiledFlowStatus(this.id, captured.output.status)
+    };
     const props = {
       ...captured,
       grid: snapshotRasterGrid(captured.grid),
@@ -211,16 +229,9 @@ export class GPUTerrainTiledFlow implements GPUCommandNodeProducer {
           output: captureConstructionFields(tile.output, TILE_OUTPUT_FIELDS)
         };
       }),
-      ...(captured.output
-        ? {
-            output: {
-              status: captureConstructionFields(captured.output.status, STATUS_FIELDS)
-            }
-          }
-        : {})
+      ...(output && {output})
     };
     this.props = props;
-    this.id = props.id ?? 'terrain-tiled-flow';
     const count = validateRasterGrid(this.id, props.grid);
     if (props.execution === 'resident' || props.routing === 'branching') {
       validateCapacity(
@@ -259,6 +270,24 @@ export class GPUTerrainTiledFlow implements GPUCommandNodeProducer {
       props.maximumIterations ?? clamp(props.grid.width + props.grid.height, 128, 1024);
     validateRasterIterations(this.id, 'maximumIterations', maximumIterations);
     validateRequirement(this.id, props.tiles.length > 0, 'tiles must contain at least one tile');
+    for (const [tileIndex, tile] of props.tiles.entries()) {
+      for (const [port, view, expectedFormat] of [
+        ['flowDirections', tile.flowDirections, 'uint32'],
+        ['runoff', tile.runoff, 'float32'],
+        ['streams', tile.streams, 'uint32'],
+        ['fractions', tile.fractions, 'float32'],
+        ['output.accumulation', tile.output.accumulation, 'float32'],
+        ['output.status', tile.output.status, 'uint32'],
+        ['output.reachIds', tile.output.reachIds, 'uint32']
+      ] as const) {
+        if (port === 'fractions' && !view) continue;
+        validateRequirement(
+          this.id,
+          view?.format === expectedFormat,
+          `tiles[${tileIndex}].${port} must have format ${expectedFormat}`
+        );
+      }
+    }
     const executionPlan = this.getExecutionPlan(
       (props.tiles[0].streams.buffer.graph as GPUCommandGraph).device
     );
@@ -266,7 +295,7 @@ export class GPUTerrainTiledFlow implements GPUCommandNodeProducer {
     this.estimatedCommandNodeCount = executionPlan.estimatedCommandNodeCount;
     this.worstCaseCommandNodeCount = executionPlan.worstCaseCommandNodeCount;
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
-    validateTerrainStatusPorts(this.id, {...props.output?.status});
+    if (props.output) validateTerrainStatusPorts(this.id, props.output.status);
     let ownedCount = 0;
     const rectangles: number[][] = [];
     const inputs: GraphDataView[] = [],

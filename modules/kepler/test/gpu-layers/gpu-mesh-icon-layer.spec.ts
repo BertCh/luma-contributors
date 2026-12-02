@@ -207,6 +207,7 @@ function makeVector<Format extends 'float32x2' | 'float32x3' | 'float32' | 'uint
 ): GPUVector<Format> {
   return new GPUVector({
     type: 'data',
+    name: 'icon-attribute',
     format,
     ownsData: false,
     data: rows.map(

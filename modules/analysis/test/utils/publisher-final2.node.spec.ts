@@ -95,9 +95,9 @@ test.each([
             cellCount: 8,
             bucketCount: 1,
             output: {
-              counts: view('uint32', 8),
-              minimums: view('float32', 8),
-              maximums: view('float32', 8),
+              validCount: view('uint32', 8),
+              minimum: view('float32', 8),
+              maximum: view('float32', 8),
               first: view('float32', 8),
               last: view('float32', 8),
               occupiedSlots: compact

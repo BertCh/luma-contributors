@@ -13,6 +13,7 @@ import {GPUIsobands} from '../../../src/raster-analysis/isolines/gpu-isobands';
 import {getGPUIsobandsParameterValues} from '../../../src/raster-analysis/isolines/isobands-parameters';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {createCensusRasterHarness, expectCensusValues} from '../census-raster-oracle-utils';
+import {makeContourTestGrid} from './isolines-oracle';
 
 it('isoband square writes every zero diagnostic over poison', async () => {
   const device = await getWebGPUTestDevice('core');
@@ -34,8 +35,8 @@ it('isoband square writes every zero diagnostic over poison', async () => {
         'float32',
         Array.from(
           getGPUIsobandsParameterValues(
-            {breakCount: 1, firstBand: 1, lastBand: 1, extent: [0, 0, 2, 2]},
-            grid
+            {breakCount: 1, firstBand: 1, lastBand: 1},
+            makeContourTestGrid(grid, [0, 0, 2, 2])
           )
         )
       ),
@@ -145,8 +146,8 @@ for (const scene of [
           'float32',
           Array.from(
             getGPUIsobandsParameterValues(
-              {breakCount: 1, firstBand: 1, lastBand: 1, extent: [0, 0, 2, 2]},
-              grid
+              {breakCount: 1, firstBand: 1, lastBand: 1},
+              makeContourTestGrid(grid, [0, 0, 2, 2])
             )
           )
         ),
@@ -196,8 +197,8 @@ it('R6 a single retained square edge is open and cannot form a ring', async () =
         'float32',
         Array.from(
           getGPUIsobandsParameterValues(
-            {breakCount: 1, firstBand: 1, lastBand: 1, extent: [0, 0, 2, 2]},
-            grid
+            {breakCount: 1, firstBand: 1, lastBand: 1},
+            makeContourTestGrid(grid, [0, 0, 2, 2])
           )
         )
       ),
@@ -236,7 +237,10 @@ for (const scene of [
       affine: [1, 0, 0, 0, 1, 0] as const,
       pixelInterpretation: 'area' as const
     };
-    const parameters = getGPUIsolinesParameterValues({levelCount: 1, extent: [0, 0, 2, 3]}, grid);
+    const parameters = getGPUIsolinesParameterValues(
+      {levelCount: 1},
+      makeContourTestGrid(grid, [0, 0, 2, 3])
+    );
     const harness = createCensusRasterHarness(device);
     const result = await harness.run(
       new GPUIsolines({

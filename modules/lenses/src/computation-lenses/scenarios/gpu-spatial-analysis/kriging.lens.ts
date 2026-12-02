@@ -108,7 +108,7 @@ defineLensScenario({
                 meaning: 'ordinary kriging variance in mm²'
               },
               invalidCount: {view: result.invalidCount, role: 'output', keySpace: 'run'},
-              uncertainCount: {view: result.uncertainCount, role: 'output', keySpace: 'run'}
+              unresolvedCount: {view: result.unresolvedCount, role: 'output', keySpace: 'run'}
             };
           }
         });

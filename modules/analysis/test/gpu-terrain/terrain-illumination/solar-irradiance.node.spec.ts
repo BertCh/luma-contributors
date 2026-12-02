@@ -138,7 +138,7 @@ it('GPUSolarIrradiance validates props and schedules chunked nodes', () => {
     },
     {
       insolation: float('all-insolation'),
-      outputValidity: createTransientView(graph, 'all-validity', 'uint32', width * height)
+      validity: createTransientView(graph, 'all-validity', 'uint32', width * height)
     }
   );
   // Two accumulation nodes (8 storage bindings each) and one validity node.

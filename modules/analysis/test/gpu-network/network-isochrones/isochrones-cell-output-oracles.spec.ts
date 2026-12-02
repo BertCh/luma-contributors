@@ -72,7 +72,7 @@ for (const selection of selections) {
             ? {
                 table: {
                   cells: harness.output('tableCells', 'uint32x2', 2),
-                  counts: harness.output('tableCounts', 'uint32', 2),
+                  rowCount: harness.output('tableCounts', 'uint32', 2),
                   status: {
                     count: harness.output('tableCount', 'uint32', 1),
                     overflow: harness.output('tableOverflow', 'uint32', 1),
@@ -179,7 +179,7 @@ for (const optionalMetadata of [false, true]) {
           byFacility: true,
           table: {
             cells: harness.output('tableCells', 'uint32x2', 9),
-            counts: harness.output('tableCounts', 'uint32', 9),
+            rowCount: harness.output('tableCounts', 'uint32', 9),
             status: {
               count: harness.output('tableCount', 'uint32', 1),
               overflow: harness.output('tableOverflow', 'uint32', 1)
@@ -425,7 +425,7 @@ for (const cost of [-1, -0]) {
           cellFacilities: harness.output('facilities', 'uint32', 1),
           table: {
             cells: harness.output('tableCells', 'uint32x2', 1),
-            counts: harness.output('tableCounts', 'uint32', 1),
+            rowCount: harness.output('tableCounts', 'uint32', 1),
             status: {
               count: harness.output('tableCount', 'uint32', 1),
               overflow: harness.output('tableOverflow', 'uint32', 1)
@@ -485,7 +485,7 @@ for (const bottleneck of ['table', 'outline', 'ring'] as const) {
           resolution: 2,
           table: {
             cells: harness.output('tableCells', 'uint32x2', 1),
-            counts: harness.output('tableCounts', 'uint32', 1),
+            rowCount: harness.output('tableCounts', 'uint32', 1),
             status: {
               count: harness.output('tableCount', 'uint32', 1),
               requiredCount: harness.output('tableRequiredCount', 'uint32', 1),

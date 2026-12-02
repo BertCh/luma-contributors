@@ -18,6 +18,7 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {createGWRAuditScene} from './gwr-mathematical-audit-fixtures';
 import {createReadableGWRAuditBuffer} from './gwr-audit-buffer-test-utils';
+import {createGWRReviewHarness} from './gwr-review-test-utils';
 import {GWR_NONSTATIONARITY_AUDIT_CASES} from './gwr-nonstationarity-audit-fixtures';
 import {GWR_NONSTATIONARITY_UNDEFINED_CASES} from './gwr-nonstationarity-audit-fixtures';
 import {GWR_NONSTATIONARITY_PAIRED_CASE} from './gwr-nonstationarity-audit-fixtures';
@@ -230,6 +231,93 @@ it('counts every failed refit when the selected bandwidth is invalid', async () 
   // Eight included locations times five permutations = 40 failures; no spread can be defined.
   // The undefined null distribution must suppress inference as well as count failures.
   await runNonstationarityAudit(GWR_NONSTATIONARITY_AUDIT_CASES[0], false, true, true);
+});
+
+it.each([
+  {name: 'large estimates', scale: 2 ** 80, extremeObserved: false},
+  {name: 'tiny estimates', scale: 2 ** -80, extremeObserved: false},
+  {name: 'opposite-sign extrema', scale: 1, extremeObserved: true}
+])('publishes finite observed and permuted spreads with $name', async ({
+  scale,
+  extremeObserved
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = createGWRReviewHarness(device);
+  const fixture = GWR_NONSTATIONARITY_AUDIT_CASES[0];
+  const scene = createGWRAuditScene(fixture.transformed);
+  // WLS is linear in the response. The same scale applies to the independent spread oracle.
+  const observed = fixture.coefficients.map(value => value * scale);
+  if (extremeObserved) {
+    observed.fill(0);
+    observed[0] = 2 ** 127;
+    observed[3] = -(2 ** 127);
+  }
+  const permutationCount = 5;
+  const distribution = harness.port('float32', new Float32Array((permutationCount + 1) * 3));
+  const summary = harness.port('float32', new Float32Array(4));
+  const table = harness.port('float32', new Float32Array(18));
+  const contributor = new GPUGeographicallyWeightedRegressionNonstationarityTest({
+    positions: harness.port('float32x2', scene.positions),
+    predictors: harness.port('float32', scene.predictors),
+    predictorCount: 2,
+    mask: harness.port('uint32', scene.mask),
+    response: harness.port(
+      'float32',
+      scene.response.map(value => value * scale)
+    ),
+    coefficients: harness.port('float32', [...observed, NaN, NaN, NaN]),
+    bandwidthParameters: harness.port(
+      'float32',
+      getGPUGeographicallyWeightedRegressionParameterValues(
+        {kernel: 'gaussian', bandwidths: [3]},
+        1
+      )
+    ),
+    maximumBandwidthCount: 1,
+    selectedBandwidth: harness.port('float32', [0, 3]),
+    parameters: harness.port(
+      'uint32',
+      getGPUPermutationParameterValues({seed: 12345, permutationCount})
+    ),
+    maximumPermutations: permutationCount,
+    tileRowCount: 3,
+    indexGridSize: false,
+    output: {
+      table,
+      summary,
+      standardDeviations: distribution
+    }
+  });
+  try {
+    const compiled = harness.submit(contributor.getCommandNodes(harness.graph));
+    try {
+      expect(Array.from(await harness.read(summary))).toEqual(fixture.summary);
+      const spreads = await harness.read(distribution);
+      for (const [index, spread] of spreads.entries()) {
+        const observedSpread = index < 3;
+        const expected =
+          extremeObserved && observedSpread
+            ? index === 0
+              ? 2 ** 126
+              : 0
+            : fixture.standardDeviations[index];
+        expect(Number.isFinite(spread), `spread ${index}`).toBe(true);
+        // In the extreme-observed case the permuted refits can be far from the first observed
+        // estimate used as their anchor. These draws can have about 5e-3 relative error.
+        const tolerance = extremeObserved && !observedSpread ? 1e-2 : 1e-3;
+        expect(Math.abs(spread / scale - expected), `spread ${index}`).toBeLessThanOrEqual(
+          expected * tolerance
+        );
+      }
+      // The finish table keeps the bed78b077 arithmetic, which overflows or underflows at these
+      // scales (post-alpha row FIX-GWR-FINISH-SCALE); only the per-draw spreads are pinned here.
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    harness.destroy();
+  }
 });
 
 async function runNonstationarityAudit(

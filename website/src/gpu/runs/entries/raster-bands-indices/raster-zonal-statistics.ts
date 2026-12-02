@@ -27,21 +27,21 @@ import {
 } from './support/zones';
 
 const RANGES = {
-  means: [0, 1],
-  maximums: [0, 1],
-  minimums: [0, 1],
-  sums: [0, 40],
-  standardDeviations: [0, 0.25],
-  valueCounts: [0, 200]
+  mean: [0, 1],
+  maximum: [0, 1],
+  minimum: [0, 1],
+  sum: [0, 40],
+  standardDeviation: [0, 0.25],
+  validCount: [0, 200]
 } as const;
 
 const STATISTICS = [
-  'means',
-  'maximums',
-  'minimums',
-  'sums',
-  'standardDeviations',
-  'valueCounts'
+  'mean',
+  'maximum',
+  'minimum',
+  'sum',
+  'standardDeviation',
+  'validCount'
 ] as const;
 
 export default defineOperationRun({
@@ -56,12 +56,12 @@ export default defineOperationRun({
     const cellValues = builder.upload('values', 'float32', sampleField(inputs, columns, rows));
     const zoneCount = features.featureCount;
     const columnsOut = {
-      means: builder.allocate('means', 'float32', zoneCount),
-      maximums: builder.allocate('maximums', 'float32', zoneCount),
-      minimums: builder.allocate('minimums', 'float32', zoneCount),
-      sums: builder.allocate('sums', 'float32', zoneCount),
-      standardDeviations: builder.allocate('standard-deviations', 'float32', zoneCount),
-      valueCounts: builder.allocate('value-counts', 'uint32', zoneCount)
+      mean: builder.allocate('means', 'float32', zoneCount),
+      maximum: builder.allocate('maximums', 'float32', zoneCount),
+      minimum: builder.allocate('minimums', 'float32', zoneCount),
+      sum: builder.allocate('sums', 'float32', zoneCount),
+      standardDeviation: builder.allocate('standard-deviations', 'float32', zoneCount),
+      validCount: builder.allocate('value-counts', 'uint32', zoneCount)
     };
     builder.graph.add(
       new GPURasterZonalStatistics({
@@ -70,12 +70,12 @@ export default defineOperationRun({
         values: makeGPURasterBand(cellValues.view, zoneRaster.grid, {id: 'values'}),
         zoneCapacity: zoneCount,
         output: {
-          means: columnsOut.means.view,
-          maximums: columnsOut.maximums.view,
-          minimums: columnsOut.minimums.view,
-          sums: columnsOut.sums.view,
-          standardDeviations: columnsOut.standardDeviations.view,
-          valueCounts: columnsOut.valueCounts.view
+          mean: columnsOut.mean.view,
+          maximum: columnsOut.maximum.view,
+          minimum: columnsOut.minimum.view,
+          sum: columnsOut.sum.view,
+          standardDeviation: columnsOut.standardDeviation.view,
+          validCount: columnsOut.validCount.view
         }
       })
     );
@@ -112,9 +112,9 @@ export default defineOperationRun({
       const zones = peek(outputs.zones);
       if (tract < 0 || !zones) return {readout: 'outside the tracts'};
       outputs.hover.write(Uint32Array.from(zones, zone => (zone === tract ? 1 : 0)));
-      const counts = peek(outputs.valueCounts);
-      const means = peek(outputs.means);
-      const deviations = peek(outputs.standardDeviations);
+      const counts = peek(outputs.validCount);
+      const means = peek(outputs.mean);
+      const deviations = peek(outputs.standardDeviation);
       return {
         glyphs: [{shape: 'polyline', closed: true, points: getTractRing(inputs.features, tract)}],
         readout: `tract ${inputs.features.geoids[tract].slice(-6)} | ${counts?.[tract] ?? '-'} cells | mean ${means ? means[tract].toFixed(2) : '-'} | sd ${deviations ? deviations[tract].toFixed(2) : '-'}`

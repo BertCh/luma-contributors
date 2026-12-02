@@ -4,7 +4,10 @@
 
 import {getSumOverflowNodes} from './sum-overflow-nodes';
 import {FINITE_MEAN_WGSL} from './finite-mean-wgsl';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  isRootObjectPrototype
+} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createTransientView,
@@ -167,7 +170,12 @@ export type GPUKeyLookupProps = {
    * Requires output.status.complete; 0 means the lookup cannot certify genuine misses. */
   rightTable?: {
     keys: GraphDataView<'uint32'> | GraphDataView<'uint32x2'>;
-    status: {overflow: GraphDataView<'uint32'>; candidateOverflow?: GraphDataView<'uint32'>};
+    status: {
+      overflow: GraphDataView<'uint32'>;
+      candidateOverflow?: GraphDataView<'uint32'>;
+      /** Optional certificate from the right-table producer. Zero withholds lookup completeness. */
+      complete?: GraphDataView<'uint32'>;
+    };
   };
   /** Optional left mask; zero rows never match. */
   leftMask?: GraphDataView<'uint32'>;
@@ -195,6 +203,35 @@ type KeyLookupAggregateSnapshot<
   Aggregate extends GPUKeyLookupAggregate = GPUKeyLookupAggregate
 > = Aggregate extends GPUKeyLookupAggregate ? Readonly<Pick<Aggregate, Keys>> : never;
 
+const LOOKUP_STATUS_FIELDS = ['complete', 'candidateOverflow'] as const;
+const COMPACT_STATUS_FIELDS = ['count', 'overflow', 'candidateOverflow', 'requiredCount'] as const;
+const AGGREGATE_STATUS_FIELDS = ['sumOverflow'] as const;
+
+function validateWritableStatusFields(
+  id: string,
+  path: string,
+  status: object,
+  acceptedFields: readonly string[]
+): void {
+  const fields = new Set<PropertyKey>();
+  for (
+    let descriptor: object | null = status;
+    descriptor && !isRootObjectPrototype(descriptor);
+    descriptor = Object.getPrototypeOf(descriptor)
+  ) {
+    for (const field of Reflect.ownKeys(descriptor)) fields.add(field);
+  }
+  for (const field of fields) {
+    if (typeof field === 'string' && acceptedFields.includes(field)) continue;
+    const destination: unknown = Reflect.get(status, field);
+    validateRequirement(
+      id,
+      destination == null || typeof destination === 'function',
+      `${path}.${String(field)} is unsupported; accepted fields are ${acceptedFields.join(', ')}`
+    );
+  }
+}
+
 function captureKeyLookupProps(inputProps: GPUKeyLookupProps) {
   const snapshot = captureConstructionFields(inputProps, [
     'id',
@@ -211,12 +248,6 @@ function captureKeyLookupProps(inputProps: GPUKeyLookupProps) {
     'output'
   ]);
   const id = snapshot.id ?? 'key-join';
-  const {compactMatchedLeftRows} = snapshot;
-  validateRequirement(
-    id,
-    compactMatchedLeftRows === undefined || typeof compactMatchedLeftRows === 'boolean',
-    `compactMatchedLeftRows must be a boolean; received ${String(compactMatchedLeftRows)}`
-  );
   const declaredOutput = captureConstructionFields(snapshot.output, [
     'rightRows',
     'matchCounts',
@@ -228,6 +259,10 @@ function captureKeyLookupProps(inputProps: GPUKeyLookupProps) {
   const compact = declaredOutput.rows
     ? captureConstructionFields(declaredOutput.rows, ['ids', 'status'])
     : undefined;
+  if (declaredOutput.status)
+    validateWritableStatusFields(id, 'output.status', declaredOutput.status, LOOKUP_STATUS_FIELDS);
+  if (compact?.status)
+    validateWritableStatusFields(id, 'output.rows.status', compact.status, COMPACT_STATUS_FIELDS);
   const props = Object.freeze({
     ...snapshot,
     rightTable: snapshot.rightTable
@@ -235,7 +270,8 @@ function captureKeyLookupProps(inputProps: GPUKeyLookupProps) {
           keys: snapshot.rightTable.keys,
           status: captureConstructionFields(snapshot.rightTable.status, [
             'overflow',
-            'candidateOverflow'
+            'candidateOverflow',
+            'complete'
           ])
         })
       : undefined,
@@ -258,10 +294,17 @@ function captureKeyLookupProps(inputProps: GPUKeyLookupProps) {
             ]);
             // Pick loses the union's relationship between the copied operation and output.
             const aggregate = fields as KeyLookupAggregateSnapshot<keyof typeof fields>;
+            if (aggregate.status)
+              validateWritableStatusFields(
+                id,
+                `aggregates[${index}].status`,
+                aggregate.status,
+                AGGREGATE_STATUS_FIELDS
+              );
             return Object.freeze({
               ...aggregate,
               status: aggregate.status
-                ? captureConstructionFields(aggregate.status, ['sumOverflow'])
+                ? captureConstructionFields(aggregate.status, AGGREGATE_STATUS_FIELDS)
                 : undefined
             });
           })
@@ -270,22 +313,17 @@ function captureKeyLookupProps(inputProps: GPUKeyLookupProps) {
     output: Object.freeze({
       ...declaredOutput,
       status: declaredOutput.status
-        ? captureConstructionFields(declaredOutput.status, ['complete', 'candidateOverflow'])
+        ? captureConstructionFields(declaredOutput.status, LOOKUP_STATUS_FIELDS)
         : undefined,
       rows: compact
         ? Object.freeze({
             ...compact,
-            status: captureConstructionFields(compact.status, [
-              'count',
-              'overflow',
-              'candidateOverflow',
-              'requiredCount'
-            ])
+            status: captureConstructionFields(compact.status, COMPACT_STATUS_FIELDS)
           })
         : undefined
     })
   });
-  return {id, compactMatchedLeftRows, props};
+  return {id, props};
 }
 
 /**
@@ -322,7 +360,13 @@ export class GPUKeyLookup implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
 
   constructor(inputProps: GPUKeyLookupProps) {
-    const {id, compactMatchedLeftRows, props} = captureKeyLookupProps(inputProps);
+    const {id, props} = captureKeyLookupProps(inputProps);
+    const {compactMatchedLeftRows} = props;
+    validateRequirement(
+      id,
+      compactMatchedLeftRows === undefined || typeof compactMatchedLeftRows === 'boolean',
+      `compactMatchedLeftRows must be a boolean; received ${String(compactMatchedLeftRows)}`
+    );
     this.id = id;
     this.props = props;
     this.compactMatchedLeftRows = compactMatchedLeftRows ?? false;
@@ -493,16 +537,21 @@ export class GPUKeyLookup implements GPUCommandNodeProducer {
         'output.rows is only supported when compactMatchedLeftRows is true'
       );
     }
-    const inputs = [
-      props.leftKeys,
-      props.rightKeys,
-      props.leftMask,
-      props.rightMask,
-      props.rightTable?.status.overflow,
-      props.rightTable?.status.candidateOverflow,
-      ...gather.map(entry => entry.column),
-      ...aggregates.map(entry => entry.column)
-    ];
+    const inputs = {
+      leftKeys: props.leftKeys,
+      rightKeys: props.rightKeys,
+      leftMask: props.leftMask,
+      rightMask: props.rightMask,
+      'rightTable.status.overflow': props.rightTable?.status.overflow,
+      'rightTable.status.candidateOverflow': props.rightTable?.status.candidateOverflow,
+      'rightTable.status.complete': props.rightTable?.status.complete,
+      ...Object.fromEntries(
+        gather.map((entry, index) => [`gather[${index}].column`, entry.column])
+      ),
+      ...Object.fromEntries(
+        aggregates.map((entry, index) => [`aggregates[${index}].column`, entry.column])
+      )
+    };
     const outputs = [
       output.status?.complete,
       output.status?.candidateOverflow,
@@ -606,8 +655,6 @@ export class GPUKeyLookup implements GPUCommandNodeProducer {
       props.rightKeys,
       props.leftMask,
       props.rightMask,
-      props.rightTable?.status.overflow,
-      props.rightTable?.status.candidateOverflow,
       output.status?.complete,
       output.status?.candidateOverflow,
       ...gather.flatMap(entry => [entry.column, entry.output]),
@@ -627,11 +674,12 @@ export class GPUKeyLookup implements GPUCommandNodeProducer {
       output.rows?.status.candidateOverflow,
       output.rows?.status.requiredCount
     ];
-    validateGraphChunkBindingRanges(
-      graph,
-      id,
-      Object.fromEntries(boundViews.map((view, index) => [`view[${index}]`, view]))
-    );
+    validateGraphChunkBindingRanges(graph, id, {
+      ...Object.fromEntries(boundViews.map((view, index) => [`view[${index}]`, view])),
+      'rightTable.status.overflow': props.rightTable?.status.overflow,
+      'rightTable.status.candidateOverflow': props.rightTable?.status.candidateOverflow,
+      'rightTable.status.complete': props.rightTable?.status.complete
+    });
     const rightRows = props.rightKeys.length;
     const scratchLengths = {
       leftRows: props.leftKeys.length,
@@ -1338,15 +1386,19 @@ var<workgroup> workgroupExponentBits: atomic<u32>;`,
       );
     }
     if (output.status) {
+      const upstreamStatus = props.rightTable?.status;
       nodes.push(
         node(
           'certify',
           [
-            ...(props.rightTable
+            ...(upstreamStatus
               ? [
-                  read('upstreamOverflow', props.rightTable.status.overflow),
-                  ...(props.rightTable.status.candidateOverflow
-                    ? [read('upstreamCandidateOverflow', props.rightTable.status.candidateOverflow)]
+                  read('upstreamOverflow', upstreamStatus.overflow),
+                  ...(upstreamStatus.candidateOverflow
+                    ? [read('upstreamCandidateOverflow', upstreamStatus.candidateOverflow)]
+                    : []),
+                  ...(upstreamStatus.complete
+                    ? [read('upstreamComplete', upstreamStatus.complete)]
                     : [])
                 ]
               : []),
@@ -1357,9 +1409,10 @@ var<workgroup> workgroupExponentBits: atomic<u32>;`,
               : [])
           ],
           1,
-          `let loss = ${props.rightTable ? `upstreamOverflow[upstreamOverflowOffset] != 0u${props.rightTable.status.candidateOverflow ? ' || upstreamCandidateOverflow[upstreamCandidateOverflowOffset] != 0u' : ''}` : 'false'};
-  complete[completeOffset] = select(1u, 0u, loss${output.rows ? ' || localOverflow[localOverflowOffset] != 0u' : ''});
-  ${output.status.candidateOverflow ? 'candidateOverflow[candidateOverflowOffset] = select(0u, 1u, loss);' : ''}`
+          `let capacityLoss = ${upstreamStatus ? `upstreamOverflow[upstreamOverflowOffset] != 0u${upstreamStatus.candidateOverflow ? ' || upstreamCandidateOverflow[upstreamCandidateOverflowOffset] != 0u' : ''}` : 'false'};
+  let incomplete = capacityLoss${upstreamStatus?.complete ? ' || upstreamComplete[upstreamCompleteOffset] != 1u' : ''}${output.rows ? ' || localOverflow[localOverflowOffset] != 0u' : ''};
+  complete[completeOffset] = select(1u, 0u, incomplete);
+  ${output.status.candidateOverflow ? 'candidateOverflow[candidateOverflowOffset] = select(0u, 1u, capacityLoss);' : ''}`
         )
       );
     }

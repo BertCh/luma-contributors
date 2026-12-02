@@ -15,8 +15,56 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 
 for (const Contributor of [GPUGammaStatistic, GPUSpatialPearson]) {
+  for (const scope of ['packed', 'chunk root', 'chunk local'] as const) {
+    for (const field of [
+      'requiredCount',
+      'iterationLimitReached',
+      'unresolvedCount',
+      'converged'
+    ] as const) {
+      it(`${Contributor.name} rejects standalone ${field} on ${scope} weights`, () => {
+        const device = createNullWebGPUDevice();
+        const graph = new GPUCommandGraph(device);
+        try {
+          const weights = {
+            offsets: createTransientView(graph, 'offsets', 'uint32', 5),
+            neighbors: createTransientView(graph, 'neighbors', 'uint32', 6),
+            weights: createTransientView(graph, 'weights', 'float32', 6)
+          };
+          const status = {[field]: createTransientView(graph, field, 'uint32', 1)};
+          expect(
+            () =>
+              new Contributor({
+                weights:
+                  scope === 'packed'
+                    ? {...weights, status}
+                    : {
+                        rowCount: 4,
+                        status: scope === 'chunk root' ? status : undefined,
+                        chunks: [
+                          {
+                            rowStart: 0,
+                            rowCount: 4,
+                            weights: scope === 'chunk local' ? {...weights, status} : weights
+                          }
+                        ]
+                      },
+                values: createTransientView(graph, 'values', 'float32', 4),
+                secondValues: createTransientView(graph, 'second-values', 'float32', 4),
+                output: {statistic: createTransientView(graph, 'statistic', 'float32', 1)}
+              })
+          ).toThrow(
+            `${scope === 'chunk local' ? 'weights.chunks[0].weights.status' : 'weights.status'}.${field}`
+          );
+        } finally {
+          device.destroy();
+        }
+      });
+    }
+  }
+
   for (const chunked of [false, true]) {
-    it(`${Contributor.name} ${chunked ? 'chunked' : 'whole'} statistic depends on both producer-loss flags`, () => {
+    it(`${Contributor.name} ${chunked ? 'chunked' : 'whole'} statistic accepts covered counts and reads both producer-loss flags`, () => {
       const device = createNullWebGPUDevice();
       const graph = new GPUCommandGraph(device);
       let serial = 0;
@@ -31,7 +79,11 @@ for (const Contributor of [GPUGammaStatistic, GPUSpatialPearson]) {
         ? {
             rowCount: 8,
             chunks: [
-              {rowStart: 0, rowCount: 3, weights: createWeights(3)},
+              {
+                rowStart: 0,
+                rowCount: 3,
+                weights: {...createWeights(3), status: {requiredCount: view('uint32', 1)}}
+              },
               {rowStart: 3, rowCount: 5, weights: createWeights(5)}
             ]
           }
@@ -40,7 +92,11 @@ for (const Contributor of [GPUGammaStatistic, GPUSpatialPearson]) {
         const nodes = new Contributor({
           weights: {
             ...base,
-            status: {overflow: view('uint32', 1), candidateOverflow: view('uint32', 1)}
+            status: {
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1),
+              candidateOverflow: view('uint32', 1)
+            }
           },
           values: view('float32', 8),
           secondValues: view('float32', 8),

@@ -5,7 +5,7 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {GPUSpatialWeightsMinimumSpanningTree} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-spatial-weights-minimum-spanning-tree';
 import {GPUSkaterRegions} from '../../../src/gpu-spatial-analysis/spatial-regionalization/gpu-skater-regions';
-import {GPURedcapSingleLinkage} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+import {GPUConstrainedSingleLinkageRegions} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {WeightsRig} from '../spatial-weights/spatial-weights-harness';
@@ -130,7 +130,7 @@ it('R3 REDCAP uses snapshotted loss and output ports on a lost chain and recover
       standardize: false,
       output: {labels: labels.view, regionCount: count.view}
     };
-    const contributor = new GPURedcapSingleLinkage(props);
+    const contributor = new GPUConstrainedSingleLinkageRegions(props);
     props.weights.status = {} as typeof props.weights.status;
     props.output = {
       labels: rig.output('uint32', 3).view,
@@ -180,7 +180,7 @@ for (const flagName of ['overflow', 'candidateOverflow'] as const)
       converged.buffer.write(Uint32Array.of(88, 88, 89));
       iterationLimitReached.buffer.write(Uint32Array.of(88, 90, 91));
       rig.graph.add(
-        new GPURedcapSingleLinkage({
+        new GPUConstrainedSingleLinkageRegions({
           weights,
           values: rig.input(Float32Array.of(1, 2, 4), 'float32', 3),
           parameters: rig.input(Uint32Array.of(1), 'uint32', 1),
@@ -234,7 +234,7 @@ it('X5 REDCAP writes only the valid offset invalidCount scalar on repeated submi
       distances: []
     });
     rig.graph.add(
-      new GPURedcapSingleLinkage({
+      new GPUConstrainedSingleLinkageRegions({
         weights,
         values,
         parameters: rig.input(Uint32Array.of(1), 'uint32', 1),

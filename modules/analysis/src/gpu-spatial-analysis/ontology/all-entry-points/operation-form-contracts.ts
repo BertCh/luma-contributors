@@ -1119,8 +1119,8 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     limits: 'unknown',
     optionHandling: [
-      'What differs from the GPU contributor:',
-      '- maximumFlips is ignored: Lawson flipping continues until no strictly illegal convex'
+      'maximumFlips is honoured per polygon. A final scan sets converged = 1 only when no illegal edge remains, so a polygon can converge on its last allowed flip; a polygon with illegal edges left after the budget keeps its valid mesh and reports converged = 0.',
+      'With maximumFlips omitted the solve flips to completion.'
     ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/polygon-triangulation/cpu-constrained-delaunay-triangulation-operation.ts'
@@ -1949,7 +1949,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:computeBufferSelectionOnCPU': {
     signature:
-      "export function computeBufferSelectionOnCPU( input: CPUBufferSelectionInput, options: CPUBufferSelectionOptions ): Record<keyof BufferSelectionOperationProps['output'], Uint32Array | Float32Array>",
+      'export function computeBufferSelectionOnCPU( input: CPUBufferSelectionInput, options: CPUBufferSelectionOptions ): CPUBufferSelectionResult',
     supportedInputs: ['input: CPUBufferSelectionInput', 'options: CPUBufferSelectionOptions'],
     defaults: ['options.leafCapacity ?? 2 ** Math.ceil(Math.log2(Math.max(1, featureCount)))'],
     limits: [
@@ -5151,8 +5151,6 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     supportedInputs: ['props: TrajectoryKalmanOperationProps'],
     defaults: [
       "props.id ?? 'trajectory-kalman'",
-      'props.timestamps ?? props.times',
-      'props.trackOffsets ?? props.offsets',
       'first, for example with `prepareGPUTrajectoryObservations`. Defaults to native planar.',
       'and, if also given, must agree. Otherwise only valid with word times. Compile-time, default 1.',
       'Absent means undeclared, never defaulted. The library checks declarations where two contexts',
@@ -5162,7 +5160,6 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       "validateCapacity(id, 'rowCount', props.rowCount)",
       "validateRequirement( id, props.timestampFormat === undefined || props.timestampFormat === 'float32' || props.timestampFormat === 'uint32x2', 'timestampFormat must be float32 or uint32x2' )",
       "validateRequirement( id, Boolean(props.output.smoothedState) === Boolean(props.output.smoothedCovariance), 'output.smoothedState and output.smoothedCovariance must be given together' )",
-      "validateRequirement( id, Boolean(props.timestamps || props.trackOffsets) !== Boolean(props.times || props.offsets) && Boolean(props.timestamps ?? props.times) && Boolean(props.trackOffsets ?? props.offsets), 'takes either timestamps and trackOffsets, or times and offsets' )",
       'positions.length !== props.rowCount * 2',
       "maximum gap. `maximumGap` is in the timestamps' unit and 0 means no limit.",
       '`maximumGap` is also given in); `bigint` keeps widths beyond 2^53 ticks exact, and fractional'
@@ -5176,8 +5173,6 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     supportedInputs: ['props: TrajectoryKalmanOperationProps'],
     defaults: [
       "props.id ?? 'trajectory-kalman'",
-      'props.timestamps ?? props.times',
-      'props.trackOffsets ?? props.offsets',
       'first, for example with `prepareGPUTrajectoryObservations`. Defaults to native planar.',
       'and, if also given, must agree. Otherwise only valid with word times. Compile-time, default 1.',
       'Absent means undeclared, never defaulted. The library checks declarations where two contexts',
@@ -7736,7 +7731,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     supportedInputs: ['props: GPUIsolinesProps'],
     defaults: [
       'float32; an origin near a large sample index therefore retains sub-cell coordinates. Absolute vertices (the default origin `[0, 0]`) are quantized to the float32 ulp,',
-      '`grid.affine` is checked for finite values at construction but is not used for placement. A north-up grid (row 0 at the top, the default of',
+      "The per-frame grid affine packed into `parameters` places every vertex: it maps interpolated sample indices in native row order to world positions (area pixels add one half to each index; point pixels use the indices directly), relative to the packer's `localOrigin` when one is supplied. Do not apply the grid transform again to the output.",
       "props.id ?? 'isolines'",
       'props.tile?.ownedCells ?? [0, 0, width - 1, height - 1]',
       "/** Prefix for generated node and transient IDs. Defaults to `'isolines'`. */"

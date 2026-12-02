@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {resolveRecipeDestinations} from './recipe-utils';
-
 import {addPreparedRecipe} from './prepared-recipe';
 
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {validateWritableStatusFields} from '../../analysis-core/kernels/construction-snapshot';
+import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUClassBreaks, GPUColorScale} from '../../dataframe-analysis/column-classification/index';
 import {GPUCellAggregation} from '../cell-aggregation/index';
 import type {GPUCellAggregationFamily, GPUCellTable} from '../cell-aggregation/index';
@@ -20,12 +21,11 @@ import {
   assertRecipe,
   getOrCreateView,
   RecipeBuilder,
+  resolveRecipeDestinations,
   type GPURecipeOverrides,
   type GPURecipeResult,
   type ProvidedCellTable
 } from './recipe-utils';
-
-const ID = 'addPeriodComparisonRecipe';
 
 /** Rows of one period: longitude/latitude points (Quadbin) or pre-keyed 64-bit cells. */
 export type GPUPeriodRows = {
@@ -61,7 +61,6 @@ export type GPUPeriodComparisonRecipeProps = GPURecipeOverrides<
   {
     before?: ProvidedCellTable;
     after?: ProvidedCellTable;
-    mask?: GraphDataView<'uint32'>;
   }
 > & {
   /** Prefix for every node and transient ID. Defaults to `'period-comparison'`. */
@@ -163,6 +162,23 @@ type GPUPeriodComparisonRecipeViews = {
   classIndices: GraphDataView<'uint32'>;
 };
 
+const PERIOD_COMPARISON_STATUS_FIELDS = [
+  'count',
+  'sumOverflow',
+  'candidateOverflow',
+  'overflow',
+  'requiredCount'
+] as const;
+
+const RETIRED_CELL_TABLE_COLUMNS = [
+  ['counts', 'rowCount'],
+  ['sums', 'fixedPointSum'],
+  ['fixedPointSums', 'fixedPointSum'],
+  ['sumValues', 'sum'],
+  ['minimums', 'minimum'],
+  ['maximums', 'maximum']
+] as const;
+
 /**
  * Period comparison recipe: two periods of events to a classified, colored change map.
  *
@@ -202,22 +218,49 @@ function declarePeriodComparisonRecipe<Parameters>(
   const unionCapacity = props.unionCapacity ?? 2 * tableCapacity;
   const measure = props.measure ?? 'count';
   const classify = props.classify ?? 'delta';
-  assertRecipe(ID, tableCapacity >= 1, 'tableCapacity must be positive');
+  assertRecipe(id, tableCapacity >= 1, 'tableCapacity must be positive');
 
-  const tables = (['before', 'after'] as const).map(period => {
+  const periods = ['before', 'after'] as const;
+  const [before, after] = periods.map((period): GPUCellTable => {
     const rows = props[period];
     assertRecipe(
-      ID,
+      id,
       Boolean(rows.positions) !== Boolean(rows.cells),
       `${period} needs exactly one of positions or cells`
     );
     assertRecipe(
-      ID,
+      id,
       measure === 'count' || Boolean(rows.values),
       `${period} needs values for the 'sum' measure`
     );
     const provided = scratch[period] ?? {};
-    const table: GPUCellTable = {
+    const columns = provided as Readonly<Record<string, unknown>>;
+    for (const [retired, current] of RETIRED_CELL_TABLE_COLUMNS) {
+      const destination = columns[retired];
+      validateRequirement(
+        id,
+        destination === undefined && !(retired in columns),
+        `scratch.${period}.${retired} was renamed to ${current}`
+      );
+    }
+    const status = provided.status;
+    if (status) {
+      validateWritableStatusFields(
+        id,
+        status,
+        PERIOD_COMPARISON_STATUS_FIELDS,
+        `scratch.${period}.status`
+      );
+    }
+    const candidateOverflow = status?.candidateOverflow;
+    for (const column of ['sum', 'minimum', 'maximum'] as const) {
+      validateRequirement(
+        id,
+        !provided[column] || Boolean(rows.values),
+        `scratch.${period}.${column} requires ${period}.values`
+      );
+    }
+    return {
       cells: getOrCreateView(
         graph,
         `${id}-${period}-cells`,
@@ -225,62 +268,59 @@ function declarePeriodComparisonRecipe<Parameters>(
         tableCapacity,
         provided.cells
       ),
-      counts: getOrCreateView(
+      rowCount: getOrCreateView(
         graph,
         `${id}-${period}-counts`,
         'uint32',
         tableCapacity,
-        provided.counts
+        provided.rowCount
       ),
-      sums: rows.values
-        ? getOrCreateView(graph, `${id}-${period}-sums`, 'uint32x2', tableCapacity, provided.sums)
-        : provided.sums,
+      fixedPointSum: rows.values
+        ? getOrCreateView(
+            graph,
+            `${id}-${period}-sums`,
+            'uint32x2',
+            tableCapacity,
+            provided.fixedPointSum
+          )
+        : provided.fixedPointSum,
+      sum: provided.sum,
+      minimum: provided.minimum,
+      maximum: provided.maximum,
       status: {
-        count: getOrCreateView(graph, `${id}-${period}-count`, 'uint32', 1, provided.status?.count),
+        count: getOrCreateView(graph, `${id}-${period}-count`, 'uint32', 1, status?.count),
         sumOverflow: getOrCreateView(
           graph,
           `${id}-${period}-sum-overflow`,
           'uint32',
           1,
-          provided.status?.sumOverflow
+          status?.sumOverflow
         ),
-        ...(provided.status?.candidateOverflow
-          ? {candidateOverflow: provided.status.candidateOverflow}
-          : {}),
-        overflow: getOrCreateView(
-          graph,
-          `${id}-${period}-overflow`,
-          'uint32',
-          1,
-          provided.status?.overflow
-        ),
+        ...(candidateOverflow ? {candidateOverflow} : {}),
+        overflow: getOrCreateView(graph, `${id}-${period}-overflow`, 'uint32', 1, status?.overflow),
         requiredCount: getOrCreateView(
           graph,
           `${id}-${period}-required-count`,
           'uint32',
           1,
-          provided.status?.requiredCount
+          status?.requiredCount
         )
       }
     };
-    builder.add(
-      new GPUCellAggregation({
-        id: `${id}-${period}`,
-        family: props.family,
-        resolution: props.resolution,
-        positions: rows.positions,
-        cells: rows.cells,
-        values: rows.values,
-        mask: rows.mask,
-        sumScale: props.sumScale,
-        output: table
-      })
-    );
-    return table;
   });
-  const [before, after] = tables;
 
-  const given = outputs.comparison ?? {};
+  // The preparation snapshot preserves inherited fields and accessors for status validation.
+  const given = props.output?.comparison ?? {};
+  const comparisonStatus = given.status;
+  if (comparisonStatus) {
+    validateWritableStatusFields(
+      id,
+      comparisonStatus,
+      PERIOD_COMPARISON_STATUS_FIELDS,
+      'output.comparison.status'
+    );
+  }
+  const mask = getOrCreateView(graph, `${id}-union-mask`, 'uint32', unionCapacity, given.mask);
   const comparison: GPUCellTableCompareOutput = {
     cells: getOrCreateView(graph, `${id}-union-cells`, 'uint32x2', unionCapacity, given.cells),
     presence: given.presence,
@@ -290,29 +330,36 @@ function declarePeriodComparisonRecipe<Parameters>(
     ratio: given.ratio,
     percentChange: given.percentChange,
     zScore: given.zScore,
+    mask,
     status: {
-      count: getOrCreateView(graph, `${id}-union-count`, 'uint32', 1, given.status?.count),
+      count: getOrCreateView(graph, `${id}-union-count`, 'uint32', 1, comparisonStatus?.count),
       sumOverflow: getOrCreateView(
         graph,
         `${id}-union-sum-overflow`,
         'uint32',
         1,
-        given.status?.sumOverflow
+        comparisonStatus?.sumOverflow
       ),
       candidateOverflow: getOrCreateView(
         graph,
         `${id}-union-candidate-overflow`,
         'uint32',
         1,
-        given.status?.candidateOverflow
+        comparisonStatus?.candidateOverflow
       ),
-      overflow: getOrCreateView(graph, `${id}-union-overflow`, 'uint32', 1, given.status?.overflow),
+      overflow: getOrCreateView(
+        graph,
+        `${id}-union-overflow`,
+        'uint32',
+        1,
+        comparisonStatus?.overflow
+      ),
       requiredCount: getOrCreateView(
         graph,
         `${id}-union-required-count`,
         'uint32',
         1,
-        given.status?.requiredCount
+        comparisonStatus?.requiredCount
       )
     }
   };
@@ -335,20 +382,6 @@ function declarePeriodComparisonRecipe<Parameters>(
       given.zScore
     );
   }
-  const mask = getOrCreateView(graph, `${id}-union-mask`, 'uint32', unionCapacity, scratch.mask);
-  comparison.mask = mask;
-  builder.add(
-    new GPUCellTableCompare({
-      id: `${id}-compare`,
-      before,
-      after,
-      measure,
-      sumScale: props.sumScale,
-      zScore: props.zScore,
-      output: comparison
-    })
-  );
-
   const classified = comparison[classify]!;
   const breaks = getOrCreateView(
     graph,
@@ -365,6 +398,60 @@ function declarePeriodComparisonRecipe<Parameters>(
     'uint32',
     unionCapacity,
     outputs.classIndices
+  );
+
+  // Every returned column must survive later stages, and caller inputs must survive resubmission.
+  // The convenience mask refers to comparison.mask, which is already included in these ranges.
+  const writableViews = {
+    ...getTableDestinations('scratch.before', before),
+    ...getTableDestinations('scratch.after', after),
+    ...getTableDestinations('output.comparison', comparison),
+    'output.breaks': breaks,
+    'output.classCount': classCount,
+    'output.colors': colors,
+    'output.classIndices': classIndices
+  };
+  validateDisjointWritableViews(id, writableViews, {separateDispatches: true});
+  validateInputRanges(id, writableViews, {
+    'before.positions': props.before.positions,
+    'before.cells': props.before.cells,
+    'before.values': props.before.values,
+    'before.mask': props.before.mask,
+    'after.positions': props.after.positions,
+    'after.cells': props.after.cells,
+    'after.values': props.after.values,
+    'after.mask': props.after.mask,
+    palette: props.palette,
+    colorScaleParameters: props.colorScaleParameters,
+    classBreaksParameters: props.classBreaksParameters
+  });
+
+  for (const period of periods) {
+    const {positions, cells, values, mask: rowMask} = props[period];
+    builder.add(
+      new GPUCellAggregation({
+        id: `${id}-${period}`,
+        family: props.family,
+        resolution: props.resolution,
+        positions,
+        cells,
+        values,
+        mask: rowMask,
+        sumScale: props.sumScale,
+        output: period === 'before' ? before : after
+      })
+    );
+  }
+  builder.add(
+    new GPUCellTableCompare({
+      id: `${id}-compare`,
+      before,
+      after,
+      measure,
+      sumScale: props.sumScale,
+      zScore: props.zScore,
+      output: comparison
+    })
   );
   builder.add(
     new GPUClassBreaks({
@@ -422,4 +509,31 @@ function declarePeriodComparisonRecipe<Parameters>(
       ]
     }
   };
+}
+
+function getTableDestinations(
+  path: string,
+  {status, ...columns}: GPUCellTable | GPUCellTableCompareOutput
+): Record<string, GraphDataView | undefined> {
+  return Object.fromEntries([
+    ...Object.entries(columns).map(([name, view]) => [`${path}.${name}`, view]),
+    ...Object.entries(status).map(([name, view]) => [`${path}.status.${name}`, view])
+  ]);
+}
+
+function validateInputRanges(
+  id: string,
+  destinations: Record<string, GraphDataView | undefined>,
+  inputs: Record<string, GraphDataView | undefined>
+): void {
+  // Read-only inputs may alias each other. Compare them one at a time using logical byte ranges.
+  for (const [name, view] of Object.entries(inputs)) {
+    if (view) {
+      validateDisjointWritableViews(
+        id,
+        {...destinations, [name]: view},
+        {separateDispatches: true}
+      );
+    }
+  }
 }

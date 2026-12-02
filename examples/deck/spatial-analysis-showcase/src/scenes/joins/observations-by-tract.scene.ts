@@ -527,7 +527,7 @@ ${
     positions,${state.statistic === 'count' || state.statistic === 'density' ? '' : '\n    values,                                   // per-observation float: introduced, researchGrade, ...'}${state.statistic === 'density' && state.denominator === 'population' ? '\n    areas,                                    // population / 1000 per tract' : ''}
     sumOrder: '${state.sumOrder}',
     output: {
-      ${state.statistic === 'count' ? 'counts' : state.statistic === 'density' ? 'densities' : `${state.statistic === 'sum' ? 'sums' : state.statistic === 'mean' ? 'means' : state.statistic === 'minimum' ? 'minima' : 'maxima'}`}, extent, extentStatistic: '${state.statistic}', status: {overflow}
+      pointCount${state.statistic === 'count' ? '' : state.statistic === 'density' ? ', densities' : `, ${state.statistic}`}, extent, extentStatistic: '${state.statistic}', status: {overflow}
     }
   })
 );`

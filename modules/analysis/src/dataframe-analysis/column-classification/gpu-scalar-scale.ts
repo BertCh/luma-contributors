@@ -18,11 +18,13 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPU_SCALAR_SCALE_MAXIMUM_DOMAIN_COUNT,
   GPU_SCALAR_SCALE_PARAMETER_LENGTH
 } from './scalar-scale-parameters';
 import {SCALAR_SCALE_WGSL} from './scalar-scale-wgsl';
+import {FLOAT32_SCALE_DOWN_WGSL} from './float32-scale-down-wgsl';
 
 import {
   type ClassificationRows,
@@ -47,8 +49,6 @@ export type GPUScalarScaleProps<
    * renderer selection mask.
    */
   mask?: ClassificationRowView<'uint32', Rows>;
-  /** @deprecated Use `mask`; same meaning (nonzero keeps the row). `mask` wins when both are set. */
-  validity?: ClassificationRowView<'uint32', Rows>;
   /** Numeric endpoint pair, or unique ordered finite point-domain entries. */
   domain: GraphDataView<'float32'>;
   /** Exactly the first two entries supply the output endpoints, including descending ranges. */
@@ -105,13 +105,32 @@ export class GPUScalarScale<
   readonly props: GPUScalarScaleProps<Rows>;
   /** One command per nonempty source chunk. */
   readonly estimatedCommandNodeCount: number;
-  /** Resolved row mask: `props.mask`, else the deprecated `props.validity`. */
+  /** Captured row mask. */
   readonly mask: ClassificationRowView<'uint32', Rows> | undefined;
-  constructor(props: GPUScalarScaleProps<Rows>) {
-    this.id = props.id ?? 'scalar-scale';
+  constructor(inputProps: GPUScalarScaleProps<Rows>) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'values',
+      'mask',
+      'domain',
+      'range',
+      'parameters',
+      'maximumDomainCount',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output, ['values', 'validity'])
+    });
+    const id = props.id ?? 'scalar-scale';
+    validateRequirement(
+      id,
+      !('validity' in inputProps),
+      'input validity is unsupported (use mask)'
+    );
+    this.id = id;
     this.props = props;
-    this.mask = props.mask ?? props.validity;
-    const id = this.id;
+    this.mask = props.mask;
     validateCapacity(
       id,
       'maximumDomainCount',
@@ -240,7 +259,9 @@ export class GPUScalarScale<
                 ]
               : [])
           ],
-          declarations: `const MAXIMUM_DOMAIN_COUNT: u32 = ${props.maximumDomainCount}u;\n${SCALAR_SCALE_WGSL}`,
+          declarations: `const MAXIMUM_DOMAIN_COUNT: u32 = ${props.maximumDomainCount}u;
+${SCALAR_SCALE_WGSL}
+${FLOAT32_SCALE_DOWN_WGSL}`,
           body: `let nullValue = parameters[parametersOffset + 2u];
   outputValues[outputValuesOffset + index] = select(0.0, nullValue, isFiniteValue(nullValue));
   ${props.output.validity ? 'outputValidity[outputValidityOffset + index] = 0u;' : ''}
@@ -299,16 +320,27 @@ export class GPUScalarScale<
         // Normalize large magnitudes before dividing: hardware may flush the reciprocal of
         // a near-maximum f32 denominator to zero even when the quotient is ordinary finite.
         let magnitude = max(max(abs(first), abs(second)), abs(transformed));
-        let normalization = select(1.0, 1e-20, magnitude > 1e19);
-        let scaledFirst = first * normalization;
-        let scaledSecond = second * normalization;
+        var shift = 0u;
+        var scaledFirst = first;
+        var scaledSecond = second;
+        var scaledValue = transformed;
+        if (bitcast<u32>(magnitude) > bitcast<u32>(1e19f)) {
+          // Shift by 66 exactly so adjacent large endpoints stay distinct.
+          shift = 66u;
+          scaledFirst = scaleDownFloat32(first, shift);
+          scaledSecond = scaleDownFloat32(second, shift);
+          scaledValue = scaleDownFloat32(transformed, shift);
+        }
         if (scaledFirst == scaledSecond) { return; }
-        let position = (transformed * normalization - scaledFirst) / (scaledSecond - scaledFirst);
+        let position = (scaledValue - scaledFirst) / (scaledSecond - scaledFirst);
         if (!isFiniteValue(position)) { return; }
         if (scale == 3u) {
           // Keep both interpolation operands normalized too: GPU algebraic optimization may
           // form their difference, which overflows for opposite near-maximum f32 endpoints.
-          mapped = scalarInterpolate(second * normalization, first * normalization, position) / normalization;
+          mapped = scalarInterpolate(scaledSecond, scaledFirst, position);
+          if (shift != 0u) {
+            mapped = ldexp(mapped, i32(shift));
+          }
         } else {
           mapped = scalarInterpolate(firstRange, secondRange, position);
         }

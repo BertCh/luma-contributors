@@ -35,10 +35,10 @@ export async function runExample(
     zones: {kind: 'polygons', ...zones},
     candidateCapacity: 1 << 17,
     trackEventCapacity,
-    output: {table: {counts: zoneVisits, sumValues: zoneDwell}}
+    output: {table: {rowCount: zoneVisits, sum: zoneDwell}}
   });
   // Draw the anchorages coloured by total dwell seconds; zoneVisits counts visiting tracks.
-  const {sumValues} = dwell.table;
+  const {sum} = dwell.table;
   // #endregion example
-  return {dwell, zoneVisits, zoneDwell: sumValues};
+  return {dwell, zoneVisits, zoneDwell: sum};
 }

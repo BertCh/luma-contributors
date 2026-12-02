@@ -348,12 +348,12 @@ it('earlier-fix note keeps regression excluded-row counts distinct from solver c
   );
 });
 
-it('B2 publisher re-audit discovers the legacy emerging-hot-spots population count', () => {
-  // emerging-hot-spots publish writes output.includedCount or its legacy output.count alias;
-  // either spelling exposes one exact uint32 population count, separate from per-cell counts.
-  expect(getGPUAnalysisOperator('GPUEmergingHotSpots')?.status).toEqual(['count']);
-  expect(getGPUSpatialAnalysisOperator('GPUEmergingHotSpots')?.status).toEqual(['count']);
-  expect(queryGPUAnalysisOperators({status: 'count'}).map(record => record.exportName)).toContain(
-    'GPUEmergingHotSpots'
-  );
+it('B2 publisher re-audit discovers the emerging-hot-spots population count', () => {
+  // emerging-hot-spots publish writes output.includedCount: one exact uint32 population count,
+  // separate from per-cell counts.
+  expect(getGPUAnalysisOperator('GPUEmergingHotSpots')?.status).toEqual(['includedCount']);
+  expect(getGPUSpatialAnalysisOperator('GPUEmergingHotSpots')?.status).toEqual(['includedCount']);
+  expect(
+    queryGPUAnalysisOperators({status: 'includedCount'}).map(record => record.exportName)
+  ).toContain('GPUEmergingHotSpots');
 });

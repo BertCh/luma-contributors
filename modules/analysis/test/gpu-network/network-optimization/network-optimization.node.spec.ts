@@ -109,8 +109,8 @@ it('network and movement kernels parse, avoid reserved names, and respect portab
     }),
     new GPUTrajectoryKalman({
       positions: view('float32x2', 4),
-      times: view('float32', 4),
-      offsets: view('uint32', 3),
+      timestamps: view('float32', 4),
+      trackOffsets: view('uint32', 3),
       parameters: view('float32', 4),
       output: {
         filteredState: view('float32x4', 4),
@@ -122,8 +122,8 @@ it('network and movement kernels parse, avoid reserved names, and respect portab
     }),
     new GPUTrajectoryRestriction({
       positions: view('float32x2', 4),
-      times: view('float32', 4),
-      offsets: view('uint32', 3),
+      timestamps: view('float32', 4),
+      trackOffsets: view('uint32', 3),
       parameters: view('float32', 7),
       output: {
         intervals: view('float32x2', 4),
@@ -330,8 +330,8 @@ it('multi-pass movement producers reject aliases that overwrite independently re
       () =>
         new GPUTrajectoryRestriction({
           positions: view('float32x2', 2),
-          times: view('float32', 2),
-          offsets: view('uint32', 2),
+          timestamps: view('float32', 2),
+          trackOffsets: view('uint32', 2),
           parameters: view('float32', 7),
           output: {
             intervals,

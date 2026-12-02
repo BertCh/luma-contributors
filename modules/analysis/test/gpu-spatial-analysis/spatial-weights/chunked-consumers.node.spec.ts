@@ -14,9 +14,9 @@ import {
 import {
   GPUSpatialLag,
   GPUSpatialWeightsSummary,
-  getGPUSpatialWeightsChunkDispatches,
   type GPUChunkedSpatialWeights
 } from '../../../src/gpu-spatial-analysis/spatial-weights/index';
+import {getGPUSpatialWeightsChunkDispatches} from '../../../src/gpu-spatial-analysis/spatial-weights/gpu-chunked-spatial-weights';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources,

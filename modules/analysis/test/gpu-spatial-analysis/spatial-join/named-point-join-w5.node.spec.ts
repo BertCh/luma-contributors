@@ -240,7 +240,7 @@ for (const factory of [createBufferSelectionOperation, createCPUBufferSelectionO
             pointspositions: [1, 'float32x2'],
             featureStarts: [starts, 'float32x2'],
             featureEnds: [ends, 'float32x2'],
-            distance: [1, 'float32']
+            radius: [1, 'float32']
           })
         ).toThrow(/featureStarts|featureEnds/);
       } else {
@@ -250,7 +250,7 @@ for (const factory of [createBufferSelectionOperation, createCPUBufferSelectionO
               pointspositions: rows(Float32Array.of(0, 0), 2),
               featureStarts: rows(new Float32Array(starts * 2), 2),
               featureEnds: rows(new Float32Array(ends * 2), 2),
-              distance: rows(Float32Array.of(1))
+              radius: rows(Float32Array.of(1))
             }
           })
         ).toThrow(/featureStarts and featureEnds.*declared lengths/);
@@ -279,13 +279,13 @@ for (const factory of [createBufferSelectionOperation, createCPUBufferSelectionO
     });
     const operation = factory(input as ReturnType<typeof selectionProps>);
     expect(reads).toEqual({radius: 1, value: 1, length: 1});
-    expect(operation.inputs['distance']).toBe('radius');
+    expect(operation.inputs['radius']).toBe('radius');
     if ('createContributor' in operation) {
       expect(() =>
         resolve(operation, {
           pointspositions: [1, 'float32x2'],
           featurespositions: [1, 'float32x2'],
-          distance: [1, 'float32']
+          radius: [1, 'float32']
         })
       ).not.toThrow();
     } else {
@@ -293,7 +293,7 @@ for (const factory of [createBufferSelectionOperation, createCPUBufferSelectionO
         inputs: {
           pointspositions: rows(Float32Array.of(0, 0), 2),
           featurespositions: rows(Float32Array.of(1, 0), 2),
-          distance: rows(Float32Array.of(1))
+          radius: rows(Float32Array.of(1))
         }
       });
       expect(Array.from(result['outputMask'] as Uint32Array)).toEqual([1]);

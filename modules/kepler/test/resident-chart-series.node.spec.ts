@@ -179,7 +179,7 @@ test('series plans bound cross-products and include series in execution identity
   expect(planResidentChart(chart, 'source', [fields[0]])).toMatchObject({supported: false});
   expect(
     planResidentChart(
-      {...chart, groupBy: {field: {name: 'series', type: 'integer'}}},
+      {...chart, groupBy: {field: {name: 'series', type: 'integer'}, aggregation: null}},
       'source',
       fields
     )

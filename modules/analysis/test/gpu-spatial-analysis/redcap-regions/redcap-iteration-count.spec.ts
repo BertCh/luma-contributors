@@ -3,7 +3,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {GPURedcapSingleLinkage} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-redcap-single-linkage';
+import {GPUConstrainedSingleLinkageRegions} from '../../../src/gpu-spatial-analysis/redcap-regions/gpu-constrained-single-linkage-regions';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {RecipeTestFixture} from '../recipes/recipe-harness';
@@ -25,7 +25,7 @@ it.each([
     const regionCount = fixture.output('region-count', 'uint32', 1);
     const converged = fixture.output('converged', 'uint32', 1);
     const iterationLimitReached = fixture.output('limit', 'uint32', 1);
-    const contributor = new GPURedcapSingleLinkage({
+    const contributor = new GPUConstrainedSingleLinkageRegions({
       componentIterations: 3,
       standardize: false,
       values: fixture.input('values', Float32Array.of(1, 2, 4), 'float32', 3),
@@ -49,7 +49,7 @@ it.each([
     const baselineLabels = fixture.output('baseline-labels', 'uint32', 3);
     const baselineCount = fixture.output('baseline-count', 'uint32', 1);
     fixture.graph.add(
-      new GPURedcapSingleLinkage({
+      new GPUConstrainedSingleLinkageRegions({
         ...contributor.props,
         id: 'unflagged-redcap',
         weights: {...contributor.props.weights, status: undefined},
@@ -102,7 +102,7 @@ it.each(
     for (const output of [iterationCount, converged, iterationLimitReached])
       output?.buffer.write(Uint32Array.of(99));
     fixture.graph.add(
-      new GPURedcapSingleLinkage({
+      new GPUConstrainedSingleLinkageRegions({
         componentIterations: 3,
         standardize: false,
         values: fixture.input('values', Float32Array.of(1, 2), 'float32', 2),

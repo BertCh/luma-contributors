@@ -121,8 +121,10 @@ export type GPURegressionModelStatus = {
  * - `parameterCount` (k) counts every estimated coefficient row, including the intercept and the
  *   spatial parameter (`rho` or `lambda`), but not `sigma2`; for GWR it is the effective number
  *   of parameters `tr(S)` and `coefficients` is empty (also for GTWR). Panel-error ML counts
- *   all absorbed entity intercepts, predictors and lambda: `k = entityCount + predictorCount + 1`,
- *   even though the coefficient table contains only one absorbed-intercept placeholder.
+ *   every absorbed effect, the predictors and lambda: `k = absorbedEffectCount + predictorCount + 1`,
+ *   where `absorbedEffectCount` is `N` for `'unit'`, `T` for `'time'` and `N + T - 1` for
+ *   `'twoWay'` effects (`N` entities, `T` periods), even though the coefficient table contains
+ *   only one absorbed-intercept placeholder.
  *   `degreesOfFreedom` is `n - k`.
  * - `sigmaSquared` is `RSS / (n - k)`; `sigmaSquaredMaximumLikelihood` is `RSS / n`.
  * - `logLikelihood`, `akaikeInformationCriterion` and `schwarzCriterion` are null where the
@@ -184,7 +186,8 @@ export type GPURegressionModelResultInput = {
   logLikelihood?: number | null;
   /**
    * Parameter count `k` for degrees of freedom and sigma squared. Required for panel-error ML
-   * (including every absorbed entity intercept) and GTWR (effective count `tr(S)`). Otherwise
+   * (`absorbedEffectCount + predictorCount + 1`, counting every absorbed unit, time or two-way
+   * effect) and GTWR (effective count `tr(S)`). Otherwise
    * defaults to `coefficients.length`; GWR passes its effective number of parameters `tr(S)`.
    */
   parameterCount?: number;
@@ -237,7 +240,7 @@ export function createGPURegressionModelResult(
         Number.isSafeInteger(suppliedParameterCount) &&
         suppliedParameterCount > 0 &&
         suppliedParameterCount >= input.coefficients.length,
-      `parameterCount must be a positive safe integer >= coefficients.length (${input.coefficients.length}) including all absorbed entity intercepts, predictors and lambda for panel-error ML; received ${String(suppliedParameterCount)}`
+      `parameterCount must be a positive safe integer >= coefficients.length (${input.coefficients.length}) including all absorbed effects (unit, time or two-way), predictors and lambda for panel-error ML; received ${String(suppliedParameterCount)}`
     );
   }
   if (geographicallyTemporallyWeighted) {

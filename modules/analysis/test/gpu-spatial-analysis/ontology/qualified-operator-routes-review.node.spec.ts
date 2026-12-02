@@ -1013,7 +1013,7 @@ it('SCL-16 compares first-level pyramid scratch and point-density automatic sums
         scratchTileSize: 128,
         output: {
           cells: current.view('uint32x2', 1),
-          counts: current.view('uint32', 1),
+          rowCount: current.view('uint32', 1),
           status: {count: current.view('uint32', 1), overflow: current.view('uint32', 1)}
         }
       });

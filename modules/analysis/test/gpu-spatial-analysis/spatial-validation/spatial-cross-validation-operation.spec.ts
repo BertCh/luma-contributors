@@ -896,7 +896,7 @@ it('compares generated kNNDM restarts when candidate one beats candidate zero', 
   }
 });
 
-it('compares two NNDM submissions sharing a diagnostics buffer, including unwritten radii on failure', async () => {
+it('compares two NNDM submissions sharing a diagnostics buffer, including zero radii on failure', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const props: SpatialCrossValidationOperationProps = {
@@ -960,7 +960,6 @@ it('compares two NNDM submissions sharing a diagnostics buffer, including unwrit
     graph.add(operation.createContributor(port => views[port] as never));
     const compiled = graph.compile();
     try {
-      let precedingRadii: number[] = [];
       for (const empty of [false, true]) {
         inputs.mask.values.fill(empty ? 0 : 1);
         inputBuffers['mask'].write(inputs.mask.values);
@@ -975,26 +974,22 @@ it('compares two NNDM submissions sharing a diagnostics buffer, including unwrit
         });
         for (const output of Object.values(props.output))
           expect(gpu[output]).toEqual(Array.from(cpu[output]));
-        for (let index = 0; index < 4; index++) {
-          const expected = cpu['diagnostics'][index];
-          if (Number.isNaN(expected)) expect(Number.isNaN(gpu['diagnostics'][index])).toBe(true);
-          else expect(gpu['diagnostics'][index]).toBe(expected);
-        }
         if (empty) {
           expect(Array.from(cpu['diagnostics'])).toEqual([1, 0, NaN, NaN, 0, 0, 0, 0]);
-          // Kernel hypothesis to confirm on-device: an early return leaves these four words
-          // unchanged. This is a documented difference from the stateless CPU result.
-          expect(gpu['diagnostics'].slice(4)).toEqual(precedingRadii);
+          expect(gpu['diagnostics']).toEqual(Array.from(cpu['diagnostics']));
         } else {
-          precedingRadii = gpu['diagnostics'].slice(4);
+          expect(gpu['diagnostics'].slice(0, 4)).toEqual(
+            Array.from(cpu['diagnostics'].subarray(0, 4))
+          );
+          const radii = gpu['diagnostics'].slice(4);
           const expectedRadii = [7, 6, Math.fround(3.402823e38), 6];
           expect(Array.from(cpu['diagnostics'].subarray(4))).toEqual(expectedRadii);
           for (const [index, expected] of expectedRadii.entries()) {
-            const actual = precedingRadii[index];
+            const actual = radii[index];
             // The sentinel is a copied literal. Finite radii come from WGSL distance(),
             // which need not return an exact integer even on this axis-aligned frame.
             // Apply the documented 2e-5 relative diagnostic tolerance to those positive
-            // distances only; the next submission must retain the actual GPU words exactly.
+            // distances only.
             if (expected === Math.fround(3.402823e38)) expect(actual).toBe(expected);
             else expect(Math.abs(actual - expected)).toBeLessThanOrEqual(2e-5 * expected);
           }

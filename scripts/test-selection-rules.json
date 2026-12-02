@@ -39,7 +39,7 @@
       "glob": ["modules/analysis/src/**"],
       "when": "structural",
       "specsMatching": [
-        "modules/analysis/test/analysis-core/{analysis-layering,analysis-runtime-boundaries,analysis-vocabulary,contributor-contract-checker,doc-parameters,no-bare-directory-imports,release-declarations,upstream-first-guard}.node.spec.ts",
+        "modules/analysis/test/analysis-core/{analysis-layering,analysis-runtime-boundaries,analysis-vocabulary,contributor-contract-checker,doc-parameters,no-bare-directory-imports,public-export-inventory,release-declarations,upstream-first-guard}.node.spec.ts",
         "modules/analysis/test/gpu-spatial-analysis/ontology/analysis-experience/{data-kind-vocabulary,website-inventory}.node.spec.ts",
         "modules/analysis/test/gpu-spatial-analysis/ontology/analysis-operator-catalog.node.spec.ts",
         "modules/analysis/test/gpu-spatial-analysis/recipes/recipe-registry-rollback.node.spec.ts",
@@ -99,10 +99,10 @@
       "when": "structural",
       "checks": ["check-upstream-first"],
       "specsMatching": [
-        "modules/analysis/test/analysis-core/upstream-first-guard.node.spec.ts",
+        "modules/analysis/test/analysis-core/{public-export-inventory,upstream-first-guard}.node.spec.ts",
         "modules/lenses/test/computation-docs/public-surface.node.spec.ts"
       ],
-      "reason": "Upstream-first and public surface census across packages"
+      "reason": "Upstream-first, wholesale re-export and public surface census across packages"
     },
     {
       "glob": ["modules/lenses/src/**"],

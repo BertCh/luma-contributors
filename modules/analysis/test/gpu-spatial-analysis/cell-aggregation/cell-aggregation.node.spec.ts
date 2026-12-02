@@ -43,13 +43,13 @@ function createTable(graph: GPUCommandGraph, capacity: number, columns = true): 
     createTransientView(graph, `view-${serial++}`, format, length);
   return {
     cells: view('uint32x2', capacity),
-    counts: view('uint32', capacity),
+    rowCount: view('uint32', capacity),
     ...(columns
       ? {
-          sums: view('uint32x2', capacity),
-          sumValues: view('float32', capacity),
-          minimums: view('float32', capacity),
-          maximums: view('float32', capacity)
+          fixedPointSum: view('uint32x2', capacity),
+          sum: view('float32', capacity),
+          minimum: view('float32', capacity),
+          maximum: view('float32', capacity)
         }
       : {}),
     status: {
@@ -248,7 +248,7 @@ it('GPUCellAggregation validates props', () => {
     {
       output: {
         ...createTable(graph, 16),
-        counts: createTransientView(graph, 'counts-c', 'uint32', 15)
+        rowCount: createTransientView(graph, 'counts-c', 'uint32', 15)
       }
     },
     /same length/
@@ -302,7 +302,7 @@ it('GPUCellRollup and GPUCellPyramid validate levels and columns', () => {
         source,
         output: createTable(graph, 8)
       })
-  ).toThrow(/source.sums/);
+  ).toThrow(/source\.fixedPointSum/);
   expect(
     () =>
       new GPUCellRollup({

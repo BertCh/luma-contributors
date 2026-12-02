@@ -11,7 +11,8 @@ import {
   GPU_ISOLINES_PARAMETER_LENGTH,
   GPUIsobandRings,
   GPUIsobands,
-  GPUIsolines
+  GPUIsolines,
+  makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {
   getGPUTerrainDerivativesParameterValues,
@@ -31,13 +32,7 @@ import {SpatialAnalysisResources} from '../../engine/resources';
 import {SummaryReader} from '../../engine/summary-reader';
 import {formatCompiledGraphTiming, measureCompiledGraph} from '../../engine/vector-timing';
 import type {SceneContext, SceneInstance} from '../scene';
-import {
-  createCanyonGrid,
-  createSouthFirstRasterGrid,
-  flipRows,
-  formatInteger,
-  getCellAt
-} from './b15-common';
+import {createCanyonGrid, formatInteger, getCellAt} from './b15-common';
 import {IsobandTriangleLayer, PolylineLayer} from './b15-contour-layers';
 
 /** Option state of the contours scene. */
@@ -94,8 +89,7 @@ type RingKey = string;
  * `GPUIsobands` (filled bands) and `GPUIsobandRings` (shell and hole rings) over the elevation or the
  * slope raster. Levels, band window, palette and source are buffer writes; the graphs are compiled
  * once (plain and stitched lines in two graphs, rings in a third compiled for the current ring
- * options) and encoded only when an input changed. The raster is south-first so the contributors'
- * row 0 at minimum y matches the extent in ground meters.
+ * options) and encoded only when an input changed. The raster retains its native north-first rows.
  */
 export async function createContours(
   ctx: SceneContext<ContoursOptions>
@@ -105,9 +99,12 @@ export async function createContours(
   const {width, height, cellCount} = grid;
   const origin: [number, number, number] = [grid.origin[0], grid.origin[1], 0];
   const extent = grid.bounds;
-  const rasterGrid = grid.rasterGrid;
-  // The elevation is flipped to row 0 at minimum y, so the derivatives read a south-first grid.
-  const southFirstGrid = createSouthFirstRasterGrid(grid);
+  const rasterGrid = makeGPURasterMetadata({
+    width,
+    height,
+    cellSize: grid.displayCellSize,
+    origin: [extent[0], extent[3]]
+  });
   const resources = new SpatialAnalysisResources(device, 'contours');
   let destroyed = false;
 
@@ -120,10 +117,7 @@ export async function createContours(
 
   // --- Buffers -------------------------------------------------------------------------------
   const cells = (name: string) => resources.createBuffer(name, cellCount * 4);
-  const elevationBuffer = resources.createBuffer(
-    'elevation-south-first',
-    flipRows(grid.elevation, width, height)
-  );
+  const elevationBuffer = resources.createBuffer('elevation', grid.elevation);
   const slopeBuffer = cells('slope');
   const hillshadeBuffer = cells('hillshade');
   const valuesBuffer = cells('values');
@@ -194,7 +188,7 @@ export async function createContours(
   setupGraph.add(
     new GPUTerrainDerivatives({
       id: 'derivatives',
-      grid: southFirstGrid,
+      grid: grid.rasterGrid,
       elevation: {
         // Terrarium mixes sources (3DEP, SRTM, Copernicus...): vertical datum unspecified, so verticalDatum stays undeclared.
         id: 'elevation',
@@ -210,7 +204,7 @@ export async function createContours(
         hillshade: importGraphBuffer(setupGraph, 'hillshade', hillshadeBuffer, 'float32', cellCount)
       },
       cellSizeMode: grid.cellSizeMode,
-      rowDirection: 'north'
+      rowDirection: 'south'
     })
   );
   const setup = resources.track(await setupGraph.compileAsync());
@@ -520,9 +514,9 @@ export async function createContours(
     lastStyleKey = key;
     levelsBuffer.write(next);
     levelStyleBuffer.write(styles);
-    isolineParameters.write(getGPUIsolinesParameterValues({levelCount: count, extent}, rasterGrid));
+    isolineParameters.write(getGPUIsolinesParameterValues({levelCount: count}, rasterGrid));
     isobandParameters.write(
-      getGPUIsobandsParameterValues({breakCount: count, extent, firstBand, lastBand}, rasterGrid)
+      getGPUIsobandsParameterValues({breakCount: count, firstBand, lastBand}, rasterGrid)
     );
     ctx.setReadout(
       'levels',
@@ -633,7 +627,7 @@ export async function createContours(
   derivativesSettings.write(
     getGPUTerrainDerivativesParameterValues(
       {azimuthDegrees: SUN_AZIMUTH_DEGREES, altitudeDegrees: SUN_ALTITUDE_DEGREES},
-      southFirstGrid
+      grid.rasterGrid
     )
   );
   writePalette();
@@ -735,7 +729,7 @@ export async function createContours(
             coordinateOrigin: origin,
             gridSize: [width, height],
             bounds: extent,
-            rowOrigin: 'south',
+            rowOrigin: 'north',
             values: hillshadeBuffer,
             valueFormat: 'float32',
             colormap: 'grayscale',

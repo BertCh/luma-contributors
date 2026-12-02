@@ -268,10 +268,29 @@ export class GPUSpaceTimeCrossCorrelation implements GPUCommandNodeProducer {
 const PERIODS: u32 = ${periodCount}u;
 const LAG_COUNT: u32 = ${lags.length}u;
 const MINIMUM_PAIRS: u32 = ${GPU_SPACE_TIME_CROSS_CORRELATION_MINIMUM_PAIRS}u;
+const MAXIMUM_FINITE_VALUE: f32 = 3.4028234663852886e38;
 ${GET_NAN_WGSL}
 ${IS_FINITE_VALUE_WGSL}
 ${SCALED_QUOTIENT_WGSL}
-${ERFC_VALUE_WGSL}`,
+${ERFC_VALUE_WGSL}
+
+fn hasNarrowSpread(minimum: f32, maximum: f32, magnitude: f32) -> bool {
+  // On one side of zero, a range within 2^-14 of its magnitude can lose spacing
+  // when the values are rounded by division before subtracting the anchor.
+  return (minimum > 0.0 || maximum < 0.0) &&
+    min(abs(minimum), abs(maximum)) >= magnitude * 0.99993896484375;
+}
+
+fn getNarrowSeriesShift(narrow: bool, minimum: f32, maximum: f32) -> i32 {
+  // Below 2^-103, adjacent normal float32 values can have subnormal spacing.
+  // A 24-bit shift makes every representable spacing normal before subtraction.
+  return select(0i, 24i, narrow && min(abs(minimum), abs(maximum)) < 9.860761315262648e-32);
+}
+
+fn shiftNarrowSample(value: f32, shift: i32) -> f32 {
+  if (shift == 0i) { return value; }
+  return ldexp(value, shift);
+}`,
         body: `let cell = index / LAG_COUNT;
   let lagIndex = index % LAG_COUNT;
   var lagTable = array<i32, ${lags.length}>(${lags.map(lag => `${lag}`).join(', ')});
@@ -287,10 +306,10 @@ ${ERFC_VALUE_WGSL}`,
   }
   var firstSum = 0.0;
   var secondSum = 0.0;
-  var firstMinimum = 3.4e38;
-  var firstMaximum = -3.4e38;
-  var secondMinimum = 3.4e38;
-  var secondMaximum = -3.4e38;
+  var firstMinimum = MAXIMUM_FINITE_VALUE;
+  var firstMaximum = -MAXIMUM_FINITE_VALUE;
+  var secondMinimum = MAXIMUM_FINITE_VALUE;
+  var secondMaximum = -MAXIMUM_FINITE_VALUE;
   for (var period = start; period < stop; period++) {
     let a = first[firstOffset + ${address('cell', 'u32(period)')}];
     let b = second[secondOffset + ${address('cell', 'u32(period + lag)')}];
@@ -301,7 +320,6 @@ ${ERFC_VALUE_WGSL}`,
     firstMaximum = max(firstMaximum, a);
     secondMinimum = min(secondMinimum, b);
     secondMaximum = max(secondMaximum, b);
-
   }
   // A constant series has no correlation; testing the range avoids a rounding residue in the mean.
   if (firstMinimum == firstMaximum || secondMinimum == secondMaximum) {
@@ -309,13 +327,35 @@ ${ERFC_VALUE_WGSL}`,
   }
   // Normalize before summing or squaring: finite observations can otherwise overflow the
   // mean, covariance or variance product even for a perfectly correlated series.
-  let firstScale = max(abs(firstMinimum), abs(firstMaximum));
-  let secondScale = max(abs(secondMinimum), abs(secondMaximum));
-  let firstAnchor = getScaledQuotient(firstMinimum, firstScale, 1.0, 0);
-  let secondAnchor = getScaledQuotient(secondMinimum, secondScale, 1.0, 0);
+  // Narrow series (one side of zero, spread within 2^-14 of the magnitude) subtract their
+  // minimum before normalizing: the difference is exact (Sterbenz). When either series is narrow,
+  // both are then scaled by powers of two only (the narrow one by its range, the other by its
+  // magnitude), so every normalized value is exact and a common offset cannot change the
+  // correlation. Pairs without a narrow series keep the original normalization and words.
+  let firstMagnitude = max(abs(firstMinimum), abs(firstMaximum));
+  let secondMagnitude = max(abs(secondMinimum), abs(secondMaximum));
+  let firstNarrow = hasNarrowSpread(firstMinimum, firstMaximum, firstMagnitude);
+  let secondNarrow = hasNarrowSpread(secondMinimum, secondMaximum, secondMagnitude);
+  let firstShift = getNarrowSeriesShift(firstNarrow, firstMinimum, firstMaximum);
+  let secondShift = getNarrowSeriesShift(secondNarrow, secondMinimum, secondMaximum);
+  firstMinimum = shiftNarrowSample(firstMinimum, firstShift);
+  firstMaximum = shiftNarrowSample(firstMaximum, firstShift);
+  secondMinimum = shiftNarrowSample(secondMinimum, secondShift);
+  secondMaximum = shiftNarrowSample(secondMaximum, secondShift);
+  let exactScaling = firstNarrow || secondNarrow;
+  let firstOrigin = select(0.0, firstMinimum, firstNarrow);
+  let secondOrigin = select(0.0, secondMinimum, secondNarrow);
+  let firstScale = select(firstMagnitude, 1.0, exactScaling);
+  let secondScale = select(secondMagnitude, 1.0, exactScaling);
+  let firstPower = select(0i, -frexp(select(firstMagnitude, firstMaximum - firstMinimum, firstNarrow)).exp, exactScaling);
+  let secondPower = select(0i, -frexp(select(secondMagnitude, secondMaximum - secondMinimum, secondNarrow)).exp, exactScaling);
+  let firstAnchor = getScaledQuotient(firstMinimum - firstOrigin, firstScale, 1.0, firstPower);
+  let secondAnchor = getScaledQuotient(secondMinimum - secondOrigin, secondScale, 1.0, secondPower);
   for (var period = start; period < stop; period++) {
-    firstSum += getScaledQuotient(first[firstOffset + ${address('cell', 'u32(period)')}], firstScale, 1.0, 0) - firstAnchor;
-    secondSum += getScaledQuotient(second[secondOffset + ${address('cell', 'u32(period + lag)')}], secondScale, 1.0, 0) - secondAnchor;
+    let firstSample = shiftNarrowSample(first[firstOffset + ${address('cell', 'u32(period)')}], firstShift);
+    let secondSample = shiftNarrowSample(second[secondOffset + ${address('cell', 'u32(period + lag)')}], secondShift);
+    firstSum += getScaledQuotient(firstSample - firstOrigin, firstScale, 1.0, firstPower) - firstAnchor;
+    secondSum += getScaledQuotient(secondSample - secondOrigin, secondScale, 1.0, secondPower) - secondAnchor;
   }
   let firstMean = firstSum / f32(pairs);
   let secondMean = secondSum / f32(pairs);
@@ -323,11 +363,13 @@ ${ERFC_VALUE_WGSL}`,
   var secondSquares = 0.0;
   var products = 0.0;
   for (var period = start; period < stop; period++) {
-    let a = getScaledQuotient(first[firstOffset + ${address('cell', 'u32(period)')}], firstScale, 1.0, 0) - firstAnchor - firstMean;
-    let b = getScaledQuotient(second[secondOffset + ${address('cell', 'u32(period + lag)')}], secondScale, 1.0, 0) - secondAnchor - secondMean;
-    firstSquares += a * a;
-    secondSquares += b * b;
-    products += a * b;
+    let firstSample = shiftNarrowSample(first[firstOffset + ${address('cell', 'u32(period)')}], firstShift);
+    let secondSample = shiftNarrowSample(second[secondOffset + ${address('cell', 'u32(period + lag)')}], secondShift);
+    let firstDeviation = getScaledQuotient(firstSample - firstOrigin, firstScale, 1.0, firstPower) - firstAnchor - firstMean;
+    let secondDeviation = getScaledQuotient(secondSample - secondOrigin, secondScale, 1.0, secondPower) - secondAnchor - secondMean;
+    firstSquares += firstDeviation * firstDeviation;
+    secondSquares += secondDeviation * secondDeviation;
+    products += firstDeviation * secondDeviation;
   }
   let denominator = sqrt(firstSquares * secondSquares);
   if (!(denominator > 0.0)) {
@@ -346,7 +388,7 @@ ${ERFC_VALUE_WGSL}`,
     // Both branches count privately so pValues and testedCount may occupy disjoint ranges of
     // one caller buffer, while the adjustment contributor receives separate input/output storage.
     const testedCount = output.testedCount
-      ? createTransientView(graph, `${id}-tested-count`, 'uint32', 1)
+      ? createTransientView(graph, `${id}-internal-tested-count`, 'uint32', 1)
       : undefined;
     if (output.adjustedPValues) {
       nodes.push(

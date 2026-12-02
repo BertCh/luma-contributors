@@ -107,7 +107,7 @@ it('GPURasterCellStatistics treats a zero mask cell as no-data across all layers
         mean: importGraphBuffer(graph, 'mean', meanOut, 'float32', CELL_COUNT),
         majority: importGraphBuffer(graph, 'majority', majorityOut, 'float32', CELL_COUNT),
         variety: importGraphBuffer(graph, 'variety', varietyOut, 'uint32', CELL_COUNT),
-        counts: importGraphBuffer(graph, 'counts', countsOut, 'uint32', CELL_COUNT)
+        validCount: importGraphBuffer(graph, 'counts', countsOut, 'uint32', CELL_COUNT)
       }
     })
   );

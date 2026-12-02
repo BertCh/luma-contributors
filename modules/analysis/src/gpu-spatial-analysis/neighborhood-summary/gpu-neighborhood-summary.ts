@@ -43,6 +43,7 @@ import {
 import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
 import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {MULTIPLICATION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/multiplication-rounding-error-wgsl';
+import {SCALED_PLANAR_DISTANCE_WGSL} from '../../analysis-core/kernels/scaled-planar-distance-wgsl';
 import {
   NEIGHBORHOOD_STOPPING_FIELDS,
   snapshotNeighborhoodWeightsStatus,
@@ -52,6 +53,94 @@ import {
 } from './neighborhood-weights-status';
 
 const OPERATION = 'GPUNeighborhoodSummary';
+
+const SCALED_WEIGHTED_MEAN_WGSL = /* wgsl */ `
+fn getScaledWeightedMean(row: u32, begin: u32, visits: u32, scale: f32, weightExponent: i32) -> f32 {
+  var relativeWeightSum = 0.0;
+  var productSum = 0.0;
+  var productExponent = 0i;
+  var minimum = bitcast<f32>(0x7f7fffffu);
+  var maximum = -minimum;
+  for (var visit = 0u; visit < visits; visit++) {
+    let member = getMember(row, begin, visit, scale);
+    if (!member.valid || member.weight <= 0.0) {
+      continue;
+    }
+    relativeWeightSum += ldexp(member.weight, -weightExponent);
+    let value = values[valuesOffset + member.row];
+    minimum = min(minimum, value);
+    maximum = max(maximum, value);
+    if (value == 0.0) {
+      continue;
+    }
+    // Decompose each product before aligning the sum. A small weight on a large value
+    // can contribute even if dividing that weight by the largest weight would lose it.
+    let valueParts = frexp(value);
+    let weightParts = frexp(member.weight);
+    let memberExponent = valueParts.exp + weightParts.exp;
+    if (productSum == 0.0) {
+      productExponent = memberExponent;
+    } else if (memberExponent > productExponent) {
+      productSum = ldexp(productSum, productExponent - memberExponent);
+      productExponent = memberExponent;
+    }
+    productSum += ldexp(valueParts.fract * weightParts.fract, memberExponent - productExponent);
+  }
+  if (relativeWeightSum == 0.0) { return 0.0; }
+  if (productSum == 0.0) { return clamp(productSum, minimum, maximum); }
+  let numerator = frexp(productSum);
+  let denominator = frexp(relativeWeightSum);
+  let quotient = frexp(numerator.fract / denominator.fract);
+  let exponent = numerator.exp - denominator.exp + productExponent - weightExponent + quotient.exp;
+  // Compare at the quotient's exponent so restoring it cannot overflow. A bound with a
+  // larger exponent already has magnitude at least one at this scale, so cap its shift.
+  let lower = frexp(minimum);
+  let upper = frexp(maximum);
+  if (quotient.fract < ldexp(lower.fract, min(lower.exp - exponent, 1i))) { return minimum; }
+  if (quotient.fract > ldexp(upper.fract, min(upper.exp - exponent, 1i))) { return maximum; }
+  return ldexp(quotient.fract, exponent);
+}
+`;
+
+const WEIGHTED_DEVIATION_WGSL = /* wgsl */ `
+${SCALED_PLANAR_DISTANCE_WGSL}
+fn getWeightedDeviation(row: u32, begin: u32, visits: u32, scale: f32, anchor: f32) -> f32 {
+  var weightSum = PlanarDistanceValue(0.0, 0);
+  var centeredSum = PlanarDistanceValue(0.0, 0);
+  for (var visit = 0u; visit < visits; visit++) {
+    let member = getMember(row, begin, visit, scale);
+    if (!member.valid || member.weight <= 0.0) { continue; }
+    let weight = getPlanarDistanceValue(member.weight, 0);
+    let centered = getPlanarDistanceDifference(values[valuesOffset + member.row], anchor);
+    weightSum = addPlanarDistanceValues(weightSum, weight);
+    centeredSum = addPlanarDistanceValues(centeredSum, multiplyPlanarDistanceValues(weight, centered));
+  }
+  let mean = getPlanarDistanceValue(centeredSum.significand / weightSum.significand,
+    centeredSum.exponent - weightSum.exponent);
+  var squares = PlanarDistanceValue(0.0, 0);
+  for (var visit = 0u; visit < visits; visit++) {
+    let member = getMember(row, begin, visit, scale);
+    if (!member.valid || member.weight <= 0.0) { continue; }
+    let centered = getPlanarDistanceDifference(values[valuesOffset + member.row], anchor);
+    let deviation = addPlanarDistanceValues(centered, negatePlanarDistanceValue(mean));
+    let square = multiplyPlanarDistanceValues(deviation, deviation);
+    let weighted = multiplyPlanarDistanceValues(getPlanarDistanceValue(member.weight, 0), square);
+    squares = addPlanarDistanceValues(squares, weighted);
+  }
+  let exponent = squares.exponent - weightSum.exponent;
+  let odd = exponent & 1i;
+  let significand = squares.significand / weightSum.significand;
+  return convertPlanarDistanceValue(
+    getPlanarDistanceValue(sqrt(significand * f32(1i + odd)), (exponent - odd) / 2i));
+}
+
+fn getDeviationValue(value: f32, exponent: i32) -> f32 {
+  if (exponent > 0) {
+    return ldexp(value, -exponent);
+  }
+  return value;
+}
+`;
 
 /** Largest supported compile-time `maximumNeighbors` (members per row for the median). */
 export const GPU_NEIGHBORHOOD_SUMMARY_MAXIMUM_NEIGHBORS = 64;
@@ -169,10 +258,11 @@ export type GPUNeighborhoodSummaryOutput = {
  * `count` is 0 and every other column is quiet NaN (`modes` holds `GPU_NEIGHBORHOOD_SUMMARY_NO_MODE`). A focal row's own value
  * is only used with `includeFocal`. With `k` members, weights `w_s` and values `x_s`:
  * - `count` is `k`; `weightSum` is `W = sum w_s`; `sum` is `sum w_s x_s` (the lag).
- * - `mean` is `sum / W` (NaN when `W = 0`).
+ * - `mean` is `sum / W` (NaN when `W = 0`), with scaled accumulation when a raw sum could overflow.
  * - `min` and `max` are unweighted over the members (NaN when `k = 0`).
  * - `standardDeviation` is the weighted population deviation `sqrt(sum w_s (x_s - mean)^2 / W)`,
  *   computed about a positive-weight anchor using a weight-scaled relative mean (NaN when `W = 0`).
+ *   Large values are scaled before centering and squaring.
  * - `median` is the unweighted median (mean of the two middle values for even `k`) for `k` up to
  *   `maximumNeighbors`; larger rows have a NaN median and set `output.status.overflow` while
  *   retaining the other summaries.
@@ -473,8 +563,11 @@ fn getRowScale(row: u32, begin: u32, visits: u32) -> ${rawCategories ? 'vec2<f32
       const values = conversion.view;
       const table = output.table!;
       const columns = statistics.length;
-      const wants = (statistic: GPUNeighborhoodSummaryStatistic) => statistics.includes(statistic);
-      const needsMean = wants('mean') || wants('standardDeviation');
+      const needsMean = statistics.includes('mean');
+      const needsStandardDeviation = statistics.includes('standardDeviation');
+      const needsMedian = statistics.includes('median');
+      const needsMoments = needsMean || needsStandardDeviation;
+      const needsWeightedSum = needsMean || statistics.includes('sum');
       const bindings: WGSLKernelBinding[] = [
         {name: 'offsets', view: weights.offsets, type: 'u32', access: 'read'},
         {name: 'neighbors', view: weights.neighbors, type: 'u32', access: 'read'},
@@ -488,7 +581,7 @@ fn getRowScale(row: u32, begin: u32, visits: u32) -> ${rawCategories ? 'vec2<f32
           ? [{name: 'truncation', view: truncation, type: 'u32' as const, access: 'read' as const}]
           : [])
       ];
-      if (wants('median')) {
+      if (needsMedian) {
         bindings.push({
           name: 'overflow',
           view: output.status!.overflow!,
@@ -515,13 +608,13 @@ fn getRowScale(row: u32, begin: u32, visits: u32) -> ${rawCategories ? 'vec2<f32
           case 'sum':
             return 'weightedSum';
           case 'mean':
-            return 'select(nan, mean, weightSum > 0.0)';
+            return 'select(nan, mean, maximumMemberWeight > 0.0)';
           case 'min':
             return 'select(nan, minimum, count > 0u)';
           case 'max':
             return 'select(nan, maximum, count > 0u)';
           case 'standardDeviation':
-            return 'select(nan, sqrt(squares / relativeWeightSum), weightSum > 0.0)';
+            return 'select(nan, standardDeviation, maximumMemberWeight > 0.0)';
           default:
             return 'median';
         }
@@ -552,7 +645,9 @@ fn getRowScale(row: u32, begin: u32, visits: u32) -> ${rawCategories ? 'vec2<f32
           declarations: `${constants}
 ${ROUNDED_DIFFERENCE_WGSL}
 const MAXIMUM_NEIGHBORS: u32 = ${maximumNeighbors}u;
-${getMemberWGSL(row => `isFiniteFloat(values[valuesOffset + ${row}])`)}`,
+${getMemberWGSL(row => `isFiniteFloat(values[valuesOffset + ${row}])`)}
+${needsMean ? SCALED_WEIGHTED_MEAN_WGSL : ''}
+${needsStandardDeviation ? WEIGHTED_DEVIATION_WGSL : ''}`,
           body: `let nan = getQuietNaN(index);
   if (!(${maskedWGSL('index')})) {
     ${excludedWGSL}
@@ -572,29 +667,53 @@ ${getMemberWGSL(row => `isFiniteFloat(values[valuesOffset + ${row}])`)}`,
   let scale = getRowScale(index, range.x, visits);
   var count = 0u;
   var weightSum = 0.0;
-  var weightedSum = 0.0;
-  var anchor = 0.0;
+  ${needsWeightedSum ? 'var weightedSum = 0.0;' : ''}
+  ${
+    needsStandardDeviation
+      ? `var anchor = 0.0;
   var hasAnchor = false;
-  var maximumMemberWeight = 0.0;
+  var heaviestAnchor = 0.0;`
+      : ''
+  }
+  ${
+    needsMoments
+      ? `var maximumMemberWeight = 0.0;
+  var maximumMemberMagnitude = 0.0;
+  var minimumMemberWeight = bitcast<f32>(0x7f7fffffu);
+  var minimumMemberMagnitude = bitcast<f32>(0x7f7fffffu);`
+      : ''
+  }
   var minimum = bitcast<f32>(0x7f7fffffu);
   var maximum = -bitcast<f32>(0x7f7fffffu);
-  ${wants('median') ? `var sorted: array<f32, ${maximumNeighbors}>;` : ''}
+  ${needsMedian ? `var sorted: array<f32, ${maximumNeighbors}>;` : ''}
   for (var visit = 0u; visit < visits; visit++) {
     let member = getMember(index, range.x, visit, scale);
     if (!member.valid) {
       continue;
     }
     let value = values[valuesOffset + member.row];
-    if (member.weight > 0.0) {
-      if (!hasAnchor) { anchor = value; hasAnchor = true; }
+    ${
+      needsMoments
+        ? `if (member.weight > 0.0) {
+      ${
+        needsStandardDeviation
+          ? `if (!hasAnchor) { anchor = value; hasAnchor = true; }
+      if (member.weight > maximumMemberWeight) { heaviestAnchor = value; }`
+          : ''
+      }
       maximumMemberWeight = max(maximumMemberWeight, member.weight);
+      maximumMemberMagnitude = max(maximumMemberMagnitude, abs(value));
+      minimumMemberWeight = min(minimumMemberWeight, member.weight);
+      if (value != 0.0) { minimumMemberMagnitude = min(minimumMemberMagnitude, abs(value)); }
+    }`
+        : ''
     }
     weightSum += member.weight;
-    weightedSum += member.weight * value;
+    ${needsWeightedSum ? 'weightedSum += member.weight * value;' : ''}
     minimum = min(minimum, value);
     maximum = max(maximum, value);
     ${
-      wants('median')
+      needsMedian
         ? `if (count < MAXIMUM_NEIGHBORS) {
       var position = count;
       loop {
@@ -610,36 +729,74 @@ ${getMemberWGSL(row => `isFiniteFloat(values[valuesOffset + ${row}])`)}`,
     }
     count++;
   }
-  ${needsMean ? 'let mean = weightedSum / weightSum;' : ''}
-  var squares = 0.0;
   ${
-    wants('standardDeviation')
-      ? `// The same power-of-two frame applies to relative sums, central squares and W.
-  // ldexp avoids a reciprocal of a huge weight, which Metal may flush to zero.
+    needsMoments
+      ? `// Upper bounds in powers of two, with headroom for additions in member order.
   let weightExponent = i32((bitcast<u32>(maximumMemberWeight) >> 23u) & 255u) - 126;
-  var relativeSum = 0.0;
-  var relativeWeightSum = 0.0;
-  for (var visit = 0u; visit < visits; visit++) {
-    let member = getMember(index, range.x, visit, scale);
-    if (member.valid && member.weight > 0.0) {
-      let relativeWeight = ldexp(member.weight, -weightExponent);
-      relativeWeightSum += relativeWeight;
-      relativeSum += relativeWeight * getRoundedDifference(values[valuesOffset + member.row], anchor, offsets[offsetsOffset]);
-    }
+  let valueExponent = i32((bitcast<u32>(maximumMemberMagnitude) >> 23u) & 255u) - 126;
+  let countExponent = i32((bitcast<u32>(f32(count)) >> 23u) & 255u) - 126;
+  let minimumWeightExponent = i32((bitcast<u32>(minimumMemberWeight) >> 23u) & 255u) - 127;
+  let minimumValueExponent = i32((bitcast<u32>(minimumMemberMagnitude) >> 23u) & 255u) - 127;`
+      : ''
   }
-  let relativeMean = relativeSum / relativeWeightSum;
-  for (var visit = 0u; visit < visits; visit++) {
-    let member = getMember(index, range.x, visit, scale);
-    if (member.valid && member.weight > 0.0) {
-      let centered = getRoundedDifference(values[valuesOffset + member.row], anchor, offsets[offsetsOffset]);
-      let deviation = getRoundedDifference(centered, relativeMean, offsets[offsetsOffset]);
-      squares += ldexp(member.weight, -weightExponent) * deviation * deviation;
+  ${
+    needsMean
+      ? `var mean = nan;
+  if (weightExponent + max(valueExponent, 0) + countExponent > 126 ||
+      minimumWeightExponent + minimumValueExponent < -126) {
+    mean = getScaledWeightedMean(index, range.x, visits, scale, weightExponent);
+  } else {
+    mean = weightedSum / weightSum;
+  }`
+      : ''
+  }
+  ${
+    needsStandardDeviation
+      ? `// Allow two additional bits for differences and leave headroom for the sum of squares.
+  let deviationExponent = max(0, valueExponent + 2 - (126 - countExponent) / 2);
+  // The smallest spacing between packed members can be 24 bits below their magnitudes.
+  // Include the relative weight and the denominator when bounding the weighted squares.
+  let minimumRelativeWeightExponent = minimumWeightExponent - weightExponent;
+  let minimumSquareExponent = minimumRelativeWeightExponent
+    + 2 * (minimumValueExponent - 24 - deviationExponent) - countExponent;
+  var standardDeviation = nan;
+  if (maximumMemberWeight > 0.0 &&
+      (minimumRelativeWeightExponent < -126 || minimumSquareExponent < -126)) {
+    standardDeviation = getWeightedDeviation(index, range.x, visits, scale, heaviestAnchor);
+  } else {
+    let scaledAnchor = getDeviationValue(anchor, deviationExponent);
+    // ldexp avoids a reciprocal of a huge weight, which Metal may flush to zero.
+    var relativeSum = 0.0;
+    var relativeWeightSum = 0.0;
+    var squares = 0.0;
+    for (var visit = 0u; visit < visits; visit++) {
+      let member = getMember(index, range.x, visit, scale);
+      if (member.valid && member.weight > 0.0) {
+        let relativeWeight = ldexp(member.weight, -weightExponent);
+        relativeWeightSum += relativeWeight;
+        let value = getDeviationValue(values[valuesOffset + member.row], deviationExponent);
+        relativeSum += relativeWeight * getRoundedDifference(value, scaledAnchor, offsets[offsetsOffset]);
+      }
+    }
+    let relativeMean = relativeSum / relativeWeightSum;
+    for (var visit = 0u; visit < visits; visit++) {
+      let member = getMember(index, range.x, visit, scale);
+      if (member.valid && member.weight > 0.0) {
+        let value = getDeviationValue(values[valuesOffset + member.row], deviationExponent);
+        let centered = getRoundedDifference(value, scaledAnchor, offsets[offsetsOffset]);
+        let deviation = getRoundedDifference(centered, relativeMean, offsets[offsetsOffset]);
+        squares += ldexp(member.weight, -weightExponent) * deviation * deviation;
+      }
+    }
+    standardDeviation = sqrt(squares / relativeWeightSum);
+    if (deviationExponent > 0) {
+      standardDeviation = ldexp(standardDeviation, deviationExponent);
     }
   }`
       : ''
   }
   ${
-    wants('median')
+    needsMedian
       ? `var median = nan;
   if (count > MAXIMUM_NEIGHBORS) {
     atomicMax(&overflow[overflowOffset], 1u);

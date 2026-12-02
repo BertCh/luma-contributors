@@ -121,9 +121,12 @@ it('B5 native Point preserves single-point queries and buffer reference ports', 
     new arrow.FixedSizeList(2, new arrow.Field('xy', new arrow.Float64()))
   );
   const prepared = prepareGeometryInput(vector);
-  expect(prepared.geometry.featureOffsets).toBeUndefined();
+  const {kind, positions, featureOffsets, sourceIds} = prepared.geometry;
+  if (kind !== 'points' || featureOffsets !== undefined)
+    throw new Error('Expected individual point rows from the native Point input');
+  const pointRows = {kind, positions, sourceIds};
   const result = computeBufferSelectionOnCPU(
-    {points: prepared.geometry, features: prepared.geometry, radius: 0},
+    {points: pointRows, features: pointRows, radius: 0},
     {candidateCapacity: 4, matchCapacity: 2}
   );
   expect(Array.from(result.nearestFeatureRows)).toEqual([0, 1]);

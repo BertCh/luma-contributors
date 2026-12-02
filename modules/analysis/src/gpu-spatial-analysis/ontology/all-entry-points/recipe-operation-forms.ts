@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import type {GPUAnalysisOperator} from '../spatial-analysis-ontology';
-/** Qualified analysis recipe stages with source conditions and invocation contract notes. */
+/** Qualified analysis stages declared on caller graphs, with conditions and contract notes. */
 export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator['forms']>> = {
   '@luma-contributors/analysis/gpu-spatial-analysis:addHotSpotAnalysisRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPULonLatPolygonPreparation',
@@ -89,12 +83,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeStages: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUEmpiricalBayesRates',
         appliesWhen: 'always'
       },
@@ -130,12 +118,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeStages: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUOrdinaryLeastSquares',
         appliesWhen: 'always'
       },
@@ -164,12 +146,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addSpaceTimeHotSpotsRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/dataframe-analysis',
         exportName: 'GPUCalendarBuckets',
@@ -200,17 +176,11 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
     contractNotes: [
       'export function addSpaceTimeHotSpotsRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUSpaceTimeHotSpotsRecipeProps ): GPUSpaceTimeHotSpotsRecipeResult',
-      '/**\n * Space-time hot spot recipe: timestamped events to an ArcGIS-style emerging hot spot map.\n *\n * Chain: `GPUCalendarBuckets` decodes event times, `GPUPeriodIndex` turns the calendar columns into\n * a slice per event, an adapter kernel bins every event into\n * `cell * sliceCount + slice` of a zeroed dense `cell x slice` cube (`uint32`, the layout\n * `GPUEmergingHotSpots` reads) with an integer `atomicAdd`, `GPUEmergingHotSpots` classifies every\n * cell, and `GPUColorScale` (ordinal) colors the categories.\n *\n * Slices are absolute time steps (`slices.step`, `slices.interval`, `slices.origin`), so the\n * Mann-Kendall trend runs over a monotone time axis. Events outside the slice range are skipped\n * and counted in the `slice-range` stage `invalidCount`. `multipleTesting`, `finalSlice` and the\n * other options of `GPUEmergingHotSpots` apply as documented there, and the result carries a plain\n * `inference` object (`GPUInferenceMetadata`).\n *\n * Passing any of `scratch.keys`, `scratch.keyMask`, `scratch.groupKeys`, `scratch.groupCounts`,\n * `scratch.groupCount` or `outputs.status.groupOverflow` selects the sorted path instead: an adapter\n * writes the key per event, `GPUGroupStatistics` counts the events per key, and an adapter\n * scatters the sparse counts into the cube. Only that path fills those views, adds the\n * `GPUGroupStatistics` contributor and reports the `cube-counts` status stage. Both paths produce\n * the same cube, bit for bit. With `occupiedCellsOnly: true`, parallel event and cell passes derive\n * an ever-occupied mask directly from eligible events across every slice and intersect it with `cellMask`.\n * It is rebuilt each submission. Zero bins in those cells remain in the population, neighborhoods\n * and multiple-testing family; never-occupied and caller-excluded cells do not. Sorted group\n * truncation remains visible in cube-counts and excludes all cells from inference until a\n * complete submission; it does not alter the independently derived occupancy mask.\n *\n * The roadmap chain names `GPUCellAggregation` for the per-slice counts. Its keys must be valid\n * Quadbin or H3 cells and cannot carry a slice index, so the recipe counts with\n * `GPUGroupStatistics` over a lattice or caller-supplied cell index instead; the\n * `GPUPointToCell` + `GPUCellAggregation` route to a cube would need a cell-key to row lookup.\n */'
+      '/**\n * Space-time hot spot recipe: timestamped events to an ArcGIS-style emerging hot spot map.\n *\n * Chain: `GPUCalendarBuckets` decodes event times, `GPUPeriodIndex` turns the calendar columns into\n * a slice per event, an adapter kernel bins every event into\n * `cell * sliceCount + slice` of a zeroed dense `cell x slice` cube (`uint32`, the layout\n * `GPUEmergingHotSpots` reads) with an integer `atomicAdd`, `GPUEmergingHotSpots` classifies every\n * cell, and `GPUColorScale` (ordinal) colors the categories.\n *\n * Slices are absolute time steps (`slices.step`, `slices.interval`, `slices.origin`), so the\n * Mann-Kendall trend runs over a monotone time axis. Events outside the slice range are skipped\n * and counted in the `slice-range` stage `invalidCount`. `multipleTesting`, `finalSlice` and the\n * other options of `GPUEmergingHotSpots` apply as documented there, and the result carries a plain\n * `inference` object (`GPUInferenceMetadata`).\n *\n * Passing any of `scratch.keys`, `scratch.keyMask`, `scratch.groupKeys`, `scratch.groupCounts`,\n * `scratch.groupCount`, `output.status.groupOverflow` or `output.status.groupRequiredCount` selects\n * sorted counting. An adapter writes the key per event, `GPUGroupStatistics` counts the events\n * per key, and an adapter scatters the sparse counts into the cube. The sorted path fills those\n * views, adds the `GPUGroupStatistics` contributor and reports the `cube-counts` status stage.\n * When sorted counting completes without truncation, both paths produce the same cube bit for bit.\n * `occupiedCellsOnly` defaults to `true` for event lattices without a `cellMask`. Caller-supplied cell\n * IDs and lattices with a `cellMask` retain their declared domain by default. Explicit `false` also\n * retains the declared domain. With occupancy enabled, event and cell passes rebuild the mask on\n * each submission from eligible events across all slices, intersected with any caller mask. Zero bins\n * in included cells remain in the population, neighborhoods and multiple-testing family. Sorted group\n * truncation is reported in `cube-counts` and suppresses all inference until a complete submission.\n * The event-derived occupancy mask is still available.\n *\n * The roadmap chain names `GPUCellAggregation` for the per-slice counts. Its keys must be valid\n * Quadbin or H3 cells and cannot carry a slice index, so the recipe counts with\n * `GPUGroupStatistics` over a lattice or caller-supplied cell index instead; the\n * `GPUPointToCell` + `GPUCellAggregation` route to a cube would need a cell-key to row lookup.\n */'
     ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addPeriodComparisonRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUCellAggregation',
@@ -241,12 +211,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addPointsInPolygonsChoroplethRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPULonLatPolygonPreparation',
@@ -290,12 +254,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeStages: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUDBSCAN',
         appliesWhen: 'always'
       },
@@ -331,12 +289,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeStages: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPULonLatPolygonPreparation',
         appliesWhen: 'props.prepare'
       },
@@ -366,12 +318,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   '@luma-contributors/analysis/gpu-spatial-analysis:addStraightLineCatchmentsRecipe': {
     recipeStages: [
       {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
         package: '@luma-contributors/analysis/raster-analysis',
         exportName: 'GPUDistanceField',
         appliesWhen: 'always'
@@ -391,12 +337,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addFleetDwellRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUTrajectoryMetrics',
@@ -424,12 +364,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeStages: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUZoneEvents',
         appliesWhen: 'always'
       },
@@ -443,17 +377,11 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
     contractNotes: [
       'export function addFleetDwellZoneEventsRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUFleetDwellZoneEventsRecipeProps ): GPUFleetDwellZoneEventsRecipeResult',
-      "/**\n * Fleet dwell recipe (zone events variant): enter and exit events of tracks against zones, dwell\n * per (track, zone) and a per-zone roll-up.\n *\n * Chain: `GPUZoneEvents` -> adapter (zone key and visited mask per `(track, zone)` cell) ->\n * dense `GPUGroupStatistics` of dwell time keyed by zone, one row per zone. Unlike the stops variant this counts any time\n * spent inside a zone, moving or not, and needs no point-in-polygon join. `table.counts` is the\n * number of tracks that visited the zone. `events.eventPositions` and `visitTable` are optional\n * pass-through outputs of `GPUZoneEvents` (crossing positions and a sparse `(track, zone)` table).\n *\n * Status: stages `zone-events` (event count, unclamped `requiredCount`, event overflow and\n * `candidateOverflow`; the unclamped candidate count is `status.candidateCount`),\n * `visit-table` (with `scratch.visitTable`) and `zone-statistics`. The statistics stage's\n * `candidateOverflow` reports candidate scratch loss only: its dwell statistics are incomplete\n * then. Per-track and final event-list truncation leave dwell statistics exact.\n * The optional visit-table stage publishes its supplied candidate-loss flag, or the same scratch\n * flag when omitted, independently of visit-table output capacity.\n */"
+      "/**\n * Fleet dwell recipe (zone events variant): enter and exit events of tracks against zones, dwell\n * per (track, zone) and a per-zone roll-up.\n *\n * Chain: `GPUZoneEvents` -> adapter (zone key and visited mask per `(track, zone)` cell) ->\n * dense `GPUGroupStatistics` of dwell time keyed by zone, one row per zone. Unlike the stops variant this counts any time\n * spent inside a zone, moving or not, and needs no point-in-polygon join. `table.rowCount` is the\n * number of tracks that visited the zone. `events.eventPositions` and `visitTable` are optional\n * pass-through outputs of `GPUZoneEvents` (crossing positions and a sparse `(track, zone)` table).\n *\n * Status: stages `zone-events` (event count, unclamped `requiredCount`, event overflow and\n * `candidateOverflow`; the unclamped candidate count is `status.candidateCount`),\n * `visit-table` (with `scratch.visitTable`) and `zone-statistics`. The statistics stage's\n * `candidateOverflow` reports candidate scratch loss only: its dwell statistics are incomplete\n * then. Per-track and final event-list truncation leave dwell statistics exact.\n * The optional visit-table stage publishes its supplied candidate-loss flag, or the same scratch\n * flag when omitted, independently of visit-table output capacity.\n */"
     ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addZonalDistributionRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUPointInPolygonJoin',
@@ -476,12 +404,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeStages: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUKriging',
         appliesWhen: 'always'
       }
@@ -489,23 +411,13 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeImplementation:
       'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
     contractNotes: [
-      'export function addInterpolationDiagnosticsRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUInterpolationDiagnosticsRecipeProps ): GPURecipeResult<GPUInterpolationDiagnosticsOutput>',
+      "export function addInterpolationDiagnosticsRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUInterpolationDiagnosticsRecipeProps ): Omit<GPURecipeResult<GPUInterpolationDiagnosticsOutput, GPUInterpolationDiagnosticsRecipeIntermediates>, 'status'> & {status: {stages: readonly [{stage: 'kriging'; status: Required<NonNullable<GPUKrigingOutput['status']>>}, {stage: 'validation-summary'; status: {invalidCount: GraphDataView<'uint32'>}}]}}",
+      'The result type is not exported by name; annotate a consumer variable with `ReturnType<typeof addInterpolationDiagnosticsRecipe>`. The kriging stage carries `invalidCount` and `unresolvedCount`.',
       '/** Ordinary kriging and leave-one-out diagnostics, with no hidden fitting or readback. */'
     ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addRasterZonalDistributionRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUPointInPolygonJoin',
-        appliesWhen: "source.kind === 'points'"
-      },
       {
         package: '@luma-contributors/analysis/dataframe-analysis',
         exportName: 'GPUGroupStatistics',
@@ -522,12 +434,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   '@luma-contributors/analysis/gpu-spatial-analysis:addExposureByZoneRecipe': {
     recipeStages: [
       {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
         package: '@luma-contributors/analysis/raster-analysis',
         exportName: 'GPURasterZonalStatistics',
         appliesWhen: 'always'
@@ -542,12 +448,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addRegionalRasterChangeRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/raster-analysis',
         exportName: 'GPUChangeDetection',
@@ -569,12 +469,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   '@luma-contributors/analysis/gpu-spatial-analysis:addSurfacePreparationRecipe': {
     recipeStages: [
       {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
         package: '@luma-contributors/analysis/raster-analysis',
         exportName: 'GPURasterFillNoData',
         appliesWhen: 'always'
@@ -588,18 +482,12 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeImplementation:
       'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
     contractNotes: [
-      "export function addSurfacePreparationRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUSurfacePreparationRecipeProps ): GPURecipeResult<GPUSurfacePreparationOutput> & {band: GPURasterBufferBand<'float32'>}",
+      "export function addSurfacePreparationRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUSurfacePreparationRecipeProps ): GPURecipeResult<GPUSurfacePreparationOutput, GPUSurfacePreparationRecipeIntermediates> & {band: GPURasterBufferBand<'float32'>}",
       '/** Continuous-surface repair with original validity and independent fill/filter provenance. */'
     ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addDrainageNetworkRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-terrain',
         exportName: 'GPUTerrainFlow',
@@ -642,12 +530,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeStages: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPULocalSpatialHeteroscedasticity',
         appliesWhen: 'always'
       },
@@ -668,12 +550,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeStages: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUH3CellIdentities',
         appliesWhen: 'always'
       }
@@ -687,12 +563,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addDasymetricRedistributionRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/raster-analysis',
         exportName: 'GPURasterFractionalCoverage',
@@ -720,12 +590,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeStages: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUEmpiricalBayesRates',
         appliesWhen: 'always'
       }
@@ -741,12 +605,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
     recipeStages: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUSpatialEmpiricalBayesRates',
         appliesWhen: 'always'
       }
@@ -760,12 +618,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addContiguityOrderCorrelogramRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUSpatialWeightsAlgebra',
@@ -800,12 +652,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addBuildingAdjacencyRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUPolygonOverlay',
@@ -846,12 +692,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       },
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUPolygonOverlay',
         appliesWhen: 'always OR simpleEnclosure'
       }
@@ -864,12 +704,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addBuildingTessellationReferenceRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUPolygonOverlay',
@@ -945,7 +779,8 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
     contractNotes: [
       'export function addSegregationDecompositionRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUSegregationDecompositionProps )',
-      '/** Two-factor Shapley decomposition of the dissimilarity-index change, without randomization inference. */'
+      '/** Two-factor Shapley decomposition of the dissimilarity-index change with optional randomization inference. */',
+      'Optional `randomization`: `{replicates, seed}` generates Philox4x32-10 swaps; `{replicates, swaps}` uses a supplied uint32 mask of `count * replicates` rows and ignores `seed`. Both routes return `randomization.distribution` (float32, one row per replicate) and `randomization.inference` (float32x4: observed change, p value, valid, extreme), with `provenance.randomization.source` `generated` or `supplied`.'
     ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addSegregationCounterfactualRecipe': {
@@ -984,12 +819,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   '@luma-contributors/analysis/gpu-network:addDriveTimeCatchmentRecipe': {
     recipeStages: [
       {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
         package: '@luma-contributors/analysis/gpu-network',
         exportName: 'GPUNetworkSnapping',
         appliesWhen: 'always'
@@ -1019,17 +848,11 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
     contractNotes: [
       'export function addDriveTimeCatchmentRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUDriveTimeCatchmentRecipeProps ): GPUDriveTimeCatchmentRecipeOutput',
-      "/**\n * Drive-time catchment recipe: which demand is within each drive-time band of the facilities.\n *\n * Chain: `GPUNetworkSnapping` (facilities) -> start-row adapter -> `GPUNetworkServiceAreas`\n * (multi-source costs) -> optional `GPUNetworkIsochrones` (isoband triangles, or cell-outline\n * rings) -> `GPUNetworkSnapping` (demand) -> adapter kernels (demand time, then the band) ->\n * `GPUGroupStatistics` keyed by band.\n *\n * Roads and direction: a snapped point lies at fraction `f` of the straight road between the two\n * end nodes of its edge. Driving that road from one end to the other costs the weight of the\n * cheapest passable edge going that way, and is not possible when the topology has no such edge.\n * So a facility starts at the edge target with cost `(1 - f) * w(source -> target)` and at the\n * edge source with cost `f * w(target -> source)`, and a one-way edge gives one interior start row; an endpoint coincident with the facility\n * is always seeded at zero cost. The\n * demand time is the smallest of `cost[source] + f * w(source -> target)`,\n * `cost[target] + (1 - f) * w(target -> source)`, and, for every facility snapped to the same\n * road, the way straight along it: `(f - f_facility) * w(source -> target)` when the demand is\n * ahead of the facility and `(f_facility - f) * w(target -> source)` when it is behind. On a\n * two-way road of one cost that last term is `abs(f - f_facility) * w`. The facilities are\n * sorted by road (the published `GPUSort`, keyed by the smallest edge row between the two end\n * nodes) and each demand point binary-searches its own road, so it is compared only with the\n * facilities snapped to that road: no demand point scans every facility, and the facility count\n * needs no cap. A demand point coincident with an endpoint uses that node cost without\n * traversing a direction, even if the opposite road direction is unavailable.\n *\n * Bands are classified in network space (exact at the snapped edge, no polygon approximation):\n * isoband output has a GPU-written, data-dependent triangle count that `GPUPointInPolygonJoin`\n * cannot take as polygons. The cell path produces closed rings (`GPUSegmentRingAssembly`) whose\n * polygon layout does fit the join: its offsets are GPU-written over fixed-length views, so\n * `isochrones.joinDemand` joins the demand points against the isochrone at `cellCostLimit` in the\n * coordinates of the facilities and demand (longitude/latitude). That polygon is the union of\n * cells holding reached nodes, a coarser answer than the network-space bands. The ring edges are\n * axis-aligned cell edges in degrees, so the join evaluates containment in the degree plane exactly\n * and is constructed with the native planar context whatever `spatialContext` says.\n *\n * Spatial context: see `GPUDriveTimeCatchmentRecipeProps.spatialContext`. Costs are in the units\n * of `topology.weights`; distances (`maximumSnapDistance`) are in the context's length unit.\n *\n * Status: `status.stages` reports `snap-facilities` and `snap-demand` (candidate overflow, with\n * `candidateCapacity`), `service-areas` (convergence), the isochrone stages for the caller-owned\n * isochrone outputs that carry status (`isochrone-bands`, `isochrone-band-edges`,\n * `isochrone-band-rings` on the raster path; `isochrone-cells`, `isochrone-outline`,\n * `isochrone-rings` on the cell path), `band-statistics` (count, overflow, required count) and,\n * with a demand join, `isochrone-demand`. The service-area `assignments` are handed to\n * `GPUNetworkIsochrones`, so `raster.output.pixelFacilities`, `triangleFacilities` and\n * `cellOutline.byFacility` work through the recipe; facility rows there are start rows\n * (`2 * facility + endpoint`).\n */"
+      "/**\n * Drive-time catchment recipe: which demand is within each drive-time band of the facilities.\n *\n * Chain: `GPUNetworkSnapping` (facilities) -> start-row adapter -> `GPUNetworkServiceAreas`\n * (multi-source costs) -> optional `GPUNetworkIsochrones` (isoband triangles, or cell-outline\n * rings) -> `GPUNetworkSnapping` (demand) -> adapter kernels (demand time, then the band) ->\n * `GPUGroupStatistics` keyed by band. Each row reports `bands.rowCount` and, when\n * `demandValues` is provided, `bands.sum` and `bands.mean`.\n *\n * Roads and direction: a snapped point lies at fraction `f` of the straight road between the two\n * end nodes of its edge. Driving that road from one end to the other costs the weight of the\n * cheapest passable edge going that way, and is not possible when the topology has no such edge.\n * So a facility starts at the edge target with cost `(1 - f) * w(source -> target)` and at the\n * edge source with cost `f * w(target -> source)`, and a one-way edge gives one interior start row; an endpoint coincident with the facility\n * is always seeded at zero cost. The\n * demand time is the smallest of `cost[source] + f * w(source -> target)`,\n * `cost[target] + (1 - f) * w(target -> source)`, and, for every facility snapped to the same\n * road, the way straight along it: `(f - f_facility) * w(source -> target)` when the demand is\n * ahead of the facility and `(f_facility - f) * w(target -> source)` when it is behind. On a\n * two-way road of one cost that last term is `abs(f - f_facility) * w`. The facilities are\n * sorted by road (the published `GPUSort`, keyed by the smallest edge row between the two end\n * nodes) and each demand point binary-searches its own road, so it is compared only with the\n * facilities snapped to that road: no demand point scans every facility, and the facility count\n * needs no cap. A demand point coincident with an endpoint uses that node cost without\n * traversing a direction, even if the opposite road direction is unavailable.\n *\n * Bands are classified in network space (exact at the snapped edge, no polygon approximation):\n * isoband output has a GPU-written, data-dependent triangle count that `GPUPointInPolygonJoin`\n * cannot take as polygons. The cell path produces closed rings (`GPUSegmentRingAssembly`) whose\n * polygon layout does fit the join: its offsets are GPU-written over fixed-length views, so\n * `isochrones.joinDemand` joins the demand points against the isochrone at `cellCostLimit` in the\n * coordinates of the facilities and demand (longitude/latitude). That polygon is the union of\n * cells holding reached nodes, a coarser answer than the network-space bands. The ring edges are\n * axis-aligned cell edges in degrees, so the join evaluates containment in the degree plane exactly\n * and is constructed with the native planar context whatever `spatialContext` says.\n *\n * Spatial context: see `GPUDriveTimeCatchmentRecipeProps.spatialContext`. Costs are in the units\n * of `topology.weights`; distances (`maximumSnapDistance`) are in the context's length unit.\n *\n * Status: `status.stages` reports `snap-facilities` and `snap-demand` (candidate overflow, with\n * `candidateCapacity`), `service-areas` (convergence), the isochrone stages for the caller-owned\n * isochrone outputs that carry status (`isochrone-bands`, `isochrone-band-edges`,\n * `isochrone-band-rings` on the raster path; `isochrone-cells`, `isochrone-outline`,\n * `isochrone-rings` on the cell path), `band-statistics` (count, overflow, required count) and,\n * with a demand join, `isochrone-demand`. The service-area `assignments` are handed to\n * `GPUNetworkIsochrones`, so `raster.output.pixelFacilities`, `triangleFacilities` and\n * `cellOutline.byFacility` work through the recipe; facility rows there are start rows\n * (`2 * facility + endpoint`).\n */"
     ]
   },
   '@luma-contributors/analysis/gpu-network:addNetworkDisruptionRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-network',
         exportName: 'GPUNetworkCostMatrix',
@@ -1051,12 +874,6 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
   '@luma-contributors/analysis/gpu-network:addFacilityScenarioRecipe': {
     recipeStages: [
       {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
-      {
         package: '@luma-contributors/analysis/gpu-network',
         exportName: 'GPUNetworkAccessibility',
         appliesWhen: 'always'
@@ -1066,17 +883,13 @@ export const RECIPE_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator
       'Analysis contributor stages reachable through first-party function calls; conditions are source expressions in their declaring function, not evaluated caller predicates. Inline kernels and upstream primitives are not separate analysis identities.',
     contractNotes: [
       'export function addFacilityScenarioRecipe<Parameters>( graph: GPUCommandGraph<Parameters>, props: GPUFacilityScenarioRecipeProps ): GPURecipeResult<GPUFacilityScenarioOutput>',
-      '/** Evaluate one live facility scenario against a reusable matrix. Selection is a separate objective. */'
+      '/** Evaluate one live facility scenario against a reusable matrix. Selection is a separate objective. */',
+      'Exactly one cost input: `matrix` (a `GPUNetworkCostMatrix` result with facilities in rows, demand in columns, `direction: target-to-start` and a `converged` view; optional `sourceComplete` and `costLimit` evidence is read) or raw facility-major `costs` that the caller certifies complete.',
+      'Matrix input only: `outputs.complete` is 1 when routing converged, any supplied source completeness certifies the matrix and the routing horizon covers the scoring threshold; `outputs.unknownDemand` sums valid demand whose coverage cannot be determined. Raw `costs` input rejects both outputs.'
     ]
   },
   '@luma-contributors/analysis/gpu-network:addTrackQualityRecipe': {
     recipeStages: [
-      {
-        package: '@luma-contributors/analysis/gpu-spatial-analysis',
-        exportName: 'GPUSpatialJoinPrepared',
-        appliesWhen:
-          'view instanceof GPUSpatialJoinPrepared OR view instanceof GPUSpatialJoinPrepared && view instanceof GPUSpatialJoinPrepared'
-      },
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'GPUTrajectoryMetrics',

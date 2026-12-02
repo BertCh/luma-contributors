@@ -23,6 +23,7 @@ import {
   validateCapacity,
   validateGPUStorageBindingByteLength,
   validateMaximumCount,
+  validateRequirement,
   validateGraphViewsBelongToGraph,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -45,6 +46,80 @@ const ROSE_MAXIMUM_ROW_COUNT = 0xffffffff;
 const ROSE_MAXIMUM_DISPATCH_GROUP_COUNT = 65535;
 /** Every output element is addressed by a uint32 index. */
 const ROSE_MAXIMUM_OUTPUT_ELEMENT_COUNT = 0xffffffff;
+
+const ROSE_DIRECTION_BY_ORIGIN: Record<GPUCircularStatisticsContract['origin'], string> = {
+  'positive-x-counter-clockwise': 'delta',
+  'positive-x-clockwise': 'vec2f(delta.x, -delta.y)',
+  'positive-y-counter-clockwise': 'vec2f(delta.y, -delta.x)',
+  'positive-y-clockwise': 'delta.yx'
+};
+
+const ROSE_SCALED_DELTA_WGSL = /* wgsl */ `
+struct RoseDisplacement {
+  delta: vec2f,
+  scaled: bool,
+}
+
+fn roseDifferenceNeedsScaling(start: f32, end: f32) -> bool {
+  let startBits = bitcast<u32>(start);
+  let endBits = bitcast<u32>(end);
+  let magnitude = max(startBits & 0x7fffffffu, endBits & 0x7fffffffu);
+  return ((startBits ^ endBits) & 0x80000000u) != 0u && magnitude >= 0x7f000000u;
+}
+
+fn scaleRoseComponent(value: f32, shift: i32) -> f32 {
+  let bits = bitcast<u32>(value);
+  let magnitude = bits & 0x7fffffffu;
+  if (magnitude == 0u) { return value; }
+  let exponent = i32(magnitude >> 23u);
+  if (exponent + shift <= 0i) {
+    // A component that scales below the normal range is too small to affect the length.
+    return ldexp(value, shift);
+  }
+  if (exponent == 0i) {
+    // A subnormal is an integer significand times 2^-149.
+    let significandBits = bitcast<u32>(f32(magnitude));
+    return bitcast<f32>((bits & 0x80000000u) | (significandBits - (u32(149i - shift) << 23u)));
+  }
+  // Rebias in integer bits so reassociation cannot restore an out-of-range subtraction or square.
+  return bitcast<f32>(bits + (u32(shift) << 23u));
+}
+
+fn scaleRoseDelta(delta: vec2f, shift: i32) -> vec2f {
+  return vec2f(scaleRoseComponent(delta.x, shift), scaleRoseComponent(delta.y, shift));
+}
+
+fn scaleUpRoseDifference(start: f32, end: f32, difference: f32) -> f32 {
+  let magnitude = max(bitcast<u32>(start) & 0x7fffffffu, bitcast<u32>(end) & 0x7fffffffu);
+  // Below 2^-102, adjacent float32 endpoints can differ by a subnormal. Recompute that
+  // difference with scaled operands in case the initial subtraction flushed to zero.
+  if (magnitude < 0x0c800000u) {
+    return scaleRoseComponent(end, 96i) - scaleRoseComponent(start, 96i);
+  }
+  return scaleRoseComponent(difference, 96i);
+}
+
+fn getRoseDelta(start: vec2f, end: vec2f) -> RoseDisplacement {
+  var delta: vec2f;
+  if (roseDifferenceNeedsScaling(start.x, end.x) || roseDifferenceNeedsScaling(start.y, end.y)) {
+    // Halve both axes before subtracting when a component may overflow.
+    delta = scaleRoseDelta(end, -1i) - scaleRoseDelta(start, -1i);
+  } else {
+    delta = end - start;
+  }
+  // In the ordinary range [2^-63, 2^63), the dominant component's square is
+  // normal and the sum of two squares is finite.
+  let exponent = bitcast<u32>(max(abs(delta.x), abs(delta.y))) & 0x7f800000u;
+  if (exponent >= 0x5f000000u) { return RoseDisplacement(scaleRoseDelta(delta, -66i), true); }
+  if (exponent < 0x20000000u) {
+    return RoseDisplacement(vec2f(
+      scaleUpRoseDifference(start.x, end.x, delta.x),
+      scaleUpRoseDifference(start.y, end.y, delta.y)
+    ), true);
+  }
+  return RoseDisplacement(delta, false);
+}
+`;
 
 /** Five float32 values per group written by {@link GPURoseStatistic}. */
 export const GPU_ROSE_STATISTIC_SUMMARY_STRIDE = 5;
@@ -85,10 +160,7 @@ export type GPURoseStatisticProps = {
   groupCount?: number;
   mask?: GraphDataView<'uint32'>;
   /** Angular units and origin affect meanAngle and bins; moments are computed in radians. */
-  circular: Omit<GPUCircularStatisticsContract, 'angleUnit' | 'origin'> & {
-    angleUnit: 'radians' | 'degrees';
-    origin: 'positive-x-counter-clockwise' | 'positive-y-clockwise';
-  };
+  circular: GPUCircularStatisticsContract;
   /** Caller-owned outputs. */
   output: GPURoseStatisticOutput;
 };
@@ -96,7 +168,8 @@ export type GPURoseStatisticProps = {
 /**
  * Directional or axial Rose statistic for planar line segments. Directional angles cover
  * `[0, 2 pi)` (or `[0, 360)` degrees); axial angles identify opposite directions and cover
- * `[0, pi)` (or `[0, 180)`). The positive-y clockwise origin reports planar compass bearings.
+ * `[0, pi)` (or `[0, 180)`). Either positive axis can serve as zero, and each supports
+ * clockwise or counter-clockwise angles. Positive-y clockwise reports planar compass bearings.
  * Equal-width bins
  * use a left-closed/right-open convention; computed bin coordinates within four float32 ULPs
  * of an integer boundary snap to that boundary. The mean is weighted by `weights` (one by default),
@@ -161,12 +234,16 @@ export class GPURoseStatistic implements GPUCommandNodeProducer {
       throw new Error(`${id} groupIds are required for multiple groups`);
     if (props.circular.mode !== 'directional' && props.circular.mode !== 'axial')
       throw new Error(`${id} circular.mode is invalid`);
-    if (
-      !['radians', 'degrees'].includes(props.circular.angleUnit) ||
-      !['positive-x-counter-clockwise', 'positive-y-clockwise'].includes(props.circular.origin)
-    ) {
-      throw new Error(`${id} circular angle convention is unsupported`);
-    }
+    validateRequirement(
+      id,
+      ['radians', 'degrees'].includes(props.circular.angleUnit),
+      "circular.angleUnit must be 'radians' or 'degrees'"
+    );
+    validateRequirement(
+      id,
+      Object.hasOwn(ROSE_DIRECTION_BY_ORIGIN, props.circular.origin),
+      `circular.origin must be one of ${Object.keys(ROSE_DIRECTION_BY_ORIGIN).join(', ')}`
+    );
     validateCapacity(id, 'circular.binCount', props.circular.binCount, 2, ROSE_MAXIMUM_BIN_COUNT);
     const {summary, bins} = props.output;
     validateSinglePackedView(summary, ['float32'], `${id} output.summary`);
@@ -361,6 +438,7 @@ export class GPURoseStatistic implements GPUCommandNodeProducer {
         bindings,
         declarations: `const ROWS: u32 = ${rowCount}u;\nconst GROUP_COUNT: u32 = ${groupCount}u;\nconst LANES: u32 = ${ROSE_WORKGROUP_SIZE}u;\nconst BIN_COUNT: u32 = ${props.circular.binCount}u;\nconst PI: f32 = 3.141592653589793;\nconst PERIOD: f32 = ${axial ? 'PI' : '2.0 * PI'};\n${IS_FINITE_FLOAT_WGSL}\n${GUARDED_ATAN2_WGSL}
 ${SCALED_QUOTIENT_WGSL}
+${ROSE_SCALED_DELTA_WGSL}
 var<workgroup> tileBin: array<u32, ${ROSE_WORKGROUP_SIZE}>;
 var<workgroup> tileWeight: array<f32, ${ROSE_WORKGROUP_SIZE}>;
 var<workgroup> sharedCount: array<u32, ${ROSE_WORKGROUP_SIZE}>;
@@ -391,13 +469,16 @@ for(var group=workgroupIndex;group<GROUP_COUNT;group+=INVOCATION_COUNT / LANES){
       if (!(${rowFilter})) {
         let start = vec2f(starts[startsOffset + row * 2u], starts[startsOffset + row * 2u + 1u]);
         let end = vec2f(ends[endsOffset + row * 2u], ends[endsOffset + row * 2u + 1u]);
-        let delta = end - start;
-        let lengthSquared = dot(delta, delta);
         let weight = ${props.weights ? 'weights[weightsOffset + row]' : '1.0'};
-        if (lengthSquared > 0.0 && weight > 0.0 && isFiniteFloat(lengthSquared) && isFiniteFloat(weight)) {
+        if (isFiniteFloat(start.x) && isFiniteFloat(start.y) &&
+            isFiniteFloat(end.x) && isFiniteFloat(end.y) && any(start != end) &&
+            weight > 0.0 && isFiniteFloat(weight)) {
+          let displacement = getRoseDelta(start, end);
+          let delta = displacement.delta;
+          let lengthSquared = dot(delta, delta);
           // Transform the vector, rather than a rounded atan2 result. Opposite axial vectors
           // now reach atan2 with identical bits, including signed-zero cardinal components.
-          var direction = ${props.circular.origin === 'positive-y-clockwise' ? 'delta.yx' : 'delta'};
+          var direction = ${ROSE_DIRECTION_BY_ORIGIN[props.circular.origin]};
           ${axial ? 'if(direction.y<0.0||(direction.y==0.0&&direction.x<0.0)){direction=-direction;}' : ''}
           direction=select(direction,vec2<f32>(0.0),direction==vec2<f32>(0.0));
           var angle = guardedAtan2(direction.y, direction.x);
@@ -407,8 +488,15 @@ for(var group=workgroupIndex;group<GROUP_COUNT;group+=INVOCATION_COUNT / LANES){
           let unitDirection=direction/sqrt(lengthSquared);
           let cosineAngle = ${axial ? '(unitDirection.x-unitDirection.y)*(unitDirection.x+unitDirection.y)' : 'unitDirection.x'};
           let sineAngle = ${axial ? '2.0*unitDirection.x*unitDirection.y' : 'unitDirection.y'};
-          cosine += weight * cosineAngle;
-          sine += weight * sineAngle;
+          if (displacement.scaled) {
+            // Clamp the bounded angular moments before weighting so reassociation cannot
+            // multiply an unnormalized component by weight.
+            cosine += weight * clamp(cosineAngle, -1.0, 1.0);
+            sine += weight * clamp(sineAngle, -1.0, 1.0);
+          } else {
+            cosine += weight * cosineAngle;
+            sine += weight * sineAngle;
+          }
           directionCosine += cosineAngle;
           directionSine += sineAngle;
           weightTotal += weight;

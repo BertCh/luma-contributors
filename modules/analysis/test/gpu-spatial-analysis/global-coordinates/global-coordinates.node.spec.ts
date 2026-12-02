@@ -19,6 +19,10 @@ import {
   getGPUCommandNodeKernelSources,
   getStorageBindingCount
 } from '../../utils/gpu-contributor-test-utils';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../segment-intersection/wgsl-graph-executor';
 
 it('global-coordinate contributors parse within baseline WebGPU bindings', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
@@ -231,4 +235,106 @@ it('spherical chart composition rejects original-input aliases and complement/st
       })
   ).toThrow();
   device.destroy();
+});
+
+it('checks spherical convexity independently of the hemisphere pole and captures packed props', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const memory = createCPUGraphMemory();
+  try {
+    const triangle = [1, 0, 0, -0.8, 0.6, 0, -0.8, 0, 0.6];
+    const clockwise = [1, 0, 0, -0.8, 0, 0.6, -0.8, 0.6, 0];
+    const degenerate = [1, 0, 0, 0, 1, 0, -1, 0, 0];
+    const octant = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    // The lune has consistent oriented halfspaces, but contains antipodal vertices.
+    const lune = [0, 0, 1, 1, 0, 0, 0, 0, -1, 0, 1, 0];
+    const centerCoordinate = 1 / Math.sqrt(3);
+    const positions = createTransientView(graph, 'convex-positions', 'float32x3', 19);
+    const offsets = createTransientView(graph, 'convex-offsets', 'uint32', 6);
+    const queries = createTransientView(graph, 'convex-queries', 'float32x3', 5);
+    const polygonIndices = createTransientView(graph, 'convex-selectors', 'uint32', 5);
+    const containsOutput = {
+      contains: createTransientView(graph, 'convex-contains', 'uint32', 5),
+      status: createTransientView(graph, 'convex-contains-status', 'uint32', 5)
+    };
+    const intersectionOutput = {
+      positions: createTransientView(graph, 'convex-overlap', 'float32x3', 15),
+      counts: createTransientView(graph, 'convex-counts', 'uint32x2', 5),
+      status: createTransientView(graph, 'convex-overlap-status', 'uint32', 5),
+      measures: createTransientView(graph, 'convex-measures', 'float32x4', 5)
+    };
+    const containsProps = {
+      positions,
+      offsets,
+      queries,
+      polygonIndices,
+      complement: false,
+      output: {...containsOutput}
+    };
+    const intersectionProps = {
+      firstPositions: positions,
+      firstOffsets: offsets,
+      secondPositions: positions,
+      secondOffsets: offsets,
+      capacity: 3,
+      output: {...intersectionOutput}
+    };
+    const containment = new GPUSphericalConvexContains(containsProps);
+    const intersection = new GPUSphericalConvexIntersection(intersectionProps);
+    containsProps.complement = true;
+    containsProps.positions = queries;
+    containsProps.output.contains = containsOutput.status;
+    intersectionProps.capacity = 1;
+    intersectionProps.firstOffsets = polygonIndices;
+    intersectionProps.output.positions = queries;
+
+    expect(containment.props.positions).toBe(positions);
+    expect(containment.props.output.contains).toBe(containsOutput.contains);
+    expect(intersection.props.firstOffsets).toBe(offsets);
+    expect(intersection.props.output.positions).toBe(intersectionOutput.positions);
+    memory.write(
+      positions,
+      Float32Array.of(...triangle, ...clockwise, ...degenerate, ...octant, ...octant, ...lune)
+    );
+    memory.write(offsets, Uint32Array.of(0, 3, 6, 9, 15, 19));
+    memory.write(
+      queries,
+      Float32Array.of(
+        -centerCoordinate,
+        centerCoordinate,
+        centerCoordinate,
+        -centerCoordinate,
+        centerCoordinate,
+        centerCoordinate,
+        0,
+        1,
+        0,
+        centerCoordinate,
+        centerCoordinate,
+        centerCoordinate,
+        Math.SQRT1_2,
+        Math.SQRT1_2,
+        0
+      )
+    );
+    memory.write(polygonIndices, Uint32Array.of(0, 1, 2, 3, 4));
+    const containmentNodes = containment.getCommandNodes(graph);
+    executeCommandNodesOnCPU(containmentNodes, memory);
+    expect([...memory.readUint32(containsOutput.contains)]).toEqual([1, 0, 0, 0, 0]);
+    expect([...memory.readUint32(containsOutput.status)]).toEqual([0, 1, 1, 1, 1]);
+    memory.write(queries, Float32Array.of(centerCoordinate, -centerCoordinate, -centerCoordinate));
+    executeCommandNodesOnCPU(containmentNodes, memory);
+    expect(memory.readUint32(containsOutput.contains)[0]).toBe(0);
+    expect(memory.readUint32(containsOutput.status)[0]).toBe(0);
+    executeCommandNodesOnCPU(intersection.getCommandNodes(graph), memory);
+    expect([...memory.readUint32(intersectionOutput.counts)]).toEqual([
+      3, 3, 0, 0, 0, 0, 0, 0, 0, 0
+    ]);
+    expect([...memory.readUint32(intersectionOutput.status)]).toEqual([0, 1, 1, 1, 1]);
+    const measures = memory.readFloat32(intersectionOutput.measures);
+    expect(measures[1]).toBeCloseTo(1, 6);
+    expect(measures[2]).toBeCloseTo(1, 6);
+  } finally {
+    device.destroy();
+  }
 });

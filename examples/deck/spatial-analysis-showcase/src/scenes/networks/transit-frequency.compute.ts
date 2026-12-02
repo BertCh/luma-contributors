@@ -270,25 +270,25 @@ export async function createTransitFrequency(
           {
             values: lengths,
             statistics: ['sum'],
-            output: {sumValues: view(lineDistance, 'float32', lineCount)}
+            output: {sum: view(lineDistance, 'float32', lineCount)}
           },
           {
             values: speeds,
             statistics: ['mean', 'median'],
             output: {
-              means: view(lineMeanSpeed, 'float32', lineCount),
-              medians: view(lineMedianSpeed, 'float32', lineCount)
+              mean: view(lineMeanSpeed, 'float32', lineCount),
+              median: view(lineMedianSpeed, 'float32', lineCount)
             }
           },
           {
             values: durations,
             statistics: ['mean'],
-            output: {means: view(lineMeanDuration, 'float32', lineCount)}
+            output: {mean: view(lineMeanDuration, 'float32', lineCount)}
           }
         ],
         output: {
           keys: view(outputKeys, 'uint32', lineCount),
-          counts: view(lineTrips, 'uint32', lineCount),
+          rowCount: view(lineTrips, 'uint32', lineCount),
           status: {
             count: view(statCount, 'uint32', 1),
             overflow: view(statOverflow, 'uint32', 1)

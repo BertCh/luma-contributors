@@ -48,6 +48,10 @@ logical word, including for offset views, and ignores any spare words.
 
 A valid source/cell tuple contributes
 `fraction * calibratedAncillaryValue * abs(affineDeterminant)` to its source's eligible measure.
+For polygon sources, coverage and support weights use the live affine from `source.parameters`
+on every encoding. Updating that view with `getGPURasterFractionalCoverageParameterValues` for
+an affine of the same grid dimensions also updates the cell area used in `sourceEligibleWeights`
+and `targetSupportWeights`. Prepared coverage uses the area from the construction grid.
 The target-zone raster assigns that measure to at most one target. An ID at or above
 `targetZoneCount` means uncovered support. The recipe does **not** multiply independent source
 and target fractions or claim arbitrary fractional target-polygon intersection.

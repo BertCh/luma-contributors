@@ -28,13 +28,13 @@ it('GPUNetworkReachability bench: graph nodes, CPU encode, and rounds on a 50k-n
   }
   const edges = createGridNetwork(7, GRID_SIDE, GRID_SIDE);
   const results: ReachabilityBenchResult[] = [];
-  const configurations: {label: string; maxIterations: number; localIterations: number}[] = [
-    {label: 'hop-per-round, 640 rounds', maxIterations: 640, localIterations: 1}
+  const configurations: {label: string; maximumIterations: number; localIterations: number}[] = [
+    {label: 'hop-per-round, 640 rounds', maximumIterations: 640, localIterations: 1}
   ];
   for (const localIterations of [4, 16, 64]) {
     configurations.push({
       label: `localIterations ${localIterations}`,
-      maxIterations: getRoundBudget(localIterations),
+      maximumIterations: getRoundBudget(localIterations),
       localIterations
     });
   }
@@ -58,7 +58,7 @@ it('GPUNetworkReachability bench: graph nodes, CPU encode, and rounds on a 50k-n
     randomResults.push(
       await measureReachability(device, GPUNetworkReachability, {
         label: `random localIterations ${localIterations}`,
-        maxIterations: 64,
+        maximumIterations: 64,
         localIterations,
         nodeCount: NODE_COUNT,
         edges: randomEdges,
@@ -78,7 +78,7 @@ it('GPUNetworkReachability bench: graph nodes, CPU encode, and rounds on a 50k-n
     predecessorResults.push(
       await measureReachability(device, GPUNetworkReachability, {
         label: `grid li 16 predecessors ${predecessors ? 'on' : 'off'}`,
-        maxIterations: getRoundBudget(16),
+        maximumIterations: getRoundBudget(16),
         localIterations: 16,
         nodeCount: NODE_COUNT,
         edges,
@@ -87,7 +87,7 @@ it('GPUNetworkReachability bench: graph nodes, CPU encode, and rounds on a 50k-n
       }),
       await measureReachability(device, GPUNetworkReachability, {
         label: `random li 16 predecessors ${predecessors ? 'on' : 'off'}`,
-        maxIterations: 64,
+        maximumIterations: 64,
         localIterations: 16,
         nodeCount: NODE_COUNT,
         edges: randomEdges,

@@ -531,7 +531,8 @@ export const entries: CatalogEntry[] = [
         FLOAT,
         'Per-cell moments across layers (optional).'
       ),
-      makeOutput('majority', FLOAT, 'Most frequent value across layers (optional).')
+      makeOutput('majority', FLOAT, 'Most frequent value across layers (optional).'),
+      makeOutput('validCount', UINT, 'Accepted layers per cell.')
     ],
     example: makeExample({
       symbols: ['getGPURasterCellStatisticsParameterValues', 'GPURasterCellStatistics'],
@@ -817,12 +818,12 @@ export const entries: CatalogEntry[] = [
       })
     ],
     outputs: [
-      makeOutput('cellCounts', UINT, 'Cells per zone.'),
-      makeOutput('valueCounts', UINT, 'Valid cells per zone.'),
-      makeOutput('sums', FLOAT, 'Per-zone sum.'),
-      makeOutput('means', FLOAT, 'Per-zone mean.'),
-      makeOutput('minimums', FLOAT, 'Per-zone minimum.'),
-      makeOutput('maximums', FLOAT, 'Per-zone maximum.'),
+      makeOutput('cellCount', UINT, 'Assigned cells per zone, including nodata.'),
+      makeOutput('validCount', UINT, 'Accepted values per zone.'),
+      makeOutput('sum', FLOAT, 'Per-zone sum.'),
+      makeOutput('mean', FLOAT, 'Per-zone mean.'),
+      makeOutput('minimum', FLOAT, 'Per-zone minimum.'),
+      makeOutput('maximum', FLOAT, 'Per-zone maximum.'),
       makeOutput('status.overflow', UINT, '1 when a zone ID exceeded zoneCapacity.')
     ],
     example: makeExample({
@@ -835,8 +836,8 @@ export const entries: CatalogEntry[] = [
         `values: makeGPURasterBand(view('ndvi', 'float32', n), grid),`,
         'zoneCapacity: 64,',
         'output: {',
-        `  means: view('means', 'float32', 64),`,
-        `  cellCounts: view('counts', 'uint32', 64)`,
+        `  mean: view('means', 'float32', 64),`,
+        `  cellCount: view('counts', 'uint32', 64)`,
         '}'
       ]
     }),
@@ -1005,13 +1006,13 @@ export const entries: CatalogEntry[] = [
       makeParam('quantity', '"extensive" | "intensive" | "density"', 'Meaning of pixel values.', {
         required: true
       }),
-      makeParam('output', '{totals}', 'totals, means, coveredArea, validArea, validity.', {
+      makeParam('output', '{totals}', 'totals, mean, coveredArea, validArea, validity.', {
         required: true
       })
     ],
     outputs: [
       makeOutput('totals', FLOAT, 'Area-weighted total per zone.'),
-      makeOutput('means', FLOAT, 'Area-weighted mean per zone.'),
+      makeOutput('mean', FLOAT, 'Area-weighted mean per zone.'),
       makeOutput('coveredArea', FLOAT, 'Covered area per zone.'),
       makeOutput('validArea', FLOAT, 'Area with valid data per zone.'),
       makeOutput('validity', UINT, '1 where the zone has a usable result.')
@@ -1030,7 +1031,7 @@ export const entries: CatalogEntry[] = [
         'coverage,',
         `quantity: 'extensive',`,
         'output: {',
-        `  totals: view('totals', 'float32', 8), means: view('means', 'float32', 8),`,
+        `  totals: view('totals', 'float32', 8), mean: view('means', 'float32', 8),`,
         `  coveredArea: view('covered', 'float32', 8), validArea: view('valid-area', 'float32', 8),`,
         `  validity: view('validity', 'uint32', 8)`,
         '}'
@@ -1073,19 +1074,19 @@ export const entries: CatalogEntry[] = [
       })
     ],
     outputs: [
-      makeOutput('means', FLOAT, 'Weighted mean per zone.'),
-      makeOutput('populationVariances', FLOAT, 'Weighted population variance per zone.'),
-      makeOutput('sampleVariances', FLOAT, 'Weighted sample variance per zone.'),
+      makeOutput('mean', FLOAT, 'Weighted mean per zone.'),
+      makeOutput('populationVariance', FLOAT, 'Weighted population variance per zone.'),
+      makeOutput('sampleVariance', FLOAT, 'Weighted sample variance per zone.'),
       makeOutput('effectiveSampleSizes', FLOAT, 'Kish effective sample size.'),
       makeOutput('quantiles', FLOAT, 'Requested quantiles per zone.'),
       makeOutput('quantileValidity', FLOAT, 'Flag per requested quantile.'),
       {
-        name: 'weightSums',
+        name: 'weightSum',
         type: 'GraphDataView<"float32">',
         description: 'Sum of fractional weights per zone.'
       },
       {
-        name: 'squaredWeightSums, coveredArea, validArea, validity, status',
+        name: 'squaredWeightSum, coveredArea, validArea, validity, status',
         type: 'mixed views',
         description: 'Further result fields; see the reference.'
       }
@@ -1094,7 +1095,7 @@ export const entries: CatalogEntry[] = [
       symbols: ['GPURasterFractionalZonalDistribution'],
       setup: [
         '// `grid`, `input` (a GPURasterBufferBand), `coverage`, `probabilities` (0.1, 0.5, 0.9),',
-        '// and `output` (means, variances, quantiles, ...) are created as in the other fractional ops.'
+        '// and `output` (mean, sampleVariance, populationVariance, quantiles, ...) are created as in the other fractional ops.'
       ],
       constructorSymbol: 'GPURasterFractionalZonalDistribution',
       props: [
@@ -1208,7 +1209,7 @@ export const entries: CatalogEntry[] = [
     ],
     outputs: [
       makeOutput('values', FLOAT, 'One sampled value per point.'),
-      makeOutput('outputValidity', UINT, '1 where the sample was valid (optional).')
+      makeOutput('validity', UINT, '1 where the sample was valid (optional).')
     ],
     example: makeExample({
       symbols: [
@@ -2102,7 +2103,7 @@ export const entries: CatalogEntry[] = [
         'Destination-to-source coordinate transform.'
       ),
       makeParam('method', '"nearest" | "bilinear"', 'Resampling kernel.'),
-      makeParam('noDataPolicy', '"strict" | "renormalize"', 'How nodata neighbors are handled.'),
+      makeParam('noDataPolicy', '"propagate" | "renormalize"', 'How nodata neighbors are handled.'),
       makeParam('output', '{values}', 'values and validity on the destination grid.', {
         required: true
       })
@@ -2161,7 +2162,7 @@ export const entries: CatalogEntry[] = [
         'Destination-to-source coordinate transform.'
       ),
       makeParam('method', '"nearest" | "bilinear"', 'Resampling kernel.'),
-      makeParam('noDataPolicy', '"strict" | "renormalize"', 'How nodata neighbors are handled.'),
+      makeParam('noDataPolicy', '"propagate" | "renormalize"', 'How nodata neighbors are handled.'),
       makeParam('output', '{values}', 'values and validity on the destination grid.', {
         required: true
       })
@@ -2497,11 +2498,11 @@ export const entries: CatalogEntry[] = [
       ),
       makeParam('windowLength', 'number', 'Savitzky-Golay window, odd 3 to 15.'),
       makeParam('polynomialOrder', 'number', 'Savitzky-Golay polynomial order.'),
-      makeParam('output', '{values}', 'values, counts, chosenSlice, status.', {required: true})
+      makeParam('output', '{values}', 'values, validCount, chosenSlice, status.', {required: true})
     ],
     outputs: [
       makeOutput('values', FLOAT, 'Composite or smoothed values.'),
-      makeOutput('counts', UINT, 'Valid observations used.'),
+      makeOutput('validCount', UINT, 'Valid observations used.'),
       makeOutput('chosenSlice', UINT, 'Slice that supplied an extreme or median.'),
       makeOutput('status', UINT, 'Per-cell status word.')
     ],
@@ -2516,7 +2517,7 @@ export const entries: CatalogEntry[] = [
         `mask: view('clear', 'uint32', cellCount * sliceCount),`,
         `operation: 'median',`,
         'output: {',
-        `  values: view('composite', 'float32', cellCount), counts: view('counts', 'uint32', cellCount),`,
+        `  values: view('composite', 'float32', cellCount), validCount: view('counts', 'uint32', cellCount),`,
         `  chosenSlice: view('chosen', 'uint32', cellCount), status: view('status', 'uint32', cellCount)`,
         '}'
       ]

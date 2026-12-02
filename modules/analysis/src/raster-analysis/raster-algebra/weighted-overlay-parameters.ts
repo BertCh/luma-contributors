@@ -46,9 +46,8 @@ export type GPUWeightedOverlaySettings = {
   /**
    * `'propagate'` (default): a nodata input makes the cell nodata. `'ignore'`: nodata layers are
    * skipped (and excluded from weight normalization); a cell with no valid layer is nodata.
-   * `'strict'` is an alias for propagate.
    */
-  noDataPolicy?: 'propagate' | 'strict' | 'ignore';
+  noDataPolicy?: 'propagate' | 'ignore';
 };
 
 /** Returns the float32 element count of a weighted-overlay parameter view for `layerCount`. */
@@ -83,15 +82,14 @@ export function getGPUWeightedOverlayParameterValues(
 ): Float32Array {
   const length = getGPUWeightedOverlayParameterLength(settings.layers.length);
   validateParameterTarget('getGPUWeightedOverlayParameterValues', target, length);
-  validateRasterOption(
-    'getGPUWeightedOverlayParameterValues',
-    'noDataPolicy',
-    settings.noDataPolicy ?? 'propagate',
-    ['propagate', 'strict', 'ignore']
-  );
+  const noDataPolicy = settings.noDataPolicy ?? 'propagate';
+  validateRasterOption('getGPUWeightedOverlayParameterValues', 'noDataPolicy', noDataPolicy, [
+    'propagate',
+    'ignore'
+  ]);
   const candidate = new Float32Array(length);
   candidate[0] = settings.normalizeWeights ? 1 : 0;
-  candidate[1] = settings.noDataPolicy === 'ignore' ? 1 : 0;
+  candidate[1] = noDataPolicy === 'ignore' ? 1 : 0;
   for (const [layerIndex, layer] of settings.layers.entries()) {
     validateRasterOption(
       'getGPUWeightedOverlayParameterValues',

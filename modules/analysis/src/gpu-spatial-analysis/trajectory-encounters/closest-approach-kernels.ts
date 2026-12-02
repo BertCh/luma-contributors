@@ -50,7 +50,7 @@ const ENTRY_WORDS: u32 = ${CLOSEST_APPROACH_ENTRY_WORDS}u;
 const HIT_WORDS: u32 = ${CLOSEST_APPROACH_HIT_WORDS}u;
 const MAXIMUM_CELLS_PER_SEGMENT: u32 = ${CLOSEST_APPROACH_MAXIMUM_CELLS_PER_SEGMENT}u;
 const NONE: u32 = 0xffffffffu;
-// Cell coordinates are clamped to +-2^30 so the hash arithmetic never meets i32 overflow.
+// Cell coordinates are clamped to +-2^30 so ordered differences fit in u32.
 const CELL_LIMIT: f32 = 1073741824.0;
 fn getCellCoordinate(value: f32, size: f32) -> i32 {
   return i32(clamp(floor(value / size), -CELL_LIMIT, CELL_LIMIT));
@@ -61,6 +61,19 @@ fn getCellHash(cell: vec3<i32>) -> u32 {
     (bitcast<u32>(cell.z) * 83492791u);
 }`;
 }
+
+const CELL_EXTENT_WGSL = /* wgsl */ `
+fn getCellExtent(first: i32, last: i32) -> u32 {
+  // Ordered coordinates can be 2^31 apart. Subtract as u32 before adding the inclusive cell.
+  let difference = bitcast<u32>(last) - bitcast<u32>(first);
+  if (difference >= MAXIMUM_CELLS_PER_SEGMENT) { return 0u; }
+  return difference + 1u;
+}
+fn getCellExtents(firstCell: vec3<i32>, lastCell: vec3<i32>) -> vec3<u32> {
+  return vec3<u32>(getCellExtent(firstCell.x, lastCell.x), getCellExtent(firstCell.y, lastCell.y),
+    getCellExtent(firstCell.z, lastCell.z));
+}
+`;
 
 /** Time difference `t(a) - t(b)` of two rows in seconds, exact in word mode until the f32 conversion. */
 function getTimestampBinding(
@@ -131,6 +144,7 @@ export function createClosestApproachSegmentsNode<Parameters>(
     ],
     invocationCount: shape.rowCount,
     declarations: `${getShapeConstants(shape)}
+${CELL_EXTENT_WGSL}
 ${getTimestampSourceWGSL(shape.isWordMode)}
 fn findTrack(row: u32) -> u32 {
   if (row < trackOffsets[trackOffsetsOffset] || row >= trackOffsets[trackOffsetsOffset + TRACK_COUNT]) {
@@ -183,12 +197,17 @@ fn isFiniteNumber(value: f32) -> bool {
     getCellCoordinate(minimumTime, TIME_CELL_SIZE));
   let lastCell = vec3<i32>(getCellCoordinate(maximum.x, CELL_SIZE), getCellCoordinate(maximum.y, CELL_SIZE),
     getCellCoordinate(maximumTime, TIME_CELL_SIZE));
-  let extent = vec3<f32>(lastCell - firstCell) + vec3<f32>(1.0);
-  let cellCount = extent.x * extent.y * extent.z;
-  if (!(cellCount <= f32(MAXIMUM_CELLS_PER_SEGMENT))) {
+  let extent = getCellExtents(firstCell, lastCell);
+  if (any(extent == vec3<u32>(0u)) || extent.x > MAXIMUM_CELLS_PER_SEGMENT / extent.y) {
     atomicStore(&state[stateOffset + 2u], 1u);
     return;
   }
+  let spatialCount = extent.x * extent.y;
+  if (spatialCount > MAXIMUM_CELLS_PER_SEGMENT / extent.z) {
+    atomicStore(&state[stateOffset + 2u], 1u);
+    return;
+  }
+  let cellCount = spatialCount * extent.z;
   segmentRecords[base] = bitcast<u32>(minimum.x);
   segmentRecords[base + 1u] = bitcast<u32>(minimum.y);
   segmentRecords[base + 2u] = bitcast<u32>(minimumTime);
@@ -197,7 +216,7 @@ fn isFiniteNumber(value: f32) -> bool {
   segmentRecords[base + 5u] = bitcast<u32>(maximumTime);
   segmentRecords[base + 6u] = track;
   segmentRecords[base + 7u] = trackOffsets[trackOffsetsOffset + track];
-  segmentCounts[segmentCountsOffset + index] = u32(cellCount);`
+  segmentCounts[segmentCountsOffset + index] = cellCount;`
   });
 }
 
@@ -308,7 +327,8 @@ export function createClosestApproachEntriesNode<Parameters>(
       {name: 'entryRecords', view: props.entryRecords, type: 'u32', access: 'read_write'}
     ],
     invocationCount: props.shape.rowCount,
-    declarations: getShapeConstants(props.shape),
+    declarations: `${getShapeConstants(props.shape)}
+${CELL_EXTENT_WGSL}`,
     body: `let count = segmentCounts[segmentCountsOffset + index];
   if (count == 0u) { return; }
   let base = segmentRecordsOffset + index * SEGMENT_WORDS;
@@ -320,7 +340,7 @@ export function createClosestApproachEntriesNode<Parameters>(
     getCellCoordinate(bitcast<f32>(segmentRecords[base + 3u]), CELL_SIZE),
     getCellCoordinate(bitcast<f32>(segmentRecords[base + 4u]), CELL_SIZE),
     getCellCoordinate(bitcast<f32>(segmentRecords[base + 5u]), TIME_CELL_SIZE));
-  let extent = vec3<u32>(lastCell - firstCell) + vec3<u32>(1u);
+  let extent = getCellExtents(firstCell, lastCell);
   let start = segmentStarts[segmentStartsOffset + index];
   for (var cellIndex = 0u; cellIndex < count; cellIndex++) {
     let slot = start + cellIndex;

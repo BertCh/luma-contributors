@@ -67,7 +67,7 @@ async function runGpuKriging(
   const settings = resolveKrigingSettings(prepared.sample, values);
   const field = await computeKrigingFieldGpu(context, prepared.sample, prepared.grid, settings);
   addGpuKrigingStatusDiagnostics(prepared.diagnostics, {
-    uncertainCount: field.singularCount,
+    unresolvedCount: field.unresolvedCount,
     invalidCount: field.invalidCount
   });
   return finishGrid(

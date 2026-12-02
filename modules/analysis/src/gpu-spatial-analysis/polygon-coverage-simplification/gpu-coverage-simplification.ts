@@ -10,6 +10,7 @@ import {
   getTopologyRoundNodes
 } from './coverage-simplification-passes';
 import {resolveCoverageSnapGridSize} from '../polygon-coverage-topology/coverage-snap-settings';
+import {validateSpatialOutputViews} from '../spatial-clustering/spatial-output-validation';
 import {
   createTransientView,
   GPUScan,
@@ -395,26 +396,27 @@ export class GPUCoverageSimplification implements GPUCommandNodeProducer {
         throw new Error(`${id} output.status.uncertainCount must hold one uint32`);
       }
     }
-    validateGraphOutputsDisjointFromInputs(
-      id,
-      [
-        output.positions,
-        output.ringOffsets,
-        output.outputMask,
-        overflow,
-        requiredCount,
-        output.topologyStatistics,
-        output.status.converged,
-        output.status.uncertainCount
-      ],
-      [
-        props.positions,
-        props.ringOffsets,
-        props.polygonOffsets,
-        props.featureOffsets,
-        props.parameters
-      ]
-    );
+    const writableOutputs = {
+      'output.positions': output.positions,
+      'output.ringOffsets': output.ringOffsets,
+      'output.outputMask': output.outputMask,
+      'output.topologyStatistics': output.topologyStatistics,
+      'output.status.overflow': overflow,
+      'output.status.requiredCount': requiredCount,
+      'output.status.converged': output.status.converged,
+      'output.status.uncertainCount': output.status.uncertainCount
+    };
+    validateGraphOutputsDisjointFromInputs(id, writableOutputs, {
+      positions: props.positions,
+      ringOffsets: props.ringOffsets,
+      polygonOffsets: props.polygonOffsets,
+      featureOffsets: props.featureOffsets,
+      parameters: props.parameters
+    });
+    validateSpatialOutputViews(id, writableOutputs, [
+      {read: [output.outputMask], write: [output.positions]},
+      {read: [output.outputMask], write: [output.ringOffsets, overflow, requiredCount]}
+    ]);
   }
 
   /** Returns the coverage-simplification nodes in dependency order. */

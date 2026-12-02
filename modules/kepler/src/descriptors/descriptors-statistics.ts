@@ -1202,7 +1202,7 @@ export const STATISTICS_OPERATION_DESCRIPTORS: readonly KeplerOperationDescripto
             accepts: ['number', 'integer'],
             measurement: ['rate', 'amount'],
             measurementByGeometry: {polygon: ['rate'], point: ['rate', 'amount']},
-            required: {whenParameter: 'variant', equals: ['local-bivariate-moran']},
+            required: {parameter: 'variant', equals: ['local-bivariate-moran']},
             parameter: 'secondValueProperty'
           }
         ]

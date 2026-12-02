@@ -103,7 +103,9 @@ export type GPUClassificationFitProps = {
  * Confirmed from the mapclassify 2.11.0 source: medians use `np.median` (mean of the two middle
  * values for an even count); empty classes are skipped and add 0 (here: count 0, median 0, all
  * deviations 0); `get_gadf()` returns 1 when ADAM is 0 (a constant column), as this class does.
- * The same convention is used for GVF when its denominator is 0.
+ * The same convention is used for GVF when its denominator is 0. At extreme magnitudes, the
+ * ratios use power-of-two-scaled deviations while dimensional outputs retain their original units.
+ * Published medians use the original middle observations.
  *
  * Method: a stable sort by value key, then a stable sort by class, leaves every class as a
  * contiguous ascending-value segment (plus the value-ordered list of all counted rows for the
@@ -186,8 +188,7 @@ export class GPUClassificationFit implements GPUCommandNodeProducer {
   }
 
   /**
-   * Returns the key-build, value sort, class-key, class sort, `stats` and, when `summary` is
-   * requested, `summary` nodes.
+   * Returns the key-build, value sort, class-key, class sort, statistics and publication nodes.
    */
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
@@ -205,7 +206,15 @@ export class GPUClassificationFit implements GPUCommandNodeProducer {
       output.summary
     ]);
     const rows = values.length;
+    const slots = classCount + 1;
     validateGraphChunkBindingRanges(graph, id, {values, classes, mask, ...output});
+    validateGPUStorageBindingByteLength(
+      graph.device,
+      id,
+      'scaled deviations scratch',
+      slots * 3 * 4,
+      'reduce classCount'
+    );
     for (const [name, byteLength] of [
       ['sorted row scratch', rows * 4],
       [
@@ -225,6 +234,11 @@ export class GPUClassificationFit implements GPUCommandNodeProducer {
     const classKeys = createTransientView(graph, `${id}-class-keys`, 'uint32', rows);
     const sortedClassKeys = createTransientView(graph, `${id}-sorted-class-keys`, 'uint32', rows);
     const rowsByClass = createTransientView(graph, `${id}-rows-by-class`, 'uint32', rows);
+    // One triple per slot: scaled absolute deviation, scaled squared deviation and base exponent.
+    const deviations = createTransientView(graph, `${id}-scaled-deviations`, 'float32', slots * 3);
+    // The exact sum of squares about the mean is at most rows * magnitude^2. Below the
+    // cutoff it is under 2^126, leaving a factor of four before float32 overflow.
+    const deviationOverflowExponent = Math.floor((126 - Math.ceil(Math.log2(rows))) / 2);
     const constants = `const ROWS: u32 = ${rows}u;
 const CLASSES: u32 = ${classCount}u;
 const UNCOUNTED_KEY: u32 = 0xffffffffu;`;
@@ -298,18 +312,7 @@ const UNCOUNTED_KEY: u32 = 0xffffffffu;`;
           {name: 'rowsByClass', view: rowsByClass, type: 'u32', access: 'read'},
           {name: 'counts', view: output.counts, type: 'u32', access: 'read_write'},
           {name: 'medians', view: output.medians, type: 'f32', access: 'read_write'},
-          {
-            name: 'absoluteDeviations',
-            view: output.absoluteDeviations,
-            type: 'f32',
-            access: 'read_write'
-          },
-          {
-            name: 'squaredDeviations',
-            view: output.squaredDeviations,
-            type: 'f32',
-            access: 'read_write'
-          }
+          {name: 'deviations', view: deviations, type: 'f32', access: 'read_write'}
         ],
         // One workgroup per class slot (plus the all-rows slot): the lanes stride over the slot's
         // sorted segment and tree-reduce each sum, so the depth is segment / 256 + log 256, not
@@ -359,6 +362,41 @@ fn valueAt(slot: u32, position: u32) -> f32 {
     slot == CLASSES
   );
   return values[valuesOffset + row];
+}
+
+fn getDeviationExponent(minimum: f32, maximum: f32) -> i32 {
+  let magnitude = max(abs(minimum), abs(maximum));
+  let magnitudeExponent = (bitcast<u32>(magnitude) >> 23u) & 255u;
+  if (magnitudeExponent >= 127u + ${deviationOverflowExponent}u) {
+    return frexp(magnitude).exp - 1;
+  }
+  // Scale tiny observations before subtraction. Adjacent normal observations can have a
+  // subnormal difference even when their own bits are normal.
+  let tinyExponent = 127u - 60u;
+  if (magnitude > 0.0 && magnitudeExponent < tinyExponent) {
+    return max(-126, frexp(magnitude).exp - 1);
+  }
+  let span = maximum - minimum;
+  // The observations can also share an offset large relative to their nonzero span.
+  let spanExponent = (bitcast<u32>(span) >> 23u) & 255u;
+  if (span > 0.0 && spanExponent < tinyExponent) {
+    return frexp(span).exp - 1;
+  }
+  return 0;
+}
+
+fn scaleObservation(value: f32, exponent: i32) -> f32 {
+  if (exponent == 0) { return value; }
+  return ldexp(value, exponent);
+}
+
+fn getMedianMidpoint(lower: f32, upper: f32, extreme: bool) -> f32 {
+  // Opposite signs allow addition before halving, even for the largest finite endpoints.
+  if (((bitcast<u32>(lower) ^ bitcast<u32>(upper)) & 0x80000000u) != 0u) {
+    if (extreme) { return ldexp(lower + upper, -1); }
+    return lower * 0.5 + upper * 0.5;
+  }
+  return lower + (upper - lower) * 0.5;
 }`,
         body: `let slot = index / LANES;
   let lane = localInvocationIndex;
@@ -366,14 +404,28 @@ fn valueAt(slot: u32, position: u32) -> f32 {
   let end = lowerBound(select(slot + 1u, CLASSES, slot == CLASSES));
   let count = end - start;
   var median = 0.0;
+  var publishedMedian = 0.0;
+  var exponent = 0i;
   if (count > 0u) {
+    exponent = getDeviationExponent(valueAt(slot, start), valueAt(slot, end - 1u));
     let lower = valueAt(slot, start + (count - 1u) / 2u);
     let upper = valueAt(slot, start + count / 2u);
-    // Branch on sign bits: finite opposite endpoints may have an infinite difference.
-    if (((bitcast<u32>(lower) ^ bitcast<u32>(upper)) & 0x80000000u) != 0u) {
-      median = lower * 0.5 + upper * 0.5;
+    if (exponent == 0) {
+      median = getMedianMidpoint(lower, upper, false);
+      publishedMedian = median;
     } else {
-      median = lower + (upper - lower) * 0.5;
+      median = getMedianMidpoint(scaleObservation(lower, -exponent),
+        scaleObservation(upper, -exponent), true);
+      if (count % 2u == 1u) {
+        publishedMedian = lower;
+      } else {
+        // A wide class may contain two tiny central observations. Choose any upward
+        // scale for the midpoint from those two values alone.
+        let midpointExponent = min(0, getDeviationExponent(lower, upper));
+        publishedMedian = scaleObservation(getMedianMidpoint(
+          scaleObservation(lower, -midpointExponent),
+          scaleObservation(upper, -midpointExponent), true), midpointExponent);
+      }
     }
   }
   var partialSum = 0.0;
@@ -382,13 +434,14 @@ fn valueAt(slot: u32, position: u32) -> f32 {
   let runtimeZero = sortedClassKeys[sortedClassKeysOffset] >> 9u;
   let origin = median;
   for (var position = start + lane; position < end; position += LANES) {
-    partialSum += getRoundedDifference(valueAt(slot, position), origin, runtimeZero);
+    let value = scaleObservation(valueAt(slot, position), -exponent);
+    partialSum += getRoundedDifference(value, origin, runtimeZero);
   }
   let mean = reduceSum(partialSum, lane) / f32(max(count, 1u));
   var partialAbsolute = 0.0;
   var partialSquared = 0.0;
   for (var position = start + lane; position < end; position += LANES) {
-    let value = valueAt(slot, position);
+    let value = scaleObservation(valueAt(slot, position), -exponent);
     partialAbsolute += abs(value - median);
     let centered = getRoundedDifference(getRoundedDifference(value, origin, runtimeZero), mean, runtimeZero);
     partialSquared += centered * centered;
@@ -397,51 +450,121 @@ fn valueAt(slot: u32, position: u32) -> f32 {
   let squared = reduceSum(partialSquared, lane);
   if (lane == 0u) {
     counts[countsOffset + slot] = count;
-    medians[mediansOffset + slot] = median;
-    absoluteDeviations[absoluteDeviationsOffset + slot] = absolute;
-    squaredDeviations[squaredDeviationsOffset + slot] = squared;
+    medians[mediansOffset + slot] = publishedMedian;
+    let base = deviationsOffset + 3u * slot;
+    deviations[base] = absolute;
+    deviations[base + 1u] = squared;
+    deviations[base + 2u] = f32(exponent);
+  }`
+      }),
+      createWGSLKernelNode<Parameters>(graph, {
+        id: `${id}-${output.summary ? 'summary' : 'deviations'}`,
+        operation: OPERATION,
+        variant: output.summary ? 'summary' : 'deviations',
+        bindings: [
+          {name: 'deviations', view: deviations, type: 'f32', access: 'read'},
+          {
+            name: 'absoluteDeviations',
+            view: output.absoluteDeviations,
+            type: 'f32',
+            access: 'read_write'
+          },
+          {
+            name: 'squaredDeviations',
+            view: output.squaredDeviations,
+            type: 'f32',
+            access: 'read_write'
+          },
+          ...(output.summary
+            ? [
+                {
+                  name: 'summary',
+                  view: output.summary,
+                  type: 'f32' as const,
+                  access: 'read_write' as const
+                }
+              ]
+            : [])
+        ],
+        invocationCount: slots,
+        declarations: `const CLASSES: u32 = ${classCount}u;
+
+struct ScaledDeviation {
+  value: f32,
+  exponent: i32,
+}
+
+fn restoreUnits(deviation: ScaledDeviation) -> f32 {
+  if (deviation.exponent == 0) { return deviation.value; }
+  // A squared deviation can carry twice the exponent of a finite observation.
+  let halfExponent = deviation.exponent / 2;
+  return ldexp(ldexp(deviation.value, halfExponent), deviation.exponent - halfExponent);
+}
+
+fn loadDeviation(slot: u32, degree: u32) -> ScaledDeviation {
+  let base = deviationsOffset + 3u * slot;
+  return ScaledDeviation(deviations[base + degree - 1u], i32(deviations[base + 2u]) * i32(degree));
+}
+
+${
+  output.summary
+    ? `
+fn addDeviation(total: ScaledDeviation, term: ScaledDeviation) -> ScaledDeviation {
+  if (term.value == 0.0) { return total; }
+  if (total.value == 0.0) { return term; }
+  if (total.exponent == term.exponent) {
+    return ScaledDeviation(total.value + term.value, total.exponent);
+  }
+  let commonExponent = max(total.exponent, term.exponent);
+  return ScaledDeviation(
+    ldexp(total.value, total.exponent - commonExponent) +
+    ldexp(term.value, term.exponent - commonExponent),
+    commonExponent
+  );
+}
+
+fn getFit(within: ScaledDeviation, overall: ScaledDeviation) -> f32 {
+  if (within.value == 0.0 || overall.value == 0.0) { return 1.0; }
+  var numerator = within.value;
+  var denominator = overall.value;
+  if (within.exponent != overall.exponent) {
+    let commonExponent = max(within.exponent, overall.exponent);
+    numerator = ldexp(numerator, within.exponent - commonExponent);
+    denominator = ldexp(denominator, overall.exponent - commonExponent);
+  }
+  // A rounded reciprocal and fused subtraction can leave a residual even for equal sums.
+  // Compare the scaled words before division and keep the ordinary expression below.
+  if ((within.exponent != 0 || overall.exponent != 0) &&
+      bitcast<u32>(numerator) == bitcast<u32>(denominator)) {
+    return 0.0;
+  }
+  return 1.0 - numerator / denominator;
+}`
+    : ''
+}`,
+        body: `let absolute = loadDeviation(index, 1u);
+  let squared = loadDeviation(index, 2u);
+  absoluteDeviations[absoluteDeviationsOffset + index] = restoreUnits(absolute);
+  squaredDeviations[squaredDeviationsOffset + index] = restoreUnits(squared);
+  ${
+    output.summary
+      ? `if (index == CLASSES) {
+    var withinAbsolute = ScaledDeviation(0.0, 0);
+    var withinSquared = ScaledDeviation(0.0, 0);
+    for (var slot = 0u; slot < CLASSES; slot++) {
+      withinAbsolute = addDeviation(withinAbsolute, loadDeviation(slot, 1u));
+      withinSquared = addDeviation(withinSquared, loadDeviation(slot, 2u));
+    }
+    summary[summaryOffset + ${GPU_CLASSIFICATION_FIT_GADF}u] = getFit(withinAbsolute, absolute);
+    summary[summaryOffset + ${GPU_CLASSIFICATION_FIT_ADCM}u] = restoreUnits(withinAbsolute);
+    summary[summaryOffset + ${GPU_CLASSIFICATION_FIT_ADAM}u] = restoreUnits(absolute);
+    summary[summaryOffset + ${GPU_CLASSIFICATION_FIT_GVF}u] = getFit(withinSquared, squared);
+    summary[summaryOffset + ${GPU_CLASSIFICATION_FIT_TSS}u] = restoreUnits(withinSquared);
+  }`
+      : ''
   }`
       })
     ];
-    if (output.summary) {
-      nodes.push(
-        createWGSLKernelNode<Parameters>(graph, {
-          id: `${id}-summary`,
-          operation: OPERATION,
-          variant: 'summary',
-          bindings: [
-            {
-              name: 'absoluteDeviations',
-              view: output.absoluteDeviations,
-              type: 'f32',
-              access: 'read'
-            },
-            {
-              name: 'squaredDeviations',
-              view: output.squaredDeviations,
-              type: 'f32',
-              access: 'read'
-            },
-            {name: 'summary', view: output.summary, type: 'f32', access: 'read_write'}
-          ],
-          invocationCount: 1,
-          declarations: `const CLASSES: u32 = ${classCount}u;`,
-          body: `var adcm = 0.0;
-  var sdcm = 0.0;
-  for (var slot = 0u; slot < CLASSES; slot++) {
-    adcm += absoluteDeviations[absoluteDeviationsOffset + slot];
-    sdcm += squaredDeviations[squaredDeviationsOffset + slot];
-  }
-  let adam = absoluteDeviations[absoluteDeviationsOffset + CLASSES];
-  let tss = squaredDeviations[squaredDeviationsOffset + CLASSES];
-  summary[summaryOffset + ${GPU_CLASSIFICATION_FIT_GADF}u] = select(1.0, 1.0 - adcm / adam, adam > 0.0);
-  summary[summaryOffset + ${GPU_CLASSIFICATION_FIT_ADCM}u] = adcm;
-  summary[summaryOffset + ${GPU_CLASSIFICATION_FIT_ADAM}u] = adam;
-  summary[summaryOffset + ${GPU_CLASSIFICATION_FIT_GVF}u] = select(1.0, 1.0 - sdcm / tss, tss > 0.0);
-  summary[summaryOffset + ${GPU_CLASSIFICATION_FIT_TSS}u] = sdcm;`
-        })
-      );
-    }
     return nodes;
   }
 }

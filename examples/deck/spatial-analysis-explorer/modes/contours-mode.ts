@@ -219,23 +219,12 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
     const projection = terrain.frame;
     const origin: [number, number, number] = [terrain.origin[0], terrain.origin[1], 0];
     const resources = new SpatialAnalysisResources(device, 'contours');
-    // The contributors put row 0 at the minimum y. The terrain has row 0 at the north edge, so the
-    // analysis runs in a frame with y negated and the layers scale y by -1 to come back.
-    const flippedExtent: [number, number, number, number] = [
-      bounds[0],
-      -bounds[3],
-      bounds[2],
-      -bounds[1]
-    ];
-    // Terrain grid (row 0 at the north edge, rows stepping south) for the terrain derivatives.
-    const grid = makeGPURasterMetadata({width, height, cellSize});
-    // Grid of the y-negated analysis frame: row 0 at the minimum y, rows stepping toward +y.
-    const flippedGrid = makeGPURasterMetadata({
+    // Terrain samples start at the north edge. All stages share their native row order.
+    const grid = makeGPURasterMetadata({
       width,
       height,
       cellSize,
-      origin: [flippedExtent[0], flippedExtent[1]],
-      rowDirection: 'north'
+      origin: [bounds[0], bounds[3]]
     });
 
     // --- Buffers -------------------------------------------------------------------------------
@@ -252,10 +241,10 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
       const y = parking.positions[index + 1];
       index += 2;
       if (x >= bounds[0] && x <= bounds[2] && y >= bounds[1] && y <= bounds[3]) {
-        seeds.push(x, -y);
+        seeds.push(x, y);
       }
     }
-    if (seeds.length === 0) seeds.push((bounds[0] + bounds[2]) / 2, -(bounds[1] + bounds[3]) / 2);
+    if (seeds.length === 0) seeds.push((bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2);
     const seedCount = seeds.length / 2;
 
     const elevationBuffer = resources.createBuffer('elevation', terrain.elevation);
@@ -401,7 +390,7 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
     prepareGraph.add(
       new GPUDistanceField({
         id: 'distance',
-        grid: flippedGrid,
+        grid,
         mode: 'exact',
         parameters: distanceSettings.importToGraph(prepareGraph),
         seedPositions: importGraphBuffer(
@@ -439,7 +428,7 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
       graph.add(
         new GPURasterStretch({
           id: 'stretch',
-          grid: flippedGrid,
+          grid,
           values,
           mask: validity,
           parameters: stretchParameters.importToGraph(graph),
@@ -463,7 +452,7 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
       graph.add(
         new GPUIsobands({
           id: 'bands',
-          grid: flippedGrid,
+          grid,
           values,
           mask: validity,
           breaks: levels,
@@ -506,7 +495,7 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
       graph.add(
         new GPUIsolines({
           id: 'lines',
-          grid: flippedGrid,
+          grid,
           values,
           mask: validity,
           levels,
@@ -626,7 +615,7 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
       graph.add(
         new GPUIsobandRings({
           id: 'band-rings',
-          grid: flippedGrid,
+          grid,
           values: importGraphBuffer(graph, 'values', valuesBuffer, 'float32', cellCount),
           mask: importGraphBuffer(graph, 'validity', validityBuffer, 'uint32', cellCount),
           breaks: importGraphBuffer(graph, 'levels', levelsBuffer, 'float32', LEVEL_SLOT_COUNT),
@@ -701,7 +690,7 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
       graph.add(
         new GPUPolygonRasterization({
           id: 'band-zones',
-          grid: flippedGrid,
+          grid,
           parameters: zoneExtent.importToGraph(graph),
           positions: polygonPositionsView,
           featureOffsets: importGraphBuffer(
@@ -891,12 +880,8 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
       levelValues = next;
       levelsBuffer.write(next);
       levelStyleBuffer.write(styles);
-      isolineParameters.write(
-        getGPUIsolinesParameterValues({levelCount: count, extent: flippedExtent}, flippedGrid)
-      );
-      isobandParameters.write(
-        getGPUIsobandsParameterValues({breakCount: count, extent: flippedExtent}, flippedGrid)
-      );
+      isolineParameters.write(getGPUIsolinesParameterValues({levelCount: count}, grid));
+      isobandParameters.write(getGPUIsobandsParameterValues({breakCount: count}, grid));
       dirty = true;
     }
 
@@ -915,8 +900,8 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
 
     function writeDerivedSettings(): void {
       derivativesSettings.write(getGPUTerrainDerivativesParameterValues({}, grid));
-      distanceSettings.write(getGPUDistanceFieldParameterValues({}, flippedGrid));
-      zoneExtent.write(getGPUPolygonRasterizationParameterValues(flippedGrid));
+      distanceSettings.write(getGPUDistanceFieldParameterValues({}, grid));
+      zoneExtent.write(getGPUPolygonRasterizationParameterValues(grid));
     }
 
     // --- Controls ------------------------------------------------------------------------------
@@ -1429,10 +1414,6 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
       },
       getLayers() {
         const layers: Layer[] = [];
-        const frameProps = {
-          coordinateOrigin: origin,
-          positionScale: [1, -1] as const
-        };
         if (showRaster) {
           layers.push(
             new PackedColorRasterLayer({
@@ -1452,7 +1433,7 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
           layers.push(
             new IsobandTriangleLayer({
               id: 'contours-bands',
-              ...frameProps,
+              coordinateOrigin: origin,
               gridSize: [1, 1],
               bounds,
               triangles: trianglesBuffer,
@@ -1488,7 +1469,7 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
           layers.push(
             new PolylineLayer({
               id: 'contours-ring-outlines',
-              ...frameProps,
+              coordinateOrigin: origin,
               segments: ringPositionsBuffer,
               polylineOffsets: ringOffsetsBuffer,
               valueIndices: ringIsHoleBuffer,
@@ -1504,7 +1485,7 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
         }
         if (showLines) {
           const lineStyle = {
-            ...frameProps,
+            coordinateOrigin: origin,
             values: levelStyleBuffer,
             valueFormat: 'uint32' as const,
             colormap: 'category' as const,

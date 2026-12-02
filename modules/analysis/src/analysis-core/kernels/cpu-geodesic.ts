@@ -18,7 +18,16 @@ export function wrapLongitude(delta: number): number {
 }
 
 /** Endpoint-wise longitude reduction shared by CPU geometry families. @internal */
-export function computeLongitudeDelta(source: number, destination: number): number {
+export function computeLongitudeDelta(
+  sourceLongitude: number,
+  destinationLongitude: number
+): number {
+  // Canonicalize before subtracting so a small displacement from a wrapped
+  // endpoint survives. Modulo 720 keeps the parity of the removed turns.
+  const reducedSource = sourceLongitude % 720;
+  const reducedDestination = destinationLongitude % 720;
+  const source = wrapLongitude(reducedSource);
+  const destination = wrapLongitude(reducedDestination);
   // Same seam branch as geodesicLongitudeDelta. Float32 endpoints in these quadrants
   // are multiples of 2^-17, so these scaled differences are exact integers in binary64.
   if (
@@ -30,11 +39,22 @@ export function computeLongitudeDelta(source: number, destination: number): numb
   ) {
     return (destination * 131072 - source * 131072 + (source > 0 ? 47185920 : -47185920)) / 131072;
   }
-  // Reduce endpoints separately: subtracting huge coordinates first loses the remainder.
-  if (Math.abs(source) > 180) source %= 720;
-  if (Math.abs(destination) > 180) destination %= 720;
-  const halfTurn = 180 * roundEven((destination - source) / 360);
-  return destination - halfTurn - (source + halfTurn);
+  const difference = destination - source;
+  // For float32 inputs the WGSL subtraction can round onto a half-turn tie. Keep the
+  // binary64 difference elsewhere. Half a float32 ULP at 180 degrees is 2^-17.
+  const nearHalfTurn = Math.abs(Math.abs(difference) - 180) <= 2 ** -17;
+  const tieDifference =
+    nearHalfTurn &&
+    Math.fround(sourceLongitude) === sourceLongitude &&
+    Math.fround(destinationLongitude) === destinationLongitude
+      ? Math.fround(difference)
+      : difference;
+  if (Math.abs(tieDifference) === 180) {
+    const sourceTurns = (reducedSource - source) / 360;
+    const destinationTurns = (reducedDestination - destination) / 360;
+    return (destinationTurns - sourceTurns) % 2 === 0 ? tieDifference : -tieDifference;
+  }
+  return wrapLongitude(difference);
 }
 
 /** Binary64 mirror of geodesicCosLatitude. @internal */

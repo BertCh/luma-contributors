@@ -214,7 +214,7 @@ export const GPU_MAX_P_EVIDENCE = {
   constructionSettled: 1,
   improvementEnabled: 2,
   improvementConverged: 3,
-  iterationLimit: 4,
+  iterationLimitReached: 4,
   length: 5
 } as const;
 
@@ -238,7 +238,7 @@ export function decodeGPUMaxPRegionsEvidence(input: Uint32Array | Uint8Array | A
     constructionSettled: words[1] !== 0,
     improvementEnabled: words[2] !== 0,
     improvementConverged: words[3] !== 0,
-    iterationLimit: words[4] !== 0
+    iterationLimitReached: words[4] !== 0
   };
 }
 

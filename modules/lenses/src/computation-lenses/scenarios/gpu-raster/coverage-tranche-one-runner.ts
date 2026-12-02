@@ -127,18 +127,18 @@ export async function buildCoverageTrancheOneScenario(
         meaning: 'Requested quantile probabilities'
       }),
       output: {
-        means: zoneOutput('means', 'Fraction-weighted mean'),
-        populationVariances: zoneOutput(
+        mean: zoneOutput('means', 'Fraction-weighted mean'),
+        populationVariance: zoneOutput(
           'populationVariances',
           'Fraction-weighted population variance'
         ),
-        sampleVariances: zoneOutput('sampleVariances', 'Reliability-weighted sample variance'),
+        sampleVariance: zoneOutput('sampleVariances', 'Reliability-weighted sample variance'),
         effectiveSampleSizes: zoneOutput(
           'effectiveSampleSizes',
           'Kish effective source-cell support'
         ),
-        weightSums: zoneOutput('weightSums', 'Sum of valid coverage fractions'),
-        squaredWeightSums: zoneOutput(
+        weightSum: zoneOutput('weightSums', 'Sum of valid coverage fractions'),
+        squaredWeightSum: zoneOutput(
           'squaredWeightSums',
           'Sum of squared valid coverage fractions'
         ),

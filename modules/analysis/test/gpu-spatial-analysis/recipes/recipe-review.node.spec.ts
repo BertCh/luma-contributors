@@ -357,9 +357,83 @@ it('F12 accepts spare offset group status words', () => {
   const storage = createTransientView(graph, 'group-status', 'uint32', 4).buffer;
   const groupOverflow = graph.createDataView(storage, {format: 'uint32', length: 2, byteOffset: 4});
   try {
+    const result = addSpaceTimeHotSpotsRecipe(graph, {...props, output: {status: {groupOverflow}}});
+    // Group statistics status scalars are one row: the recipe binds the first word at the
+    // caller's offset and leaves the spare word to the caller.
+    const counts = result.status.stages.find(stage => stage.stage === 'cube-counts');
+    const overflow = (counts?.status as {overflow?: typeof groupOverflow} | undefined)?.overflow;
+    expect(overflow?.buffer).toBe(storage);
+    expect(overflow?.byteOffset).toBe(4);
+    expect(overflow?.length).toBe(1);
+  } finally {
+    props.parameters.destroy();
+    graph.device.destroy();
+  }
+});
+
+it('F12 narrows wide caller group status and scratch words before range checks', () => {
+  const graph = new GPUCommandGraph(createNullWebGPUDevice());
+  const props = createSpaceTimeProps(graph);
+  const storage = createTransientView(graph, 'group-status-wide', 'uint32', 80).buffer;
+  const countStorage = createTransientView(graph, 'group-count-wide', 'uint32', 4).buffer;
+  const groupCount = graph.createDataView(countStorage, {
+    format: 'uint32',
+    length: 2,
+    byteOffset: 4
+  });
+  const groupRequiredCount = graph.createDataView(storage, {
+    format: 'uint32',
+    length: 65,
+    byteOffset: 0
+  });
+  const skippedEventCount = graph.createDataView(storage, {
+    format: 'uint32',
+    length: 1,
+    byteOffset: 256
+  });
+  try {
+    const result = addSpaceTimeHotSpotsRecipe(graph, {
+      ...props,
+      scratch: {...props.scratch, groupCount},
+      output: {status: {groupRequiredCount, skippedEventCount}}
+    });
+    const counts = result.status.stages.find(stage => stage.stage === 'cube-counts');
+    const status = counts?.status as
+      | {count?: typeof groupCount; requiredCount?: typeof groupCount}
+      | undefined;
+    expect([status?.count?.byteOffset, status?.count?.length]).toEqual([4, 1]);
+    expect([status?.requiredCount?.byteOffset, status?.requiredCount?.length]).toEqual([0, 1]);
+  } finally {
+    props.parameters.destroy();
+    graph.device.destroy();
+  }
+});
+
+it('F12 rejects a status certificate the space-time recipe cannot write', () => {
+  const graph = new GPUCommandGraph(createNullWebGPUDevice());
+  const props = createSpaceTimeProps(graph);
+  const complete = createTransientView(graph, 'space-time-complete', 'uint32', 1);
+  try {
     expect(() =>
-      addSpaceTimeHotSpotsRecipe(graph, {...props, output: {status: {groupOverflow}}})
+      addSpaceTimeHotSpotsRecipe(graph, {
+        ...props,
+        output: {status: {complete} as never}
+      })
+    ).toThrow(/output\.status\.complete has no writer/);
+    // Plain metadata, including plain objects, is not a destination and stays accepted (as at base).
+    expect(() =>
+      addSpaceTimeHotSpotsRecipe(graph, {...props, output: {status: {label: 'trial'} as never}})
     ).not.toThrow();
+    const skippedEventCount = createTransientView(graph, 'space-time-notes-skipped', 'uint32', 1);
+    const withNotes = addSpaceTimeHotSpotsRecipe(graph, {
+      ...props,
+      id: 'space-time-notes',
+      output: {status: {skippedEventCount, notes: {run: 1}} as never}
+    });
+    const sliceRange = withNotes.status.stages.find(stage => stage.stage === 'slice-range');
+    expect((sliceRange?.status as {invalidCount?: unknown} | undefined)?.invalidCount).toBe(
+      skippedEventCount
+    );
   } finally {
     props.parameters.destroy();
     graph.device.destroy();

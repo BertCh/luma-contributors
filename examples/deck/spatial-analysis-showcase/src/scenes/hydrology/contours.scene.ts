@@ -465,11 +465,11 @@ ringGraph.add(new GPUIsobandRings({
   }
 const compiled = await graph.compileAsync();  // once
 
-// Per change (no recompile): levels, band window and extent are buffer writes.
+// Per change (no recompile), write levels and the band window. The grid affine places the geometry.
 levelsBuffer.write(Float32Array.from(levels));   // multiples of ${state.source === 'elevation' ? state.elevationInterval : state.slopeInterval}
-isolineParameters.write(getGPUIsolinesParameterValues({levelCount, extent}, grid));
+isolineParameters.write(getGPUIsolinesParameterValues({levelCount}, grid));
 isobandParameters.write(getGPUIsobandsParameterValues({
-  breakCount: levelCount, extent, firstBand, lastBand
+  breakCount: levelCount, firstBand, lastBand
 }, grid));
 compiled.encode(commandEncoder, {parameters: undefined});`,
 

@@ -46,7 +46,7 @@ describe('LENS-101: standalone record presentation', () => {
       // 4,662 = 63 x 74 ten-kilometre cells (the scenario's `cell` key space).
       expect(twin.keyNumber).toEqual({label: 'cells', value: '4,662'});
       expect(twin.description).toContain('→ rainfall');
-      expect(twin.description).not.toContain('uncertainCount');
+      expect(twin.description).not.toContain('unresolvedCount');
     }
   });
 

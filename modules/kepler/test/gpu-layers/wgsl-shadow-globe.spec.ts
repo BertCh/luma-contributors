@@ -54,6 +54,7 @@ function makeVector<Format extends 'float32x2' | 'float32' | 'unorm8x4' | 'uint3
         : new Float32Array(row);
   return new GPUVector({
     type: 'data',
+    name: 'shadow-attribute',
     format,
     ownsData: false,
     data: [
@@ -83,7 +84,7 @@ type Scene = {
   effectOptions?: Record<string, unknown>;
 };
 
-function lightingProps(direction: number[]) {
+function lightingProps(direction: Scene['lightDirection']) {
   return {
     ambientLight: new AmbientLight({color: [255, 255, 255], intensity: 1}),
     sun: new DirectionalLight({color: [255, 255, 255], intensity: 1, direction})
@@ -126,7 +127,7 @@ async function renderScene(device: Device, scene: Scene) {
     views: scene.views,
     viewState: scene.initialViewState,
     layers: [],
-    onError: next => {
+    onError: (next: Error) => {
       error = next;
     },
     onAfterRender: () => {

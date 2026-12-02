@@ -20,6 +20,35 @@ const OPERATION_PROPS = {
   output: {stateSparsity: 'sparsity'}
 } as const;
 
+it('rejects a completion view on the standalone diagnostic contributor', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const converged = createTransientView(graph, 'converged', 'uint32', 1);
+    const complete = createTransientView(graph, 'complete', 'uint32', 1);
+    const output = {
+      steadyStates: createTransientView(graph, 'steady', 'float32', 2),
+      status: {converged, complete}
+    };
+    const counts = createTransientView(graph, 'counts', 'uint32', 4);
+    expect(() => new GPUTransitionDiagnostics({classCount: 2, counts, output})).toThrow(
+      /^transition-diagnostics output\.status\.complete has no writer/
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  GPUTransitionDiagnosticsOperation,
+  CPUTransitionDiagnosticsOperation
+])('%s rejects a named completion destination at construction', Operation => {
+  const output = {steadyStates: 'steady', status: {converged: 'ok', complete: 'cert'}};
+  expect(() => new Operation({...OPERATION_PROPS, id: 'diagnostics-operation', output})).toThrow(
+    /^diagnostics-operation output\.status\.complete has no writer/
+  );
+});
+
 /** Props whose `minimumTransitions` lives on the prototype, as a class instance's would. */
 function inherit<Props extends object>(own: Props, minimumTransitions: number): Props {
   return Object.assign(Object.create({minimumTransitions}), own) as Props;

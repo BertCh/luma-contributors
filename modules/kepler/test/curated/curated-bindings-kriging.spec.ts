@@ -302,7 +302,7 @@ for (const independent of [false, true]) {
       ])
         check(`summary.${key}`, result.summary[key], reference.summary[key]);
       check('invalid grid cells', result.summary['gpuInvalidCellCount'], 0);
-      check('uncertain grid cells', result.summary['gpuUncertainCellCount'], 0);
+      check('unresolved grid cells', result.summary['gpuUnresolvedCellCount'], 0);
       check('invalid validation rows', result.summary['gpuInvalidValidationCount'], 0);
       check(
         'recipe standardized count',
@@ -516,7 +516,7 @@ it('preserves squared units and standardized errors under a measurement scale an
   finish(result);
 });
 
-it('retains the recipe uncertainty status when float32 rejects an ill-conditioned Gaussian system', async () => {
+it('retains the recipe unresolved count when float32 rejects an ill-conditioned Gaussian system', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const points = makeIndependentMeasurements();
@@ -529,7 +529,7 @@ it('retains the recipe uncertainty status when float32 rejects an ill-conditione
   );
   const {check, finish} = makeReport('ill-conditioned variogram');
   check('engine', result.engine, 'gpu');
-  check('uncertain cells', result.summary['gpuUncertainCellCount'], result.summary['cellCount']);
+  check('unresolved cells', result.summary['gpuUnresolvedCellCount'], result.summary['cellCount']);
   check('unreliable cells excluded', getTable(result, 'kriging-cells').rowCount, 0);
   check(
     'invalid validation predictions',
@@ -537,7 +537,7 @@ it('retains the recipe uncertainty status when float32 rejects an ill-conditione
     points.features.length
   );
   check(
-    'uncertainty diagnostic',
+    'unresolved cell diagnostic',
     result.diagnostics.find(diagnostic => diagnostic.code === 'singular-kriging-system')?.count,
     result.summary['cellCount']
   );
@@ -686,9 +686,9 @@ it('curated kriging retains two invalid cells separately from eight failed valid
   expect(output.leaveOneOut.predicted).toHaveLength(8);
   expect(output.leaveOneOut.variance).toHaveLength(8);
   expect(output.field.invalidCount).toBe(2);
-  expect(output.field.uncertainCount).toBe(0);
+  expect(output.field.unresolvedCount).toBe(0);
   expect(output.summary.gpuInvalidCellCount).toBe(2);
-  expect(output.summary.gpuUncertainCellCount).toBe(0);
+  expect(output.summary.gpuUnresolvedCellCount).toBe(0);
   expect(output.leaveOneOut.failedCount).toBe(8);
   expect(output.summary.gpuInvalidValidationCount).toBe(8);
   expect(Number.isFinite(output.field.values[0])).toBe(true);

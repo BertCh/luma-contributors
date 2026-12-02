@@ -15,6 +15,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
 import type {GPUPolygonGeometryPort} from '../../analysis-core/contracts/ports';
+import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -173,6 +174,18 @@ export class GPUFuzzyContiguity implements GPUCommandNodeProducer {
         }
       }
     }
+    const finishOutputs = {
+      'output.neighbors': props.output.neighbors,
+      'output.weights': props.output.weights,
+      'output.distances': props.output.distances,
+      'output.added': props.output.added
+    };
+    validateDisjointWritableViews(this.id, finishOutputs, {strictAlignedBindings: true});
+    // Finish reads offsets while writing the edge fields. A read-only and a writable storage
+    // binding cannot share a physical buffer on Metal, even with disjoint aligned ranges.
+    validateGraphOutputsDisjointFromInputs(this.id, finishOutputs, {
+      'output.offsets': props.output.offsets
+    });
     validateGraphOutputsDisjointFromInputs(
       this.id,
       [

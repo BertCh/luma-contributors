@@ -17,7 +17,10 @@ import {
   type WGSLKernelProps,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateRequirement,
+  validateSinglePackedView
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {
   GPUCardinalityPort,
   GPUCellTablePort,
@@ -47,8 +50,8 @@ export type GPUCellTable = GPUCellTablePort & {
    * columns and of `GPUH3CellProjection` input, so an H3 table feeds the projection directly.
    */
   cells: GraphDataView<'uint32x2'>;
-  /** Rows aggregated into each cell. */
-  counts: GraphDataView<'uint32'>;
+  /** Input rows retained for aggregation in each cell. */
+  rowCount: GraphDataView<'uint32'>;
   /**
    * Fixed-point sums: signed 64-bit two's-complement integers as little-endian words, equal
    * to the sum over rows of `roundHalfEven(fround(value * sumScale))`. Integer sums are
@@ -72,13 +75,13 @@ export type GPUCellTable = GPUCellTablePort & {
    * about `7.04e13` at the default scale) and a cell sum saturates at `±(2^63 - 1)` (about
    * `1.4e14` at the default scale) instead of wrapping; either sets `status.sumOverflow`.
    */
-  sums?: GraphDataView<'uint32x2'>;
-  /** `sums / sumScale` as f32, for styling. */
-  sumValues?: GraphDataView<'float32'>;
+  fixedPointSum?: GraphDataView<'uint32x2'>;
+  /** `fixedPointSum / sumScale` as f32, for styling. */
+  sum?: GraphDataView<'float32'>;
   /** Minimum value per cell. */
-  minimums?: GraphDataView<'float32'>;
+  minimum?: GraphDataView<'float32'>;
   /** Maximum value per cell. */
-  maximums?: GraphDataView<'float32'>;
+  maximum?: GraphDataView<'float32'>;
   /**
    * One-row status scalars: `count` receives the occupied row count, `min(requiredCount,
    * cells.length)`. `overflow` reports only this table's output capacity; `candidateOverflow`
@@ -86,7 +89,7 @@ export type GPUCellTable = GPUCellTablePort & {
    * before destination truncation; it is a lower bound when `candidateOverflow` is nonzero.
    * `candidateOverflow` is required on rollup outputs and coarser pyramid levels; raw aggregation
    * accepts it optionally and writes zero each submission. Missing source flags mean no prior loss.
-   * `sumOverflow` receives 1 when a retained cell's scaled row or sum saturated (see `sums`), or when a
+   * `sumOverflow` receives 1 when a retained cell's scaled row or sum saturated (see `fixedPointSum`), or when a
    * source table reported it; the saturated sums are written either way.
    */
   status: GPUCardinalityPort &
@@ -111,11 +114,11 @@ export function snapshotCellTableStatus<Status extends GPUCellTable['status']>(s
 export function snapshotCellTable(table: GPUCellTable) {
   const fields = captureConstructionFields(table, [
     'cells',
-    'counts',
-    'sums',
-    'sumValues',
-    'minimums',
-    'maximums',
+    'rowCount',
+    'fixedPointSum',
+    'sum',
+    'minimum',
+    'maximum',
     'status'
   ]);
   return Object.freeze({...fields, status: snapshotCellTableStatus(fields.status)});
@@ -125,11 +128,11 @@ export function snapshotCellTable(table: GPUCellTable) {
 export function getCellTableViews(table: GPUCellTable): (GraphDataView | undefined)[] {
   return [
     table.cells,
-    table.counts,
-    table.sums,
-    table.sumValues,
-    table.minimums,
-    table.maximums,
+    table.rowCount,
+    table.fixedPointSum,
+    table.sum,
+    table.minimum,
+    table.maximum,
     table.status.count,
     table.status.overflow,
     table.status.candidateOverflow,
@@ -138,9 +141,20 @@ export function getCellTableViews(table: GPUCellTable): (GraphDataView | undefin
   ];
 }
 
-/** Returns the first row of `table.cells` within its buffer, for instanced draws. */
+/**
+ * Returns the first row of `table.cells` relative to its buffer's origin, for instanced draws.
+ * If the offset is not cell-row-aligned, bind the vertex buffer at `cells.byteOffset` and draw
+ * with first instance zero.
+ */
 export function getCellTableFirstRow(table: GPUCellTable): number {
-  return table.cells.byteOffset / table.cells.rowByteLength;
+  const {byteOffset, rowByteLength} = table.cells;
+  const firstRow = byteOffset / rowByteLength;
+  validateRequirement(
+    'getCellTableFirstRow',
+    Number.isInteger(firstRow),
+    `cells.byteOffset must be a multiple of the cell row size (${rowByteLength} bytes) for drawing from the buffer origin`
+  );
+  return firstRow;
 }
 
 /** Validates formats, packing and row counts of a cell table. @internal */
@@ -150,17 +164,17 @@ export function validateCellTable(id: string, name: string, table: GPUCellTable)
   if (capacity < 1) {
     throw new Error(`${id} ${name}.cells must hold at least one row`);
   }
-  validatePackedUint32View(table.counts, `${id} ${name}.counts`);
-  if (table.sums) {
-    validateSinglePackedView(table.sums, ['uint32x2'], `${id} ${name}.sums`);
+  validatePackedUint32View(table.rowCount, `${id} ${name}.rowCount`);
+  if (table.fixedPointSum) {
+    validateSinglePackedView(table.fixedPointSum, ['uint32x2'], `${id} ${name}.fixedPointSum`);
   }
-  for (const column of ['sumValues', 'minimums', 'maximums'] as const) {
+  for (const column of ['sum', 'minimum', 'maximum'] as const) {
     const view = table[column];
     if (view) {
       validateSinglePackedView(view, ['float32'], `${id} ${name}.${column}`);
     }
   }
-  for (const column of ['counts', 'sums', 'sumValues', 'minimums', 'maximums'] as const) {
+  for (const column of ['rowCount', 'fixedPointSum', 'sum', 'minimum', 'maximum'] as const) {
     const view = table[column];
     if (view && view.length !== capacity) {
       throw new Error(`${id} ${name}.${column} must have the same length as ${name}.cells`);
@@ -487,7 +501,7 @@ export function getCellTableNodes<Parameters>(
         read('cellTotal', cellTotal),
         ...sortedKeyBindings(),
         write('cellsOut', output.cells),
-        write('countsOut', output.counts)
+        write('countsOut', output.rowCount)
       ],
       invocationCount: capacity,
       declarations: `${offsetsDeclarations}
@@ -507,31 +521,32 @@ ${CELL_KEY_WGSL}`,
     })
   );
 
-  const wantsSums = Boolean(output.sums || output.sumValues);
-  const wantsExtremes = Boolean(output.minimums || output.maximums);
+  const wantsSum = Boolean(output.fixedPointSum || output.sum);
+  const wantsExtremes = Boolean(output.minimum || output.maximum);
   const rowValues = source.kind === 'rows' ? source.values : undefined;
-  if ((wantsSums || wantsExtremes) && source.kind === 'rows' && !rowValues) {
+  if ((wantsSum || wantsExtremes) && source.kind === 'rows' && !rowValues) {
     throw new Error(`${id} needs values to compute sums and extremes`);
   }
-  if (wantsSums && childTable && !childTable.sums) {
-    throw new Error(`${id} source table needs sums to roll up sums`);
+  if (wantsSum && childTable && !childTable.fixedPointSum) {
+    throw new Error(`${id} source table needs fixedPointSum to roll up sums`);
   }
   if (
     childTable &&
-    ((output.minimums && !childTable.minimums) || (output.maximums && !childTable.maximums))
+    ((output.minimum && !childTable.minimum) || (output.maximum && !childTable.maximum))
   ) {
     throw new Error(`${id} source table needs the extremes it rolls up`);
   }
   // Integer accumulators: 64-bit sums as two atomic words with an explicit carry, and extremes as
   // order-preserving u32 keys. Integer atomics give the same result in any order.
-  const sums = wantsSums
-    ? (output.sums ?? createTransientView(graph, `${id}-sums-scratch`, 'uint32x2', capacity))
+  const sums = wantsSum
+    ? (output.fixedPointSum ??
+      createTransientView(graph, `${id}-sums-scratch`, 'uint32x2', capacity))
     : undefined;
   // Guard words above the 64-bit sums, and the table's sum-saturation flag.
   const guards = sums ? (props.sumAccumulator?.guards ?? u32('sum-guards', capacity)) : undefined;
   const sumFlag = sums ? u32('sum-overflow-flag', 1) : undefined;
-  const minimumKeys = output.minimums ? u32('minimum-keys', capacity) : undefined;
-  const maximumKeys = output.maximums ? u32('maximum-keys', capacity) : undefined;
+  const minimumKeys = output.minimum ? u32('minimum-keys', capacity) : undefined;
+  const maximumKeys = output.maximum ? u32('maximum-keys', capacity) : undefined;
   const sourceRow = permutation ? 'permutation[permutationOffset + index]' : 'index';
   const valueBindings = (): WGSLKernelBinding[] =>
     rowValues
@@ -583,13 +598,13 @@ ${CELL_KEY_WGSL}`,
         bindings: [
           read('rowCells', rowCells),
           ...valueBindings(),
-          ...(childTable && sums ? [read('childSums', childTable.sums!)] : []),
+          ...(childTable && sums ? [read('childSums', childTable.fixedPointSum!)] : []),
           ...(childTable
             ? [
-                read('childCounts', childTable.counts),
+                read('childCounts', childTable.rowCount),
                 {
                   name: 'countsOut',
-                  view: output.counts,
+                  view: output.rowCount,
                   type: 'atomic<u32>',
                   access: 'read_write'
                 } as const
@@ -741,12 +756,8 @@ ${childTable ? `var<workgroup> tileCounts: array<u32, ${ACCUMULATE_TILE_SIZE}>;`
         bindings: [
           read('rowCells', rowCells),
           ...valueBindings(),
-          ...(childTable && minimumKeys
-            ? [read('childMinimums', childTable.minimums!, 'f32')]
-            : []),
-          ...(childTable && maximumKeys
-            ? [read('childMaximums', childTable.maximums!, 'f32')]
-            : []),
+          ...(childTable && minimumKeys ? [read('childMinimums', childTable.minimum!, 'f32')] : []),
+          ...(childTable && maximumKeys ? [read('childMaximums', childTable.maximum!, 'f32')] : []),
           ...(minimumKeys
             ? [
                 {
@@ -816,7 +827,7 @@ ${maximumKeys ? `var<workgroup> tileMaximums: array<u32, ${ACCUMULATE_TILE_SIZE}
   }
 
   // 8. Finish: f32 sums and decoded extremes (NaN for empty rows).
-  if (output.sumValues || minimumKeys || maximumKeys) {
+  if (output.sum || minimumKeys || maximumKeys) {
     nodes.push(
       createTableKernel({
         id: `${id}-finish`,
@@ -824,12 +835,12 @@ ${maximumKeys ? `var<workgroup> tileMaximums: array<u32, ${ACCUMULATE_TILE_SIZE}
         variant: 'finish',
         bindings: [
           read('cellTotal', cellTotal),
-          ...(output.sumValues && sums ? [read('sums', sums)] : []),
+          ...(output.sum && sums ? [read('sums', sums)] : []),
           ...(minimumKeys ? [read('minimumKeys', minimumKeys)] : []),
           ...(maximumKeys ? [read('maximumKeys', maximumKeys)] : []),
-          ...(output.sumValues ? [write('sumValuesOut', output.sumValues, 'f32')] : []),
-          ...(output.minimums && minimumKeys ? [write('minimumsOut', output.minimums, 'f32')] : []),
-          ...(output.maximums && maximumKeys ? [write('maximumsOut', output.maximums, 'f32')] : [])
+          ...(output.sum ? [write('sumValuesOut', output.sum, 'f32')] : []),
+          ...(output.minimum && minimumKeys ? [write('minimumsOut', output.minimum, 'f32')] : []),
+          ...(output.maximum && maximumKeys ? [write('maximumsOut', output.maximum, 'f32')] : [])
         ],
         invocationCount: capacity,
         declarations: `${offsetsDeclarations}
@@ -839,7 +850,7 @@ ${SCALED_QUOTIENT_WGSL}`,
         body: `let isOccupied = index < getCellCount();
   let nan = getNaN();
   ${
-    output.sumValues
+    output.sum
       ? `let total = vec2u(sums[sumsOffset + 2u * index + 1u], sums[sumsOffset + 2u * index]);
   // Exponent-scaled quotient: a division by SUM_SCALE may compile as a multiplication by the
   // reciprocal, which is subnormal (and flushed to zero) for scales above 2^126.
@@ -847,12 +858,12 @@ ${SCALED_QUOTIENT_WGSL}`,
       : ''
   }
   ${
-    output.minimums && minimumKeys
+    output.minimum && minimumKeys
       ? 'minimumsOut[minimumsOutOffset + index] = select(nan, decodeOrderedKey(minimumKeys[minimumKeysOffset + index]), isOccupied);'
       : ''
   }
   ${
-    output.maximums && maximumKeys
+    output.maximum && maximumKeys
       ? 'maximumsOut[maximumsOutOffset + index] = select(nan, decodeOrderedKey(maximumKeys[maximumKeysOffset + index]), isOccupied);'
       : ''
   }`

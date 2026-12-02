@@ -64,7 +64,7 @@ defineLensScenario({
             checkDrawnPrefix(snapshots, [{capture: 'cellCount', drawn: occupiedCells}]);
             return {
               // Every place is a finite lon/lat row, so all of them are accepted; counts are summed back.
-              sumAfter: sumCapture(snapshots, 'counts') ?? Number.NaN
+              sumAfter: sumCapture(snapshots, 'rowCount') ?? Number.NaN
             };
           },
           async build(graph, uploads) {
@@ -95,8 +95,8 @@ defineLensScenario({
                 meaning:
                   'Quadbin cell key (zoom 18) as (low, high) uint32 words; empty rows are 0xffffffff'
               },
-              counts: {
-                view: output.counts,
+              rowCount: {
+                view: output.rowCount,
                 role: 'intermediate',
                 keySpace: 'cell',
                 meaning: 'places per cell (count, an extensive total)'
@@ -109,7 +109,7 @@ defineLensScenario({
                 keySpace: 'boundaryVertex',
                 geometry: geographicGeometry('single-ring-polygons', {
                   offsetsCapture: 'boundaryOffsets',
-                  valuesCapture: 'counts'
+                  valuesCapture: 'rowCount'
                 }),
                 meaning:
                   'occupied zoom-18 cells valued by place count; boundaries from GPUCellGeometry for display'

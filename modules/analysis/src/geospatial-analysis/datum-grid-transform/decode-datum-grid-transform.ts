@@ -96,6 +96,6 @@ export function decodeGPUDatumGridTransformStatus(input: StatusReadback) {
     invalidInput: (code & GPU_DATUM_GRID_TRANSFORM_STATUS.invalid) !== 0,
     noCoverage: (code & GPU_DATUM_GRID_TRANSFORM_STATUS.noCoverage) !== 0,
     nodata: (code & GPU_DATUM_GRID_TRANSFORM_STATUS.nodata) !== 0,
-    iterationLimit: (code & GPU_DATUM_GRID_TRANSFORM_STATUS.inverseExhausted) !== 0
+    iterationLimitReached: (code & GPU_DATUM_GRID_TRANSFORM_STATUS.inverseExhausted) !== 0
   };
 }

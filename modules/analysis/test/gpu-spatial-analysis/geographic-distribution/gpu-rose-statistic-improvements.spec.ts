@@ -4,6 +4,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
+import type {GPUCircularStatisticsContract} from '../../../src/analysis-core/contracts/index';
 import {GPURoseStatistic} from '../../../src/gpu-spatial-analysis/geographic-distribution/gpu-rose-statistic';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {RecipeTestFixture} from '../recipes/recipe-harness';
@@ -45,75 +46,181 @@ it.each([
   }
 });
 
+const CARDINAL_CONVENTIONS = [
+  {origin: 'positive-x-counter-clockwise', bins: [4, 2, 1, 1], mean: Math.atan2(1, 3)},
+  {origin: 'positive-x-clockwise', bins: [4, 1, 1, 2], mean: 2 * Math.PI - Math.atan2(1, 3)},
+  {
+    origin: 'positive-y-counter-clockwise',
+    bins: [2, 1, 1, 4],
+    mean: 2 * Math.PI - Math.atan2(3, 1)
+  },
+  {origin: 'positive-y-clockwise', bins: [2, 4, 1, 1], mean: Math.atan2(3, 1)}
+] as const satisfies readonly {
+  origin: GPUCircularStatisticsContract['origin'];
+  bins: readonly number[];
+  mean: number;
+}[];
+
+// Every public origin is covered by the cardinal fixture.
+const COVERED_ORIGINS: Record<GPUCircularStatisticsContract['origin'], true> = {
+  'positive-x-counter-clockwise': true,
+  'positive-x-clockwise': true,
+  'positive-y-counter-clockwise': true,
+  'positive-y-clockwise': true
+};
+it('cardinal fixture covers every public circular origin', () => {
+  expect(CARDINAL_CONVENTIONS.map(convention => convention.origin).sort()).toEqual(
+    Object.keys(COVERED_ORIGINS).sort()
+  );
+});
+
 it.each([
   'directional',
   'axial'
-] as const)('degree bearings preserve %s moments and assign compass bins', async mode => {
+] as const)('all origins agree across units for %s cardinal segments with signed zeros', async mode => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = new RecipeTestFixture(device, 'rose-bearing-conventions');
   try {
     const starts = fixture.input('starts', new Float32Array(8), 'float32x2', 4);
-    const ends = fixture.input(
-      'ends',
-      new Float32Array([1, 0, 0, 1, -1, 0, 0, -1]),
-      'float32x2',
-      4
-    );
-    const weights = fixture.input('weights', new Float32Array([4, 2, 1, 1]), 'float32', 4);
-    const results = ['positive-x-counter-clockwise', 'positive-y-clockwise'].map(
-      (origin, convention) => {
-        const summary = fixture.output(`summary-${convention}`, 'float32', 5);
-        const bins = fixture.output(`bins-${convention}`, 'float32', 4);
+    const ends = fixture.input('ends', Float32Array.of(1, -0, -0, 1, -1, 0, 0, -1), 'float32x2', 4);
+    const weights = fixture.input('weights', Float32Array.of(4, 2, 1, 1), 'float32', 4);
+    const results = CARDINAL_CONVENTIONS.flatMap((convention, index) =>
+      (['radians', 'degrees'] as const).map(angleUnit => {
+        const id = `rose-${index}-${angleUnit}`;
+        const summary = fixture.output(`${id}-summary`, 'float32', 5);
+        const bins = fixture.output(`${id}-bins`, 'float32', 4);
         fixture.graph.add(
           new GPURoseStatistic({
-            id: `rose-${convention}`,
+            id,
             starts,
             ends,
             weights,
-            circular: {
-              mode,
-              angleUnit: 'degrees',
-              origin: origin as 'positive-x-counter-clockwise' | 'positive-y-clockwise',
-              binCount: 4
-            },
+            circular: {mode, angleUnit, origin: convention.origin, binCount: 4},
             output: {summary: summary.view, bins: bins.view}
           })
         );
-        return {summary, bins};
-      }
+        return {summary, bins, convention, angleUnit};
+      })
     );
     fixture.run();
-    for (const [convention, output] of results.entries()) {
-      const summary = await fixture.readFloat32(output.summary, 5);
-      expect(summary[0]).toBe(4);
-      const expectedMean =
-        mode === 'axial'
-          ? convention === 0
-            ? 0
-            : 90
-          : convention === 0
-            ? (Math.atan2(1, 3) * 180) / Math.PI
-            : 90 - (Math.atan2(1, 3) * 180) / Math.PI;
-      // An axial mean infinitesimally below zero can wrap to 180 under f32 sin(pi) error.
-      const period = mode === 'axial' ? 180 : 360;
-      expect(Number.isFinite(summary[1])).toBe(true);
-      expect(summary[1]).toBeGreaterThanOrEqual(0);
-      expect(summary[1]).toBeLessThan(period);
-      const distance = (((summary[1] - expectedMean) % period) + period) % period;
-      expect(Math.min(distance, period - distance)).toBeLessThan(0.0001);
-      expect(summary[2]).toBeCloseTo(mode === 'axial' ? 0.25 : Math.sqrt(10) / 8, 5);
-      expect(summary[3]).toBeCloseTo(1 - summary[2], 6);
-      expect(summary[4]).toBeCloseTo(0, 5);
-      expect(await fixture.readFloat32(output.bins, 4)).toEqual(
-        mode === 'axial'
-          ? convention === 0
-            ? [5, 0, 3, 0]
-            : [3, 0, 5, 0]
-          : convention === 0
-            ? [4, 2, 1, 1]
-            : [2, 4, 1, 1]
+    for (const {summary, bins, convention, angleUnit} of results) {
+      const values = await fixture.readFloat32(summary, 5);
+      const fromX = convention.origin.startsWith('positive-x');
+      const expectedMean = mode === 'axial' ? (fromX ? 0 : Math.PI / 2) : convention.mean;
+      const radians = angleUnit === 'degrees' ? (values[1] * Math.PI) / 180 : values[1];
+      const period = mode === 'axial' ? Math.PI : 2 * Math.PI;
+      expect(values[0]).toBe(4);
+      expect(radians).toBeGreaterThanOrEqual(0);
+      expect(radians).toBeLessThan(period);
+      const distance = Math.abs(radians - expectedMean);
+      expect(Math.min(distance, period - distance)).toBeLessThan(1e-6);
+      expect(values[2]).toBeCloseTo(mode === 'axial' ? 0.25 : Math.sqrt(10) / 8, 5);
+      expect(values[3]).toBeCloseTo(1 - values[2], 6);
+      expect(values[4]).toBeCloseTo(0, 5);
+      // Opposite directions in each axial pair must go into the same bin.
+      expect(await fixture.readFloat32(bins, 4)).toEqual(
+        mode === 'axial' ? (fromX ? [5, 0, 3, 0] : [3, 0, 5, 0]) : [...convention.bins]
       );
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('keeps segment directions when their float32 length square or subtraction is out of range', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = new RecipeTestFixture(device, 'rose-extreme-segments');
+  try {
+    const magnitude = 2 ** 127;
+    const minimumNormal = 2 ** -126;
+    const results = [
+      {start: [0, 0], end: [2 ** 70, -0], bin: 0},
+      {start: [0, 0], end: [2 ** -80, -0], bin: 0},
+      {start: [-magnitude, 0], end: [magnitude, -0], bin: 0},
+      {start: [0, 0], end: [1, -0], bin: 0},
+      {start: [0, minimumNormal], end: [0, minimumNormal + 2 ** -149], bin: 1}
+    ].map(({start, end, bin}, index) => {
+      const id = `extreme-${index}`;
+      const summary = fixture.output(`${id}-summary`, 'float32', 5);
+      const bins = fixture.output(`${id}-bins`, 'float32', 4);
+      fixture.graph.add(
+        new GPURoseStatistic({
+          id,
+          starts: fixture.input(`${id}-start`, Float32Array.from(start), 'float32x2', 1),
+          ends: fixture.input(`${id}-end`, Float32Array.from(end), 'float32x2', 1),
+          circular: {
+            mode: 'directional',
+            angleUnit: 'radians',
+            origin: 'positive-x-counter-clockwise',
+            binCount: 4
+          },
+          output: {summary: summary.view, bins: bins.view}
+        })
+      );
+      return {summary, bins, bin};
+    });
+    fixture.run();
+    for (const {summary, bins, bin} of results) {
+      const [count, angle, resultant, variance, rayleigh] = await fixture.readFloat32(summary, 5);
+      expect([count, resultant, variance, rayleigh]).toEqual([1, 1, 0, 1]);
+      if (bin === 0) {
+        expect(angle).toBe(0);
+      } else {
+        expect(angle).toBeCloseTo(Math.PI / 2, 6);
+      }
+      expect(await fixture.readFloat32(bins, 4)).toEqual(
+        [0, 1, 2, 3].map(index => Number(index === bin))
+      );
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it.each([
+  'directional',
+  'axial'
+] as const)('normalizes extreme %s displacements before applying descriptive weights', async mode => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = new RecipeTestFixture(device, 'rose-extreme-weighted-segments');
+  try {
+    const huge = 2 ** 127;
+    const results = [
+      {start: -huge, end: [huge, huge], weight: 2 ** 126},
+      {start: 0, end: [2 ** -113, 2 ** -114], weight: 2 ** -116}
+    ].map(({start, end, weight}, index) => {
+      const id = `weighted-${index}`;
+      const summary = fixture.output(`${id}-summary`, 'float32', 5);
+      const bins = fixture.output(`${id}-bins`, 'float32', 4);
+      fixture.graph.add(
+        new GPURoseStatistic({
+          id,
+          starts: fixture.input(`${id}-start`, Float32Array.of(start, 0), 'float32x2', 1),
+          ends: fixture.input(`${id}-end`, Float32Array.from(end), 'float32x2', 1),
+          weights: fixture.input(`${id}-weight`, Float32Array.of(weight), 'float32', 1),
+          circular: {
+            mode,
+            angleUnit: 'radians',
+            origin: 'positive-x-counter-clockwise',
+            binCount: 4
+          },
+          output: {summary: summary.view, bins: bins.view}
+        })
+      );
+      return {summary, bins, weight};
+    });
+    fixture.run();
+    for (const {summary, bins, weight} of results) {
+      const values = await fixture.readFloat32(summary, 5);
+      expect(values[0]).toBe(1);
+      expect(values[1]).toBeCloseTo(Math.atan2(1, 2), 6);
+      expect(values[2]).toBeCloseTo(1, 6);
+      expect(values[3]).toBeCloseTo(0, 6);
+      expect(values[4]).toBeCloseTo(1, 6);
+      expect(await fixture.readFloat32(bins, 4)).toEqual([weight, 0, 0, 0]);
     }
   } finally {
     fixture.destroy();

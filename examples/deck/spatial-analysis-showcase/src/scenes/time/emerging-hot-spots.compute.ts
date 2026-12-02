@@ -366,9 +366,9 @@ export async function createEmergingHotSpots(
           cellCount,
           bucketCount: sliceCount,
           output: {
-            counts: v('counts', counts, 'uint32', binCount),
-            minimums: v('min', buffer('min', binCount * 4), 'float32', binCount),
-            maximums: v('max', buffer('max', binCount * 4), 'float32', binCount),
+            validCount: v('counts', counts, 'uint32', binCount),
+            minimum: v('min', buffer('min', binCount * 4), 'float32', binCount),
+            maximum: v('max', buffer('max', binCount * 4), 'float32', binCount),
             first: v('first', buffer('first', binCount * 4), 'float32', binCount),
             last: v('last', buffer('last', binCount * 4), 'float32', binCount),
             occupiedSlots: {

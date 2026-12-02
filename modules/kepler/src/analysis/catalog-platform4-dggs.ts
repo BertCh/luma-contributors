@@ -152,7 +152,7 @@ function getBoundaryText(boundary: readonly (readonly [number, number])[] | null
 
 export type DggsCellRow = {
   key: bigint;
-  count: number;
+  rowCount: number;
   sum: number;
   sumOverflow?: boolean;
   minimum: number;
@@ -177,11 +177,11 @@ function aggregateCpuCells(
     const value = samples.values[index];
     const row = cells.get(key);
     if (row) {
-      row.count++;
+      row.rowCount++;
       row.sum += value;
       row.minimum = Math.min(row.minimum, value);
       row.maximum = Math.max(row.maximum, value);
-    } else cells.set(key, {key, count: 1, sum: value, minimum: value, maximum: value});
+    } else cells.set(key, {key, rowCount: 1, sum: value, minimum: value, maximum: value});
   }
   return [...cells.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
@@ -189,10 +189,10 @@ function aggregateCpuCells(
 type TableOutputs = {
   table: GPUCellTable;
   cells: CatalogGpuOutput<'uint32x2'>;
-  counts: CatalogGpuOutput<'uint32'>;
-  sums: CatalogGpuOutput<'uint32x2'>;
-  minimums: CatalogGpuOutput<'float32'>;
-  maximums: CatalogGpuOutput<'float32'>;
+  rowCount: CatalogGpuOutput<'uint32'>;
+  fixedPointSum: CatalogGpuOutput<'uint32x2'>;
+  minimum: CatalogGpuOutput<'float32'>;
+  maximum: CatalogGpuOutput<'float32'>;
   count: CatalogGpuOutput<'uint32'>;
   overflow: CatalogGpuOutput<'uint32'>;
   candidateOverflow: CatalogGpuOutput<'uint32'>;
@@ -205,10 +205,10 @@ function makeTableOutputs(
   capacity: number
 ): TableOutputs {
   const cells = session.output(`${name}-cells`, 'uint32x2', capacity);
-  const counts = session.output(`${name}-counts`, 'uint32', capacity);
-  const sums = session.output(`${name}-sums`, 'uint32x2', capacity);
-  const minimums = session.output(`${name}-minimums`, 'float32', capacity);
-  const maximums = session.output(`${name}-maximums`, 'float32', capacity);
+  const rowCount = session.output(`${name}-counts`, 'uint32', capacity);
+  const fixedPointSum = session.output(`${name}-sums`, 'uint32x2', capacity);
+  const minimum = session.output(`${name}-minimums`, 'float32', capacity);
+  const maximum = session.output(`${name}-maximums`, 'float32', capacity);
   const count = session.output(`${name}-count`, 'uint32', 1);
   const overflow = session.output(`${name}-overflow`, 'uint32', 1);
   const candidateOverflow = session.output(`${name}-candidate-overflow`, 'uint32', 1);
@@ -216,10 +216,10 @@ function makeTableOutputs(
   return {
     table: {
       cells: cells.view,
-      counts: counts.view,
-      sums: sums.view,
-      minimums: minimums.view,
-      maximums: maximums.view,
+      rowCount: rowCount.view,
+      fixedPointSum: fixedPointSum.view,
+      minimum: minimum.view,
+      maximum: maximum.view,
       status: {
         count: count.view,
         overflow: overflow.view,
@@ -228,10 +228,10 @@ function makeTableOutputs(
       }
     },
     cells,
-    counts,
-    sums,
-    minimums,
-    maximums,
+    rowCount,
+    fixedPointSum,
+    minimum,
+    maximum,
     count,
     overflow,
     candidateOverflow,
@@ -254,21 +254,21 @@ async function readTableRows(
   }
   const sumOverflow = Boolean(await session.readScalar(outputs.sumOverflow));
   const cellWords = await session.readUint32(outputs.cells, rowCount);
-  const counts = await session.readUint32(outputs.counts, rowCount);
-  const sumWords = await session.readUint32(outputs.sums, rowCount);
-  const minimums = await session.readFloat32(outputs.minimums, rowCount);
-  const maximums = await session.readFloat32(outputs.maximums, rowCount);
+  const counts = await session.readUint32(outputs.rowCount, rowCount);
+  const sumWords = await session.readUint32(outputs.fixedPointSum, rowCount);
+  const minimum = await session.readFloat32(outputs.minimum, rowCount);
+  const maximum = await session.readFloat32(outputs.maximum, rowCount);
   const rows: DggsCellRow[] = [];
   for (let row = 0; row < rowCount; row++)
     rows.push({
       key: joinDggsWords(cellWords[2 * row], cellWords[2 * row + 1]),
-      count: counts[row],
+      rowCount: counts[row],
       sumOverflow,
       sum:
         Number(BigInt.asIntN(64, joinDggsWords(sumWords[2 * row], sumWords[2 * row + 1]))) /
         GPU_CELL_DEFAULT_SUM_SCALE,
-      minimum: minimums[row],
-      maximum: maximums[row]
+      minimum: minimum[row],
+      maximum: maximum[row]
     });
   return rows;
 }
@@ -353,12 +353,12 @@ const CELL_COLUMN_TYPES = {
   cell_id: 'string',
   family: 'string',
   resolution: 'int32',
-  count: 'int32',
+  rowCount: 'int32',
   sum: 'float64',
   mean: 'float64',
   sum_overflow: 'boolean',
-  min: 'float64',
-  max: 'float64',
+  minimum: 'float64',
+  maximum: 'float64',
   geometry: 'string'
 } as const;
 
@@ -375,12 +375,12 @@ function appendCellRow(
     cell_id: formatDggsCellId(row.key),
     family,
     resolution,
-    count: row.count,
+    rowCount: row.rowCount,
     sum: hasValues && !row.sumOverflow ? row.sum : null,
-    mean: hasValues && !row.sumOverflow ? row.sum / row.count : null,
+    mean: hasValues && !row.sumOverflow ? row.sum / row.rowCount : null,
     sum_overflow: Boolean(row.sumOverflow),
-    min: hasValues ? row.minimum : null,
-    max: hasValues ? row.maximum : null,
+    minimum: hasValues ? row.minimum : null,
+    maximum: hasValues ? row.maximum : null,
     geometry,
     ...extra
   });
@@ -1008,7 +1008,7 @@ const CELL_COMPARE_BINDING: CatalogOperationBinding = {
       a < b ? -1 : a > b ? 1 : 0
     );
     const read = (row: DggsCellRow | undefined) =>
-      row ? (measure === 'sum' ? row.sum : row.count) : 0;
+      row ? (measure === 'sum' ? row.sum : row.rowCount) : 0;
     const rows: CompareRow[] = keys.map(key => ({
       key,
       before: read(beforeCells.get(key)),
@@ -1106,7 +1106,7 @@ const CELL_COMPARE_BINDING: CatalogOperationBinding = {
           });
         const stubRows: DggsCellRow[] = rows.map(row => ({
           key: row.key,
-          count: 0,
+          rowCount: 0,
           sum: 0,
           minimum: 0,
           maximum: 0

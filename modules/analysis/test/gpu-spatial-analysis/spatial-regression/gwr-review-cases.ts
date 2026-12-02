@@ -249,12 +249,19 @@ export async function checkZeroBudgetStages(
   const partial = harness.record(merge).bindings.find(binding => binding.name === 'partial')!.view;
   const rows = harness.record(finish).bindings.find(binding => binding.name === 'rows')!.view;
   // Closed-form moments of eight coefficients: observed all equal, simulated deviations
-  // alternating +/-1 or +/-2. One tile, three runs, five moment channels, then batch cursor.
-  const initial = port('float32', [8, 0, 0, 0, 0, 8, 0, 0, 8, 32, 8, 0, 0, 32, 8, 0]);
+  // alternating +/-1 or +/-2. One tile, three runs of 3P + 1 = 7 slots (count, two sums, two
+  // squares, two native spread modes), then the batch cursor.
+  const native = 3;
+  const initial = port(
+    'float32',
+    [8, 0, 0, 0, 0, native, native]
+      .concat([8, 0, 0, 8, 32, native, native])
+      .concat([8, 0, 0, 32, 8, native, native, 0])
+  );
   const prepare = createWGSLKernelNode(graph, {
     id: 'review-zero-prepare',
     operation: 'GWRReview',
-    invocationCount: 16,
+    invocationCount: 22,
     bindings: [
       {name: 'initial', view: initial, type: 'f32', access: 'read'},
       {name: 'partial', view: partial, type: 'f32', access: 'read_write'},

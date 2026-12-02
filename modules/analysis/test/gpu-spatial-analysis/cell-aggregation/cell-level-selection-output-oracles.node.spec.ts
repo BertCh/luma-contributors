@@ -4,11 +4,66 @@
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {GPUCellLevelSelection} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-level-selection';
+import {GPUCellPyramid} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-pyramid';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,
   executeCommandNodesOnCPU
 } from '../segment-intersection/wgsl-graph-executor';
+
+it.each([
+  4, 8
+])('uses integral first instances for a pyramid key view at byte offset %i', byteOffset => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const backing = createTransientView(graph, 'level-keys', 'uint32', byteOffset / 4 + 2);
+    const cells = graph.createDataView(backing.buffer, {format: 'uint32x2', length: 1, byteOffset});
+    const levelCounts = createTransientView(graph, 'level-counts', 'uint32', 1);
+    const pyramid = new GPUCellPyramid({
+      family: 'quadbin',
+      resolutions: [0],
+      cells: createTransientView(graph, 'source-keys', 'uint32x2', 1),
+      output: {
+        levelCounts,
+        levels: [
+          {
+            cells,
+            rowCount: createTransientView(graph, 'cell-counts', 'uint32', 1),
+            status: {
+              count: createTransientView(graph, 'level-count', 'uint32', 1),
+              overflow: createTransientView(graph, 'level-overflow', 'uint32', 1)
+            }
+          }
+        ]
+      }
+    });
+    expect(pyramid.getCommandNodes(graph).length).toBeGreaterThan(0);
+    if (byteOffset === 4) {
+      expect(() => pyramid.levelFirstRows).toThrow(/cells\.byteOffset must be a multiple.*8 bytes/);
+    } else {
+      expect(pyramid.levelFirstRows).toEqual([1]);
+    }
+    const activeLevel = createTransientView(graph, 'active-level', 'uint32', 1);
+    const count = createTransientView(graph, 'selected-count', 'uint32', 1);
+    const firstRow = createTransientView(graph, 'selected-first-row', 'uint32', 1);
+    const selection = new GPUCellLevelSelection({
+      levelCounts,
+      activeLevel,
+      // At offset 4 the vertex buffer is bound at the view's offset, making its first row 0.
+      levelFirstRows: byteOffset === 4 ? [0] : pyramid.levelFirstRows,
+      output: {firstRow, status: {count}}
+    });
+    const memory = createCPUGraphMemory();
+    memory.write(levelCounts, Uint32Array.of(1));
+    memory.write(activeLevel, Uint32Array.of(0));
+    executeCommandNodesOnCPU(selection.getCommandNodes(graph), memory);
+    expect(Array.from(memory.readUint32(firstRow))).toEqual([byteOffset === 4 ? 0 : 1]);
+    expect(Array.from(memory.readUint32(count))).toEqual([1]);
+  } finally {
+    device.destroy();
+  }
+});
 
 it('validates the optional requiredCount before wiring its writable binding', () => {
   const device = createNullWebGPUDevice();

@@ -13,7 +13,7 @@
     "value": "5/5"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>focal-statistics</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\begin{aligned}\n\\term{mean}{\\bar{x}_c}&amp;=\\frac{\\term{sum}{\\sum_{k\\in W_c}x_k}}{\\term{count}{n_c}},\n&amp;\\term{standardDeviation}{s_c}&amp;=\\sqrt{\\frac{\\term{squaredDeviationSum}{\\sum_{k\\in W_c}(x_k-\\bar{x}_c)^2}}{n_c}}\n\\end{aligned}</pre><p class=\"lens-ascii\">mean_c = sum_{k in W_c} x_k / n_c; s_c = sqrt(sum_{k in W_c} (x_k - mean_c)^2 / n_c) (population deviation, centred second pass). W_c = the valid cells of the square or circular window around cell c, clipped at the raster edge; n_c = their count. The result is nodata (NaN) when n_c &lt; max(minimumCount, 1), or when the cell itself is nodata and propagateCenterNoData is set.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-value=\"mean\">mean · output · meanOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-value=\"sum\">sum · intermediate · sum</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-value=\"count\">count · intermediate · count</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-value=\"standardDeviation\">standardDeviation · output · deviationOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-value=\"squaredDeviationSum\">squaredDeviationSum · intermediate · squaredDeviationSum</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>focal-statistics</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\begin{aligned}\n\\term{mean}{\\bar{x}_c}&amp;=\\frac{\\term{sum}{\\sum_{k\\in W_c}x_k}}{\\term{count}{n_c}},\n&amp;\\term{standardDeviation}{s_c}&amp;=\\sqrt{\\frac{\\term{squaredDeviationSum}{\\sum_{k\\in W_c}(x_k-\\bar{x}_c)^2}}{n_c}}\n\\end{aligned}</pre><p class=\"lens-ascii\">mean_c = sum_{k in W_c} x_k / n_c; s_c = sqrt(sum_{k in W_c} (x_k - mean_c)^2 / n_c) (population deviation, centred second pass). W_c = the valid cells of the square or circular window around cell c, clipped at the raster edge; n_c = their count. The result is nodata (NaN) when n_c &lt; max(minimumCount, 1), or when the cell itself is nodata and propagateCenterNoData is set.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-value=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-symbol-id=\"mean\">mean · output · meanOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-value=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-symbol-id=\"sum\">sum · intermediate · sum</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-value=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-symbol-id=\"count\">count · intermediate · count</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-value=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-symbol-id=\"standardDeviation\">standardDeviation · output · deviationOut</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-value=\"gpu-spatial-analysis.focal-statistics-compiled:focal-statistics-moments\" data-symbol-id=\"squaredDeviationSum\">squaredDeviationSum · intermediate · squaredDeviationSum</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -77,8 +77,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:23.988Z",
-    "runId": "run-de89289e",
+    "date": "2026-12-02T09:40:06.034Z",
+    "runId": "run-1121eb54",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -86,7 +86,7 @@
     ]
   },
   "state": {
-    "runId": "run-de89289e",
+    "runId": "run-1121eb54",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

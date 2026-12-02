@@ -224,7 +224,7 @@ it('isochrone CPU splat oracle: two independently covered facility patches', () 
   expect(Array.from(values)).toEqual([3, 3, 3, 3, 3, 3, 3, 3]);
 });
 
-for (const aggregate of ['sums', 'sumValues', 'minimums', 'maximums'] as const) {
+for (const aggregate of ['fixedPointSum', 'sum', 'minimum', 'maximum'] as const) {
   it(`isochrone census correction: table.${aggregate} requires a value column unavailable to this composition`, () => {
     const device = createNullWebGPUDevice();
     const graph = new GPUCommandGraph(device);
@@ -235,10 +235,10 @@ for (const aggregate of ['sums', 'sumValues', 'minimums', 'maximums'] as const) 
     ) => createTransientView(graph, `refusal-${serial++}`, format, length);
     const table: GPUCellTable = {
       cells: view('uint32x2', 1),
-      counts: view('uint32', 1),
+      rowCount: view('uint32', 1),
       status: {count: view('uint32', 1), overflow: view('uint32', 1)}
     };
-    if (aggregate === 'sums') table.sums = view('uint32x2', 1);
+    if (aggregate === 'fixedPointSum') table.fixedPointSum = view('uint32x2', 1);
     else table[aggregate] = view('float32', 1);
     try {
       const props: GPUNetworkIsochronesProps = {

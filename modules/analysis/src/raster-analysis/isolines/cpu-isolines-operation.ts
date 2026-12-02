@@ -58,7 +58,7 @@ export type CPUIsolinesResult = {
  *
  * What differs from the GPU contributor:
  * - Interpolation and the saddle determinant use float64, with one rounding per output coordinate.
- *   Compare coordinates with absolute tolerance 2e-6 times the extent magnitude. Saddle decisions
+ *   Compare coordinates with absolute tolerance 2e-6 times the origin-relative coordinate magnitude. Saddle decisions
  *   near a float32 determinant tie and duplicate collapse near rounding boundaries can differ.
  * - Chains are walked directly rather than pointer-jumped; no GPU round or command budget applies.
  * - Finite input differences that overflow float32 are evaluated in float64. In particular,
@@ -90,8 +90,19 @@ export function computeIsolinesOnCPU(
   if (input.parameters.length < GPU_ISOLINES_PARAMETER_LENGTH)
     throw new Error('parameters must hold the isolines layout');
   // getGPUIsolinesParameterValues layout.
-  const [requestedLevels, anchorX, anchorY, cellWidth, cellHeight, columnAnchor, rowAnchor] =
-    input.parameters;
+  const [
+    requestedLevels,
+    anchorX,
+    anchorY,
+    columnX,
+    rowX,
+    columnY,
+    rowY,
+    columnAnchor,
+    rowAnchor,
+    sampleShift,
+    reflected
+  ] = input.parameters;
   const levelCount = Math.min(input.levels.length, Math.max(0, Math.trunc(requestedLevels)));
   const capacity = options.segmentCapacity;
   const result: CPUIsolinesResult = {
@@ -154,19 +165,19 @@ export function computeIsolinesOnCPU(
           const first = [0, 1, 3, 0][edge];
           const second = [1, 2, 2, 3][edge];
           const fraction = (level - corners[first]) / (corners[second] - corners[first]);
+          const shiftedColumn =
+            domainColumn -
+            columnAnchor +
+            (edge === 0 || edge === 2 ? fraction : Number(edge === 1)) +
+            sampleShift;
+          const shiftedRow =
+            domainRow -
+            rowAnchor +
+            (edge === 1 || edge === 3 ? fraction : Number(edge === 2)) +
+            sampleShift;
           return [
-            anchorX +
-              (domainColumn -
-                columnAnchor +
-                (edge === 0 || edge === 2 ? fraction : Number(edge === 1)) +
-                0.5) *
-                cellWidth,
-            anchorY +
-              (domainRow -
-                rowAnchor +
-                (edge === 1 || edge === 3 ? fraction : Number(edge === 2)) +
-                0.5) *
-                cellHeight
+            anchorX + shiftedColumn * columnX + shiftedRow * rowX,
+            anchorY + shiftedRow * rowY + shiftedColumn * columnY
           ];
         };
         for (let exit = 0; exit < 4; exit++) {
@@ -181,9 +192,13 @@ export function computeIsolinesOnCPU(
           }
           const destination = requiredCount++;
           if (destination >= capacity) continue;
-          result.segments.set([...getCrossing(exit), ...getCrossing(entry)], destination * 4);
+          const [startEdge, endEdge] = reflected ? [entry, exit] : [exit, entry];
+          result.segments.set(
+            [...getCrossing(startEdge), ...getCrossing(endEdge)],
+            destination * 4
+          );
           result.segmentLevels[destination] = levelIndex;
-          result.segmentEdges.set([edgeIds[exit], edgeIds[entry]], destination * 2);
+          result.segmentEdges.set([edgeIds[startEdge], edgeIds[endEdge]], destination * 2);
         }
       }
     }

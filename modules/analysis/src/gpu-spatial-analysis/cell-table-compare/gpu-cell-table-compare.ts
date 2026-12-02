@@ -36,7 +36,6 @@ import {
   getCellTableViews,
   validateCellTable,
   snapshotCellTable,
-  snapshotCellTableStatus,
   type GPUCellTable
 } from '../cell-aggregation/cell-table';
 import {
@@ -45,7 +44,10 @@ import {
   ORDERED_KEY_WGSL,
   validateSumScale
 } from '../../analysis-core/kernels/cell-key-wgsl';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 
 const OPERATION = 'GPUCellTableCompare';
 /** Two-word row addressing and the sum of both input cardinalities must fit uint32. */
@@ -65,7 +67,10 @@ export type GPUCellTableCompareMeasure = 'count' | 'sum';
 
 /**
  * Score written to `output.zScore`: `'poisson'` is `delta / sqrt(before + after)` (0 when both
- * are 0), `'standardized'` is `(delta - mean) / sd` over the union rows.
+ * are 0), `'standardized'` is `(delta - mean) / sd` over the retained ascending-key prefix
+ * of the union, using the population standard deviation (score 0 for equal finite deltas,
+ * NaN for the whole population if any retained delta is nonfinite).
+ * Full-union scores require complete input tables and sufficient output capacity.
  *
  * `'poisson'` is a statistic of counts. With `measure: 'sum'` it is meaningful only for sums of
  * non-negative values: a row where `before + after` is negative, or is 0 while the two sums
@@ -127,9 +132,9 @@ export type GPUCellTableCompareProps = {
   before: GPUCellTable;
   /** Second table, same family and resolution as `before`. */
   after: GPUCellTable;
-  /** Compared column. Defaults to `'count'`; `'sum'` needs `sums` on both tables. */
+  /** Compared column. Defaults to `'count'`; `'sum'` needs `fixedPointSum` on both tables. */
   measure?: GPUCellTableCompareMeasure;
-  /** Fixed-point scale of both tables' `sums` (for `'sum'`). Defaults to 65536. */
+  /** Fixed-point scale of both tables' `fixedPointSum` (for `'sum'`). Defaults to 65536. */
   sumScale?: number;
   /** Defaults to `'poisson'` for counts and `'standardized'` for sums. */
   zScore?: GPUCellTableCompareZScore;
@@ -164,7 +169,19 @@ function snapshotCellTableCompareProps(inputProps: GPUCellTableCompareProps) {
     ...fields,
     before,
     after: fields.after === fields.before ? before : snapshotCellTable(fields.after),
-    output: Object.freeze({...outputFields, status: snapshotCellTableStatus(outputFields.status)})
+    output: Object.freeze({
+      ...outputFields,
+      // Every listed word has a writer; a view-valued destination such as `complete` is rejected.
+      status:
+        outputFields.status &&
+        captureWritableStatusFields(fields.id ?? 'cell-table-compare', outputFields.status, [
+          'count',
+          'overflow',
+          'candidateOverflow',
+          'requiredCount',
+          'sumOverflow'
+        ])
+    })
   });
 }
 
@@ -237,10 +254,13 @@ export class GPUCellTableCompare implements GPUCommandNodeProducer {
       1,
       MAXIMUM_CELL_TABLE_ROW_COUNT
     );
-    if (this.measure === 'sum' && (!props.before.sums || !props.after.sums)) {
-      throw new Error(`${id} measure 'sum' needs sums on both before and after`);
+    if (this.measure === 'sum' && (!props.before.fixedPointSum || !props.after.fixedPointSum)) {
+      throw new Error(`${id} measure 'sum' needs fixedPointSum on both before and after`);
     }
     const {output} = props;
+    for (const name of ['count', 'overflow'] as const) {
+      validateRequirement(id, Boolean(output.status?.[name]), `output.status.${name} is required`);
+    }
     validateRequirement(
       id,
       Boolean(output.status.candidateOverflow),
@@ -288,9 +308,7 @@ export class GPUCellTableCompare implements GPUCommandNodeProducer {
         continue;
       }
       validateSinglePackedView(view, ['uint32'], `${id} output.status.${name}`);
-      if (view.length < 1) {
-        throw new Error(`${id} output.status.${name} needs one row`);
-      }
+      validateRequirement(id, view.length === 1, `output.status.${name} must hold exactly one row`);
     }
     const {status, ...columns} = output;
     const measureBuffers = new Set(
@@ -341,7 +359,7 @@ export class GPUCellTableCompare implements GPUCommandNodeProducer {
       ['after', after]
     ] as const) {
       views[`${name}.cells`] = table.cells;
-      views[`${name}.measure`] = measure === 'sum' ? table.sums : table.counts;
+      views[`${name}.measure`] = measure === 'sum' ? table.fixedPointSum : table.rowCount;
       views[`${name}.status.count`] = table.status.count;
       views[`${name}.status.overflow`] = table.status.overflow;
       views[`${name}.status.candidateOverflow`] = table.status.candidateOverflow;
@@ -560,8 +578,8 @@ ${searchFunction('lowerBoundBefore', 'Before')}`,
 
     // 3. Measures and the exact delta.
     const isSum = measure === 'sum';
-    const beforeMeasure = isSum ? before.sums! : before.counts;
-    const afterMeasure = isSum ? after.sums! : after.counts;
+    const beforeMeasure = isSum ? before.fixedPointSum! : before.rowCount;
+    const afterMeasure = isSum ? after.fixedPointSum! : after.rowCount;
     const measureAt = (table: string, row: string) =>
       isSum
         ? `vec2u(${table}Measure[${table}MeasureOffset + 2u * ${row} + 1u], ${table}Measure[${table}MeasureOffset + 2u * ${row}])`
@@ -677,8 +695,8 @@ ${SCALED_QUOTIENT_WGSL}`,
     const statistics = wantsStandardized ? transient('statistics', 'float32', 3) : undefined;
     if (statistics) {
       const extent = transient('statistics-extent', 'float32', 2);
-      // The published reduction ignores the NaN tail. All stages use the same exact power of two,
-      // so squaring finite deltas cannot overflow and the final scores remain scale invariant.
+      // The published reduction ignores nonfinite deltas. All stages use the same exact power of
+      // two, so squaring finite deltas cannot overflow and scores remain scale invariant.
       nodes.push(
         ...new GPUReduction({
           id: `${id}-statistics-extent`,
@@ -695,30 +713,34 @@ ${SCALED_QUOTIENT_WGSL}`,
       );
       // Words [0, groups) are partial sums and [groups, 2 * groups) partial squares.
       const partialsView = transient('statistics-partials', 'float32', 2 * groups);
-      const tree = (name: string) => `partials[localInvocationIndex] = ${name};
-  workgroupBarrier();
+      // A negative square sum marks a nonfinite retained delta. Carry it through both trees.
+      const reducePartials = (trackNonfinite: boolean) => `workgroupBarrier();
   for (var stride = ${STATISTICS_WORKGROUP_SIZE / 2}u; stride > 0u; stride = stride / 2u) {
     if (localInvocationIndex < stride) {
-      partials[localInvocationIndex] += partials[localInvocationIndex + stride];
+      ${
+        trackNonfinite
+          ? `let left = partials[localInvocationIndex];
+      let right = partials[localInvocationIndex + stride];
+      partials[localInvocationIndex] = select(left + right, -1.0, min(left, right) < 0.0);`
+          : 'partials[localInvocationIndex] += partials[localInvocationIndex + stride];'
+      }
     }
     workgroupBarrier();
   }`;
       // Lanes load the partials of workgroups `0..GROUPS` at `base` (zero past GROUPS), then tree-sum.
-      const combine = (base: string) => `partials[localInvocationIndex] = 0.0;
+      const combine = (
+        base: string,
+        trackNonfinite = false
+      ) => `partials[localInvocationIndex] = 0.0;
   if (localInvocationIndex < GROUPS) {
     partials[localInvocationIndex] = groupPartials[groupPartialsOffset + ${base} + localInvocationIndex];
   }
-  workgroupBarrier();
-  for (var stride = ${STATISTICS_WORKGROUP_SIZE / 2}u; stride > 0u; stride = stride / 2u) {
-    if (localInvocationIndex < stride) {
-      partials[localInvocationIndex] += partials[localInvocationIndex + stride];
-    }
-    workgroupBarrier();
-  }`;
+  ${reducePartials(trackNonfinite)}`;
       const declarations = `const CAPACITY: u32 = ${capacity}u;
 const GROUPS: u32 = ${groups}u;
 const STRIDE: u32 = ${groups * STATISTICS_WORKGROUP_SIZE}u;
-var<workgroup> partials: array<f32, ${STATISTICS_WORKGROUP_SIZE}>;`;
+var<workgroup> partials: array<f32, ${STATISTICS_WORKGROUP_SIZE}>;
+${IS_FINITE_VALUE_WGSL}`;
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
           id: `${id}-statistics-sums`,
@@ -738,9 +760,13 @@ var<workgroup> partials: array<f32, ${STATISTICS_WORKGROUP_SIZE}>;`;
   ${normalization}
   var partialSum = 0.0;
   for (var row = index; row < rowCount; row += STRIDE) {
-    partialSum += ldexp(deltas[deltasOffset + row], -normalizationExponent);
+    let delta = deltas[deltasOffset + row];
+    if (isFiniteValue(delta)) {
+      partialSum += ldexp(delta, -normalizationExponent);
+    }
   }
-  ${tree('partialSum')}
+  partials[localInvocationIndex] = partialSum;
+  ${reducePartials(false)}
   if (localInvocationIndex == 0u) {
     groupPartials[groupPartialsOffset + index / ${STATISTICS_WORKGROUP_SIZE}u] = partials[0];
   }`
@@ -767,10 +793,16 @@ var<workgroup> partials: array<f32, ${STATISTICS_WORKGROUP_SIZE}>;`;
   workgroupBarrier();
   var partialSquares = 0.0;
   for (var row = index; row < rowCount; row += STRIDE) {
-    let centered = ldexp(deltas[deltasOffset + row], -normalizationExponent) - mean;
+    let delta = deltas[deltasOffset + row];
+    if (!isFiniteValue(delta)) {
+      partialSquares = -1.0;
+      break;
+    }
+    let centered = ldexp(delta, -normalizationExponent) - mean;
     partialSquares += centered * centered;
   }
-  ${tree('partialSquares')}
+  partials[localInvocationIndex] = partialSquares;
+  ${reducePartials(true)}
   if (localInvocationIndex == 0u) {
     groupPartials[groupPartialsOffset + GROUPS + index / ${STATISTICS_WORKGROUP_SIZE}u] = partials[0];
   }`
@@ -794,10 +826,18 @@ var<workgroup> partials: array<f32, ${STATISTICS_WORKGROUP_SIZE}>;`;
   ${combine('0u')}
   let mean = select(0.0, partials[0] / f32(rowCount), rowCount > 0u);
   workgroupBarrier();
-  ${combine('GROUPS')}
+  ${combine('GROUPS', true)}
   if (localInvocationIndex == 0u) {
+    let minimum = extent[extentOffset];
+    let maximum = extent[extentOffset + 1u];
+    // Even identical deltas can differ from their rounded mean.
+    let hasVariation = minimum != maximum || !isFiniteValue(minimum);
     statistics[statisticsOffset] = mean;
-    statistics[statisticsOffset + 1u] = select(0.0, sqrt(partials[0] / f32(rowCount)), rowCount > 0u);
+    if (partials[0] < 0.0) {
+      statistics[statisticsOffset + 1u] = -1.0;
+    } else {
+      statistics[statisticsOffset + 1u] = select(0.0, sqrt(partials[0] / f32(rowCount)), rowCount > 0u && hasVariation);
+    }
     statistics[statisticsOffset + 2u] = f32(normalizationExponent);
   }`
         })
@@ -852,14 +892,27 @@ fn getComparePercent(value: f32, divisor: f32) -> f32 {
         ? `// A count statistic: defined for before + after > 0, and 0 when both are 0. Sums can make
   // the denominator zero or negative with a non-zero delta; that has no value (never sqrt of a
   // negative number, which WGSL leaves indeterminate).
-  let denominator = beforeValue + afterValue;
-  let undefinedScore = select(nan, 0.0, beforeValue == 0.0 && afterValue == 0.0);
-  let score = select(undefinedScore, getCompareQuotient(delta, sqrt(max(denominator, 0.0))), denominator > 0.0);
+  var score: f32;
+  // Two finite positive operands can overflow only if at least one is >= 2^127.
+  if (beforeValue > 0.0 && afterValue > 0.0 && isFiniteValue(beforeValue) && isFiniteValue(afterValue)
+    && (bitcast<u32>(max(beforeValue, afterValue)) & 0x7f800000u) == 0x7f000000u) {
+    // Adjust each operand's exponent before the sum so reassociation cannot undo the scale.
+    let scaledDenominator = ldexp(beforeValue, -2) + ldexp(afterValue, -2);
+    score = getScaledQuotient(delta, sqrt(scaledDenominator), 1.0, -1);
+  } else {
+    let denominator = beforeValue + afterValue;
+    let undefinedScore = select(nan, 0.0, beforeValue == 0.0 && afterValue == 0.0);
+    score = select(undefinedScore, getCompareQuotient(delta, sqrt(max(denominator, 0.0))), denominator > 0.0);
+  }
   zScoreOut[zScoreOutOffset + index] = select(nan, score, isOccupied);`
         : `let mean = statistics[statisticsOffset];
   let deviation = statistics[statisticsOffset + 1u];
+  if (!isOccupied || deviation < 0.0) {
+    zScoreOut[zScoreOutOffset + index] = nan;
+    return;
+  }
   let normalizedDelta = ldexp(delta, -i32(statistics[statisticsOffset + 2u]));
-  zScoreOut[zScoreOutOffset + index] = select(nan, select(0.0, getCompareQuotient(normalizedDelta - mean, deviation), deviation != 0.0), isOccupied);`
+  zScoreOut[zScoreOutOffset + index] = select(0.0, getCompareQuotient(normalizedDelta - mean, deviation), deviation != 0.0);`
       : ''
   }`
         })

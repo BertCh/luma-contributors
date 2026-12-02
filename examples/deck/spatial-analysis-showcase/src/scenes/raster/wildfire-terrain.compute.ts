@@ -544,10 +544,10 @@ export async function createWildfireTerrain(
         values: band('slope', slopeView),
         output: {
           status: status(0),
-          cellCounts: counts('z-slope-cells', zonalOutputs.slopeCells),
-          valueCounts: counts('z-slope-count', zonalOutputs.slopeCount),
-          sums: floats('z-slope-sum', zonalOutputs.slopeSum),
-          maximums: floats('z-slope-max', zonalOutputs.slopeMax)
+          cellCount: counts('z-slope-cells', zonalOutputs.slopeCells),
+          validCount: counts('z-slope-count', zonalOutputs.slopeCount),
+          sum: floats('z-slope-sum', zonalOutputs.slopeSum),
+          maximum: floats('z-slope-max', zonalOutputs.slopeMax)
         }
       })
     );
@@ -559,8 +559,8 @@ export async function createWildfireTerrain(
         values: band('southness', southView),
         output: {
           status: status(1),
-          valueCounts: counts('z-south-count', zonalOutputs.southCount),
-          sums: floats('z-south-sum', zonalOutputs.southSum)
+          validCount: counts('z-south-count', zonalOutputs.southCount),
+          sum: floats('z-south-sum', zonalOutputs.southSum)
         }
       })
     );
@@ -572,8 +572,8 @@ export async function createWildfireTerrain(
         values: band('steep', steepView),
         output: {
           status: status(2),
-          valueCounts: counts('z-steep-count', zonalOutputs.steepCount),
-          sums: floats('z-steep-sum', zonalOutputs.steepSum)
+          validCount: counts('z-steep-count', zonalOutputs.steepCount),
+          sum: floats('z-steep-sum', zonalOutputs.steepSum)
         }
       })
     );
@@ -585,8 +585,8 @@ export async function createWildfireTerrain(
         values: band('dem', imp('dem', demBuffer, 'float32', cellCount), spec.noData),
         output: {
           status: status(3),
-          valueCounts: counts('z-elevation-count', zonalOutputs.elevationCount),
-          sums: floats('z-elevation-sum', zonalOutputs.elevationSum)
+          validCount: counts('z-elevation-count', zonalOutputs.elevationCount),
+          sum: floats('z-elevation-sum', zonalOutputs.elevationSum)
         }
       })
     );
@@ -601,7 +601,7 @@ export async function createWildfireTerrain(
         values: band('slope-for-rose', slopeView),
         output: {
           status: status(4),
-          cellCounts: counts('z-rose', zonalOutputs.rose, roseCapacity)
+          cellCount: counts('z-rose', zonalOutputs.rose, roseCapacity)
         }
       })
     );

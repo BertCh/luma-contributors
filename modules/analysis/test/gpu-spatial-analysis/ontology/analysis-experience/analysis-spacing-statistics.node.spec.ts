@@ -361,6 +361,101 @@ function expectMatchesOracle(
 }
 
 describe('computeGPUAnalysisSpacingStatistics review regressions', () => {
+  it('preserves the ordinary planar center and neighbor statistic words', () => {
+    const statistics = computeGPUAnalysisSpacingStatistics([0, 1, 2, -3, 4, 2, 7, 5, 8, 4], {
+      coordinateModel: 'planar'
+    });
+    const nearest = statistics.nearestNeighbor!;
+    const values = Float64Array.of(
+      ...statistics.center,
+      statistics.standardDistance,
+      statistics.medianDistanceFromCenter,
+      nearest.minimum,
+      nearest.lowerQuartile,
+      nearest.median,
+      nearest.upperQuartile,
+      nearest.mean,
+      nearest.maximum,
+      nearest.upperFence,
+      nearest.nonZeroMedian!,
+      ...statistics.kDistance!.distances
+    );
+    const words = Array.from(new BigUint64Array(values.buffer), word => word.toString(16));
+    // Captured using the pre-fix implementation on this fixture.
+    expect(words).toEqual([
+      '4010cccccccccccd',
+      '3ffccccccccccccd',
+      '40105b25592bcf05',
+      '40111a1fbae04943',
+      '3ff6a09e667f3bcd',
+      '3ff6a09e667f3bcd',
+      '40107e0f66afed07',
+      '40107e0f66afed07',
+      '4008dff571afc50b',
+      '4011e3779b97f4a8',
+      '4011e3779b97f4a8',
+      '40107e0f66afed07',
+      '4011e3779b97f4a8',
+      '40201fe03f61bad0',
+      '40201fe03f61bad0',
+      '40211687a8ae14a3',
+      '4022706821902e9a'
+    ]);
+  });
+
+  it.each([
+    false,
+    true
+  ])('preserves center offsets under severe cancellation (unit first: %s)', unitFirst => {
+    const magnitude = 2 ** 54;
+    const leading = unitFirst ? [1, magnitude] : [magnitude, 1];
+    const statistics = computeGPUAnalysisSpacingStatistics(
+      [...leading, -magnitude, 1, 1, 1, 1].flatMap(value => [value, 0]),
+      {coordinateModel: 'planar'}
+    );
+    expect(statistics.center).toEqual([5 / 7, 0]);
+    expect(statistics.medianDistanceFromCenter).toBe(2 / 7);
+  });
+
+  it('keeps the mean and interpolated quartile when a nearest-neighbor distance overflows', () => {
+    const statistics = computeGPUAnalysisSpacingStatistics([-1e308, 0, 1e308, 0, 1e308, 0], {
+      coordinateModel: 'planar',
+      neighborRank: 2
+    });
+    const nearest = statistics.nearestNeighbor!;
+    expect(nearest.mean / 1e308).toBeCloseTo(2 / 3, 15);
+    expect(nearest.upperQuartile).toBe(1e308);
+    expect(nearest.maximum).toBe(Infinity);
+    expect(nearest.nonZeroMedian).toBe(Infinity);
+    expect(statistics.kDistance?.distances).toEqual([Infinity, Infinity, Infinity]);
+    expectNoNaN(statistics);
+  });
+
+  it('keeps the quartile when only the pair norm overflows', () => {
+    const magnitude = 8e307;
+    const statistics = computeGPUAnalysisSpacingStatistics(
+      [-magnitude, -magnitude, magnitude, magnitude, magnitude, magnitude],
+      {coordinateModel: 'planar'}
+    );
+    const nearest = statistics.nearestNeighbor!;
+    expect(nearest.maximum).toBe(Infinity);
+    expect(nearest.upperQuartile / magnitude).toBeCloseTo(Math.SQRT2, 15);
+    expect(nearest.mean / magnitude).toBeCloseTo((2 * Math.SQRT2) / 3, 15);
+  });
+
+  it('preserves subnormal nearest distances alongside an overflowing distance', () => {
+    const statistics = computeGPUAnalysisSpacingStatistics(
+      [-1e308, 0, 1e308, 0, 1e308, Number.MIN_VALUE],
+      {coordinateModel: 'planar', neighborRank: 1}
+    );
+    const nearest = statistics.nearestNeighbor!;
+    expect(nearest.minimum).toBe(Number.MIN_VALUE);
+    expect(nearest.median).toBe(Number.MIN_VALUE);
+    expect(nearest.nonZeroMedian).toBe(Number.MIN_VALUE);
+    expect(nearest.upperQuartile).toBe(1e308);
+    expect(statistics.kDistance?.distances).toEqual([Number.MIN_VALUE, Number.MIN_VALUE, Infinity]);
+  });
+
   it.each([1e-200, 1e160, 1e307])('preserves planar distances at magnitude %s', magnitude => {
     const statistics = computeGPUAnalysisSpacingStatistics(
       [0, 0, magnitude, 0, 2 * magnitude, 0, 3 * magnitude, 0],
@@ -406,6 +501,14 @@ describe('computeGPUAnalysisSpacingStatistics review regressions', () => {
     expect(statistics.center).toEqual([0, 0]);
     expect(statistics.standardDistance).toBe(1e308);
     expectNoNaN(statistics);
+  });
+
+  it('retains unit offsets when the original coordinate sum also overflows', () => {
+    const statistics = computeGPUAnalysisSpacingStatistics(
+      [1e308, 1e308, 1, -1e308, -1e308].flatMap(value => [value, 0]),
+      {coordinateModel: 'planar'}
+    );
+    expect(statistics.center).toEqual([1 / 5, 0]);
   });
 
   it('rescales the spread after aggregation when a single centre offset overflows', () => {

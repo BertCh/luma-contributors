@@ -42,28 +42,28 @@ import {
   GPUSpatialWeightsMinimumSpanningTree
 } from '../spatial-regionalization/gpu-spatial-weights-minimum-spanning-tree';
 
-const OPERATION = 'GPURedcapSingleLinkage';
+const OPERATION = 'GPUConstrainedSingleLinkageRegions';
 
-/** Words of {@link GPURedcapSingleLinkageProps.parameters}. */
-export const GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH = 1;
+/** Words of {@link GPUConstrainedSingleLinkageRegionsProps.parameters}. */
+export const GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH = 1;
 
 /**
  * Default `componentIterations`: label propagation with pointer shortcuts, the same bound as the
  * published connected components primitive. `output.status.converged` reports whether it was enough.
  */
-export const GPU_REDCAP_SINGLE_LINKAGE_DEFAULT_COMPONENT_ITERATIONS = 32;
+export const GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_DEFAULT_COMPONENT_ITERATIONS = 32;
 
 /**
  * Largest `componentIterations`. Each iteration adds two command nodes, so this keeps the node
  * count of the label stage well inside the shared command node budget.
  */
-export const GPU_REDCAP_SINGLE_LINKAGE_MAXIMUM_COMPONENT_ITERATIONS = 256;
+export const GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_MAXIMUM_COMPONENT_ITERATIONS = 256;
 
 /** Command nodes allowed for the minimum spanning tree and the stable sort (an upper bound). */
 const SPANNING_TREE_AND_SORT_NODE_ALLOWANCE = 1024;
 
-/** Per-frame settings packed by {@link getGPURedcapSingleLinkageParameterValues}. */
-export type GPURedcapSingleLinkageSettings = {
+/** Per-frame settings packed by {@link getGPUConstrainedSingleLinkageRegionsParameterValues}. */
+export type GPUConstrainedSingleLinkageRegionsSettings = {
   /**
    * Target region count, at least 1. A value at or below the number of trees of the spanning
    * forest (the connected components of `weights`) cuts nothing; a value above the row count
@@ -72,22 +72,22 @@ export type GPURedcapSingleLinkageSettings = {
   regionCount: number;
 };
 
-/** Packs {@link GPURedcapSingleLinkageSettings} into the `uint32` words of `parameters`. */
-export function getGPURedcapSingleLinkageParameterValues(
-  settings: GPURedcapSingleLinkageSettings
+/** Packs {@link GPUConstrainedSingleLinkageRegionsSettings} into the `uint32` words of `parameters`. */
+export function getGPUConstrainedSingleLinkageRegionsParameterValues(
+  settings: GPUConstrainedSingleLinkageRegionsSettings
 ): Uint32Array {
   validateCapacity(OPERATION, 'regionCount', settings.regionCount);
   return new Uint32Array([settings.regionCount]);
 }
 
 /**
- * Properties for {@link GPURedcapSingleLinkage}.
+ * Properties for {@link GPUConstrainedSingleLinkageRegions}.
  *
  * Compile-time: row count, slot capacity, `columnCount`, `standardize`, `componentIterations` and
  * which outputs exist. Per-frame: the contents of `values`, `weights` and `parameters`, so a
  * region-count slider is a buffer write.
  */
-export type GPURedcapSingleLinkageProps = {
+export type GPUConstrainedSingleLinkageRegionsProps = {
   /** Prefix for generated node IDs. Defaults to `'redcap-single-linkage'`. */
   id?: string;
   /** Symmetric contiguity weights, as for {@link GPUSpatialWeightsMinimumSpanningTree}. */
@@ -98,20 +98,20 @@ export type GPURedcapSingleLinkageProps = {
   columnCount?: number;
   /** Standardise each column to mean 0 and population SD 1 first. Defaults to true. */
   standardize?: boolean;
-  /** Per-frame `uint32` words, see {@link getGPURedcapSingleLinkageParameterValues}. */
+  /** Per-frame `uint32` words, see {@link getGPUConstrainedSingleLinkageRegionsParameterValues}. */
   parameters: GraphDataView<'uint32'>;
   /**
    * Iterations of the label propagation that names the regions. Defaults to
-   * {@link GPU_REDCAP_SINGLE_LINKAGE_DEFAULT_COMPONENT_ITERATIONS}. A region that is a long
+   * {@link GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_DEFAULT_COMPONENT_ITERATIONS}. A region that is a long
    * thin path may need more; check `output.status.converged`.
    */
   componentIterations?: number;
   /** Caller-owned outputs. */
-  output: GPURedcapSingleLinkageOutput;
+  output: GPUConstrainedSingleLinkageRegionsOutput;
 };
 
-/** Caller-owned outputs of {@link GPURedcapSingleLinkage}. */
-export type GPURedcapSingleLinkageOutput = {
+/** Caller-owned outputs of {@link GPUConstrainedSingleLinkageRegions}. */
+export type GPUConstrainedSingleLinkageRegionsOutput = {
   /** Smallest row index per region once converged, or 0xffffffff throughout on weights loss. */
   labels: GraphDataView<'uint32'>;
   /** Optional one-row region count after the cuts; 0 on weights loss. */
@@ -129,44 +129,30 @@ export type GPURedcapSingleLinkageOutput = {
 };
 
 /**
- * Contiguity-constrained single-linkage clustering: the single-linkage dendrogram of the
- * contiguity graph cut at `k` regions, the region count chosen per frame. This is the first step
- * of first-order single-linkage REDCAP (Guo 2008), the tree, with a different second step, so it
- * is not the REDCAP partition (see "What this is not").
+ * Cuts the heaviest edges of the contiguity-constrained single-linkage tree to form regions.
+ * The requested region count `k` is a per-frame parameter.
  *
  * The minimum spanning tree of the contiguity graph under attribute dissimilarity
  * ({@link GPUSpatialWeightsMinimumSpanningTree}, squared Euclidean distance of the standardised
- * attributes) holds every single-linkage merge of the constrained agglomeration: cutting its
- * `k - c` most dissimilar edges (`c` trees in the forest) leaves `k` contiguous regions, the
- * constrained single-linkage dendrogram cut at `k`. The tree edges are sorted by `(cost, edge
- * slot)` with a stable radix sort, the heaviest are dropped from a masked copy of the weights, and
- * the regions are the weak components of what remains. Every step is parallel; there is no
- * per-edge loop. Region counts are a prefix family: the regions for `k` refine those for `k - 1`.
- * Accepts 1–32 attribute columns and 1–256 component rounds. The estimated graph is limited
- * to 32,768 command nodes. The attribute, row, neighbor and edge scratch allocations must
- * each fit one storage binding (33,554,432 32-bit entries at 128 MiB).
+ * attributes) holds every single-linkage merge of the constrained agglomeration. Cutting its
+ * `k - c` heaviest edges (`c` trees in the forest) leaves `k` contiguous regions. A stable
+ * radix sort orders tree edges by `(cost, edge slot)`. The contributor masks the cut edges
+ * and labels the weak components that remain. Every step is parallel. The regions for `k`
+ * refine those for `k - 1`. Accepts 1–32 attribute columns and 1–256 component rounds. The
+ * estimated graph is limited to 32,768 command nodes. The attribute, row, neighbor and edge
+ * scratch allocations must each fit one storage binding (33,554,432 32-bit entries at 128 MiB).
  *
- * **What this is not.** REDCAP as Guo (2008) describes it has two steps: build a spatially
- * contiguous tree by constrained agglomerative clustering, then partition that tree top-down,
- * each time removing the edge whose removal reduces the within-region sum of squared deviations
- * (SSD) the most. For first-order single linkage the tree is the minimum spanning tree used here,
- * and the SSD partition of it is what {@link GPUSkaterRegions} computes (GeoDa documents
- * first-order single-linkage REDCAP as identical to SKATER). This class keeps the tree and cuts
- * its `k - c` heaviest edges instead, which looks only at the dissimilarity across one edge and
- * not at the regions the cut leaves. The two differ on ordinary data. On a path of six rows with
- * values `[0, 1, 2.1, 3.3, 4.6, 6.0]` and `k = 2` the heaviest edge is the last one, so this class
- * returns `{0..4}, {5}` (within-region SSD 13.26); the SSD partition is `{0, 1, 2}, {3, 4, 5}`
- * (5.85). Single linkage also chains: it tends to peel off single outlying rows. For REDCAP
- * regions use `GPUSpatialWeightsMinimumSpanningTree` followed by `GPUSkaterRegions`. The class
- * name is kept for compatibility. (The description of Guo's second step is from the literature as
- * recalled in the 2026-11-10 math review, not re-read against the paper.)
+ * First-order single-linkage REDCAP (Guo 2008) uses the same tree and chooses cuts by the
+ * reduction in within-region sum of squared deviations (SSD). For that partition, compose
+ * {@link GPUSpatialWeightsMinimumSpanningTree} with {@link GPUSkaterRegions}. On a six-row path
+ * with values `[0, 1, 2.1, 3.3, 4.6, 6.0]` and `k = 2`, the heaviest-edge cut yields
+ * `{0..4}, {5}` (SSD 13.26). The SSD-based cut yields `{0, 1, 2}, {3, 4, 5}` (5.85).
+ * Single linkage tends to peel off outlying rows.
  *
- * **Non-goals.** Minimum region size or bound (the GeoDa and spopt style floor) is not supported,
- * and neither are the full-order, average and complete linkage REDCAP variants, which need the
- * tree re-evaluated per region. Weights must be symmetric.
+ * Weights must be symmetric. The contributor has no minimum region size constraint.
  *
- * **Reference.** There is no pinned REDCAP package. The reference is the definition of
- * constrained single linkage, evaluated as a minimum spanning tree plus a cut by SciPy in
+ * **Reference.** The constrained single-linkage definition is evaluated by SciPy as a
+ * minimum spanning tree plus a cut in
  * binary64. On a connected graph with distinct edge costs it has the same partition as
  * `sklearn.cluster.AgglomerativeClustering(linkage='single', connectivity=W)` on the same
  * preprocessed attribute table only when preprocessing and numerical distance handling preserve
@@ -183,15 +169,15 @@ export type GPURedcapSingleLinkageOutput = {
  * **float32 limits.** Costs are float32 squared distances, so two edges whose true costs differ
  * by less than about one part in `1e7` of the larger can swap order.
  */
-export class GPURedcapSingleLinkage implements GPUCommandNodeProducer {
+export class GPUConstrainedSingleLinkageRegions implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPURedcapSingleLinkageProps;
+  readonly props: GPUConstrainedSingleLinkageRegionsProps;
   /** Upper bound of the command nodes returned by `getCommandNodes`. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPURedcapSingleLinkageProps) {
+  constructor(props: GPUConstrainedSingleLinkageRegionsProps) {
     const captured = snapshotWeightsFields(props, [
       'id',
       'weights',
@@ -234,15 +220,16 @@ export class GPURedcapSingleLinkage implements GPUCommandNodeProducer {
     validateSinglePackedView(props.parameters, ['uint32'], `${id} parameters`);
     validateRequirement(
       id,
-      props.parameters.length >= GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH,
-      `parameters must hold ${GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH} word`
+      props.parameters.length >= GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH,
+      `parameters must hold ${GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_PARAMETER_LENGTH} word`
     );
     validateCapacity(
       id,
       'componentIterations',
-      props.componentIterations ?? GPU_REDCAP_SINGLE_LINKAGE_DEFAULT_COMPONENT_ITERATIONS,
+      props.componentIterations ??
+        GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_DEFAULT_COMPONENT_ITERATIONS,
       1,
-      GPU_REDCAP_SINGLE_LINKAGE_MAXIMUM_COMPONENT_ITERATIONS
+      GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_MAXIMUM_COMPONENT_ITERATIONS
     );
     validateSinglePackedView(props.output.labels, ['uint32'], `${id} output.labels`);
     validateRequirement(
@@ -284,7 +271,9 @@ export class GPURedcapSingleLinkage implements GPUCommandNodeProducer {
     this.estimatedCommandNodeCount =
       SPANNING_TREE_AND_SORT_NODE_ALLOWANCE +
       9 +
-      2 * (props.componentIterations ?? GPU_REDCAP_SINGLE_LINKAGE_DEFAULT_COMPONENT_ITERATIONS) +
+      2 *
+        (props.componentIterations ??
+          GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_DEFAULT_COMPONENT_ITERATIONS) +
       (props.output.status?.iterationCount ? 1 : 0) +
       (props.output.status?.invalidCount ? 1 : 0) +
       Number(Boolean(props.output.regionCount)) +
@@ -378,7 +367,8 @@ export class GPURedcapSingleLinkage implements GPUCommandNodeProducer {
         'reduce row or neighbor slot counts'
       );
     const iterations =
-      props.componentIterations ?? GPU_REDCAP_SINGLE_LINKAGE_DEFAULT_COMPONENT_ITERATIONS;
+      props.componentIterations ??
+      GPU_CONSTRAINED_SINGLE_LINKAGE_REGIONS_DEFAULT_COMPONENT_ITERATIONS;
     const guardedOffsets = createTransientView(graph, `${id}-guarded-offsets`, 'uint32', rows + 1);
     const treeEdgeFlags = createTransientView(graph, `${id}-tree-edge-flags`, 'uint32', slots);
     const treeLabels = createTransientView(graph, `${id}-tree-labels`, 'uint32', rows);

@@ -38,6 +38,34 @@ import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topolo
 
 const OPERATION = 'GPULocalOutlierFactor';
 
+// Both means reduce non-negative values. Once either operand crosses 2^126, switch the
+// whole sum to units of 2^64 before adding. Even a u32 count of maximum floats fits there.
+function getNeighborMeanWGSL(valueExpression: string): string {
+  return `var sum = 0.0;
+  var count = 0u;
+  var scaled = false;
+  for (var slot = min(offsets[offsetsOffset + index], SLOTS); slot < min(offsets[offsetsOffset + index + 1u], SLOTS); slot++) {
+    let neighbor = neighbors[neighborsOffset + slot];
+    if (neighbor < ROWS) {
+      let value = ${valueExpression};
+      if (!scaled && max(sum, value) > 0x1p+126f) {
+        sum = ldexp(sum, -64);
+        scaled = true;
+      }
+      if (scaled) {
+        sum += ldexp(value, -64);
+      } else {
+        sum += value;
+      }
+      count++;
+    }
+  }
+  var mean = sum / f32(max(count, 1u));
+  if (scaled) {
+    mean = ldexp(mean, 64);
+  }`;
+}
+
 /** Caller-owned outputs of {@link GPULocalOutlierFactor}. */
 export type GPULocalOutlierFactorOutput = {
   /** k-distance per row: the largest neighbor distance, 0 for an empty row. */
@@ -327,17 +355,11 @@ const SLOTS: u32 = ${Math.min(neighbors.neighbors.length, distances.length)}u;`;
         ],
         invocationCount: rows,
         declarations,
-        body: `var sum = 0.0;
-  var count = 0u;
-  for (var slot = min(offsets[offsetsOffset + index], SLOTS); slot < min(offsets[offsetsOffset + index + 1u], SLOTS); slot++) {
-    let neighbor = neighbors[neighborsOffset + slot];
-    if (neighbor < ROWS) {
-      sum += max(kDistance[kDistanceOffset + neighbor], distances[distancesOffset + slot]);
-      count++;
-    }
-  }
+        body: `${getNeighborMeanWGSL(
+          'max(kDistance[kDistanceOffset + neighbor], distances[distancesOffset + slot])'
+        )}
   density[densityOffset + index] =
-    select(0.0, 1.0 / (sum / f32(max(count, 1u)) + parameters[parametersOffset + 1u]), count > 0u);`
+    select(0.0, 1.0 / (mean + parameters[parametersOffset + 1u]), count > 0u);`
       })
     );
     const scoreDensity = snapshotInput('score-density', localReachabilityDensity, [lof]);
@@ -354,18 +376,10 @@ const SLOTS: u32 = ${Math.min(neighbors.neighbors.length, distances.length)}u;`;
         ],
         invocationCount: rows,
         declarations,
-        body: `var sum = 0.0;
-  var count = 0u;
-  for (var slot = min(offsets[offsetsOffset + index], SLOTS); slot < min(offsets[offsetsOffset + index + 1u], SLOTS); slot++) {
-    let neighbor = neighbors[neighborsOffset + slot];
-    if (neighbor < ROWS) {
-      sum += density[densityOffset + neighbor];
-      count++;
-    }
-  }
+        body: `${getNeighborMeanWGSL('density[densityOffset + neighbor]')}
   let own = density[densityOffset + index];
   lof[lofOffset + index] =
-    select(1.0, sum / f32(max(count, 1u)) / own, count > 0u && own > 0.0);`
+    select(1.0, mean / own, count > 0u && own > 0.0);`
       })
     );
     if (output.outlier) {

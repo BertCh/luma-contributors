@@ -11,6 +11,7 @@ import {getSpatialSURWeightValidationNodes} from '../../../src/gpu-spatial-analy
 import {GPUInstrumentalVariablesCovariance} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-instrumental-variables-covariance';
 import {GPULocalCollinearity} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-local-collinearity';
 import {GPUSeeminglyUnrelatedRegression} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-seemingly-unrelated-regression';
+import {getGPUSpatialPanelErrorMaximumLikelihoodModelResult} from '../../../src/gpu-spatial-analysis/spatial-regression/spatial-panel-error-maximum-likelihood-model-result';
 import spatialSURFixture from './seemingly-unrelated-regression-spatial-operation-fixtures.json';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {WeightsRig} from '../spatial-weights/spatial-weights-harness';
@@ -298,7 +299,7 @@ for (const effects of ['pooled', 'unit'] as const) {
   }
 }
 
-it('SSR-125 panel-error diagnostics recover independent pooled OLS tests after candidate loss', async () => {
+it('SSR-125 panel-error readback reports candidate loss and pooled OLS diagnostics recover', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const rig = new WeightsRig(device);
@@ -307,6 +308,9 @@ it('SSR-125 panel-error diagnostics recover independent pooled OLS tests after c
     const {weights, loss} = ring(rig, 4),
       tests = rig.output('float32', 6),
       status = rig.output('uint32', 1);
+    const table = rig.output('float32', 12);
+    const summary = rig.output('float32', 22);
+    const modelStatus = rig.output('uint32', 1);
     const contributor = new GPUSpatialPanelErrorMaximumLikelihood({
       weights,
       periodCount: 3,
@@ -314,9 +318,9 @@ it('SSR-125 panel-error diagnostics recover independent pooled OLS tests after c
       predictors: rig.input(Float32Array.from(PANEL_PREDICTORS), 'float32', 12),
       response: rig.input(Float32Array.from(PANEL_RESPONSE), 'float32', 12),
       output: {
-        table: rig.output('float32', 12).view,
-        summary: rig.output('float32', 22).view,
-        status: {code: rig.output('uint32', 1).view, converged: rig.output('uint32', 1).view}
+        table: table.view,
+        summary: summary.view,
+        status: {code: modelStatus.view, converged: rig.output('uint32', 1).view}
       },
       diagnostics: {tests: tests.view, status: status.view}
     });
@@ -327,19 +331,33 @@ it('SSR-125 panel-error diagnostics recover independent pooled OLS tests after c
       submitGraph(device, compiled, undefined);
       expect(await readUint32(status.buffer, 1)).toEqual([flag ? 1 : 0]);
       const values = await readFloat32(tests.buffer, 6);
-      if (flag) expect(values.every(Number.isNaN)).toBe(true);
+      if (flag) {
+        expect(values.every(Number.isNaN)).toBe(true);
+        const model = getGPUSpatialPanelErrorMaximumLikelihoodModelResult(
+          {
+            table: Float32Array.from(await readFloat32(table.buffer, 12)),
+            summary: Float32Array.from(await readFloat32(summary.buffer, 22)),
+            status: Uint32Array.from(await readUint32(modelStatus.buffer, 1))
+          },
+          {entityCount: 4, effects: 'unit'}
+        );
+        expect(model.status).toMatchObject({code: 3, ok: false, converged: false});
+        expect(model.rowCount).toBeNaN();
+        expect(model.sigmaSquared).toBeNaN();
+        expect(model.akaikeInformationCriterion).toBeNull();
+        continue;
+      }
       // NumPy: e=y-X lstsq(X,y); s²=e'e/(12-2); t=tr(W'W+WW)=12;
       // fitted=X lstsq(X,y); q=(I-P_X)W*fitted; information=q'q/s²+t.
       // Evaluate pooled LM formulas with scipy chi2.sf (the projection uses fitted, not y).
-      else
-        expectFiniteValues(
-          values,
-          [
-            1.1466961875008301, 0.28424182269679044, 4.083256552505403, 0.04331011061212494,
-            3.2372744922823418, 0.07198028892768155
-          ],
-          3
-        );
+      expectFiniteValues(
+        values,
+        [
+          1.1466961875008301, 0.28424182269679044, 4.083256552505403, 0.04331011061212494,
+          3.2372744922823418, 0.07198028892768155
+        ],
+        3
+      );
     }
   } finally {
     compiled?.destroy();

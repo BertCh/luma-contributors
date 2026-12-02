@@ -73,7 +73,15 @@ export {
   TILED_MULTIVARIATE_GEARY_MAXIMUM_ROWS
 } from './gpu-multivariate-local-geary-permutation-test';
 
-export * from './gpu-quantile-lisa';
+export {
+  GPUQuantileLISA,
+  GPU_QUANTILE_LISA_CLASS
+} from './gpu-quantile-lisa';
+export type {
+  GPUQuantileLISAOutput,
+  GPUQuantileLISAProps,
+  GPUQuantileLISAVariable
+} from './gpu-quantile-lisa';
 
 export {
   getGPUHotSpotAnalysisParameterValues,

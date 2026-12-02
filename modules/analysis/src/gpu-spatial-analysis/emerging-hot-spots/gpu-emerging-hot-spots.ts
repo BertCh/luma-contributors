@@ -46,7 +46,6 @@ import {GET_QUIET_NAN_SEEDED_WGSL} from '../../analysis-core/kernels/wgsl-common
 import {COMPENSATED_SUM_WGSL} from '../../analysis-core/kernels/compensated-sum-wgsl';
 import {getGPUSpatialWeightsLossViews} from '../spatial-weights/gpu-chunked-spatial-weights';
 import {
-  getGPUSpatialWeightsChunkDispatches,
   getGPUSpatialWeightsOrChunksViews,
   validateGPUSpatialWeightsOrChunks,
   type GPUChunkedSpatialWeights,
@@ -70,10 +69,8 @@ import {createSpatialStatisticsCollectiveNode} from '../spatial-weights/spatial-
 import {SPATIAL_STATISTICS_COUNTS_WGSL} from '../spatial-weights/spatial-statistics-counts-wgsl';
 import {getChiSquareSurvival} from '../spatial-regression/ordinary-least-squares-statistics';
 
-import {
-  resolveStatisticsPopulationCount,
-  type SpatialStatisticsPopulationOutput
-} from '../spatial-weights/spatial-statistics-population-output';
+import type {SpatialStatisticsPopulationOutput} from '../spatial-weights/spatial-statistics-population-output';
+import {getGPUSpatialWeightsChunkDispatches} from '../spatial-weights/gpu-chunked-spatial-weights';
 
 const OPERATION = 'GPUEmergingHotSpots';
 /** Bins reduced by one workgroup in the first level of the moment sums. */
@@ -151,7 +148,7 @@ export type GPUEmergingHotSpotsProps = {
   /**
    * Dense space-time cube indexed `cell * sliceCount + slice` with `cell = row * gridWidth +
    * column` in lattice mode and `cell` = the weights row in weights mode, the layout of `GPUTemporalReduction` output. A NaN bin is missing and excluded. A
-   * `uint32` view (for example `GPUTemporalReduction` `counts`) is read as `f32(count)`, every bin
+   * `uint32` view (for example `GPUTemporalReduction` `validCount`) is read as `f32(count)`, every bin
    * valid. Cell identities must remain in weights/grid order and slices in one fixed period
    * order. Observed empty event bins are 0; unknown float32 bins are NaN. Adapt sparse-gather
    * sentinels at the producer boundary (for example, GPUKeyLookup unmatchedValue: 0 for counts).
@@ -253,7 +250,7 @@ function snapshotEmergingHotSpotsProps(inputProps: GPUEmergingHotSpotsProps) {
     'trendCorrectionCriticalZ',
     'output'
   ]);
-  return {
+  return Object.freeze({
     ...props,
     output: captureConstructionFields(props.output, [
       'giZScores',
@@ -267,11 +264,10 @@ function snapshotEmergingHotSpotsProps(inputProps: GPUEmergingHotSpotsProps) {
       'hotSliceCount',
       'coldSliceCount',
       'globalStatistics',
-      'includedCount',
-      'count'
+      'includedCount'
     ]),
     weights: props.weights ? snapshotWeightsPort(props.weights) : undefined
-  };
+  });
 }
 
 /**
@@ -383,7 +379,6 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
   readonly id: string;
   /** Validated properties. */
   readonly props: ReturnType<typeof snapshotEmergingHotSpotsProps>;
-  private readonly populationCount?: GraphDataView<'uint32'>;
   /** Resolved correction method (`'benjamini-hochberg'` when the prop is omitted). */
   readonly multipleTesting: GPUMultipleTestingMethod;
   /** Resolved final slice rule (`'require'` when the prop is omitted). */
@@ -395,7 +390,6 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
     const props = snapshotEmergingHotSpotsProps(inputProps);
     this.id = props.id ?? 'emerging-hot-spots';
     this.props = props;
-    this.populationCount = resolveStatisticsPopulationCount(this.id, props.output);
     const id = this.id;
     const {output} = props;
     this.multipleTesting = resolveGPUMultipleTestingMethod(
@@ -554,18 +548,9 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
         `globalStatistics length must be at least ${GPU_EMERGING_HOT_SPOTS_STATISTICS_LENGTH}; received ${output.globalStatistics.length}`
       );
     }
-    if (this.populationCount) {
-      validatePackedUint32View(
-        this.populationCount,
-        `${id} output.${output.includedCount ? 'includedCount' : 'count'}`
-      );
-      validateCapacity(
-        id,
-        `output.${output.includedCount ? 'includedCount' : 'count'} length`,
-        this.populationCount.length,
-        1,
-        1
-      );
+    if (output.includedCount) {
+      validatePackedUint32View(output.includedCount, `${id} output.includedCount`);
+      validateCapacity(id, 'output.includedCount length', output.includedCount.length, 1, 1);
     }
     validateDisjointWritableViews(id, output);
     validateGraphOutputsDisjointFromInputs(
@@ -582,7 +567,7 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
         output.hotSliceCount,
         output.coldSliceCount,
         output.globalStatistics,
-        this.populationCount
+        output.includedCount
       ],
       [
         props.values,
@@ -645,7 +630,7 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
       moments: EMERGING_HOT_SPOTS_MOMENT_WORD_COUNT * 4
     });
     const {values, mask, parameters, weights, sliceCount, output} = props;
-    const {giZScores} = output;
+    const {giZScores, includedCount} = output;
     const gridWidth = props.gridWidth ?? 1;
     const gridHeight = props.gridHeight ?? 1;
     const selfWeight = props.selfWeight ?? 1;
@@ -1382,7 +1367,7 @@ var<workgroup> partialSums: array<f32, ${MOMENT_WORKGROUP_SIZE}>;`,
     statistics[statisticsOffset + 3u] = sqrt(variance);
   }`
       }),
-      ...(output.globalStatistics || this.populationCount
+      ...(output.globalStatistics || includedCount
         ? [
             createWGSLKernelNode<Parameters>(graph, {
               id: `${id}-publish-moments`,
@@ -1402,11 +1387,11 @@ var<workgroup> partialSums: array<f32, ${MOMENT_WORKGROUP_SIZE}>;`,
                       }
                     ]
                   : []),
-                ...(this.populationCount
+                ...(includedCount
                   ? [
                       {
                         name: 'exactCount',
-                        view: this.populationCount,
+                        view: includedCount,
                         type: 'u32' as const,
                         access: 'read_write' as const
                       }
@@ -1414,7 +1399,7 @@ var<workgroup> partialSums: array<f32, ${MOMENT_WORKGROUP_SIZE}>;`,
                   : [])
               ],
               body: `${output.globalStatistics ? 'globalStatistics[globalStatisticsOffset + index] = statistics[statisticsOffset + index];' : ''}
-          ${this.populationCount ? 'if (index == 0u) { exactCount[exactCountOffset] = (u32(statistics[statisticsOffset + 4u]) << 16u) | u32(statistics[statisticsOffset + 5u]); }' : ''}`
+          ${includedCount ? 'if (index == 0u) { exactCount[exactCountOffset] = (u32(statistics[statisticsOffset + 4u]) << 16u) | u32(statistics[statisticsOffset + 5u]); }' : ''}`
             })
           ]
         : []),

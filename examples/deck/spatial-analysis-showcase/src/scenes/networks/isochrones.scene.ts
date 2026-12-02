@@ -402,7 +402,7 @@ const catchment = addDriveTimeCatchmentRecipe(graph, {
     costBreaks: breaks, parameters,
     raster: {width: 1024, height: 640, mode: '${state.rasterMode}', output: {triangles, triangleBands, status: {count, vertexCount, overflow}}}
   },
-  output: {assignments, nodeCosts, demandBands, bands: {keys, counts, sumValues, status: {count, overflow}}}
+  output: {assignments, nodeCosts, demandBands, bands: {keys, rowCount, sum, status: {count, overflow}}}
 });
 // Closed rings of the reached ${state.cellChoice.startsWith('h3') ? 'H3' : 'Quadbin'} cells (resolution ${state.cellChoice.split('-')[1]}):
 graph.add(new GPUNetworkIsochrones({

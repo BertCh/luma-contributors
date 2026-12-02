@@ -37,9 +37,9 @@ it('B2 rounds each fused workgroup array to 16 bytes at the 1364/1365 boundary',
         storage: {kind: 'buffer' as const, values: view('values', 'float32', 1)}
       },
       output: {
-        cellCounts: view('counts', 'uint32'),
-        minimums: view('minimums', 'float32'),
-        maximums: view('maximums', 'float32')
+        cellCount: view('counts', 'uint32'),
+        minimum: view('minimums', 'float32'),
+        maximum: view('maximums', 'float32')
       }
     };
     const nodes = new GPURasterZonalStatistics(props).getCommandNodes(graph);
@@ -72,13 +72,13 @@ it('B2 construction alias validation selects the same rounded-memory route as di
         }
       },
       output: {
-        cellCounts: graph.createDataView(pool.buffer, {format: 'uint32', length: capacity}),
-        minimums: graph.createDataView(pool.buffer, {
+        cellCount: graph.createDataView(pool.buffer, {format: 'uint32', length: capacity}),
+        minimum: graph.createDataView(pool.buffer, {
           format: 'float32',
           byteOffset: 4 * capacity,
           length: capacity
         }),
-        maximums: graph.createDataView(pool.buffer, {
+        maximum: graph.createDataView(pool.buffer, {
           format: 'float32',
           byteOffset: 8 * capacity,
           length: capacity
@@ -166,7 +166,7 @@ it('t1 declares the full opposite-pole strip without a two-dimensional identity 
         format: 'float32',
         storage: {kind: 'buffer', values: createTransientView(graph, 'values', 'float32', height)}
       },
-      output: {weightSums: createTransientView(graph, 'weights', 'float32', 1)}
+      output: {weightSum: createTransientView(graph, 'weights', 'float32', 1)}
     });
     // The independent row-area expectation is pinned above and in the GPU test. This regression
     // must reach those bounded linear reductions without the unrelated 1 x height focal copy.

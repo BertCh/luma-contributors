@@ -154,8 +154,6 @@ it('GEO-118 direct hull readouts distinguish group and vertex loss; recipe uses 
       source,
       {
         words: Uint32Array.of(0, 0, 0, 0, group || vertex, 0, 0, group, vertex),
-        GPU_GROUP_CONVEX_HULL_GROUP_OVERFLOW: 1,
-        GPU_GROUP_CONVEX_HULL_TOTAL_OVERFLOW: 2,
         hullTotal: 1,
         hullLargest: 3,
         formatCount: String,
@@ -184,8 +182,6 @@ it('GEO-118 direct hull readouts distinguish group and vertex loss; recipe uses 
           },
           analysis: {hulls: [{}]},
           formatCount: String,
-          GPU_GROUP_CONVEX_HULL_GROUP_OVERFLOW: 1,
-          GPU_GROUP_CONVEX_HULL_TOTAL_OVERFLOW: 2,
           ctx: {
             setReadout: (_key: string, value: string) =>
               values.set(isRecipe ? 'recipe' : 'direct', value)

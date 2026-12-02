@@ -109,7 +109,7 @@ export type GPUTerrainVectorRuggednessOutput = TerrainAtLeastOne<{
   /** Optional vector ruggedness measure per pixel in `[0, 1]`; NaN where invalid. */
   vectorRuggedness?: GraphDataView<'float32'>;
   /** Optional per-pixel 1 where the output is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
 }>;
 
 /**
@@ -188,7 +188,7 @@ export class GPUTerrainVectorRuggedness implements GPUCommandNodeProducer, GPURa
     }
     this.requiredHalo = maximumRadius + 1;
     const pixelCount = validateRasterGrid(id, props.grid);
-    if (!output.vectorRuggedness && !output.outputValidity) {
+    if (!output.vectorRuggedness && !output.validity) {
       throw new Error(`${id} requires at least one output`);
     }
     if (output.vectorRuggedness) {
@@ -201,10 +201,10 @@ export class GPUTerrainVectorRuggedness implements GPUCommandNodeProducer, GPURa
         throw new Error(`${id} output.vectorRuggedness must contain one value per pixel`);
       }
     }
-    if (output.outputValidity) {
-      validateSinglePackedView(output.outputValidity, ['uint32'], `${id} output.outputValidity`);
-      if (output.outputValidity.length !== pixelCount) {
-        throw new Error(`${id} output.outputValidity must contain one value per pixel`);
+    if (output.validity) {
+      validateSinglePackedView(output.validity, ['uint32'], `${id} output.validity`);
+      if (output.validity.length !== pixelCount) {
+        throw new Error(`${id} output.validity must contain one value per pixel`);
       }
     }
     validateRasterParameters(id, props.parameters, GPU_TERRAIN_VECTOR_RUGGEDNESS_PARAMETER_LENGTH);
@@ -218,7 +218,7 @@ export class GPUTerrainVectorRuggedness implements GPUCommandNodeProducer, GPURa
     }
     validateRasterBuffersDistinct(
       id,
-      [output.vectorRuggedness, output.outputValidity],
+      [output.vectorRuggedness, output.validity],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
   }
@@ -237,7 +237,7 @@ export class GPUTerrainVectorRuggedness implements GPUCommandNodeProducer, GPURa
     validateGraphViewsBelongToGraph(id, graph, [
       props.parameters,
       output.vectorRuggedness,
-      output.outputValidity
+      output.validity
     ]);
     const pixelCount = width * height;
     const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
@@ -343,10 +343,10 @@ ${getRasterGroundCellSizeWGSL(props.cellSizeMode ?? 'uniform', TERRAIN_GEOMORPHO
         access: 'read_write'
       });
     }
-    if (output.outputValidity) {
+    if (output.validity) {
       bindings.push({
         name: 'validityValues',
-        view: output.outputValidity,
+        view: output.validity,
         type: 'u32',
         access: 'read_write'
       });
@@ -366,7 +366,7 @@ ${getRasterGroundCellSizeWGSL(props.cellSizeMode ?? 'uniform', TERRAIN_GEOMORPHO
   // count >= 1 whenever the centre normal is valid.
   let ruggedness = clamp(1.0 - length(vectorSum) / max(count, 1.0), 0.0, 1.0);
   ${output.vectorRuggedness ? 'vrmValues[vrmValuesOffset + index] = select(invalidValue, ruggedness, isValid);' : ''}
-  ${output.outputValidity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`;
+  ${output.validity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`;
     if (maximumRadius < SEPARABLE_RADIUS) {
       // Small windows: summing the (2r + 1)^2 normals directly is cheaper than two extra passes.
       const windowNode = createWGSLKernelNode<Parameters>(graph, {

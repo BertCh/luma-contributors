@@ -88,7 +88,10 @@ export type GPUNetworkKernelDensityProps = {
   /** Network arc-length represented by each query. Zero allows extra evaluation-only locations. */
   quadratureLengths: GraphDataView<'float32'>;
   bandwidth: number;
-  /** Query's coincident event row for leave-one-out, or 0xffffffff. Default includes all events. */
+  /**
+   * Per-query leave-one-out event row in [0, eventCount). The 0xffffffff sentinel or an omitted
+   * view includes all events. Any other word outside the event rows invalidates that query.
+   */
   excludedEventIds?: GraphDataView<'uint32'>;
   output: GPUNetworkKernelDensityOutput;
 };
@@ -292,11 +295,16 @@ fn validDistance(distance: f32) -> bool { return distance >= 0.0 && (isFiniteFlo
         ],
         declarations,
         body: `var total = 0.0;
-  var valid = true;
+  ${
+    props.excludedEventIds
+      ? `let excludedEvent = excluded[excludedOffset + index];
+  var valid = excludedEvent == 0xffffffffu || excludedEvent < ${props.eventCount}u;`
+      : 'var valid = true;'
+  }
   for (var event = 0u; event < ${props.eventCount}u; event++) {
     let eventValid = invalidEvents[invalidEventsOffset + event] == 0u;
     valid = valid && eventValid;
-    ${props.excludedEventIds ? 'if (excluded[excludedOffset + index] == event) { continue; }' : ''}
+    ${props.excludedEventIds ? 'if (excludedEvent == event) { continue; }' : ''}
     let distance = distances[distancesOffset + index * ${props.eventCount}u + event];
     if (eventValid && isFiniteFloat(distance)) { total += getScaledQuotient(kernelShape(distance), shapeMass[shapeMassOffset + event], 1.0, 0); }
   }

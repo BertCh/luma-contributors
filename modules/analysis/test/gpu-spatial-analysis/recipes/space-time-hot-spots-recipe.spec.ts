@@ -65,6 +65,7 @@ it('H1 six identical hot slices classify persistent with finite trends on the fi
         height: 5,
         bounds: [0, 0, 5, 5]
       },
+      occupiedCellsOnly: false,
       settings: {
         radius: 0,
         temporalWindow: 0,
@@ -215,8 +216,8 @@ it('addSpaceTimeHotSpotsRecipe counts events into a cube and classifies emerging
       testedRowsDefinition: 'valid space-time bins'
     });
     expect(Object.getPrototypeOf(recipe.inference)).toBe(Object.prototype);
-    // Calendar, period index, four glue stages, emerging hot spots and color scale.
-    expect(recipe.contributors.length).toBe(8);
+    // Calendar, period index, four cube stages, three occupancy stages, inference and color.
+    expect(recipe.contributors.length).toBe(11);
     fixture.run();
 
     // The dense cube equals the CPU histogram exactly.
@@ -468,7 +469,10 @@ it('addSpaceTimeHotSpotsRecipe atomic counts match the sorted GPUGroupStatistics
           }
         });
         // Sorted truncation has a separate inference-mask writer before inference.
-        expect(recipe.contributors.length, name).toBe(path === 'sorted' ? 10 : 7);
+        const occupancyPasses = cellsName === 'lattice' ? 3 : 0;
+        expect(recipe.contributors.length, name).toBe(
+          (path === 'sorted' ? 10 : 7) + occupancyPasses
+        );
         // The slice-range stage is always present; the sorted path adds cube-counts.
         expect(recipe.status.stages.length, name).toBe(
           (path === 'sorted' ? 2 : 1) + (cellsName === 'ids' ? 1 : 0)
@@ -495,6 +499,8 @@ it('addSpaceTimeHotSpotsRecipe atomic counts match the sorted GPUGroupStatistics
       const atomicCube = await fixture.readUint32(atomic.cube, binCount);
       expect(atomicCube, atomic.name).toEqual([...expected]);
       expect(await fixture.readUint32(sorted.cube, binCount), sorted.name).toEqual(atomicCube);
+      // The two-word caller view at byte offset 4: only its first word is written; the spare
+      // word (93) and the words outside the view stay untouched.
       expect(await fixture.readUint32(sorted.groupOverflow, 4), sorted.name).toEqual([
         91, 0, 93, 94
       ]);
@@ -606,6 +612,103 @@ it('addSpaceTimeHotSpotsRecipe bins absolute time steps across year boundaries (
 }, 120000);
 
 for (const sorted of [false, true]) {
+  const route = sorted ? 'sorted' : 'atomic';
+  it.each([
+    {name: 'default lattice', occupied: true},
+    {name: 'explicit occupied lattice', occupied: true, occupiedCellsOnly: true},
+    {name: 'full lattice opt-out', occupied: false, occupiedCellsOnly: false},
+    {name: 'caller mask', occupied: false, masked: true},
+    {name: 'caller-defined locations', occupied: false, ids: true}
+  ])(`${route} cube keeps the expected domain for $name`, async testCase => {
+    const device = await getWebGPUTestDevice();
+    requireTestDevice(device);
+    const fixture = new RecipeTestFixture(device, 'cube-domain');
+    try {
+      const time = Date.UTC(2023, 0, 1);
+      const cellCount = 3;
+      const sliceCount = 3;
+      const binCount = cellCount * sliceCount;
+      const positions = fixture.output('positions', 'float32x2', 1);
+      const cube = fixture.output('cube', 'uint32', binCount);
+      const scores = fixture.output('gi-z', 'float32', binCount);
+      const required = sorted ? fixture.output('group-required', 'uint32', 1) : undefined;
+      const recipe = addSpaceTimeHotSpotsRecipe(fixture.graph, {
+        timestamps: fixture.input(
+          'timestamps',
+          Uint32Array.of(time % 2 ** 32, Math.floor(time / 2 ** 32)),
+          'uint32x2',
+          1
+        ),
+        calendarParameters: fixture.input(
+          'calendar',
+          getGPUCalendarBucketsParameterValues(0),
+          'sint32',
+          2
+        ),
+        slices: {step: 'month', origin: {year: 2023}, count: sliceCount},
+        cells: testCase.ids
+          ? {
+              kind: 'ids',
+              cellIds: fixture.input('cell-ids', Uint32Array.of(0), 'uint32', 1),
+              cellCount,
+              weights: {
+                offsets: fixture.input('offsets', Uint32Array.of(0, 1, 2, 3), 'uint32', 4),
+                neighbors: fixture.input('neighbors', Uint32Array.of(1, 2, 0), 'uint32', 3),
+                weights: fixture.input('weights', Float32Array.of(1, 1, 1), 'float32', 3)
+              }
+            }
+          : {
+              kind: 'lattice',
+              positions: positions.view,
+              width: cellCount,
+              height: 1,
+              bounds: [0, 0, 3, 1]
+            },
+        ...(testCase.occupiedCellsOnly === undefined
+          ? {}
+          : {occupiedCellsOnly: testCase.occupiedCellsOnly}),
+        ...(testCase.masked
+          ? {cellMask: fixture.input('caller-mask', Uint32Array.of(1, 1, 0), 'uint32', cellCount)}
+          : {}),
+        settings: {radius: 0, temporalWindow: 0},
+        parameters: fixture.parameterBuffer(
+          'settings',
+          'float32',
+          GPU_EMERGING_HOT_SPOTS_PARAMETER_LENGTH
+        ),
+        output: {
+          cube: cube.view,
+          giZScores: scores.view,
+          ...(required ? {status: {groupRequiredCount: required.view}} : {})
+        }
+      });
+      const cubeCounts = recipe.status.stages.find(stage => stage.stage === 'cube-counts');
+      if (required) expect(cubeCounts?.status.requiredCount).toBe(required.view);
+      else expect(cubeCounts).toBeUndefined();
+
+      // Run the default lattice again with the event in a different cell.
+      const eventCells = testCase.name === 'default lattice' ? [0, 1] : [0];
+      for (const eventCell of eventCells) {
+        positions.buffer.write(Float32Array.of(eventCell + 0.5, 0.5));
+        required?.buffer.write(Uint32Array.of(77));
+        fixture.run();
+        if (required) expect(await fixture.readUint32(required, 1)).toEqual([1]);
+        expect(await fixture.readUint32(cube, binCount)).toEqual(
+          Array.from({length: binCount}, (_, bin) => Number(bin === eventCell * sliceCount))
+        );
+        const finite = (await fixture.readFloat32(scores, binCount)).map(Number.isFinite);
+        expect(finite).toEqual(
+          Array.from({length: binCount}, (_, bin) => {
+            const cell = Math.floor(bin / sliceCount);
+            return testCase.occupied ? cell === eventCell : !testCase.masked || cell !== 2;
+          })
+        );
+      }
+    } finally {
+      fixture.destroy();
+    }
+  });
+
   it(`ever-occupied ${sorted ? 'sorted' : 'atomic'} cube mask retains zero bins and rebuilds on submission`, async () => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);

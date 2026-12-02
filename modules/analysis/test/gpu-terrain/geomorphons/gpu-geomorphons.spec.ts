@@ -81,7 +81,7 @@ function createFixture(
         forms: importGraphBuffer(graph, 'forms', buffers.forms, 'uint32', pixelCount),
         ternary: importGraphBuffer(graph, 'ternary', buffers.ternary, 'uint32', pixelCount),
         pattern: importGraphBuffer(graph, 'pattern', buffers.pattern, 'uint32', pixelCount),
-        outputValidity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', pixelCount)
+        validity: importGraphBuffer(graph, 'validity', buffers.validity, 'uint32', pixelCount)
       },
       ...props
     })

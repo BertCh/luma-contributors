@@ -27,12 +27,12 @@ import {
   createMGTWRComponentEvaluationNodes,
   getGTWRBandwidthSearchNodeCount,
   getGTWRAdaptiveBandwidthWGSL,
+  getGTWRWeightWGSL,
   validateGTWRBandwidthSearch
 } from './gtwr-bandwidth-search';
 import {validateRegressionOutputDispatches} from './regression-output-dispatches';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {getLocalKernelWeightWGSL} from './local-weighted-least-squares-wgsl';
 import {LOCAL_REGRESSION_PAIRS_WGSL} from './local-regression-pairs-wgsl';
 import {
   GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS,
@@ -345,7 +345,7 @@ export class GPUMultiscaleGeographicallyTemporallyWeightedRegression
       )
     };
     const selectedParameters = props.bandwidthSearch
-      ? transient('selected-parameters', 'float32', 2 + 2 * size)
+      ? transient('internal-selected-parameters', 'float32', 2 + 2 * size)
       : props.parameters;
     const spaceTime = createSpaceTimePointNodes(graph, id, props, rows);
     const components = [
@@ -363,7 +363,7 @@ export class GPUMultiscaleGeographicallyTemporallyWeightedRegression
   if (column == 0u) { return 1.0; }
   return predictors[predictorsOffset + row * ${columns}u + column - 1u];
 }`;
-    const weightWGSL = getLocalKernelWeightWGSL();
+    const weightWGSL = getGTWRWeightWGSL();
     const nodes: GPUCommandNode<Parameters>[] = [
       ...createGTWRResidualCorrectionNodes(
         graph,
@@ -553,7 +553,8 @@ fn readPartial(row: u32) -> vec2f {
   return addRegressionPairs(vec2f(previous[previousOffset + row * ${size}u + ${component}u], previous[previousOffset + ${rows * size}u + row * ${size}u + ${component}u]), vec2f(errorsIn[errorsInOffset + 2u * row], errorsIn[errorsInOffset + 2u * row + 1u]));
 }`,
             body: `let timeScale = parameters[parametersOffset + ${3 + 2 * component}u];
-  let bandwidth = ${props.adaptive ? `getAdaptiveBandwidth(index, parameters[parametersOffset + ${2 + 2 * component}u], timeScale)` : `parameters[parametersOffset + ${2 + 2 * component}u]`};
+  let bandwidth = ${props.adaptive ? `getAdaptiveBandwidth(index, parameters[parametersOffset + ${2 + 2 * component}u], timeScale)` : `getGTWRFixedBandwidth(parameters[parametersOffset + ${2 + 2 * component}u])`};
+  let validParameters = isValidGTWRBandwidth(bandwidth) && timeScale >= 0.0 && isFiniteBits(timeScale);
   let originX = points[pointsOffset + 3u * index];
   if (!isFiniteBits(originX)) {
     next[nextOffset + index * ${size}u + ${component}u] = 0.0;
@@ -570,14 +571,13 @@ fn readPartial(row: u32) -> vec2f {
       component === 0
         ? `var partialMinimum = 3.402823466e+38;
     var partialMaximum = -3.402823466e+38;
-    for (var row = 0u; row < ${rows}u; row++) {
+    for (var row = 0u; row < ${rows}u && validParameters; row++) {
       let rowX = points[pointsOffset + 3u * row];
       if (!isFiniteBits(rowX)) { continue; }
-      let deltaX = rowX - originX;
-      let deltaY = points[pointsOffset + 3u * row + 1u] - originY;
-      let deltaTime = points[pointsOffset + 3u * row + 2u] - originTime;
-      let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-      if (!(getLocalKernelWeight(distance, bandwidth, ${props.kernel === 'bisquare' ? 'true' : 'false'}) > 0.0)) { continue; }
+      let distance = getGTWRDistance(
+        vec3f(rowX, points[pointsOffset + 3u * row + 1u], points[pointsOffset + 3u * row + 2u]),
+        vec3f(originX, originY, originTime), timeScale);
+      if (!(getGTWRKernelWeight(distance, bandwidth, ${props.kernel === 'bisquare' ? 'true' : 'false'}) > 0.0)) { continue; }
       let partialValue = readPartial(row);
       let value = partialValue.x;
       partialMinimum = min(partialMinimum, value);
@@ -586,14 +586,13 @@ fn readPartial(row: u32) -> vec2f {
     let partialAnchor = getRegressionResponseOrigin(partialMinimum, partialMaximum);`
         : 'let partialAnchor = 0.0;'
     }
-    for (var row = 0u; row < ${rows}u; row++) {
+    for (var row = 0u; row < ${rows}u && validParameters; row++) {
       let rowX = points[pointsOffset + 3u * row];
       if (!isFiniteBits(rowX)) { continue; }
-      let deltaX = rowX - originX;
-      let deltaY = points[pointsOffset + 3u * row + 1u] - originY;
-      let deltaTime = points[pointsOffset + 3u * row + 2u] - originTime;
-      let distance = sqrt(deltaX * deltaX + deltaY * deltaY + timeScale * deltaTime * deltaTime);
-      let weight = getLocalKernelWeight(distance, bandwidth, ${props.kernel === 'bisquare' ? 'true' : 'false'});
+      let distance = getGTWRDistance(
+        vec3f(rowX, points[pointsOffset + 3u * row + 1u], points[pointsOffset + 3u * row + 2u]),
+        vec3f(originX, originY, originTime), timeScale);
+      let weight = getGTWRKernelWeight(distance, bandwidth, ${props.kernel === 'bisquare' ? 'true' : 'false'});
       if (!(weight > 0.0)) { continue; }
       ${
         component === 0
@@ -612,7 +611,7 @@ fn readPartial(row: u32) -> vec2f {
     let ownPartial = readPartial(index);
     let numerator = numeratorPair.x + numeratorPair.y;
     let denominator = denominatorPair.x + denominatorPair.y;
-    let ok = bandwidth > 0.0 && isFiniteBits(bandwidth) && timeScale >= 0.0 && isFiniteBits(timeScale) && denominator > 0.0 && isFiniteBits(numerator) && isFiniteBits(denominator);
+    let ok = validParameters && denominator > 0.0 && isFiniteBits(numerator) && isFiniteBits(denominator);
     var beta = vec2f(getNaN());
     var smoothed = vec2f(0.0);
     if (ok) {

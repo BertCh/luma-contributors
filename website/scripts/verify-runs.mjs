@@ -136,8 +136,17 @@ async function shoot(page) {
   return {buffer, url: `data:image/png;base64,${buffer.toString('base64')}`};
 }
 
-async function verifyRun(browser, options, {group, id}, theme) {
+export async function verifyRun(browser, options, {group, id}, theme) {
   const result = {id, group, theme, passed: false, failures: [], warnings: []};
+  function checkSettlement(settlement) {
+    if (settlement?.status === 'settled') return true;
+    result.failures.push(
+      settlement?.status === 'pending'
+        ? `Run ${settlement.runId} still has pending work at the deadline: ${settlement.pendingWork.join(', ')}`
+        : `Run ${id} did not report a settled frame`
+    );
+    return false;
+  }
   const page = await browser.newPage({viewport: {width: 960, height: 540}});
   const started = Date.now();
   try {
@@ -154,11 +163,15 @@ async function verifyRun(browser, options, {group, id}, theme) {
     result.backend = state.backend;
     result.layers = state.layerKinds;
     result.parameters = state.parameters.map(({id: parameterId}) => parameterId);
+    if (state.settlement && !checkSettlement(state.settlement)) return result;
     if (state.status !== 'ready') {
       result.failures.push(`did not start: ${state.error}`);
       return result;
     }
     if (state.backend !== 'webgpu') result.failures.push(`backend is ${state.backend}, not webgpu`);
+    if (!state.settlement && !checkSettlement(await page.evaluate(() => window.runHarness.settle()))) {
+      return result;
+    }
 
     const base = await shoot(page);
     result.screenshot = base.buffer;
@@ -174,11 +187,17 @@ async function verifyRun(browser, options, {group, id}, theme) {
         const effects = [];
         for (const value of [parameter.min, parameter.max]) {
           if (value === parameter.default) continue;
-          await page.evaluate(values => window.runHarness.setParameters(values), {[parameter.id]: value});
+          const settlement = await page.evaluate(values => window.runHarness.setParameters(values), {
+            [parameter.id]: value
+          });
+          if (!checkSettlement(settlement)) return result;
           const moved = await shoot(page);
           effects.push(await page.evaluate(([a, b]) => window.compareImages(a, b), [base.url, moved.url]));
         }
-        await page.evaluate(values => window.runHarness.setParameters(values), {[parameter.id]: parameter.default});
+        const restoredSettlement = await page.evaluate(values => window.runHarness.setParameters(values), {
+          [parameter.id]: parameter.default
+        });
+        if (!checkSettlement(restoredSettlement)) return result;
         const change = Math.max(0, ...effects);
         result.sliders.push({id: parameter.id, change: Number(change.toFixed(4))});
         if (change < CHANGE_THRESHOLD) result.warnings.push(`slider "${parameter.id}" does not change the picture`);
@@ -193,7 +212,8 @@ async function verifyRun(browser, options, {group, id}, theme) {
       if (result.restoreDifference > 0.01) result.warnings.push('picture differs after parameters return to defaults');
 
       // Output must be drawn: the picture differs from the inputs-only render.
-      await page.evaluate(() => window.runHarness.setInputsOnly(true));
+      const inputsOnlySettlement = await page.evaluate(() => window.runHarness.setInputsOnly(true));
+      if (!checkSettlement(inputsOnlySettlement)) return result;
       const inputsOnly = await shoot(page);
       result.outputShare = Number(
         (await page.evaluate(([a, b]) => window.compareImages(a, b), [base.url, inputsOnly.url])).toFixed(4)
@@ -206,8 +226,8 @@ async function verifyRun(browser, options, {group, id}, theme) {
       if (countOutputKinds(state.layerKinds) - countOutputKinds(inputKinds) < 1) {
         result.failures.push('no output layer besides text: labels do not count as drawn output');
       }
-      await page.evaluate(() => window.runHarness.setInputsOnly(false));
-      await page.evaluate(() => window.runHarness.settle());
+      const restoredSettlement = await page.evaluate(() => window.runHarness.setInputsOnly(false));
+      if (!checkSettlement(restoredSettlement)) return result;
     }
 
     if (theme === options.themes[0]) {
@@ -218,7 +238,8 @@ async function verifyRun(browser, options, {group, id}, theme) {
         const shots = [];
         const readouts = [];
         for (const position of POINTER_POSITIONS) {
-          await page.evaluate(point => window.runHarness.setPointer(point), position);
+          const settlement = await page.evaluate(point => window.runHarness.setPointer(point), position);
+          if (!checkSettlement(settlement)) return result;
           shots.push(await shoot(page));
           readouts.push(await page.evaluate(() => window.runHarness.state.readout));
         }
@@ -235,7 +256,7 @@ async function verifyRun(browser, options, {group, id}, theme) {
           if (isDistinct) kept.push(shot);
         }
         const pointerState = await page.evaluate(() => JSON.parse(JSON.stringify(window.runHarness.state)));
-        await page.evaluate(() => window.runHarness.resetPointer());
+        if (!checkSettlement(await page.evaluate(() => window.runHarness.resetPointer()))) return result;
         const rested = await shoot(page);
         result.pointer = {
           kind: state.gesture.kind,
@@ -394,4 +415,4 @@ async function main() {
   process.exit(failed > 0 ? 1 : 0);
 }
 
-main();
+if (import.meta.main) await main();

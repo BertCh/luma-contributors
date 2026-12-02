@@ -765,7 +765,7 @@ fn getDirection(position: vec2<f32>, fieldExtent: vec4<f32>, directionSign: f32,
           id: `${id}-round-gate-${round}`,
           operation: OPERATION,
           state: iteration,
-          maxIterations: maximumIterations,
+          maximumIterations: maximumIterations,
           groupSize: gateSlots.getSlot(1)
         })
       );

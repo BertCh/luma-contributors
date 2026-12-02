@@ -13,7 +13,7 @@
     "value": "5/5"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>s3.line-smooth</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{first}{q}=(1-\\term{ratio}{r})\\term{start}{a}+\\term{ratio}{r}\\term{end}{b},\\qquad \\term{second}{s}=\\term{ratio}{r}\\term{start}{a}+(1-\\term{ratio}{r})\\term{end}{b}</pre><p class=\"lens-ascii\">Each Chaikin pass replaces edge (a,b) by q=(1-r)*a+r*b and s=r*a+(1-r)*b. Open endpoints are copied; closed rings ignore a repeated input endpoint and repeat the first output vertex. Degenerate short lines are copied.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-copy-input\" data-value=\"first\">first · output · destination</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-copy-input\" data-value=\"second\">second · output · destination</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-prepare\" data-value=\"start\">start · input · start</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-prepare\" data-value=\"end\">end · input · end</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-level-0\" data-value=\"ratio\">ratio · parameter · ratio</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>s3.line-smooth</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{first}{q}=(1-\\term{ratio}{r})\\term{start}{a}+\\term{ratio}{r}\\term{end}{b},\\qquad \\term{second}{s}=\\term{ratio}{r}\\term{start}{a}+(1-\\term{ratio}{r})\\term{end}{b}</pre><p class=\"lens-ascii\">Each Chaikin pass replaces edge (a,b) by q=(1-r)*a+r*b and s=r*a+(1-r)*b. Open endpoints are copied; closed rings ignore a repeated input endpoint and repeat the first output vertex. Degenerate short lines are copied.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-copy-input\" data-value=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-copy-input\" data-symbol-id=\"first\">first · output · destination</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-copy-input\" data-value=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-copy-input\" data-symbol-id=\"second\">second · output · destination</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-prepare\" data-value=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-prepare\" data-symbol-id=\"start\">start · input · start</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-prepare\" data-value=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-prepare\" data-symbol-id=\"end\">end · input · end</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-level-0\" data-value=\"gpu-spatial-analysis-line-smooth-compiled:line-smooth-level-0\" data-symbol-id=\"ratio\">ratio · parameter · ratio</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -77,12 +77,12 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:26.465Z",
-    "runId": "run-be041e67",
+    "date": "2026-12-02T09:40:16.789Z",
+    "runId": "run-3454f42f",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-be041e67",
+    "runId": "run-3454f42f",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

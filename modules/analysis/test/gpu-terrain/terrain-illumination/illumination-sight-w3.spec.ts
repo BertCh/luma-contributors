@@ -134,7 +134,7 @@ it('DEF-03 resident relief codes honor Imhof', async () => {
       parameters: parameters.importToGraph(graph),
       output: {
         hillshade: importGraphBuffer(graph, 'shade', shade, 'float32', 9),
-        outputValidity: importGraphBuffer(graph, 'validity', validity, 'uint32', 9)
+        validity: importGraphBuffer(graph, 'validity', validity, 'uint32', 9)
       }
     })
   );
@@ -353,7 +353,7 @@ it('URT-05 flat hillshade clears validity for either nonfinite resident light an
       parameters: parameters.importToGraph(graph),
       output: {
         hillshade: importGraphBuffer(graph, 'shade', shade, 'float32', 9),
-        outputValidity: importGraphBuffer(graph, 'validity', validity, 'uint32', 9)
+        validity: importGraphBuffer(graph, 'validity', validity, 'uint32', 9)
       }
     })
   );

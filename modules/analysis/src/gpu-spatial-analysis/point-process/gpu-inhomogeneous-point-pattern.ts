@@ -12,6 +12,10 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUPolygonStudyWindow} from '../../analysis-core/contracts/study-window';
+import {
+  captureConstructionFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   resolveGPUSpatialContext,
@@ -34,6 +38,10 @@ import {
 import {IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {createTranslationPointPatternNodes} from './translation-point-pattern';
 import {validatePointProcessPositive, validatePointProcessView} from './point-process-utils';
+import {
+  createAnnularPairCorrelationNode,
+  createPointPatternRadiusValidation
+} from './point-pattern-curve';
 
 /** Largest event count: the intensity and pair kernels are all-pairs O(n²) on one device. */
 const MAXIMUM_EVENT_COUNT = 4096;
@@ -72,7 +80,7 @@ export type GPUInhomogeneousPointPatternProps = {
   maximumPairCount?: number;
   /** Translation triangle-intersection budget per event pair; default 65536. */
   maximumOverlapEdgePairs?: number;
-  /** Strictly increasing positive radii, validated on the GPU. */
+  /** Positive, finite, strictly increasing radii, validated on the GPU for the entire curve. */
   radii: GraphDataView<'float32'>;
   output: {
     intensity: GraphDataView<'float32'>;
@@ -100,7 +108,44 @@ export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
   readonly props: GPUInhomogeneousPointPatternProps;
   /** Resolved spatial context (planar). */
   readonly spatialContext: GPUSpatialContext;
-  constructor(props: GPUInhomogeneousPointPatternProps) {
+  constructor(inputProps: GPUInhomogeneousPointPatternProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'spatialContext',
+      'positions',
+      'studyWindow',
+      'suppliedIntensity',
+      'bandwidth',
+      'selfContribution',
+      'edgeCorrection',
+      'pairCorrelation',
+      'maximumPairCount',
+      'maximumOverlapEdgePairs',
+      'radii',
+      'output'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      ...(captured.spatialContext
+        ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
+        : {}),
+      ...(captured.pairCorrelation
+        ? {
+            pairCorrelation: captureConstructionFields(captured.pairCorrelation, [
+              'kernel',
+              'bandwidth',
+              'divisor',
+              'zeroCorrection'
+            ])
+          }
+        : {}),
+      output: captureConstructionFields(captured.output, [
+        'intensity',
+        'k',
+        'pairCorrelation',
+        'status'
+      ])
+    });
     const id = props.id ?? 'inhomogeneous-point-pattern';
     this.id = id;
     this.props = props;
@@ -295,10 +340,19 @@ export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
   intensity[intensityOffset + index] = estimate;
   boundary[boundaryOffset + index] = boundaryDistance;`
     });
+    const radiusValidation = createPointPatternRadiusValidation(graph, id, props.radii);
     if (props.edgeCorrection === 'translation') {
       return [
         intensityNode,
-        ...createTranslationPointPatternNodes(graph, props, id, boundary, windowViews)
+        ...radiusValidation.nodes,
+        ...createTranslationPointPatternNodes(
+          graph,
+          props,
+          id,
+          boundary,
+          windowViews,
+          radiusValidation.validity
+        )
       ];
     }
     const radiusCount = props.radii.length;
@@ -310,6 +364,7 @@ export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
     );
     return [
       intensityNode,
+      ...radiusValidation.nodes,
       createWGSLKernelNode(graph, {
         id: `${id}-border-k-terms`,
         operation: 'GPUInhomogeneousPointPattern',
@@ -351,14 +406,20 @@ export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
           {name: 'intensity', view: props.output.intensity, type: 'f32', access: 'read'},
           {name: 'boundary', view: boundary, type: 'f32', access: 'read'},
           {name: 'radii', view: props.radii, type: 'f32', access: 'read'},
+          {name: 'radiusValidity', view: radiusValidation.validity, type: 'u32', access: 'read'},
           {name: 'terms', view: terms, type: 'f32', access: 'read'},
           {name: 'result', view: props.output.k, type: 'f32', access: 'read_write'},
           {name: 'status', view: props.output.status, type: 'u32', access: 'read_write'}
         ],
         declarations: IS_FINITE_FLOAT_WGSL,
-        body: `let radius = radii[radiiOffset + index];
-  var valid = isFiniteFloat(radius) && radius > 0.0;
-  if (index > 0u) { valid = valid && radius > radii[radiiOffset + index - 1u]; }
+        body: `var value = bitcast<f32>(0x7fc00000u | (index & 0u));
+  if (radiusValidity[radiusValidityOffset] == 0u) {
+    result[resultOffset + index] = value;
+    status[statusOffset + index] = 2u;
+    return;
+  }
+  let radius = radii[radiiOffset + index];
+  var valid = true;
   var denominator = 0.0;
   var numerator = 0.0;
   var included = 0u;
@@ -372,28 +433,12 @@ export class GPUInhomogeneousPointPattern implements GPUCommandNodeProducer {
     numerator += terms[termsOffset + index * ${rows}u + focus];
   }
   valid = valid && included > 0u && isFiniteFloat(numerator) && isFiniteFloat(denominator);
-  var code = select(2u, select(1u, 0u, denominator > 0.0), valid);
-  var value = bitcast<f32>(0x7fc00000u | (index & 0u));
+  let code = select(2u, select(1u, 0u, denominator > 0.0), valid);
   if (code == 0u) { value = numerator / denominator; }
   result[resultOffset + index] = value;
   status[statusOffset + index] = code;`
       }),
-      createWGSLKernelNode(graph, {
-        id: `${id}-pair-correlation`,
-        operation: 'GPUInhomogeneousPointPattern',
-        variant: 'annular-pcf',
-        invocationCount: props.radii.length,
-        bindings: [
-          {name: 'radii', view: props.radii, type: 'f32', access: 'read'},
-          {name: 'values', view: props.output.k, type: 'f32', access: 'read'},
-          {name: 'result', view: props.output.pairCorrelation, type: 'f32', access: 'read_write'}
-        ],
-        body: `var previousRadius = 0.0;
-  var previousValue = 0.0;
-  if (index > 0u) { previousRadius = radii[radiiOffset + index - 1u]; previousValue = values[valuesOffset + index - 1u]; }
-  let radius = radii[radiiOffset + index];
-  result[resultOffset + index] = (values[valuesOffset + index] - previousValue) / (3.141592653589793 * (radius * radius - previousRadius * previousRadius));`
-      })
+      createAnnularPairCorrelationNode(graph, id, props)
     ];
   }
 }

@@ -112,9 +112,10 @@ function declareExcessRiskRecipe<Parameters>(
       output: {excessRisk}
     })
   );
-  // The contributor has no status port. It writes NaN to every excluded row, including rows the
-  // mask deselects on purpose, so only rows the mask includes can be invalid here: those with an
-  // undefined rate (zero or negative expected count, or unusable events or population).
+  // The contributor's own `status.invalidCount` counts unusable events or populations only; this
+  // recipe also counts an included row whose excess risk is undefined (zero or negative expected
+  // count), so it counts separately. The contributor writes NaN to every excluded row, including
+  // rows the mask deselects on purpose, so only rows the mask includes are counted here.
   const invalidCount = createTransientView(graph, `${id}-invalid`, 'uint32', 1);
   addRecipeCountNodes(builder, {
     id: `${id}-invalid-rows`,

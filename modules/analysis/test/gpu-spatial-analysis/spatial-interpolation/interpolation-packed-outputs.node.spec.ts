@@ -182,7 +182,7 @@ it('accepts aligned raster kriging outputs and adjacent separate-pass prediction
           crossValidationVariance: output('float32', 2, 512),
           status: {
             invalidCount: output('uint32', 1, 768),
-            uncertainCount: output('uint32', 1, 1024)
+            unresolvedCount: output('uint32', 1, 1024)
           }
         }
       })

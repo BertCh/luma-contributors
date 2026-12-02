@@ -307,7 +307,7 @@ describe('drive-time catchment recipe status', () => {
     const capacity = 256;
     const table = {
       cells: view('uint32x2', 64, 'table-cells'),
-      counts: view('uint32', 64, 'table-counts'),
+      rowCount: view('uint32', 64, 'table-row-count'),
       status: {
         count: view('uint32', 1, 'table-count'),
         overflow: view('uint32', 1, 'table-overflow'),
@@ -783,17 +783,18 @@ describe('points in polygons choropleth recipe status', () => {
 });
 
 describe('space-time hot spots recipe status', () => {
-  const create = (sorted: boolean) => {
+  const create = (request: 'atomic' | 'overflow' | 'required' | 'both') => {
     const context = createContext();
     const {view} = context;
     const groupRequiredCount = view('uint32', 1, 'group-required');
+    const groupOverflow = view('uint32', 1, 'group-overflow');
     const recipe = addSpaceTimeHotSpotsRecipe(context.graph, {
-      timestamps: view('uint32x2', 64, 'timestamps'),
+      timestamps: view('uint32x2', 1, 'timestamps'),
       calendarParameters: view('sint32', 8, 'calendar-parameters'),
       slices: {step: 'month', origin: {year: 2020}, count: 12},
       cells: {
         kind: 'lattice',
-        positions: view('float32x2', 64, 'positions'),
+        positions: view('float32x2', 1, 'positions'),
         width: 4,
         height: 4,
         bounds: [0, 0, 1, 1]
@@ -804,23 +805,32 @@ describe('space-time hot spots recipe status', () => {
         format: 'float32',
         length: 64
       }),
-      output: sorted
-        ? {status: {groupOverflow: view('uint32', 1, 'group-overflow'), groupRequiredCount}}
-        : undefined
+      output: {
+        status: {
+          ...(request === 'overflow' || request === 'both' ? {groupOverflow} : {}),
+          ...(request === 'required' || request === 'both' ? {groupRequiredCount} : {})
+        }
+      }
     } as never);
-    return {recipe, groupRequiredCount};
+    return {recipe, groupOverflow, groupRequiredCount};
   };
 
   it('counts with atomics and reports only the slice range', () => {
-    const {recipe} = create(false);
+    const {recipe} = create('atomic');
     const stages = expectStages(recipe, ['slice-range']);
     expect(Object.keys(stages['slice-range'])).toEqual(['invalidCount']);
   });
 
-  it('reports the cube counts of the sorted path with the required count', () => {
-    const {recipe, groupRequiredCount} = create(true);
+  it.each([
+    'overflow',
+    'required',
+    'both'
+  ] as const)('reports the sorted cube counts when requested status is %s', request => {
+    const {recipe, groupOverflow, groupRequiredCount} = create(request);
     const stages = expectStages(recipe, ['slice-range', 'cube-counts']);
-    expect(stages['cube-counts'].requiredCount).toBe(groupRequiredCount);
+    if (request !== 'overflow')
+      expect(stages['cube-counts'].requiredCount).toBe(groupRequiredCount);
+    if (request !== 'required') expect(stages['cube-counts'].overflow).toBe(groupOverflow);
     expect(Object.keys(stages['cube-counts']).sort()).toEqual([
       'count',
       'overflow',

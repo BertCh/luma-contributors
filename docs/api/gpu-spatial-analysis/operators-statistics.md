@@ -105,7 +105,9 @@ Neighbors, islands and re-standardization follow the shared rules of the local s
   are separate uint32 scalars. They forward the producer's corresponding flags as 0 or 1,
   and write 0 for an absent input flag. Overflow reports final capacity loss; candidateOverflow
   reports intermediate loss. Contiguity pair-only loss reports `[0, 1]`, even if the final slots
-  are ample. The statistic forwards these causes independently.
+  are ample. The statistic forwards these causes independently. The writable status fields are
+  `overflow`, `candidateOverflow` and `invalidCount`, each a one-row uint32 view. Supplying
+  another writable field, such as `output.status.complete`, throws during construction.
 
 `GPUGlobalSpatialStatistics` rejects a supplied `weights.status.complete` certificate at either
 matrix or child-chunk scope during construction, even alongside clear overflow flags. It does
@@ -187,13 +189,18 @@ Additive uint32 count outputs preserve exact populations; float32 statistics rem
 
 `GPUHotSpotAnalysis`, `GPULocalMoran` and `GPULocalGeary` accept optional uint32 scalars
 `output.status.invalidCount`, `output.status.overflow` and `output.status.candidateOverflow`.
+Construction captures these destinations and rejects any other defined field in `output.status`,
+including `complete`.
 `invalidCount` counts selected input rows with nonfinite values; masked rows, islands and
 undefined analytic tests do not count. `overflow` and `candidateOverflow` forward the producer's
-corresponding final-capacity and intermediate-loss flags.
-Each is 0 or 1,
-and is 0 when its input port is absent. All requested status scalars are overwritten on every
-encoding, independently of multiple-testing correction. Candidate loss is kept separate: increasing
-the final capacity cannot recover candidates already dropped upstream.
+corresponding final-capacity and intermediate-loss flags as 0 or 1. Moran's `overflow` also includes
+loss detected by comparing required and retained counts. All requested status scalars are
+overwritten on every encoding, independently of multiple-testing correction.
+
+All three reject producer `complete`, `iterationLimitReached`, `unresolvedCount` and `converged`
+views on packed weights, at the root of chunked weights and within individual chunks.
+For hot spot and Local Geary, a supplied `requiredCount` requires the producer's final `overflow`
+covering those slots. For chunked weights, supply the aggregate final `overflow` at the root.
 
 `GPUHotSpotAnalysis.selfWeight` accepts a numeric default or a packed float32 view from
 `getGPUHotSpotAnalysisParameterValues` hosted in a `GPUParameterBuffer`. Updating that buffer
@@ -542,6 +549,9 @@ distribution has p-value `1 / (P + 1)`. A significant value equal to the simulat
 class 2 under the existing direction convention.
 Direction uses mean simulated-minus-observed differences, with tied draws contributing exact zero;
 ten draws all equal to 4 therefore retain class 2 and legacy p-value 1/11.
+
+The descriptive [`GPUMultivariateLocalGeary`](./statistical-expansion.md#local-variability)
+can write `output.includedCount`, the uint32 size of the joint complete-case population, including islands.
 
 Both descriptive modes and both inference strategies center columns on a finite eligible reference
 observation in a separate stored pass before their running moment updates. This preserves population
@@ -1453,8 +1463,14 @@ Rose rows retain the uint32 ceiling 4,294,967,295. There is no separate 2^24 gro
 device bindings. Empirical-Bayes contributors allow 4,294,967,039 rows. Scan accepted count totals
 are bounded by 4,294,967,294, reserving `0xffffffff` for overflow.
 
-`GPURoseStatistic`: Supports radians/degrees and positive-x counterclockwise or positive-y clockwise
-conventions. Row, group and flattened output addressing are bounded before construction.
+`GPURoseStatistic` accepts `'radians'` or `'degrees'` with any of the four origins
+`'positive-x-counter-clockwise'`, `'positive-x-clockwise'`, `'positive-y-counter-clockwise'` and
+`'positive-y-clockwise'`. The origin applies to both the histogram bins and the mean angle.
+Directional angles cover a full turn, and axial angles put opposite vectors in the same bin
+over a half turn. A segment with finite endpoints and nonzero displacement contributes even
+when endpoint subtraction would overflow or its squared length falls outside the float32 range.
+The statistic uses a power-of-two rescaling for these extreme directions in both binning and
+moment calculation. Construction bounds row, group and flattened output addressing.
 
 `GPULocalGeary` writes source-aligned `sum_j w_ij (z_i - z_j)^2` values to `output.statistic`
 (`GPULocalGearyOutput`, with the optional `globalStatistics`), with the neighbor, re-standardization and `islands` semantics of
@@ -1504,7 +1520,10 @@ divided by the edge weight), and `GPUSpatialPearson` is not `esda.Spatial_Pearso
 
 Both edge contributors return NaN when either outer `weights.status.overflow` or
 `weights.status.candidateOverflow` is nonzero. For chunked weights, aggregate these flags on the
-outer status port; chunk-local loss flags are rejected at construction. Pearson also handles
+outer status port. Construction rejects chunk-local loss flags and requires final `overflow`
+covering the slots of any supplied `requiredCount`. It also rejects producer `complete`,
+`iterationLimitReached`, `unresolvedCount` and `converged` views at the matrix and chunk levels.
+Pearson also handles
 overflow or underflow of the product of its two finite sums of squares with bounded significands
 and integer exponents for the division by their square roots. This prevents GPU arithmetic
 regrouping from restoring the unrepresentable product; individual moment sums must still fit float32.
@@ -1746,7 +1765,7 @@ The original six `GPU_MAX_P_STATUS_LAYOUT` words remain unchanged: `regionCount`
 `infeasibleRegionCount`, `invalidCount`, `selectedStart`, `improvementIterationCount`.
 Optional `output.evidence` adds five
 `uint32` words (`GPU_MAX_P_EVIDENCE`): `constructionLimitReached`, `constructionSettled`,
-`improvementEnabled`, `improvementConverged`, `iterationLimit`. Read them with
+`improvementEnabled`, `improvementConverged`, `iterationLimitReached`. Read them with
 `decodeGPUMaxPRegionsEvidence`, which accepts typed words or packed bytes and rejects missing/partial
 words. CPU results expose the same evidence. Settled construction is not a proof of global
 infeasibility; unfinished growth or possible enclave absorption sets the construction limit word.
@@ -1827,6 +1846,12 @@ rows back to network nodes. Only facility rows require one individual start node
 `startRows`. The adapter accepts grouped demand starts with `facilityAxis: 'columns'`.
 For facilities in columns, assignments map through `targetNodes`, or directly to the column index
 when no target-node map is supplied. For facilities in rows, assignments map through `startNodes`.
+When the matrix supplies `sourceComplete`, both it and `converged` must be nonzero for the matrix
+to certify completion. All matrix and allocation views must belong to the target graph. Keep
+writable views, including `assignmentNodes`, clear of the logical byte ranges of inputs and other
+outputs. The adapter checks the supplied view shapes and storage bindings before adding nodes or
+allocating scratch. The mapping pass requires `assignmentNodes` to use a different backing buffer
+from `assignments` and the facility-node map it reads.
 
 Read the full seven-word status in order: selected facility count, uncovered demand count,
 completion, invalid input count, improving swaps applied, swap convergence, swap iteration limit.
@@ -2754,7 +2779,9 @@ deviational ellipse and standard distance.
   `counts` and `weightSums` are zero, every other requested float summary is NaN, and requested
   `medoidIndices` is `GPU_GROUP_GEOMETRY_NO_MEDOID`.
 - The medoid is the included row with the smallest summed Euclidean distance to the group, lowest row
-  on ties, unweighted. It is quadratic per group, so a group larger than `medoidMaximumGroupSize` gets
+  on ties, unweighted. For extreme coordinate spans, the kernel uses one power-of-two scale per
+  group to keep candidate costs comparable and finite. It is quadratic per group, so a group
+  larger than `medoidMaximumGroupSize` gets
   no medoid and sets `output.status.overflow`.
 - Sums are fixed-order, so results are bitwise reproducible.
 
@@ -2824,10 +2851,8 @@ footprints (PostGIS `ST_ConvexHull` per group, `GeoSeries.convex_hull`). Props: 
 `status.groupOverflow` and `status.vertexOverflow` identify the per-group and total vertex limits,
 respectively. Every supplied status is rewritten each frame, including empty groups.
 
-`status.overflow` previously packed bits 1 and 2; code testing those bits must use the corresponding
-named diagnostic. The exported `GPU_GROUP_CONVEX_HULL_GROUP_OVERFLOW` and
-`GPU_GROUP_CONVEX_HULL_TOTAL_OVERFLOW` constants remain available but are deprecated; they no longer
-apply to `status.overflow`.
+Read `status.groupOverflow` for the per-group limit and `status.vertexOverflow` for the total
+vertex limit. Use the boolean `status.overflow` when either limit is sufficient to flag a result.
 
 - Hulls are counter-clockwise, not closed, and start at the smallest `(x, y)` vertex. Collinear points
   are excluded, equal points collapse to the lowest row, one distinct point gives one vertex, and
@@ -2923,11 +2948,14 @@ certificate that the upstream neighborhoods are complete.
 With `k` members, weights `w` and values `x`:
 
 - `count` is `k`, `weightSum` is `W`, `sum` is `sum w x` (the lag) and `mean` is `sum / W` (NaN when
-  `W = 0`). The public mean uses these public sums; relative centering is retained separately
-  for variance and does not reconstruct the published mean.
+  `W = 0`). The GPU scales the mean's accumulation when weighted products risk underflow or
+  when products or totals risk overflow. The `sum` and `weightSum` columns report their raw
+  float32 accumulations.
 - `min` and `max` are unweighted. `standardDeviation` is the weighted population deviation about the
   mean, NaN when `W = 0`. Variance retains the mean in relative coordinates around a valid
-  member, so rounding a large absolute mean does not change the spread.
+  member, so rounding a large absolute mean does not change the spread. When relative weights
+  or weighted squares risk underflow, the GPU accumulates their products with separate binary
+  exponents and restores the value units after the square root.
 - `median` is unweighted (the mean of the two middle values for even `k`) for rows with at most
   `maximumNeighbors` members (default 32, at most 64). Larger rows give a NaN median and set
   `output.status.overflow`, which is required when `median` is requested; their other summaries
@@ -2942,9 +2970,8 @@ exact below 2^24). The numeric and categorical parts are two kernels, each below
 storage buffer limit. Sums run in member order in f32, so results are deterministic.
 The CPU twin rounds `focalWeight` to the validated float32 prop before float64 arithmetic; a
 zero-weight focal row is a member for counts/extrema/median but cannot define a weighted mean
-by itself. Finite extrema and even medians cover the full float32 value range. Weighted sums,
-weighted central squares and row-normalization sums must remain representable in float32 on
-the GPU; rescale values or weights if these intermediates would overflow. CPU medians remain
+by itself. Finite extrema and even medians cover the full float32 value range. The GPU's raw
+weighted sums and row-normalization sums still require float32 range. CPU medians remain
 uncapped; GPU median overflow reports only that member limit, while upstream completeness
 flags explain suppressed input-dependent results.
 
@@ -3018,6 +3045,7 @@ give `[NaN,.2,.2,.2]`.
 - Optional `output.rawRates` and `output.summary` (`GPU_EMPIRICAL_BAYES_SUMMARY`, 8 floats: count, event sum,
   population sum, pooled rate, weighted rate variance, prior variance, clamped prior variance). The
   `priorVariance` slot stays unclamped (esda `ebi_a`); `clampedPriorVariance` is `max(a, 0)`.
+- Optional `output.includedCount` writes the exact included-row count to a single uint32 word.
 
 Sums are fixed-order two-level trees, so results are bitwise reproducible. Excluded rows are NaN, which
 `GPULocalMoran`, `GPUGlobalSpatialStatistics` and the permutation tests exclude. Write
@@ -3133,7 +3161,7 @@ ArcGIS-style emerging hot spot analysis over a dense space-time cube, on a regul
 spatial weights.
 `values` is indexed `cell * sliceCount + slice` (the `GPUTemporalReduction` layout, `cell = row *
 gridWidth + column`); a `float32` view treats NaN as a missing bin, a `uint32` view (for example
-`GPUTemporalReduction` `counts`) is read as `f32(count)`. An optional per-cell `mask` excludes cells.
+`GPUTemporalReduction` `validCount`) is read as `f32(count)`. An optional per-cell `mask` excludes cells.
 `cellCount * sliceCount` must fit one storage binding (2^25 bins at the default 128 MiB
 `maxStorageBufferBindingSize`); `getCommandNodes` throws above it.
 
@@ -3258,7 +3286,7 @@ zero `trendS`, zero hot/cold slice counts and `GPU_EMERGING_HOT_SPOTS_NO_SLICE` 
 alongside finite cells with no qualifying pattern. Category 0 is not a missing-data test:
 a finite, nonsignificant Gi* series such as `[0.3, 0.2, 0.1]` can also produce it. Clearing all loss flags restores scores,
 trends, counts and categories on the next submission of the same graph. Independent input
-`globalStatistics` and exact `includedCount` (or its `count` alias) remain available because
+`globalStatistics` and exact `includedCount` remain available because
 they do not depend on neighborhood edges.
 
 Legend contract: category codes never change meaning with `multipleTesting`, `confidenceLevel` or
@@ -3289,8 +3317,8 @@ Compile-time: `gridWidth`, `gridHeight`, `sliceCount` (at most 256), `maximumRad
 `output` (`GPUEmergingHotSpotsOutput`): `giZScores` (per bin), `trendZ`, `trendP`, `trendS`, `category`,
 `hotSliceCount`, `coldSliceCount` (per cell), optional `pValues` and `adjustedPValues` (per bin),
 optional `lastValidSlice` (per cell) and optional `globalStatistics`
-`[n, mean, variance, standardDeviation]`. Optional `includedCount` is the exact uint32 count of
-finite bins in unmasked cells, including bins whose Gi* is undefined; `count` is its legacy alias.
+`[n, mean, variance, standardDeviation]` as float32. Optional `includedCount` is the exact uint32
+count of finite bins in unmasked cells, including bins whose Gi* is undefined.
 Empty input publishes four zero moments and count zero. Constant input has zero variance and
 undefined Gi*, rather than a zero z-score.
 
@@ -3794,7 +3822,7 @@ declare const incomes: NonNullable<GPUZonalStatisticsProps['values']>;
 declare const households: NonNullable<GPUZonalStatisticsProps['weights']>;
 // One exclusive assignment count per polygon, matching PIP's polygonAssignmentCounts.
 declare const polygonAssignmentCounts: GraphDataView<'uint32'>;
-declare const means: GraphDataView<'float32'>;
+declare const mean: GraphDataView<'float32'>;
 declare const densities: GraphDataView<'float32'>;
 declare const extent: GraphDataView<'float32'>; // two rows: [minimum mean, maximum mean]
 // Caller-owned STORAGE | COPY_SRC | COPY_DST buffers, as in the linked readback factory.
@@ -3804,7 +3832,7 @@ declare const uncertainCount: GraphDataView<'uint32'>;
 graph.add(new GPUZonalStatistics({
   features, positions, values: incomes, weights: households,
   output: {
-    counts: polygonAssignmentCounts, means, densities, extent, extentStatistic: 'mean',
+    pointCount: polygonAssignmentCounts, mean, densities, extent, extentStatistic: 'mean',
     status: {overflow, candidateOverflow, uncertainCount}
   }
 }));
@@ -3828,27 +3856,30 @@ leaf overflow. Both are the `GPUPointInPolygonJoin` outputs passed through. For 
 feature rows, `candidateOverflow` copies `features.status.candidateOverflow`, or clears to zero
 when absent. `candidateTruncated` stays in the point-row domain; it is not a polygon inference mask.
 
-- Variance. `output.variances` and `output.standardDeviations` are the unbiased estimates in two
-  passes around a refined mean, so there is no `E[v^2] - E[v]^2` cancellation. Unweighted it
-  is `ddof = 1` (`numpy.var(v, ddof=1)`). With `weights`, which act as reliability weights, it is
+- Variance. `output.variance` and `output.standardDeviation` are the unbiased estimates in two
+  passes around a refined mean, so there is no `E[v^2] - E[v]^2` cancellation. Both use divisor `n - 1` without weights (`numpy.var(v, ddof=1)`). With reliability weights,
+  the variance uses
   the corrected numerator `sum w d^2 - (sum w d)^2 / V1`, divided by `V1 - V2 / V1`,
   with deviations `d` around the refined mean, `V1 = sum w`, `V2 = sum w^2`. For
   nonnegative reliability weights this is equivalent to
   `numpy.cov(v, aweights=w, ddof=1)`. A feature with fewer than two valid rows, or a non-positive
   denominator, gives NaN, never 0. Variances need packed point views (not chunked vectors) and follow
   `sumOrder` for the initial sums; mean-refinement and deviation reductions use stable fixed trees
-  in both sum orders. Checked against numpy in `zonal_variance.py`.
+  in both sum orders. For nonnegative weights at risk of cancellation or an out-of-range squared
+  weight sum, a scaled pair-product reduction computes the denominator as
+  `2 * sum(i < j) w_i * w_j / V1`. Signed weights use `V1 - V2 / V1`.
+  Checked against numpy in `zonal_variance.py`.
 - Float32 product overflow. In **both** `'sorted'` and `'atomic'` sum orders, a finite value and
   finite weight remain value-valid when their product overflows float32. The product is omitted
-  from `sums`, while the row remains in `counts`, `valueCounts`, `weightSums`, `minima` and `maxima`.
-  For values `[2^127, 2]`, weights `[4, 1]`, and both rows assigned to one polygon: `counts = 2`,
-  `valueCounts = 2`, `sums = 2`, `weightSums = 5`, `means ≈ 0.4`, `minima = 2`, `maxima = 2^127`.
+  from `sum`, while the row remains in `pointCount`, `validCount`, `weightSum`, `minimum` and `maximum`.
+  For values `[2^127, 2]`, weights `[4, 1]`, and both rows assigned to one polygon: `pointCount = 2`,
+  `validCount = 2`, `sum = 2`, `weightSum = 5`, `mean ≈ 0.4`, `minimum = 2`, `maximum = 2^127`.
   Overflowing deviation terms are also omitted: the reported variance is about `0.8192` and
   standard deviation about `0.9051`, despite the enormous true spread. Finite summaries do not
   certify that every arithmetic term survived. Signed weights remain accepted: values `[0,0,0,5]`
   with weights `[2,2,2,-1]` give mean `-1`, corrected variance `-12.5` and NaN standard deviation.
   Negative corrected variance is retained; it is not clamped to zero.
-- Weighted density. `output.weightedDensities` is `weightSums / area` (needs `weights`); the area rules
+- Weighted density. `output.weightedDensities` is `weightSum / area` (needs `weights`); the area rules
   of `densities` apply (finite and positive, else NaN).
 - Coordinates. `spatialContext` accepts planar (default) or `longitude-latitude` with metric `'none'`.
   Membership runs `GPUPointInPolygonJoin` with a containment-only context derived from `spatialContext`
@@ -3928,14 +3959,18 @@ focalParameters.write(
 ); // no recompile
 ```
 
-- Square windows cover `|dx|, |dy| <= floor(radius)`; circles keep offsets with
-  `dx^2 + dy^2 <= radius^2`. The radius is clamped to `maximumRadius`.
+- With `r = min(radius, maximumRadius)`, square windows cover `|dx|, |dy| <= floor(r)`. Circles
+  use the same bounds and keep offsets with `dx^2 + dy^2 <= r^2`. Negative and NaN radii give an
+  empty window.
 - Window cells outside the raster and nodata cells are skipped, so edge windows are clipped.
   A cell is nodata (NaN) with fewer than `max(minimumCount, 1)` valid cells, or when its own value
   is nodata and `propagateCenterNoData` is set. `count` is written for every cell.
-- Direct gather in fixed row-major window order: deterministic, no atomics. Standard deviation
-  subtracts the window mean in a second pass. Moments and extremes are separate kernels, each
-  scheduled only when one of its outputs is requested.
+- Direct gather visits each window in fixed row-major order, so results are deterministic without
+  atomics. Standard deviation subtracts the window mean in a second pass. The sum and mean use
+  the unscaled sum when it stays finite, preserving small terms after large values cancel. An
+  overflowing sum or squared-deviation total is recomputed in scaled units. The final sum can
+  still exceed float32 range. Moments and extremes are separate kernels, each scheduled
+  only when one of its outputs is requested.
 - Cost is `(2r + 1)^2` reads per cell; see Status and limitations for the still-open separable and
   summed-area variants.
 
@@ -4065,7 +4100,8 @@ never flagged, including when the threshold is below one. Neighbor IDs outside t
 excluded from k-distance, reachability density and LOF alike. A declared non-kNN provenance is
 refused: provide a k-nearest-neighbor table; a radius list has density-dependent neighborhoods.
 The packed density floor and its reciprocal must both be finite in float32; rescale distances
-and the floor together if needed. Reachability and density sums must remain representable.
+and the floor together if needed. The GPU scales large reachability distances and neighbor
+densities during accumulation so their averages can remain finite even when the raw sums overflow.
 When `neighbors.status` reports nonzero `overflow`, `candidateOverflow` or `iterationLimitReached`,
 supplies a zero `converged` or `complete` flag, or reports `requiredCount` above the physical
 neighbor-slot capacity, all three numerical outputs are NaN and the outlier mask and count are zero.

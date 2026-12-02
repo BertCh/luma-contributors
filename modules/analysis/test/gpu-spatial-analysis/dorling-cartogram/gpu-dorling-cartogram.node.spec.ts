@@ -407,6 +407,18 @@ it('dispatches the partial tail tile at its own workgroup count without a new pi
   ]);
   expect(rowNodes.map(node => node.workload?.maximumWorkgroupCount)).toEqual([4, 4, 4, 4, 1]);
   expect(getGPUCommandNodePipelineKeys(rowNodes).size).toBe(1);
+  for (const node of rowNodes) {
+    if (node.type !== 'compute') throw new Error('Expected a Dorling row-tile compute node');
+    expect(node.kernel).toMatchObject({
+      entryPoint: 'main',
+      workgroupSize: [256, 1, 1],
+      bindings: expect.arrayContaining([
+        expect.objectContaining({type: 'read-only-storage', group: 0}),
+        expect.objectContaining({type: 'storage', group: 0})
+      ])
+    });
+    expect(node.kernel?.source).toContain('@builtin(num_workgroups)');
+  }
   for (const kernel of getGPUCommandNodeKernelSources(rowNodes))
     expect(kernel.constants).toEqual({});
 });

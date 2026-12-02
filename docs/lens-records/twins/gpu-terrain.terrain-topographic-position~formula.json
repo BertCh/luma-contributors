@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.terrain-topographic-position.annulus-mean</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{tpi}{\\mathrm{TPI}} = -\\,\\frac{\\term{quantum}{Q}\\;\\term{centredSum}{\\textstyle\\sum_{a}\\left(q_a - q_c\\right)}}{\\term{annulusCount}{N}}</pre><p class=\"lens-ascii\">q = round(z/Q) with Q = quantum (default 1/256); the annulus A holds cells with Chebyshev distance in (innerRadius, radius] from the centre, clipped to the raster and to valid cells (N of them); innerRadius 0 excludes only the centre. TPI = z_c - mean(z over A) = -Q * sum_A (q_a - q_c) / N, with the sum taken exactly modulo 2^64 from the summed-area table. NaN where the centre is invalid or N = 0. One output plane per scale.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-value=\"tpi\">TPI · output · tpi</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-value=\"quantum\">Q · constant · QUANTUM</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-value=\"centredSum\">centred sum · intermediate · getCentredSum</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-value=\"annulusCount\">N · intermediate · annulus</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>gpu-terrain.terrain-topographic-position.annulus-mean</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{tpi}{\\mathrm{TPI}} = -\\,\\frac{\\term{quantum}{Q}\\;\\term{centredSum}{\\textstyle\\sum_{a}\\left(q_a - q_c\\right)}}{\\term{annulusCount}{N}}</pre><p class=\"lens-ascii\">q = round(z/Q) with Q = quantum (default 1/256); the annulus A holds cells with Chebyshev distance in (innerRadius, radius] from the centre, clipped to the raster and to valid cells (N of them); innerRadius 0 excludes only the centre. TPI = z_c - mean(z over A) = -Q * sum_A (q_a - q_c) / N, with the sum taken exactly modulo 2^64 from the summed-area table. NaN where the centre is invalid or N = 0. One output plane per scale.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-value=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-symbol-id=\"tpi\">TPI · output · tpi</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-value=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-symbol-id=\"quantum\">Q · constant · QUANTUM</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-value=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-symbol-id=\"centredSum\">centred sum · intermediate · getCentredSum</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-value=\"gpu-terrain-terrain-topographic-position-compiled:terrain-topographic-position-evaluate\" data-symbol-id=\"annulusCount\">N · intermediate · annulus</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -69,8 +69,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:35.262Z",
-    "runId": "run-5c63986b",
+    "date": "2026-12-02T09:41:05.796Z",
+    "runId": "run-da048f4b",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -78,7 +78,7 @@
     ]
   },
   "state": {
-    "runId": "run-5c63986b",
+    "runId": "run-da048f4b",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

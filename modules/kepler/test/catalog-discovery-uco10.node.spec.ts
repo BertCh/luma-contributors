@@ -115,7 +115,7 @@ test('UCO-10 the shared catalog covers the retired discovery supplements', () =>
       'GPUSpatialEntropy',
       'GPUCategoryPairCounts',
       'GPUGeographicalDetector',
-      'GPURedcapSingleLinkage',
+      'GPUConstrainedSingleLinkageRegions',
       'GPUHealpixPointToCell',
       'GPUHealpixCellAggregation',
       'GPUDatumGridTransform',

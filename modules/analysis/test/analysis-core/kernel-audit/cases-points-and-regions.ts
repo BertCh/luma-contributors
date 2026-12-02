@@ -1789,7 +1789,7 @@ export const POINTS_AND_REGIONS_CASES: KernelAuditCase[] = [
                   : {}),
                 status: {
                   invalidCount: view('uint32', 1),
-                  uncertainCount: view('uint32', 1)
+                  unresolvedCount: view('uint32', 1)
                 }
               }
             })
@@ -1826,7 +1826,7 @@ export const POINTS_AND_REGIONS_CASES: KernelAuditCase[] = [
               variance: view('float32', width * height),
               crossValidationPrediction: view('float32', samples),
               crossValidationVariance: view('float32', samples),
-              status: {invalidCount: view('uint32', 1), uncertainCount: view('uint32', 1)}
+              status: {invalidCount: view('uint32', 1), unresolvedCount: view('uint32', 1)}
             }
           })
         );

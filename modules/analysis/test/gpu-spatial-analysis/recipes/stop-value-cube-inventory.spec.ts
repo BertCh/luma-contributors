@@ -29,7 +29,10 @@ it('CCK-01 signed stop times join dictionary rows and suppress every loss cause 
     requiredCount.buffer.write(Uint32Array.of(2));
     props.weights.status.requiredCount = requiredCount.view;
     const counts = fixture.output('counts', 'uint32', 6);
-    const result = addStopValueCubeRecipe(fixture.graph, {...props, output: {counts: counts.view}});
+    const result = addStopValueCubeRecipe(fixture.graph, {
+      ...props,
+      output: {validCount: counts.view}
+    });
     const status = fixture.output('status', 'uint32', 3);
     fixture.graph.add(
       createWGSLKernelNode(fixture.graph, {

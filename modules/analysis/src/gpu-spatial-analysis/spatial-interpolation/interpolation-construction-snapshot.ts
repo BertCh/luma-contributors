@@ -10,6 +10,7 @@ import {
 import {
   captureConstructionFieldSubset,
   captureConstructionFields,
+  isRootObjectPrototype,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
@@ -43,7 +44,7 @@ function getInterpolationObjectFields(value: object): string[] {
   const fields = new Set<string>();
   for (
     let prototype: object | null = value;
-    prototype && prototype !== Object.prototype;
+    prototype && !isRootObjectPrototype(prototype);
     prototype = Object.getPrototypeOf(prototype)
   ) {
     for (const field of Object.getOwnPropertyNames(prototype)) {

@@ -61,7 +61,7 @@ export default defineScene<HarborTrackQualityOptions>({
       step: 1,
       default: 20,
       unit: 'kn',
-      help: 'Flags a derived step speed above this threshold. A flag is a review cue, not a measured error.'
+      help: 'Flags an interior fix when both adjacent legs fail the speed test. A track endpoint is flagged when its only adjacent leg fails and the next leg inward passes or is absent. Use the flag to guide review.'
     },
     {
       kind: 'slider',

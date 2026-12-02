@@ -18,6 +18,88 @@ export const MAXIMUM_VECCHIA_NEIGHBOR_COUNT = 32;
 /** Signed linked-list row IDs and uint32 CSR offsets must both remain representable. */
 export const MAXIMUM_VECCHIA_ENTRY_COUNT = 0x7fffffff;
 
+type BinaryMagnitude = {significand: number; exponent: number};
+
+/** Ordinary squared distances are numbers. Outside the normal range, keep a separate exponent. */
+type SquaredDistance = number | BinaryMagnitude;
+const MINIMUM_NORMAL_EXPONENT = -1022;
+const MAXIMUM_NORMAL_EXPONENT = 1023;
+const MINIMUM_NORMAL = 2 ** MINIMUM_NORMAL_EXPONENT;
+const ZERO_MAGNITUDE: BinaryMagnitude = {significand: 0, exponent: -Infinity};
+
+function splitMagnitude(magnitude: number): BinaryMagnitude {
+  if (magnitude === 0) return ZERO_MAGNITUDE;
+  const exponent = Math.min(MAXIMUM_NORMAL_EXPONENT, Math.floor(Math.log2(magnitude)));
+  const significand = magnitude / 2 ** exponent;
+  // log2 can round up to the next integer just below a power of two.
+  return significand < 1
+    ? {significand: significand * 2, exponent: exponent - 1}
+    : {significand, exponent};
+}
+
+function splitOffset(first: number, second: number): BinaryMagnitude {
+  const magnitude = Math.abs(first - second);
+  if (Number.isFinite(magnitude)) return splitMagnitude(magnitude);
+  const half = splitMagnitude(Math.abs(first * 0.5 - second * 0.5));
+  return {significand: half.significand, exponent: half.exponent + 1};
+}
+
+function getSquaredDistance(
+  x: number,
+  y: number,
+  sampleX: number,
+  sampleY: number,
+  time = 0,
+  sampleTime = 0,
+  timeScale = 0
+): SquaredDistance {
+  const offsetX = x - sampleX;
+  const offsetY = y - sampleY;
+  const timeOffset = timeScale === 0 ? 0 : time - sampleTime;
+  const scaledTime = timeScale * timeOffset;
+  const squared = offsetX * offsetX + offsetY * offsetY + scaledTime * scaledTime;
+  if (squared >= MINIMUM_NORMAL && Number.isFinite(squared)) return squared;
+  if (offsetX === 0 && offsetY === 0 && timeOffset === 0) return 0;
+
+  const horizontal = splitOffset(x, sampleX);
+  const vertical = splitOffset(y, sampleY);
+  let temporal = ZERO_MAGNITUDE;
+  if (timeOffset !== 0) {
+    const offset = splitOffset(time, sampleTime);
+    const scale = splitMagnitude(Math.abs(timeScale));
+    const product = splitMagnitude(offset.significand * scale.significand);
+    temporal = {
+      significand: product.significand,
+      exponent: offset.exponent + scale.exponent + product.exponent
+    };
+  }
+  // Square relative to the largest component. Restore the common unit in the exponent so keys
+  // can be compared across pairs, including the lower bound used to prune a spatial ring.
+  const commonExponent = Math.max(horizontal.exponent, vertical.exponent, temporal.exponent);
+  const scaledX = horizontal.significand * 2 ** (horizontal.exponent - commonExponent);
+  const scaledY = vertical.significand * 2 ** (vertical.exponent - commonExponent);
+  const scaledTemporal = temporal.significand * 2 ** (temporal.exponent - commonExponent);
+  const magnitude = splitMagnitude(
+    scaledX * scaledX + scaledY * scaledY + scaledTemporal * scaledTemporal
+  );
+  const exponent = magnitude.exponent + 2 * commonExponent;
+  return exponent >= MINIMUM_NORMAL_EXPONENT && exponent <= MAXIMUM_NORMAL_EXPONENT
+    ? magnitude.significand * 2 ** exponent
+    : {significand: magnitude.significand, exponent};
+}
+
+function compareSquaredDistances(first: SquaredDistance, second: SquaredDistance): number {
+  // Extended keys sit below or above all normal distances. Zero and Infinity bound both kinds.
+  if (typeof first === 'number') {
+    if (typeof second === 'number') return first === second ? 0 : first - second;
+    return first === Infinity || (first > 0 && second.exponent < 0) ? 1 : -1;
+  }
+  if (typeof second === 'number') {
+    return second === Infinity || (second > 0 && first.exponent < 0) ? -1 : 1;
+  }
+  return first.exponent - second.exponent || first.significand - second.significand;
+}
+
 function isEligible(
   positions: ArrayLike<number>,
   row: number,
@@ -177,7 +259,7 @@ function visitRings(
   grid: PointGrid,
   x: number,
   y: number,
-  limit: () => number,
+  limit: () => SquaredDistance,
   visit: (row: number) => void
 ): void {
   const column = getCellColumn(grid, x);
@@ -185,7 +267,7 @@ function visitRings(
   const maximumRing = Math.max(column, grid.columns - 1 - column, row, grid.rows - 1 - row);
   for (let ring = 0; ring <= maximumRing; ring++) {
     const gap = Math.max(ring - 1, 0) * grid.cellSize;
-    if (gap * gap > limit()) {
+    if (compareSquaredDistances(getSquaredDistance(gap, 0, 0, 0), limit()) > 0) {
       break;
     }
     for (
@@ -356,7 +438,7 @@ export function buildVecchiaConditioningSets(
     orderPositions[order ? order[position] : position] = position;
   }
   const bestRows = new Uint32Array(neighborCount);
-  const bestDistances = new Float64Array(neighborCount);
+  const bestDistances: SquaredDistance[] = [];
   for (let position = 0; position < rowCount; position++) {
     const row = order ? order[position] : position;
     if (!isEligible(positions, row, validity, times)) {
@@ -374,17 +456,24 @@ export function buildVecchiaConditioningSets(
         if (validity && !validity[sample]) {
           return;
         }
-        const offsetX = x - positions[sample * 2];
-        const offsetY = y - positions[sample * 2 + 1];
-        const scaledTime = times ? timeScale * (times[row] - times[sample]) : 0;
-        const separation = offsetX * offsetX + offsetY * offsetY + scaledTime * scaledTime;
+        const separation = getSquaredDistance(
+          x,
+          y,
+          positions[sample * 2],
+          positions[sample * 2 + 1],
+          times?.[row],
+          times?.[sample],
+          times ? timeScale : 0
+        );
         let slot = found < neighborCount ? found : neighborCount;
-        while (
-          slot > 0 &&
-          (bestDistances[slot - 1] > separation ||
-            (bestDistances[slot - 1] === separation &&
-              orderPositions[bestRows[slot - 1]] > orderPositions[sample]))
-        ) {
+        while (slot > 0) {
+          const comparison = compareSquaredDistances(bestDistances[slot - 1], separation);
+          if (
+            comparison < 0 ||
+            (comparison === 0 && orderPositions[bestRows[slot - 1]] <= orderPositions[sample])
+          ) {
+            break;
+          }
           if (slot < neighborCount) {
             bestDistances[slot] = bestDistances[slot - 1];
             bestRows[slot] = bestRows[slot - 1];
@@ -463,7 +552,7 @@ export function buildVecchiaPredictionNeighborhoods(props: {
   }
   const offsets = new Uint32Array(queryCount + 1);
   const neighbors = new Uint32Array(queryCount * neighborCount);
-  const bestDistances = new Float64Array(neighborCount);
+  const bestDistances: SquaredDistance[] = [];
   const bestRows = new Uint32Array(neighborCount);
   let total = 0;
   for (let query = 0; query < queryCount; query++) {
@@ -476,15 +565,16 @@ export function buildVecchiaPredictionNeighborhoods(props: {
       y,
       () => (found < neighborCount ? Infinity : bestDistances[neighborCount - 1]),
       sample => {
-        const offsetX = x - positions[sample * 2];
-        const offsetY = y - positions[sample * 2 + 1];
-        const separation = offsetX * offsetX + offsetY * offsetY;
+        const separation = getSquaredDistance(
+          x,
+          y,
+          positions[sample * 2],
+          positions[sample * 2 + 1]
+        );
         let slot = found < neighborCount ? found : neighborCount;
-        while (
-          slot > 0 &&
-          (bestDistances[slot - 1] > separation ||
-            (bestDistances[slot - 1] === separation && bestRows[slot - 1] > sample))
-        ) {
+        while (slot > 0) {
+          const comparison = compareSquaredDistances(bestDistances[slot - 1], separation);
+          if (comparison < 0 || (comparison === 0 && bestRows[slot - 1] <= sample)) break;
           if (slot < neighborCount) {
             bestDistances[slot] = bestDistances[slot - 1];
             bestRows[slot] = bestRows[slot - 1];
@@ -510,20 +600,17 @@ export function buildVecchiaPredictionNeighborhoods(props: {
 
 /** Binary max-heap of `[key, row]` keyed by larger key, then lower row. */
 class MaxMinHeap {
-  readonly keys: Float64Array;
+  readonly keys: SquaredDistance[] = [];
   readonly rows: Uint32Array;
   size = 0;
 
   constructor(capacity: number) {
-    this.keys = new Float64Array(capacity);
     this.rows = new Uint32Array(capacity);
   }
 
   private isBefore(first: number, second: number): boolean {
-    return (
-      this.keys[first] > this.keys[second] ||
-      (this.keys[first] === this.keys[second] && this.rows[first] < this.rows[second])
-    );
+    const comparison = compareSquaredDistances(this.keys[first], this.keys[second]);
+    return comparison > 0 || (comparison === 0 && this.rows[first] < this.rows[second]);
   }
 
   private swap(first: number, second: number): void {
@@ -535,7 +622,7 @@ class MaxMinHeap {
     this.rows[second] = row;
   }
 
-  push(key: number, row: number): void {
+  push(key: SquaredDistance, row: number): void {
     let child = this.size++;
     this.keys[child] = key;
     this.rows[child] = row;
@@ -599,24 +686,40 @@ export function getVecchiaMaxMinOrdering(
   if (rowCount === 0) {
     return order;
   }
+  const grid = createPointGrid(positions, rowCount);
   let centreX = 0;
   let centreY = 0;
   for (let row = 0; row < rowCount; row++) {
     centreX += positions[row * 2] / rowCount;
     centreY += positions[row * 2 + 1] / rowCount;
   }
+  // Average in translated grid units when the ordinary sum can lose subnormal terms or overflow.
+  // Only the centroid seed uses these units. All heap and ring comparisons use input units.
+  const scaleCentroid =
+    !Number.isFinite(centreX) ||
+    !Number.isFinite(centreY) ||
+    grid.cellSize < MINIMUM_NORMAL * rowCount;
+  const originX = scaleCentroid ? grid.minimumX : 0;
+  const originY = scaleCentroid ? grid.minimumY : 0;
+  const scale = scaleCentroid ? 2 ** splitMagnitude(grid.cellSize).exponent : 1;
+  if (scaleCentroid) {
+    centreX = centreY = 0;
+    for (let row = 0; row < rowCount; row++) {
+      centreX += (positions[row * 2] - originX) / scale / rowCount;
+      centreY += (positions[row * 2 + 1] - originY) / scale / rowCount;
+    }
+  }
   let first = 0;
-  let firstDistance = Infinity;
+  let firstDistance: SquaredDistance = Infinity;
   for (let row = 0; row < rowCount; row++) {
-    const offsetX = positions[row * 2] - centreX;
-    const offsetY = positions[row * 2 + 1] - centreY;
-    const separation = offsetX * offsetX + offsetY * offsetY;
-    if (separation < firstDistance) {
+    const x = (positions[row * 2] - originX) / scale;
+    const y = (positions[row * 2 + 1] - originY) / scale;
+    const separation = getSquaredDistance(x, y, centreX, centreY);
+    if (compareSquaredDistances(separation, firstDistance) < 0) {
       firstDistance = separation;
       first = row;
     }
   }
-  const grid = createPointGrid(positions, rowCount);
   const chosen = new Uint8Array(rowCount);
   order[0] = first;
   chosen[first] = 1;
@@ -624,24 +727,34 @@ export function getVecchiaMaxMinOrdering(
   const heap = new MaxMinHeap(rowCount);
   for (let row = 0; row < rowCount; row++) {
     if (row !== first) {
-      const offsetX = positions[row * 2] - positions[first * 2];
-      const offsetY = positions[row * 2 + 1] - positions[first * 2 + 1];
-      heap.push(offsetX * offsetX + offsetY * offsetY, row);
+      heap.push(
+        getSquaredDistance(
+          positions[row * 2],
+          positions[row * 2 + 1],
+          positions[first * 2],
+          positions[first * 2 + 1]
+        ),
+        row
+      );
     }
   }
-  const nearestChosen = (row: number): number => {
+  const nearestChosen = (row: number): SquaredDistance => {
     const x = positions[row * 2];
     const y = positions[row * 2 + 1];
-    let nearest = Infinity;
+    let nearest: SquaredDistance = Infinity;
     visitRings(
       grid,
       x,
       y,
       () => nearest,
       sample => {
-        const offsetX = x - positions[sample * 2];
-        const offsetY = y - positions[sample * 2 + 1];
-        nearest = Math.min(nearest, offsetX * offsetX + offsetY * offsetY);
+        const separation = getSquaredDistance(
+          x,
+          y,
+          positions[sample * 2],
+          positions[sample * 2 + 1]
+        );
+        if (compareSquaredDistances(separation, nearest) < 0) nearest = separation;
       }
     );
     return nearest;
@@ -654,10 +767,8 @@ export function getVecchiaMaxMinOrdering(
       continue;
     }
     const refreshed = nearestChosen(row);
-    const isBest =
-      heap.size === 0 ||
-      refreshed > heap.keys[0] ||
-      (refreshed === heap.keys[0] && row < heap.rows[0]);
+    const comparison = heap.size === 0 ? 1 : compareSquaredDistances(refreshed, heap.keys[0]);
+    const isBest = comparison > 0 || (comparison === 0 && row < heap.rows[0]);
     if (isBest) {
       order[position++] = row;
       chosen[row] = 1;

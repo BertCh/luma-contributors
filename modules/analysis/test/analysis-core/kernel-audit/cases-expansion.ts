@@ -241,7 +241,7 @@ for (const cellSizeMode of ['uniform', 'web-mercator', 'geographic'] as const)
   });
 for (const projection of [false, true])
   for (const method of ['nearest', 'bilinear'] as const)
-    for (const noDataPolicy of ['strict', 'renormalize'] as const)
+    for (const noDataPolicy of ['propagate', 'renormalize'] as const)
       add(
         'GPURasterReprojection',
         `${method} ${noDataPolicy}, rotated source and destination,projection${projection}`,
@@ -368,7 +368,7 @@ for (const quantity of ['extensive', 'intensive', 'density'] as const)
           quantity,
           output: {
             totals: context.view('float32', 256),
-            means: context.view('float32', 256),
+            mean: context.view('float32', 256),
             coveredArea: context.view('float32', 256),
             validArea: context.view('float32', 256),
             validity: context.view('uint32', 256)

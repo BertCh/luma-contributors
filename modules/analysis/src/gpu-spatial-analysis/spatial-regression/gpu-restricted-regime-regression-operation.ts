@@ -7,9 +7,11 @@ import {
   snapshotRestrictedRegimeKernelInformation
 } from './restricted-regime-kernel-snapshot';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
 import type {
+  RestrictedRegimeKernelStatus,
   RestrictedRegimeRobustOptions,
   RestrictedRegimeRobustOutput
 } from './restricted-regime-robust';
@@ -23,7 +25,7 @@ export type RestrictedRegimeKernelNames = {
   offsets: string;
   neighbors: string;
   weights: string;
-  status?: Partial<Record<keyof NonNullable<GPUSpatialWeights['status']>, string>>;
+  status?: RestrictedRegimeKernelStatus<string>;
   information?: GPUSpatialWeights['information'];
 };
 
@@ -49,29 +51,72 @@ export type RestrictedRegimeRegressionOperationProps = Pick<
   };
 };
 
-/** GPU restricted regimes as a graph operation, with the contributor's exact output sizes. */
-export class GPURestrictedRegimeRegressionOperation extends GPUContributorOperation {
-  constructor(props: RestrictedRegimeRegressionOperationProps) {
-    props = {
-      ...props,
-      common: [...props.common],
-      output: {...props.output, robust: props.output.robust ? {...props.output.robust} : undefined},
-      robust: props.robust ? {...props.robust} : undefined
-    };
-    if (props.robust?.type === 'hac') {
-      const {offsets, neighbors, weights, status, information} = props.robust.kernelWeights;
-      props.robust = {
-        ...props.robust,
+/** @internal Capture the named CPU and GPU operation options and port names at construction. */
+export function snapshotRestrictedRegimeRegressionOperationProps(
+  input: RestrictedRegimeRegressionOperationProps
+) {
+  const captured = captureConstructionFields(input, [
+    'id',
+    'predictorCount',
+    'regimeCount',
+    'common',
+    'rowCount',
+    'predictors',
+    'response',
+    'regimes',
+    'mask',
+    'robust',
+    'output'
+  ]);
+  const id = captured.id ?? 'restricted-regime-regression';
+  const {robust: robustOutput, ...output} = captureConstructionFields(captured.output, [
+    'coefficients',
+    'covariance',
+    'fitted',
+    'chow',
+    'stability',
+    'status',
+    'robust'
+  ]);
+
+  let robust: RestrictedRegimeRegressionOperationProps['robust'];
+  if (captured.robust) {
+    const type = captured.robust.type;
+    if (type === 'hac') {
+      const {offsets, neighbors, weights, status, information} = captured.robust.kernelWeights;
+      robust = {
+        type,
         kernelWeights: {
           offsets,
           neighbors,
           weights,
-          status: status && snapshotRestrictedRegimeKernelStatus(status),
+          status: status && snapshotRestrictedRegimeKernelStatus(id, status),
           information: snapshotRestrictedRegimeKernelInformation(information)
         }
       };
+    } else {
+      robust = {type, smallSample: captured.robust.smallSample};
     }
-    const id = props.id ?? 'restricted-regime-regression';
+  }
+  return {
+    ...captured,
+    id,
+    common: [...captured.common],
+    output: {
+      ...output,
+      robust:
+        robustOutput &&
+        captureConstructionFields(robustOutput, ['covariance', 'chow', 'stability', 'status'])
+    },
+    robust
+  };
+}
+
+/** GPU restricted regimes as a graph operation, with the contributor's exact output sizes. */
+export class GPURestrictedRegimeRegressionOperation extends GPUContributorOperation {
+  constructor(input: RestrictedRegimeRegressionOperationProps) {
+    const props = snapshotRestrictedRegimeRegressionOperationProps(input);
+    const {id} = props;
     validateRequirement(
       id,
       Boolean(props.robust) === Boolean(props.output.robust),

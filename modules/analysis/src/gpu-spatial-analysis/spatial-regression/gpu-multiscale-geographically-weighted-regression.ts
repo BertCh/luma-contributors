@@ -23,6 +23,7 @@ import {
 } from './multiscale-inference';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
@@ -199,9 +200,43 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
   readonly props: Omit<GPUMultiscaleGeographicallyWeightedRegressionProps, 'indexGridSize'> & {
     indexGridSize?: readonly [number, number];
   };
-  constructor(props: GPUMultiscaleGeographicallyWeightedRegressionProps) {
-    this.id = props.id ?? 'multiscale-geographically-weighted-regression';
-    this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext, {
+  constructor(input: GPUMultiscaleGeographicallyWeightedRegressionProps) {
+    const captured = captureConstructionFields(input, [
+      'id',
+      'spatialContext',
+      'positions',
+      'predictors',
+      'predictorCount',
+      'response',
+      'mask',
+      'parameters',
+      'kernel',
+      'maximumIterations',
+      'indexGridSize',
+      'gaussianCutoff',
+      'bandwidthSelection',
+      'bandwidthCandidates',
+      'bandwidthCandidateCount',
+      'noiseVariance',
+      'inference',
+      'output'
+    ]);
+    const output = captureConstructionFields(captured.output, [
+      'coefficients',
+      'fitted',
+      'status',
+      'selectedBandwidths',
+      'conditionalStandardErrors'
+    ]);
+    const inference =
+      captured.inference &&
+      captureConstructionFields(captured.inference, ['varianceConvention', 'output']);
+    const declaredGrid = captured.indexGridSize;
+    const requestedGrid =
+      declaredGrid &&
+      (Object.freeze([declaredGrid[0], declaredGrid[1]]) as readonly [number, number]);
+    this.id = captured.id ?? 'multiscale-geographically-weighted-regression';
+    this.spatialContext = resolveGPUSpatialContext(this.id, captured.spatialContext, {
       ...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
       measure: 'distance'
     });
@@ -211,12 +246,43 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
         : null;
     const supportsIndexedTraversal =
       this.sphereRadius === null &&
-      (props.kernel === 'bisquare' || props.gaussianCutoff !== undefined);
+      (captured.kernel === 'bisquare' || captured.gaussianCutoff !== undefined);
     const indexGridSize =
-      props.indexGridSize === false || !supportsIndexedTraversal
+      requestedGrid === false || !supportsIndexedTraversal
         ? undefined
-        : (props.indexGridSize ?? getDefaultGWRGridSize(props.response.length));
-    this.props = {...props, indexGridSize};
+        : (requestedGrid ?? getDefaultGWRGridSize(captured.response.length));
+    this.props = Object.freeze({
+      ...captured,
+      spatialContext: captured.spatialContext && this.spatialContext,
+      indexGridSize: indexGridSize && Object.freeze(indexGridSize),
+      bandwidthSelection:
+        captured.bandwidthSelection &&
+        captureConstructionFields(captured.bandwidthSelection, [
+          'criterion',
+          'searchMethod',
+          'maximumSearchIterations'
+        ]),
+      output: Object.freeze({
+        ...output,
+        status: captureConstructionFields(output.status, [
+          'codes',
+          'iterationCount',
+          'componentSearchIterationLimitReached'
+        ])
+      }),
+      inference:
+        inference &&
+        Object.freeze({
+          ...inference,
+          output: captureConstructionFields(inference.output, [
+            'standardErrors',
+            'effectiveParameters',
+            'summary',
+            'status'
+          ])
+        })
+    });
+    const props = this.props;
     validateCapacity(
       this.id,
       'parameters.length (tolerance plus predictorCount + 1 bandwidths)',
@@ -225,7 +291,7 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
     );
     validateRegressionInputs(
       this.id,
-      {...props, indexGridSize: props.indexGridSize || indexGridSize},
+      {...props, indexGridSize: requestedGrid || props.indexGridSize},
       this.sphereRadius !== null,
       indexGridSize ? undefined : GPU_LOCAL_REGRESSION_MAXIMUM_ROW_COUNT
     );
@@ -388,18 +454,21 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
         ...getOutputColumns(props.output),
         ...Object.fromEntries(
           Object.entries(props.inference?.output ?? {}).map(([name, view]) => [
-            `inference ${name}`,
+            `inference.output.${name}`,
             view
           ])
         )
       },
       [
         ['coefficients', 'fitted', 'status', 'iterations'],
-        ['inference summary', 'inference status'],
-        {read: ['fitted', 'status'], write: ['inference summary', 'inference status']},
+        ['inference.output.summary', 'inference.output.status'],
         {
-          read: ['inference summary', 'inference status', 'status'],
-          write: ['inference standardErrors', 'inference effectiveParameters']
+          read: ['fitted', 'status'],
+          write: ['inference.output.summary', 'inference.output.status']
+        },
+        {
+          read: ['inference.output.summary', 'inference.output.status', 'status'],
+          write: ['inference.output.standardErrors', 'inference.output.effectiveParameters']
         }
       ]
     );
@@ -410,7 +479,7 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
         ...Object.values(props.inference?.output ?? {})
       ],
       [
-        ...getRegressionBindings(this.props).map(binding => binding.view),
+        ...getRegressionBindings(props).map(binding => binding.view),
         props.bandwidthCandidates,
         props.output.conditionalStandardErrors ? props.noiseVariance : undefined
       ]
@@ -428,7 +497,7 @@ export class GPUMultiscaleGeographicallyWeightedRegression implements GPUCommand
       ...getOutputColumns(props.output),
       ...Object.fromEntries(
         Object.entries(props.inference?.output ?? {}).map(([name, view]) => [
-          `inference ${name}`,
+          `inference.output.${name}`,
           view
         ])
       )

@@ -38,7 +38,8 @@ import {
 import type {GPUStatusScalar} from '../../analysis-core/contracts/status';
 import {
   GPUParameterBuffer,
-  validateGPUStorageBindingByteLength
+  validateGPUStorageBindingByteLength,
+  validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
@@ -203,8 +204,8 @@ export type GPUSpaceTimeHotSpotsRecipeProps = GPURecipeOverrides<
       /** Group-statistics overflow flag; setting it selects the sorted counting path. */
       groupOverflow?: GPUStatusScalar;
       /**
-       * Group-statistics unclamped distinct key count (stage `cube-counts`). Only written on the
-       * sorted counting path; unlike `groupOverflow` it does not select that path.
+       * Group-statistics unclamped distinct key count (stage `cube-counts`).
+       * Setting it selects the sorted counting path.
        */
       groupRequiredCount?: GPUStatusScalar;
     };
@@ -255,9 +256,10 @@ export type GPUSpaceTimeHotSpotsRecipeProps = GPURecipeOverrides<
   /** Optional per-cell mask (one row per cell). */
   cellMask?: GraphDataView<'uint32'>;
   /**
-   * Include only cells with at least one eligible event across all slices, intersected with
-   * cellMask. Defaults to false. Zero-count bins in an occupied cell remain eligible.
-   * Rebuilt on every submission for either cube route.
+   * Restrict inference to cells with at least one eligible event across all slices, intersected
+   * with `cellMask`. Defaults to true for a lattice without a `cellMask`, and false for a
+   * caller-supplied mask or cell IDs. Set false to retain the full caller domain. Zero-count bins
+   * in an occupied cell remain eligible. The occupancy mask is rebuilt on every submission.
    */
   occupiedCellsOnly?: boolean;
   /**
@@ -385,16 +387,20 @@ type GPUSpaceTimeHotSpotsRecipeViews = {
  * `inference` object (`GPUInferenceMetadata`).
  *
  * Passing any of `scratch.keys`, `scratch.keyMask`, `scratch.groupKeys`, `scratch.groupCounts`,
- * `scratch.groupCount` or `output.status.groupOverflow` selects the sorted path instead: an adapter
- * writes the key per event, `GPUGroupStatistics` counts the events per key, and an adapter
- * scatters the sparse counts into the cube. Only that path fills those views, adds the
- * `GPUGroupStatistics` contributor and reports the `cube-counts` status stage. Both paths produce
- * the same cube, bit for bit. With `occupiedCellsOnly: true`, parallel event and cell passes derive
- * an ever-occupied mask directly from eligible events across every slice and intersect it with `cellMask`.
- * It is rebuilt each submission. Zero bins in those cells remain in the population, neighborhoods
- * and multiple-testing family; never-occupied and caller-excluded cells do not. Sorted group
- * truncation remains visible in cube-counts and excludes all cells from inference until a
- * complete submission; it does not alter the independently derived occupancy mask.
+ * `scratch.groupCount`, `output.status.groupOverflow` or `output.status.groupRequiredCount` selects
+ * the sorted path. An adapter writes the key per event, `GPUGroupStatistics` counts the events
+ * per key, and an adapter scatters the sparse counts into the cube. The sorted path fills those
+ * views, adds the `GPUGroupStatistics` contributor and reports `cube-counts`. Both paths produce
+ * the same cube, bit for bit, when the sorted groups fit. A lattice without a `cellMask` defaults
+ * to `occupiedCellsOnly: true`. Cell IDs and lattices with a `cellMask` retain the supplied domain
+ * by default, and explicit `false` also retains that domain.
+ *
+ * With occupancy enabled, parallel event and cell passes rebuild the mask each submission from
+ * eligible events across all slices, intersect it with any caller mask, and expose it as
+ * `intermediates.cellMask`. All slices of included cells, including zero bins, enter the inference
+ * population, neighborhoods and multiple-testing family. Sorted group truncation remains visible
+ * in `cube-counts` and excludes all cells from inference until a complete submission. The
+ * event-derived occupancy mask still describes all eligible events.
  *
  * The roadmap chain names `GPUCellAggregation` for the per-slice counts. Its keys must be valid
  * Quadbin or H3 cells and cannot carry a slice index, so the recipe counts with
@@ -412,15 +418,16 @@ function declareSpaceTimeHotSpotsRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUSpaceTimeHotSpotsRecipeProps
 ): GPUSpaceTimeHotSpotsRecipeResult {
-  // Capture this additive option once alongside the existing preflight snapshot.
-  const occupiedCellsOnly = props.occupiedCellsOnly;
   props = snapshotSpaceTimeHotSpotsRecipe(props);
   props = {...props, settings: snapshotEmergingHotSpotSettings(props.settings)};
-  assertRecipe(
+  const {slices, cells, occupiedCellsOnly: requestedOccupiedCellsOnly} = props;
+  validateRequirement(
     ID,
-    occupiedCellsOnly === undefined || typeof occupiedCellsOnly === 'boolean',
+    requestedOccupiedCellsOnly === undefined || typeof requestedOccupiedCellsOnly === 'boolean',
     'occupiedCellsOnly must be a boolean'
   );
+  const occupiedCellsOnly =
+    requestedOccupiedCellsOnly ?? (cells.kind === 'lattice' && props.cellMask === undefined);
   assertRecipe(
     ID,
     props.utcOffsets === undefined || props.timeZone === undefined,
@@ -430,7 +437,6 @@ function declareSpaceTimeHotSpotsRecipe<Parameters>(
   const builder = new RecipeBuilder(graph, true);
   const outputOverrides = props.output ?? {};
   const scratch = props.scratch ?? {};
-  const {slices, cells} = props;
   const spatialContext =
     cells.kind === 'lattice'
       ? resolveGPUSpatialContext(id, cells.spatialContext)
@@ -632,16 +638,17 @@ function declareSpaceTimeHotSpotsRecipe<Parameters>(
   // Every cube value is an integer count, so a `u32` atomic increment per event builds the cube
   // exactly and deterministically (integer addition commutes), with no sort. The sorted
   // `GPUGroupStatistics` path runs only when the caller asks for its intermediates (keys, key
-  // mask, group keys, counts or count) or for `output.status.groupOverflow`. Both paths write identical
-  // cubes: counts never exceed `eventCount`, which is far below 2^32. `GPUEmergingHotSpots` reads
-  // a count as `f32(count)`, exact below 2^24 events per bin, the same in both paths.
+  // mask, group keys, counts or count) or either group status word. Both paths write identical
+  // cubes when the sorted groups fit. Counts never exceed `eventCount`, which is far below 2^32.
+  // `GPUEmergingHotSpots` reads a count as `f32(count)`, exact below 2^24 events per bin.
   const useGroupStatistics =
     scratch.keys !== undefined ||
     scratch.keyMask !== undefined ||
     scratch.groupKeys !== undefined ||
     scratch.groupCounts !== undefined ||
     scratch.groupCount !== undefined ||
-    outputOverrides.status?.groupOverflow !== undefined;
+    outputOverrides.status?.groupOverflow !== undefined ||
+    outputOverrides.status?.groupRequiredCount !== undefined;
   let intermediates: GPUSpaceTimeHotSpotsRecipeResult['intermediates'] = {
     calendarYear,
     periods,
@@ -712,21 +719,38 @@ function declareSpaceTimeHotSpotsRecipe<Parameters>(
       cubeLength,
       scratch.groupCounts
     );
-    const groupCount = getOrCreateView(graph, `${id}-group-count`, 'uint32', 1, scratch.groupCount);
-    const groupOverflow = getOrCreateView(
-      graph,
-      `${id}-group-overflow`,
-      'uint32',
-      1,
-      outputOverrides.status?.groupOverflow
+    // Caller status words may sit inside a larger scratch buffer: bind exactly the first word at
+    // the caller's offset, because group statistics status scalars are one row, and leave the
+    // spare words untouched.
+    const getFirstWord = (view: GraphDataView<'uint32'>): GraphDataView<'uint32'> =>
+      view.length === 1
+        ? view
+        : graph.createDataView(view.buffer, {
+            format: 'uint32',
+            length: 1,
+            byteOffset: view.byteOffset
+          });
+    const groupCount = getFirstWord(
+      getOrCreateView(graph, `${id}-group-count`, 'uint32', 1, scratch.groupCount)
+    );
+    const groupOverflow = getFirstWord(
+      getOrCreateView(
+        graph,
+        `${id}-group-overflow`,
+        'uint32',
+        1,
+        outputOverrides.status?.groupOverflow
+      )
     );
     groupLoss = groupOverflow;
-    const groupRequiredCount = getOrCreateView(
-      graph,
-      `${id}-group-required-count`,
-      'uint32',
-      1,
-      outputOverrides.status?.groupRequiredCount
+    const groupRequiredCount = getFirstWord(
+      getOrCreateView(
+        graph,
+        `${id}-group-required-count`,
+        'uint32',
+        1,
+        outputOverrides.status?.groupRequiredCount
+      )
     );
     builder.add(
       new GPUGroupStatistics({
@@ -736,7 +760,7 @@ function declareSpaceTimeHotSpotsRecipe<Parameters>(
         columns: [],
         output: {
           keys: groupKeys,
-          counts: groupCounts,
+          rowCount: groupCounts,
           status: {count: groupCount, overflow: groupOverflow, requiredCount: groupRequiredCount}
         }
       })

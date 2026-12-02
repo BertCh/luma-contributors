@@ -78,6 +78,6 @@ it('native time histogram classifies more than 256 intervals exactly on the GPU'
     await histogram.close(fence.signaled);
     fence.destroy();
     selected.destroy();
-    await session.destroy();
+    await session.destroy(Promise.resolve());
   }
 });

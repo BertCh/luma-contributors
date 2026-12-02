@@ -20,8 +20,7 @@ const VERTEX_CAPACITY = 3800;
 const UNIT = 'm (relative to localOrigin)';
 
 /**
- * Records GPUIsobandRings on the Dixie Fire window. The DEM file runs north to south, while the
- * contributor places row 0 at the southern edge, so rows are flipped before upload.
+ * Records GPUIsobandRings on the Dixie Fire window in native north-first DEM row order.
  */
 export async function run(device: Device): Promise<LensScenarioResult> {
   const [
@@ -38,11 +37,6 @@ export async function run(device: Device): Promise<LensScenarioResult> {
   const terrain = await loadDixieDem();
   const entry = getRasterOperatorEntries()['GPUIsobandRings'];
   const {grid} = terrain;
-  const southUp = new Float32Array(terrain.elevation.length);
-  for (let row = 0; row < grid.height; row++) {
-    const source = (grid.height - 1 - row) * grid.width;
-    southUp.set(terrain.elevation.subarray(source, source + grid.width), row * grid.width);
-  }
   const result = await runRasterLens({
     device,
     scenarioId: SCENARIO_ID,
@@ -122,7 +116,7 @@ export async function run(device: Device): Promise<LensScenarioResult> {
         format: 'float32x2',
         length: VERTEX_CAPACITY
       });
-      const dem = session.input('isobandRingsElevation', 'float32', southUp, {
+      const dem = session.input('isobandRingsElevation', 'float32', terrain.elevation, {
         role: 'input',
         keySpace: 'cells',
         geometry: {
@@ -131,10 +125,10 @@ export async function run(device: Device): Promise<LensScenarioResult> {
           coordinateModel: terrain.coordinateModel,
           cellSize: grid.affine[0],
           unit: UNIT,
-          origin: [0, 0],
-          rowDirection: 'north'
+          origin: [0, -grid.height * grid.affine[4]],
+          rowDirection: 'south'
         },
-        meaning: 'elevation (m), rows counted from the southern edge'
+        meaning: 'elevation (m), rows counted from the northern edge'
       });
       const breaks = session.input('isobandRingBreaks', 'float32', BREAKS, false);
       const {parameters} = await runExample(device, {

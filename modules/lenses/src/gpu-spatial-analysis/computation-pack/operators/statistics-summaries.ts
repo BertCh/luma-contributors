@@ -361,11 +361,11 @@ W_i^{\mathrm{cat}}&=\sum_{s\in C_i}w_s^{\mathrm{cat}},
     variables: {
       pointFeatureRows: 'category',
       values: 'count',
-      counts: 'count',
-      valueCounts: 'count',
-      sums: 'count',
-      means: 'rate',
-      standardDeviations: 'rate'
+      pointCount: 'count',
+      validCount: 'count',
+      sum: 'count',
+      mean: 'rate',
+      standardDeviation: 'rate'
     },
     stages: ['support', 'operator'],
     datumKinds: [{kind: 'zone', label: 'community area', indexSpace: '1d'}],
@@ -390,20 +390,20 @@ W_i^{\mathrm{cat}}&=\sum_{s\in C_i}w_s^{\mathrm{cat}},
       id: 'zonal-statistics',
       derivation: 'curated',
       tex: String.raw`\begin{aligned}
-\term{sums}{S_f}&=\sum_{i:\ \term{row}{z_i}=f,\ \term{valid}{v_i\ \text{finite}}}\term{values}{v_i},
-&\term{means}{\bar{v}_f}&=\frac{S_f}{\term{valueCounts}{N_f}}\\
-\term{standardDeviations}{s_f}&=\sqrt{\frac{\term{squaredDeviationSums}{\sum_i(v_i-\bar{v}_f)^2}}{N_f-1}}
+\term{sum}{S_f}&=\sum_{i:\ \term{row}{z_i}=f,\ \term{valid}{v_i\ \text{finite}}}\term{values}{v_i},
+&\term{mean}{\bar{v}_f}&=\frac{S_f}{\term{validCount}{N_f}}\\
+\term{standardDeviation}{s_f}&=\sqrt{\frac{\term{squaredDeviationSums}{\sum_i(v_i-\bar{v}_f)^2}}{N_f-1}}
 \end{aligned}`,
       ascii:
         'S_f = sum of v_i over points i with zone z_i = f and v_i finite; N_f = their count; mean_f = S_f / N_f (NaN when N_f = 0); s_f = sqrt(sum (v_i - mean_f)^2 / (N_f - 1)) (NaN when N_f < 2). Unweighted form. The deviation sum is a second pass about the mean. Points whose zone row is not below featureCount are unassigned and contribute to no zone.',
       symbols: [
-        {id: 'sums', role: 'output', binding: 'wgsl:sums'},
+        {id: 'sum', role: 'output', binding: 'wgsl:sums'},
         {id: 'row', role: 'input', binding: 'wgsl:row'},
         {id: 'valid', role: 'intermediate', binding: 'wgsl:valid'},
         {id: 'values', role: 'input', binding: 'wgsl:values'},
-        {id: 'means', role: 'output', binding: 'wgsl:means'},
-        {id: 'valueCounts', role: 'intermediate', binding: 'wgsl:valueCounts'},
-        {id: 'standardDeviations', role: 'output', binding: 'wgsl:standardDeviations'},
+        {id: 'mean', role: 'output', binding: 'wgsl:means'},
+        {id: 'validCount', role: 'intermediate', binding: 'wgsl:valueCounts'},
+        {id: 'standardDeviation', role: 'output', binding: 'wgsl:standardDeviations'},
         {id: 'squaredDeviationSums', role: 'intermediate', binding: 'wgsl:squaredDeviationSums'}
       ]
     }

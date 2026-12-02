@@ -619,6 +619,58 @@ it('rejects pycnophylactic mass/density and scalar status aliases at constructio
   ).toThrow(/must not overlap/);
 });
 
+it('keeps the validated pycnophylactic grid, iteration budget, and output bindings', () => {
+  const graph = new GPUCommandGraph(device);
+  recordWGSLKernelNodes(graph);
+  const props = createPycnophylacticProps(graph);
+  const grid = makeGPURasterMetadata({width: 2, height: 1});
+  const affine: [number, number, number, number, number, number] = [...grid.affine];
+  props.grid = {...grid, affine};
+  props.zones = createTransientView(graph, 'two-cell-zones', 'uint32', 2);
+  props.zoneCount = 1;
+  props.totals = createTransientView(graph, 'one-zone-total', 'float32', 1);
+  props.maximumIterations = 0;
+  const mass = createTransientView(graph, 'two-cell-mass', 'float32', 2);
+  const invalidCount = createTransientView(graph, 'original-invalid', 'uint32', 1);
+  const status = {invalidCount};
+  props.output = {mass, status};
+  const originalAffine = [...affine];
+  const contributor = new GPUPycnophylacticInterpolation(props);
+  props.maximumIterations = 1;
+  props.grid.width = 3;
+  affine[0] = 42;
+  props.output.mass = createTransientView(graph, 'replacement-mass', 'float32', 2);
+  status.invalidCount = createTransientView(graph, 'replacement-invalid', 'uint32', 1);
+
+  const nodes = contributor.getCommandNodes(graph);
+  expect(nodes.some(node => node.id.includes('-iteration-'))).toBe(false);
+  expect(contributor.props.grid.affine).toEqual(originalAffine);
+  const initialize = getWGSLKernelNodeRecord(graph, `${contributor.id}-initialize`);
+  expect(initialize?.invocationCount).toBe(2);
+  expect(initialize?.bindings.find(binding => binding.name === 'destination')?.view).toBe(mass);
+  const invalid = getWGSLKernelNodeRecord(graph, `${contributor.id}-invalid-count`);
+  expect(invalid?.bindings.find(binding => binding.name === 'invalidCount')?.view).toBe(
+    invalidCount
+  );
+});
+
+it('rejects unsupported writable pycnophylactic status before discarding it', () => {
+  const graph = new GPUCommandGraph(device);
+  const props = createPycnophylacticProps(graph);
+  const invalidCount = createTransientView(graph, 'invalid', 'uint32', 1);
+  const complete = createTransientView(graph, 'unsupported-complete', 'uint32', 1);
+  class Status {
+    invalidCount = invalidCount;
+    get complete() {
+      return complete;
+    }
+  }
+  props.output.status = new Status();
+  expect(() => new GPUPycnophylacticInterpolation(props)).toThrow(
+    /pycnophylactic output.status.complete is unsupported/
+  );
+});
+
 it('accepts packed pycnophylactic mass/status outputs used in separate passes', () => {
   const graph = new GPUCommandGraph(device);
   const props = createPycnophylacticProps(graph);

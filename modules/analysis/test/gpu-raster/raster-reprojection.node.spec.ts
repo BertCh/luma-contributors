@@ -129,7 +129,12 @@ it.each([
   };
   try {
     expect(create('ignore').props.noDataPolicy).toBe('ignore');
-    expect(() => create('typo')).toThrow(/noDataPolicy.*propagate.*strict.*ignore.*typo/);
+    expect(create('propagate').props.noDataPolicy).toBe('propagate');
+    for (const invalidPolicy of ['strict', 'typo']) {
+      expect(() => create(invalidPolicy)).toThrow(
+        `reprojection noDataPolicy must be propagate, ignore (got ${invalidPolicy})`
+      );
+    }
   } finally {
     graph.device.destroy();
   }
@@ -175,7 +180,7 @@ it('EARLIER affine packing retains every byte after a nonrepresentable origin up
   }
 });
 
-it('NAM-05 rejects unknown warp/rank options at construction and keeps strict semantics', () => {
+it('F8 rejects unsupported warp and rank options at construction', () => {
   const {graph, props} = createCase(2, 1);
   try {
     for (const tiled of [false, true]) {
@@ -188,11 +193,12 @@ it('NAM-05 rejects unknown warp/rank options at construction and keeps strict se
             })
           : new GPURasterReprojection({...props, ...overrides});
       expect(() => create({method: 'near'})).toThrow(/method.*nearest.*bilinear.*near/);
-      expect(() => create({noDataPolicy: 'ignore'})).toThrow(
-        /noDataPolicy.*propagate.*strict.*renormalize/
-      );
-      expect(() => create({noDataPolicy: 'propagate'})).not.toThrow();
-      expect(() => create({noDataPolicy: 'strict'})).not.toThrow();
+      for (const noDataPolicy of ['ignore', 'strict']) {
+        expect(() => create({noDataPolicy})).toThrow(
+          `reprojection noDataPolicy must be propagate, renormalize (got ${noDataPolicy})`
+        );
+      }
+      expect(create({noDataPolicy: 'propagate'}).props.noDataPolicy).toBe('propagate');
     }
     expect(
       () =>
@@ -211,7 +217,7 @@ it('NAM-05 rejects unknown warp/rank options at construction and keeps strict se
           radius: 1,
           noDataPolicy: 'renormalize' as 'ignore'
         })
-    ).toThrow(/noDataPolicy.*propagate.*strict.*ignore/);
+    ).toThrow(/noDataPolicy.*propagate.*ignore.*renormalize/);
   } finally {
     graph.device.destroy();
   }
@@ -389,6 +395,7 @@ it.each([1, 51, 1025])('removes full-destination scratch at %i cells (LUM-26)', 
     for (const {source} of kernels.getConfigurations('reprojection-sample'))
       expect(getStorageBindingCount(source)).toBe(6);
     expect(sampler).not.toContain('@binding(auto)');
+    graph.add(nodes);
     expect(() => contributor.getCommandNodes(graph)).toThrow(/^reprojection .*once/);
   } finally {
     contributor.destroy();

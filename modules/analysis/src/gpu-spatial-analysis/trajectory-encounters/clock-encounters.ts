@@ -7,6 +7,19 @@ import {
   type GPUCommandGraph,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
+import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {
+  validateGraphOutputsDisjointFromInputs,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {addPreparedRecipe, scheduleRecipeStage} from '../recipes/prepared-recipe';
+import {getTrajectoryBindingViews} from '../trajectory-analysis/trajectory-binding-validation';
+import {snapshotTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
 import {GPUTrajectoryResample} from '../trajectory-interpolation/gpu-trajectory-resample';
 import {createClockBucketTimesNode} from './encounter-kernels';
 import {
@@ -20,8 +33,8 @@ import type {GPUTrajectoryGeometryFields} from '../../analysis-core/contracts/in
  * Properties for {@link addClockEncounters}.
  *
  * The encounter options (`distance`, `cellSize`, `bounds`, `hitCapacity`, `output`) are those of
- * {@link GPUTrajectoryEncountersProps}; `samples`, `trackCount`, `bucketCount` and `mask`
- * are derived. Per-frame (no recompile): every input buffer, `clock` (start and step) and
+ * {@link GPUTrajectoryEncountersProps}. The recipe manages `samples`, `trackCount` and `mask`.
+ * Per-frame (no recompile): every input buffer, `clock` (start and step) and
  * `distance`. Compile-time: view lengths, `bucketCount`, `cellSize`, `bounds`, `hitCapacity`, the
  * output capacity, and the time format.
  */
@@ -97,6 +110,13 @@ export function addClockEncounters<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: AddClockEncountersProps
 ): ClockEncounters {
+  return addPreparedRecipe(graph, props, declareClockEncounters);
+}
+
+function declareClockEncounters<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: AddClockEncountersProps
+): ClockEncounters {
   const id = props.id ?? 'clock-encounters';
   const {
     positions,
@@ -104,27 +124,78 @@ export function addClockEncounters<Parameters>(
     trackOffsets,
     clock,
     maximumGap,
-    temporalContext,
+    spatialContext: declaredSpatialContext,
+    temporalContext: declaredTemporalContext,
     bucketCount,
     output,
-    ...encounterProps
+    distance,
+    cellSize,
+    hitCapacity,
+    bounds
   } = props;
-  const trackCount = trackOffsets.length - 1;
-  if (trackCount < 1) {
-    throw new Error(`${id} trackOffsets must contain at least two rows`);
+  const spatialContext =
+    declaredSpatialContext && snapshotConstructionSpatialContext(declaredSpatialContext);
+  const temporalContext = snapshotTrajectoryTemporalContext(declaredTemporalContext);
+  const {
+    samples: outputSamples,
+    bucketTimes: outputBucketTimes,
+    pairs: outputPairs,
+    status: outputStatus
+  } = output;
+  const pairs = {
+    ...captureConstructionFields(outputPairs, [
+      'ids',
+      'partners',
+      'firstBuckets',
+      'minimumDistances',
+      'bucketCounts',
+      'firstTimes'
+    ]),
+    status: captureWritableStatusFields(
+      id,
+      outputPairs.status,
+      ['count', 'overflow', 'candidateOverflow', 'requiredCount'],
+      'output.pairs.status'
+    )
+  };
+  const status = captureWritableStatusFields(id, outputStatus ?? {}, ['candidateOverflow']);
+  const destinations = getTrajectoryBindingViews({
+    output: {samples: outputSamples, bucketTimes: outputBucketTimes, pairs, status}
+  });
+  const inputs = {positions, timestamps, trackOffsets, clock, maximumGap, distance};
+  // Inputs can share storage with each other. Only compare an input to the recipe's destinations.
+  validateDisjointWritableViews(id, destinations, {separateDispatches: true});
+  for (const [name, view] of Object.entries(inputs)) {
+    if (view) {
+      validateDisjointWritableViews(
+        id,
+        {...destinations, [name]: view},
+        {separateDispatches: true}
+      );
+    }
   }
+
+  if (outputBucketTimes) {
+    validateDisjointWritableViews(id, {clock, 'output.bucketTimes': outputBucketTimes});
+    // The bucket-time dispatch binds clock read-only and bucketTimes writable: WebGPU rejects
+    // one physical buffer in both usages even at disjoint byte ranges.
+    validateGraphOutputsDisjointFromInputs(id, {'output.bucketTimes': outputBucketTimes}, {clock});
+  }
+
+  const trackCount = trackOffsets.length - 1;
+  validateRequirement(id, trackCount >= 1, 'trackOffsets must contain at least two rows');
   const sampleCount = trackCount * bucketCount;
   const samples =
-    output.samples ??
+    outputSamples ??
     createTransientView(graph, `${id}-samples`, 'float32x2', Math.max(sampleCount, 1));
-  const needsBucketTimes = Boolean(output.bucketTimes || output.pairs.firstTimes);
+  const needsBucketTimes = Boolean(outputBucketTimes || pairs.firstTimes);
   const bucketTimes = needsBucketTimes
-    ? (output.bucketTimes ??
+    ? (outputBucketTimes ??
       createTransientView(graph, `${id}-bucket-times`, 'float32', Math.max(bucketCount, 1)))
     : undefined;
   const resample = new GPUTrajectoryResample({
     id: `${id}-resample`,
-    spatialContext: props.spatialContext,
+    spatialContext,
     positions,
     timestamps,
     trackOffsets,
@@ -136,26 +207,32 @@ export function addClockEncounters<Parameters>(
     output: {samples}
   });
   const encounters = new GPUTrajectoryEncounters({
-    ...encounterProps,
     id: `${id}-encounters`,
+    spatialContext,
+    distance,
+    cellSize,
+    bounds: [...bounds],
+    hitCapacity,
     samples,
     trackCount,
     bucketCount,
     bucketTimes,
-    output: {pairs: output.pairs, status: output.status}
+    output: {pairs, status}
   });
-  graph.add(resample);
-  if (bucketTimes) {
-    graph.add(
-      createClockBucketTimesNode<Parameters>(graph, {
-        id: `${id}-bucket-times`,
-        isWordMode: timestamps.format === 'uint32x2',
-        bucketCount,
-        clock,
-        bucketTimes
-      })
-    );
-  }
-  graph.add(encounters);
+  scheduleRecipeStage(graph, () => {
+    graph.add(resample);
+    if (bucketTimes) {
+      graph.add(
+        createClockBucketTimesNode<Parameters>(graph, {
+          id: `${id}-bucket-times`,
+          isWordMode: timestamps.format === 'uint32x2',
+          bucketCount,
+          clock,
+          bucketTimes
+        })
+      );
+    }
+    graph.add(encounters);
+  });
   return {resample, encounters, samples, bucketTimes};
 }

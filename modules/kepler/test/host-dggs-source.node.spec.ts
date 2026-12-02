@@ -40,7 +40,8 @@ test('S2 IDs decode exactly from tokens and Uint64 and reject invalid markers', 
 });
 
 test('A5 footprints decode Uint64 cells without number rounding', () => {
-  const cell = lonLatToCell([-122.4, 37.8], 10);
+  const coordinates = [-122.4, 37.8] as Parameters<typeof lonLatToCell>[0];
+  const cell = lonLatToCell(coordinates, 10);
   expect(cell > 2n ** 53n).toBe(true);
   const fromBigint = decodeA5Footprint(cell) as Float64Array;
   const fromHex = decodeA5Footprint(u64ToHex(cell)) as Float64Array;
@@ -84,9 +85,9 @@ test('Uint64 cell columns keep exact identities and numbers are rejected', () =>
 });
 
 test('S2 footprints contain the library cell center for every face and mixed levels', async () => {
-  const {S2} = (await import('s2-geometry')) as unknown as {
-    S2: {idToLatLng(id: string): {lat: number; lng: number}};
-  };
+  type S2Oracle = {idToLatLng(id: string): {lat: number; lng: number}};
+  // @ts-expect-error The pinned CommonJS oracle does not ship type declarations.
+  const {S2}: {S2: S2Oracle} = await import('s2-geometry');
   const identifiers = [0n, 1n, 2n, 3n, 4n, 5n].flatMap(face =>
     [
       [3n, 37n],

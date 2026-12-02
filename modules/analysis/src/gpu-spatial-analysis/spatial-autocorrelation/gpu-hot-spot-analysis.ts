@@ -43,7 +43,6 @@ import {
   validateSpatialAutocorrelationBindings
 } from './spatial-autocorrelation-kernels';
 import {
-  getGPUSpatialWeightsChunkDispatches,
   getGPUSpatialWeightsOrChunksViews,
   isGPUSpatialWeightsRowStandardized,
   resolveGPUIslandPolicy,
@@ -73,6 +72,7 @@ import {
   validateSpatialAutocorrelationStatus,
   type GPUSpatialAutocorrelationStatusPort
 } from './spatial-autocorrelation-status';
+import {getGPUSpatialWeightsChunkDispatches} from '../spatial-weights/gpu-chunked-spatial-weights';
 
 const OPERATION = 'GPUHotSpotAnalysis';
 
@@ -257,8 +257,9 @@ export class GPUHotSpotAnalysis implements GPUCommandNodeProducer {
   private readonly selfWeightValues?: Float32Array;
 
   constructor(props: GPUHotSpotAnalysisProps) {
-    props = snapshotSpatialAutocorrelationProps(props);
-    this.id = props.id ?? 'hot-spot-analysis';
+    const defaultId = 'hot-spot-analysis';
+    props = snapshotSpatialAutocorrelationProps(props, {kind: 'analytic', defaultId});
+    this.id = props.id ?? defaultId;
     this.props = props;
     const id = this.id;
     this.islands = resolveGPUIslandPolicy(id, props.islands);

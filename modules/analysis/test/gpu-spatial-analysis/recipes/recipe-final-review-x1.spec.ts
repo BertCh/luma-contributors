@@ -346,7 +346,7 @@ it('X2 X5 X6 executes four offset demand rows in one band without overwriting ro
       demand: fixture.input('demand', new Float32Array([1, 0, 2, 0, 3, 0, 4, 0]), 'float32x2', 4),
       costBreaks: fixture.input('breaks', new Float32Array([10]), 'float32', 1),
       maximumIterations: 4,
-      output: {demandTimes, demandBands, bands: {counts: counts.view, keys: keys.view}}
+      output: {demandTimes, demandBands, bands: {rowCount: counts.view, keys: keys.view}}
     };
     expect(() =>
       addDriveTimeCatchmentRecipe(fixture.graph, {

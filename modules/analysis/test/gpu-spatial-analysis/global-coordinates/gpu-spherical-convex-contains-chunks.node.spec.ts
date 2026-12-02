@@ -20,6 +20,7 @@ import {
   getGPUCommandNodePipelineKeys,
   getParsedKernelSources
 } from '../../utils/gpu-contributor-test-utils';
+import {executeSpatialAuditKernel} from '../spatial-validation/spatial-design-audit.test-utils';
 import {expectValidQueryShaderLiterals} from '../linear-referencing/gpu-linear-referencing-chunks.test-utils';
 import {WGSL_RESERVED_WORDS} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 
@@ -139,4 +140,63 @@ it('keeps one source and pipeline as query counts and uneven unaligned chunk cou
     }
   }
   expect(pipelines.size).toBe(1);
+});
+
+it('keeps the validated chunk descriptors and complement after caller mutation', () => {
+  const graph = new GPUCommandGraph(device);
+  const props = {...createProps(graph, [1, 2]), complement: false};
+  const {positions, offsets, queries, polygonIndices} = props;
+  const {contains, status} = props.output;
+  const contributor = new GPUSphericalConvexContains(props);
+  const replacement = createProps(new GPUCommandGraph(device), [3]);
+  props.complement = true;
+  props.positions = replacement.positions;
+  props.queries = replacement.queries;
+  props.polygonIndices = replacement.polygonIndices;
+  props.output.contains = replacement.output.contains;
+  props.output.status = replacement.output.status;
+
+  expect(contributor.props.queries).toBe(queries);
+  expect(contributor.props.output.contains).toBe(contains);
+  const nodes = contributor.getCommandNodes(graph).filter(node => node.type === 'compute');
+  const kernels = getGPUCommandNodeKernelSources(nodes);
+  expect(nodes).toHaveLength(2);
+  const coordinate = 1 / Math.sqrt(3);
+  for (const [chunkIndex, query] of queries.data.entries()) {
+    expect(
+      nodes[chunkIndex].resources?.map(resource =>
+        'buffer' in resource ? resource.buffer : undefined
+      )
+    ).toEqual([
+      positions,
+      offsets,
+      query,
+      polygonIndices.data[chunkIndex],
+      contains.data[chunkIndex],
+      status.data[chunkIndex],
+      expect.anything()
+    ]);
+    // Pass exactly the aligned binding range to the interpreter: arrayLength
+    // uses the array's backing byte length when it evaluates the shader.
+    const queryPrefix = query.byteOffset / 4;
+    const containsPrefix = contains.data[chunkIndex].byteOffset / 4;
+    const statusPrefix = status.data[chunkIndex].byteOffset / 4;
+    const queryValues = new Float32Array(queryPrefix + 3 * query.length);
+    queryValues.fill(coordinate, queryPrefix);
+    const containsValues = new Uint32Array(containsPrefix + query.length).fill(99);
+    const statusValues = new Uint32Array(statusPrefix + query.length).fill(99);
+    executeSpatialAuditKernel(kernels[chunkIndex], {
+      positions: Float32Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1),
+      offsets: Uint32Array.of(0, 3),
+      queries: queryValues,
+      polygonIndices: new Uint32Array(
+        polygonIndices.data[chunkIndex].byteOffset / 4 + query.length
+      ),
+      contains: containsValues,
+      status: statusValues,
+      chunkParameters: Uint32Array.of(0, query.length, queries.length)
+    });
+    expect([...containsValues.subarray(containsPrefix)]).toEqual(Array(query.length).fill(1));
+    expect([...statusValues.subarray(statusPrefix)]).toEqual(Array(query.length).fill(0));
+  }
 });

@@ -182,8 +182,18 @@ for (const [searchConverged, sigmaTruncated, deltaTruncated, unordered] of [
             id: 'status',
             state: {...state, control},
             batchStatus,
-            sigmaPhase: {maxRounds: 1, stampBase: 0, controlWordOffset: 0, dispatchSlotOffset: 0},
-            deltaPhase: {maxRounds: 1, stampBase: 1, controlWordOffset: 16, dispatchSlotOffset: 0}
+            sigmaPhase: {
+              maximumIterations: 1,
+              stampBase: 0,
+              controlWordOffset: 0,
+              dispatchSlotOffset: 0
+            },
+            deltaPhase: {
+              maximumIterations: 1,
+              stampBase: 1,
+              controlWordOffset: 16,
+              dispatchSlotOffset: 0
+            }
           })
         ];
       }

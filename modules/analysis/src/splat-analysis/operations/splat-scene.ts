@@ -45,6 +45,8 @@ export type GPUSplatScene = {
    * unusable evidence prevents a decision and disclose that loss in the producing stage.
    * Compact scene producers rewrite all capacity rows of this mask on every submission,
    * with one on the live prefix `[0, status.count)` and zero in the tail.
+   * Downstream scene statistics describe the retained rows that meet the consumer's eligibility
+   * rules. Each eligible representative occupies one row in that population.
    */
   mask?: GraphDataView<'uint32'>;
 };

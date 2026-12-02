@@ -181,9 +181,9 @@ it('CMP-12 declares a dictionary-aligned stop cube with explicit units and loss'
         finishRows: view('uint32', 3),
         status: {count: view('uint32', 1), candidateOverflow}
       },
-      output: {counts}
+      output: {validCount: counts}
     });
-    expect(result.outputs.counts).toBe(counts);
+    expect(result.outputs.validCount).toBe(counts);
     expect(result.status.stages[0].status.candidateOverflow).toBe(candidateOverflow);
   } finally {
     device.destroy();

@@ -129,8 +129,8 @@ def makeZonal(name, features, positions, values, weights, boundaryRule, metadata
             if len(group) > 1 and group.weight.sum() > 0 and numpy.count_nonzero(group.weight) > 1:
                 variances[feature] = numpy.cov(group.value, aweights=group.weight, ddof=1)
     areas = shapely.area(geometries)
-    expected = dict(counts=counts, valueCounts=valueCounts, sums=sums, means=means, minima=minima, maxima=maxima, variances=variances, standardDeviations=numpy.sqrt(variances), featureAreas=areas, densities=counts / areas, pointFeatureRows=membership, overflow=[0], uncertainCount=[0])
-    if weights is not None: expected.update(weightSums=weightSums, weightedDensities=weightSums / areas)
+    expected = dict(pointCount=counts, validCount=valueCounts, sum=sums, mean=means, minimum=minima, maximum=maxima, variance=variances, standardDeviation=numpy.sqrt(variances), featureAreas=areas, densities=counts / areas, pointFeatureRows=membership, overflow=[0], uncertainCount=[0])
+    if weights is not None: expected.update(weightSum=weightSums, weightedDensities=weightSums / areas)
     finite = (counts > 0) & numpy.isfinite(means)
     expected['extent'] = [means[finite].min(), means[finite].max()] if finite.any() else [0, 0]
     return dict(name=name, reference='shapely.STRtree.query; pandas.DataFrame.groupby; numpy.cov', n=len(positions), featureCount=featureCount, features=features, positions=positions.ravel(), values=values, weights=[] if weights is None else weights, boundaryRule=boundaryRule, expected=expected, provenance=metadata, inputFloat32Sha256=hashlib.sha256(positions.astype('<f4').tobytes()+values.astype('<f4').tobytes()).hexdigest())

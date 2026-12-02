@@ -50,7 +50,7 @@ export default defineOperationRun({
         maximumComponentIterations: 32,
         output: {
           values: repaired.view,
-          outputValidity: outputValidity.view,
+          validity: outputValidity.view,
           statistics: statistics.view
         }
       })

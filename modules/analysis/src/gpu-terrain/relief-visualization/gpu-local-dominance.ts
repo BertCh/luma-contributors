@@ -188,7 +188,7 @@ export type GPULocalDominanceOutput = TerrainAtLeastOne<{
   /** Optional local dominance per pixel, NaN where the center is invalid. */
   dominance?: GraphDataView<'float32'>;
   /** Optional per-pixel 1 where the center elevation is valid, else 0. */
-  outputValidity?: GraphDataView<'uint32'>;
+  validity?: GraphDataView<'uint32'>;
 }>;
 
 /**
@@ -249,7 +249,7 @@ export class GPULocalDominance implements GPUCommandNodeProducer, GPURasterHaloS
     const pixelCount = validateRasterGrid(id, props.grid);
     this.shifts = getGPULocalDominanceShifts(props);
     this.requiredHalo = props.maximumRadius ?? 20;
-    if (!output.dominance && !output.outputValidity) {
+    if (!output.dominance && !output.validity) {
       throw new Error(`${id} requires at least one output`);
     }
     validateTerrainIlluminationView(
@@ -259,17 +259,11 @@ export class GPULocalDominance implements GPUCommandNodeProducer, GPURasterHaloS
       'float32',
       pixelCount
     );
-    validateTerrainIlluminationView(
-      id,
-      'output.outputValidity',
-      output.outputValidity,
-      'uint32',
-      pixelCount
-    );
+    validateTerrainIlluminationView(id, 'output.validity', output.validity, 'uint32', pixelCount);
     validateRasterParameters(id, props.parameters, GPU_LOCAL_DOMINANCE_PARAMETER_LENGTH);
     validateRasterBuffersDistinct(
       id,
-      [output.dominance, output.outputValidity],
+      [output.dominance, output.validity],
       [...getRasterBandViews(props.elevation), props.parameters]
     );
   }
@@ -288,7 +282,7 @@ export class GPULocalDominance implements GPUCommandNodeProducer, GPURasterHaloS
     validateGraphViewsBelongToGraph(id, graph, [
       props.parameters,
       output.dominance,
-      output.outputValidity
+      output.validity
     ]);
     const pixelCount = width * height;
     const source = getRasterBufferBandNodes(graph, id, props.elevation, props.grid, true);
@@ -315,12 +309,12 @@ export class GPULocalDominance implements GPUCommandNodeProducer, GPURasterHaloS
         id: `${id}-sample`,
         operation: 'GPULocalDominance',
         variant: 'sample',
-        bindings: output.outputValidity
+        bindings: output.validity
           ? [
               ...bindings,
               {
                 name: 'validityValues',
-                view: output.outputValidity,
+                view: output.validity,
                 type: 'u32',
                 access: 'read_write'
               }
@@ -357,7 +351,7 @@ const FACTORS = array<f32, ${shifts.count}>(${factors});`,
     value = sum / (observerHeight * NORMALIZATION);
   }
   dominance[dominanceOffset + index] = value;
-  ${output.outputValidity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
+  ${output.validity ? 'validityValues[validityValuesOffset + index] = select(0u, 1u, isValid);' : ''}`
       })
     ];
   }

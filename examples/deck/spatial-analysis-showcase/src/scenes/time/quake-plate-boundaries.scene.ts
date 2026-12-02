@@ -613,7 +613,7 @@ statisticsGraph.add(new GPUGroupStatistics({
   keys: keyDistance, mask: maskMagnitude, keyCount: 64, variance: '${state.variance}',
   probabilities,                                // [${state.lowerFraction}, 0.5, ${state.upperFraction}]
   columns: [{values: depth, statistics: ['mean', 'standardDeviation', 'percentiles'], output}],
-  output: {keys, counts, status: {count, overflow}}
+  output: {keys, rowCount: counts, status: {count, overflow}}
 }));
 // Use the count-only passes when neither padded dispatch exceeds the event count.
 // Otherwise the scene uses GPUGroupStatistics with no value columns.

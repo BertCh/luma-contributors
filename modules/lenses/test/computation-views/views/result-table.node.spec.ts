@@ -28,6 +28,20 @@ function render(record: ReturnType<typeof makeY2Record>, options = {}) {
   return {context, model, tree};
 }
 
+function readKrigingRecord() {
+  return fromRecordedLensFile(
+    JSON.parse(
+      readFileSync(
+        new URL(
+          '../../../../../docs/lens-records/gpu-spatial-analysis.kriging.json',
+          import.meta.url
+        ),
+        'utf8'
+      )
+    )
+  );
+}
+
 describe('result table row domains', () => {
   test.each([
     {
@@ -109,6 +123,11 @@ describe('result table row domains', () => {
     }
   });
   test('committed kriging twins retain rainfall and separate row domains', () => {
+    const runColumns = readKrigingRecord()
+      .record.captures!.snapshots.filter(capture => capture.keySpace === 'run')
+      .map(capture => capture.name);
+    expect(runColumns).toHaveLength(2);
+    expect(runColumns[0]).toBe('invalidCount');
     const twinsDirectory = new URL('../../../../../docs/lens-records/twins/', import.meta.url);
     for (const suffix of ['~result.json', '~result~thumbnail.json']) {
       const twin = JSON.parse(
@@ -129,7 +148,7 @@ describe('result table row domains', () => {
           tables.map(table =>
             [...table[2].matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)].map(header => header[1])
           )
-        ).toEqual([['precipitation'], ['variance'], ['invalidCount', 'uncertainCount']]);
+        ).toEqual([['precipitation'], ['variance'], runColumns]);
         const diagnostics = tables[2][2].match(/<tbody>([\s\S]*?)<\/tbody>/)![1];
         expect([...diagnostics.matchAll(/<tr\b/g)]).toHaveLength(1);
       }
@@ -172,12 +191,12 @@ describe('result table row domains', () => {
       makeY2Capture('precipitation', [56.6, 78], {role: 'input', keySpace: 'station'}),
       makeY2Capture('variance', [13500, 13000, 12300], {role: 'output', keySpace: 'cell'}),
       makeY2Capture('invalidCount', [18], {role: 'output', keySpace: 'run'}),
-      makeY2Capture('uncertainCount', [0], {role: 'output', keySpace: 'run'})
+      makeY2Capture('unresolvedCount', [0], {role: 'output', keySpace: 'run'})
     ]);
     const tables = findViewNodes(render(record).tree, node => node.tag === 'table');
     expect(
       tables.map(table => findViewNodes(table, node => node.tag === 'th').map(getViewNodeText))
-    ).toEqual([['precipitation'], ['variance'], ['invalidCount', 'uncertainCount']]);
+    ).toEqual([['precipitation'], ['variance'], ['invalidCount', 'unresolvedCount']]);
     expect(findViewNodes(tables[2], node => node.tag === 'tbody')[0].children).toHaveLength(1);
     const thumbnail = render(record, {size: 'thumbnail'});
     const cells = findViewNodes(thumbnail.tree, node => node.tag === 'rect');
@@ -217,17 +236,7 @@ describe('result table row domains', () => {
   });
 
   test('selects the committed kriging rainfall capture ahead of trailing diagnostics', () => {
-    const recorded = fromRecordedLensFile(
-      JSON.parse(
-        readFileSync(
-          new URL(
-            '../../../../../docs/lens-records/gpu-spatial-analysis.kriging.json',
-            import.meta.url
-          ),
-          'utf8'
-        )
-      )
-    );
+    const recorded = readKrigingRecord();
     const rainfall = recorded.record.captures!.snapshots.find(
       capture => capture.name === 'rainfall'
     )!;
@@ -237,7 +246,13 @@ describe('result table row domains', () => {
     const tables = findViewNodes(tree, node => node.tag === 'table');
     expect(
       tables.map(table => findViewNodes(table, node => node.tag === 'th').map(getViewNodeText))
-    ).toEqual([['precipitation'], ['variance'], ['invalidCount', 'uncertainCount']]);
+    ).toEqual([
+      ['precipitation'],
+      ['variance'],
+      recorded.record
+        .captures!.snapshots.filter(capture => capture.keySpace === 'run')
+        .map(capture => capture.name)
+    ]);
     const presentation = getLensScenario(recorded.scenarioId)!.presentation!;
     expect(presentation.primaryOutputCaptureId).toBe(rainfall.id);
     for (const size of ['full', 'thumbnail'] as const) {

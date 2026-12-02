@@ -358,7 +358,8 @@ for (const overflow of [undefined, 0, 1])
       expect(readback.summary[4]).toBeNaN();
       expect(readback.summary[5]).toBeNaN();
       const model = getGPUSpatialPanelErrorMaximumLikelihoodModelResult(readback, {
-        entityCount: data.weights.offsets.length - 1
+        entityCount: data.weights.offsets.length - 1,
+        effects: 'unit'
       });
       // Independent NumPy full-matrix ML on the same float32 inputs (N=6, T=8):
       // demean each entity; A=I-lambda*(I_T kron W); GLS beta=(AX)'(Ay)/(AX)'(AX).

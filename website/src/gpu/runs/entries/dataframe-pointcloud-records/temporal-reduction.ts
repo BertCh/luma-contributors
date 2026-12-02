@@ -60,9 +60,9 @@ export default defineOperationRun<Inputs, Outputs>({
         bucketCount: BUCKET_COUNT,
         parameters: parameterBuffer.view,
         output: {
-          counts: counts.view,
-          minimums: builder.allocate('minimums', 'float32', slotCount).view,
-          maximums: builder.allocate('maximums', 'float32', slotCount).view,
+          validCount: counts.view,
+          minimum: builder.allocate('minimums', 'float32', slotCount).view,
+          maximum: builder.allocate('maximums', 'float32', slotCount).view,
           first: builder.allocate('first', 'float32', slotCount).view,
           last: builder.allocate('last', 'float32', slotCount).view,
           occupiedSlots: {

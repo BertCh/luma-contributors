@@ -320,9 +320,9 @@ export function addMatrixFootprint(
 
 /**
  * (x0, y0, x1, y1) segments joining consecutive rows of a float32x2 buffer inside each track of
- * `trackLength` rows. The slot that would join two tracks, or a row with `isShown` false, is
- * parked far outside the view. `flags` (optional, uint32 per row) keeps a segment only where the
- * flag of its second row is one of `flagValues`.
+ * `trackLength` rows. The slot that would join two tracks is parked far outside the view.
+ * An optional `segmentMask` stores one uint32 per row and keeps each segment whose ending row
+ * has a nonzero mask value.
  */
 export function addConsecutiveSegments(
   builder: RunBuilder,
@@ -330,20 +330,23 @@ export function addConsecutiveSegments(
     id: string;
     positions: RunBuffer<'float32x2'>;
     trackLength: number;
-    flags?: RunBuffer<'uint32'>;
-    flagValues?: readonly number[];
+    segmentMask?: RunBuffer<'uint32'>;
   }
 ): RunBuffer<'float32x4'> {
   const count = options.positions.length;
   const segments = builder.allocate(`${options.id}-legs`, 'float32x4', count);
-  const keep = options.flags
-    ? options.flagValues?.map(value => `flags[flagsOffset + index] == ${value}u`).join(' || ') ||
-      'flags[flagsOffset + index] != 0u'
-    : 'true';
+  const keep = options.segmentMask ? 'segmentMask[segmentMaskOffset + index] != 0u' : 'true';
   const bindings = [
     {name: 'points', view: options.positions.view, type: 'f32' as const, access: 'read' as const},
-    ...(options.flags
-      ? [{name: 'flags', view: options.flags.view, type: 'u32' as const, access: 'read' as const}]
+    ...(options.segmentMask
+      ? [
+          {
+            name: 'segmentMask',
+            view: options.segmentMask.view,
+            type: 'u32' as const,
+            access: 'read' as const
+          }
+        ]
       : []),
     {name: 'segments', view: segments.view, type: 'f32' as const, access: 'read_write' as const}
   ];

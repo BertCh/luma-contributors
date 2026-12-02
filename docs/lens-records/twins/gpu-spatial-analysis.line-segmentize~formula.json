@@ -13,7 +13,7 @@
     "value": "4/4"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>s3.line-segmentize</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{pieces}{n}=\\begin{cases}\\min(\\term{cap}{N},\\max(1,\\lceil\\term{length}{L}/\\term{limit}{h}\\rceil))&amp;\\term{limit}{h}&gt;0,\\term{length}{L}&gt;0\\\\1&amp;\\text{otherwise}\\end{cases}</pre><p class=\"lens-ascii\">Per source segment: n = min(N, max(1, ceil(L / h))) for h &gt; 0 and L &gt; 0; otherwise n = 1. L is Euclidean length or sphere-radius times the central angle. Emit equally spaced linear or great-circle interpolants; preserve input endpoints (implicit closure for rings).</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-value=\"pieces\">Subdivision count before layout scans · output · counts</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-value=\"cap\">maximumPieceCount · parameter · MAXIMUM_PIECES</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-value=\"length\">Segment length in the selected metric · input · segmentLength</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-value=\"limit\">maximumSegmentLength · parameter · maximumLength</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>s3.line-segmentize</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{pieces}{n}=\\begin{cases}\\min(\\term{cap}{N},\\max(1,\\lceil\\term{length}{L}/\\term{limit}{h}\\rceil))&amp;\\term{limit}{h}&gt;0,\\term{length}{L}&gt;0\\\\1&amp;\\text{otherwise}\\end{cases}</pre><p class=\"lens-ascii\">Per source segment: n = min(N, max(1, ceil(L / h))) for h &gt; 0 and L &gt; 0; otherwise n = 1. L is Euclidean length or sphere-radius times the central angle. Emit equally spaced linear or great-circle interpolants; preserve input endpoints (implicit closure for rings).</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-value=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-symbol-id=\"pieces\">Subdivision count before layout scans · output · counts</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-value=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-symbol-id=\"cap\">maximumPieceCount · parameter · MAXIMUM_PIECES</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-value=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-symbol-id=\"length\">Segment length in the selected metric · input · segmentLength</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-value=\"gpu-spatial-analysis-line-segmentize-compiled:line-segmentize-count\" data-symbol-id=\"limit\">maximumSegmentLength · parameter · maximumLength</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -82,12 +82,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:26.372Z",
-    "runId": "run-6d1b55a0",
+    "date": "2026-12-02T09:40:16.605Z",
+    "runId": "run-66e56040",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-6d1b55a0",
+    "runId": "run-66e56040",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

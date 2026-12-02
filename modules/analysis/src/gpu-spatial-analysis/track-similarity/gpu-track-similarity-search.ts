@@ -31,7 +31,12 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {createStableLexicographicIndexSortNodes} from '../../analysis-core/kernels/stable-lexicographic-index-sort';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
-import {GPUTrackSimilarity} from './gpu-track-similarity';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureTrackSimilarityGapPoint,
+  GPUTrackSimilarity,
+  validateTrackSimilarityMetricOptions
+} from './gpu-track-similarity';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   getTrackSimilarityGreatCircleBoundDeclarations,
@@ -47,7 +52,6 @@ import {
   validateGraphViewsBelongToGraph,
   validateGraphOutputsDisjointFromInputs,
   validateCapacity,
-  validateFiniteNumber,
   validateRequirement,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -137,30 +141,62 @@ export type GPUTrackSimilaritySearchProps = {
  */
 export class GPUTrackSimilaritySearch implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUTrackSimilaritySearchProps;
+  readonly props: Readonly<GPUTrackSimilaritySearchProps>;
   readonly value: GraphDataView<'float32'>;
   readonly bound: GraphDataView<'float32'>;
   /** Resolved coordinate context. */
   readonly spatialContext: GPUSpatialContext;
   /** Sphere radius of a great-circle context, `undefined` for planar. */
   readonly sphereRadius: number | undefined;
-  constructor(props: GPUTrackSimilaritySearchProps) {
-    this.id = props.id ?? 'track-similarity-search';
+  constructor(input: GPUTrackSimilaritySearchProps) {
+    const snapshot = captureConstructionFields(input, [
+      'id',
+      'spatialContext',
+      'linesA',
+      'linesB',
+      'pairA',
+      'pairB',
+      'metric',
+      'editDistanceTolerance',
+      'editDistanceGapPoint',
+      'threshold',
+      'maximumFrechetVertexCount',
+      'dynamicTimeWarpingBandRadius',
+      'lcssTolerance',
+      'lcssBandRadius',
+      'survivorCapacity',
+      'topK',
+      'output'
+    ]);
+    this.id = snapshot.id ?? 'track-similarity-search';
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
-      props.spatialContext,
+      snapshot.spatialContext,
       SPATIAL_CONTEXT_SUPPORT
     );
     this.sphereRadius = getGPUGreatCircleRadius(this.spatialContext);
-    props = {
-      ...props,
-      linesA: snapshotLineFeatureGeometry(this.id, props.linesA),
-      linesB: props.linesB && snapshotLineFeatureGeometry(this.id, props.linesB),
-      output: Object.freeze({...props.output}),
-      editDistanceGapPoint:
-        props.editDistanceGapPoint &&
-        (Object.freeze([...props.editDistanceGapPoint]) as readonly [number, number])
-    };
+    const editDistanceGapPoint = captureTrackSimilarityGapPoint(
+      this.id,
+      snapshot.editDistanceGapPoint
+    );
+    const props = Object.freeze({
+      ...snapshot,
+      ...(snapshot.spatialContext && {spatialContext: this.spatialContext}),
+      linesA: snapshotLineFeatureGeometry(this.id, snapshot.linesA),
+      linesB: snapshot.linesB && snapshotLineFeatureGeometry(this.id, snapshot.linesB),
+      ...(editDistanceGapPoint && {editDistanceGapPoint}),
+      output: captureConstructionFields(snapshot.output, [
+        'distance',
+        'lowerBound',
+        'similarity',
+        'upperBound',
+        'matched',
+        'status',
+        'survivorSummary',
+        'topKIndices',
+        'topKSummary'
+      ])
+    });
     this.props = props;
     validateMultipartTrackMeasures(
       this.id,
@@ -206,7 +242,7 @@ export class GPUTrackSimilaritySearch implements GPUCommandNodeProducer {
     );
     this.value = value;
     this.bound = bound;
-    validateFiniteNumber(this.id, 'lcssTolerance', props.lcssTolerance ?? 1, 0);
+    validateTrackSimilarityMetricOptions(this.id, props);
     for (const lines of [props.linesA, props.linesB ?? props.linesA]) {
       validateSinglePackedView(lines.positions, ['float32x2'], this.id);
       validateSinglePackedView(lines.lineOffsets, ['uint32'], this.id);
@@ -492,7 +528,7 @@ filteredA[filteredAOffset + rank] = pairA[pairAOffset + index]; filteredB[filter
       nodes.push(
         ...new GPUTrackSimilarity({
           id: `${id}-metric`,
-          spatialContext: props.spatialContext,
+          spatialContext: this.spatialContext,
           linesA: props.linesA,
           linesB,
           pairA: filteredA,

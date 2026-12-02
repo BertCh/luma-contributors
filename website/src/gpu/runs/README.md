@@ -102,11 +102,13 @@ time. One `afterRun` call is in flight at a time: runs that finish meanwhile get
 for the latest run, so under a moving pointer it is called less often than the graph runs, and the
 run that ends a burst always gets its call. The framework drops a result whose build a rebuild
 replaced and keeps the previous `extra` until the new one is ready. The harness `settle()` waits up to
-400 animation frames for runs, rebuilds, `afterRun`, peeks and pointer settlement. If work is still
-pending, it logs a console warning, reads the ranges of the latest committed buffers, draws that
-state and resolves even though pending results may be missing from the capture. That final range
-read (including any follow-up) is still awaited without a frame bound. Destruction stops settlement
-without further drawing. Runs without `afterRun` are unchanged (`extra` is `undefined`).
+400 animation frames for runs, rebuilds, `afterRun`, peek readbacks, pointer settlement, font atlases
+for visible text, and the final range readback, including any follow-up. Both the snapshot and
+verification commands require a settled frame before each screenshot. If work is still pending at
+the deadline, they fail the run and report its ID and the pending work. The snapshot command keeps
+the existing poster, continues with the remaining jobs, and exits nonzero if any job fails.
+Interactive previews keep drawing the latest committed state. Destroying the scene stops settlement
+and drawing. `extra` is `undefined` for runs without `afterRun`.
 
 ```ts
 defineOperationRun({

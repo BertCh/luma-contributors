@@ -425,16 +425,16 @@ export const zoneEventsMode: SpatialAnalysisModeDefinition = {
               values: visitDwellView,
               statistics: ['sum', 'mean', 'maximum'],
               output: {
-                sums: createTransientView(graph, 'zone-sum-words', 'uint32x2', ZONE_COUNT),
-                sumValues: view('table-sums', tableSums, 'float32', ZONE_COUNT),
-                means: view('table-means', tableMeans, 'float32', ZONE_COUNT),
-                maximums: view('table-maximums', tableMaximums, 'float32', ZONE_COUNT)
+                fixedPointSum: createTransientView(graph, 'zone-sum-words', 'uint32x2', ZONE_COUNT),
+                sum: view('table-sums', tableSums, 'float32', ZONE_COUNT),
+                mean: view('table-means', tableMeans, 'float32', ZONE_COUNT),
+                maximum: view('table-maximums', tableMaximums, 'float32', ZONE_COUNT)
               }
             }
           ],
           output: {
             keys: view('table-keys', tableKeys, 'uint32', ZONE_COUNT),
-            counts: view('table-counts', tableCounts, 'uint32', ZONE_COUNT),
+            rowCount: view('table-counts', tableCounts, 'uint32', ZONE_COUNT),
             status: {
               count: view('table-count', tableCount, 'uint32', 1),
               overflow: view('table-overflow', tableOverflow, 'uint32', 1)

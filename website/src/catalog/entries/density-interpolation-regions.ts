@@ -663,7 +663,7 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
       },
       {
         name: 'status',
-        type: '{invalidCount?, uncertainCount?}',
+        type: '{invalidCount?, unresolvedCount?}',
         description: 'Optional diagnostics.'
       }
     ],
@@ -2350,10 +2350,16 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
       }
     ],
     outputs: [
-      {name: 'counts', type: U32, description: 'Points per zone.'},
-      {name: 'sums / means', type: F32, description: 'Value sum and mean per zone.'},
-      {name: 'minima / maxima', type: F32, description: 'Extremes per zone.'},
-      {name: 'standardDeviations', type: F32, description: 'Spread per zone.'},
+      {name: 'pointCount', type: U32, description: 'Assigned points per zone.'},
+      {name: 'validCount', type: U32, description: 'Assigned points with finite inputs per zone.'},
+      {name: 'sum / mean', type: F32, description: 'Value sum and mean per zone.'},
+      {name: 'weightSum', type: F32, description: 'Total weight of accepted values per zone.'},
+      {name: 'minimum / maximum', type: F32, description: 'Extremes per zone.'},
+      {
+        name: 'variance / standardDeviation',
+        type: F32,
+        description: 'Sample spread using n − 1 or the reliability-weight divisor V1 − V2 / V1.'
+      },
       {name: 'densities', type: F32, description: 'Count per unit area.'}
     ],
     example: `import {GPUCommandGraph} from '${GRAPH}';
@@ -2368,7 +2374,7 @@ graph.add(
     positions: pointPositions,
     values,
     sumOrder: 'sorted',
-    output: {counts, means, standardDeviations}
+    output: {pointCount, mean, standardDeviation}
   })
 );
 graph.compile().encode(device.commandEncoder, {parameters: undefined});`,

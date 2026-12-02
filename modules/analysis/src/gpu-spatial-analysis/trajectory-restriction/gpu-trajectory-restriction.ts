@@ -17,9 +17,9 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {
   getEffectiveMaximumGapWGSL,
-  getGPUTrajectoryTimeColumns,
   resolveGPUTrajectoryTemporalContext,
-  type GPUTrajectoryTimeColumns,
+  snapshotTrajectoryTemporalContext,
+  validateTrajectoryTimeColumns,
   type GPUTrajectoryTimeFields
 } from '../trajectory-analysis/trajectory-common';
 import {
@@ -33,6 +33,7 @@ import {
   createTrajectoryRestrictionNodes,
   getRestrictionTimeSource
 } from './trajectory-restriction-kernels';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateSinglePackedView,
@@ -80,7 +81,7 @@ type GPUTrajectoryRestrictionOptions = {
   spatialContext?: GPUSpatialContext;
   positions: GraphDataView<'float32x2'>;
   /**
-   * Word `times` only: per-frame `[low, high]` uint32 origin. `minimumTime`, `maximumTime` and
+   * Word `timestamps` only: per-frame `[low, high]` uint32 origin. `minimumTime`, `maximumTime` and
    * output intervals are f32 time units relative to it, so keep it near the window of interest
    * (within 2^24 units keeps sample times exact). `maximumGap` stays in the timestamps' unit.
    */
@@ -146,17 +147,12 @@ type GPUTrajectoryRestrictionOptions = {
 };
 
 /**
- * Time is either the trajectory port (`timestamps`, `trackOffsets`, as for the other trajectory
- * contributors) or the equivalent `times` and `offsets`. Finite and strictly increasing for
+ * Uses the trajectory port's `timestamps` and `trackOffsets`. Timestamps are finite and strictly increasing for
  * nonstationary segments. `float32`: relative time. `uint32x2`: Int64 `(low, high)` words, with
  * steps differenced exactly before the f32 conversion; requires `timeOrigin`.
  */
 export type GPUTrajectoryRestrictionProps = GPUTrajectoryRestrictionOptions &
   GPUTrajectoryTimeFields;
-
-/** {@link GPUTrajectoryRestrictionProps} with the time columns under one name. @internal */
-export type GPUTrajectoryRestrictionResolvedProps = GPUTrajectoryRestrictionOptions &
-  GPUTrajectoryTimeColumns;
 
 /**
  * Time/geometry restriction of planar linearly interpolated tracks, with explicit endpoint policy,
@@ -170,10 +166,29 @@ export type GPUTrajectoryRestrictionResolvedProps = GPUTrajectoryRestrictionOpti
  */
 export class GPUTrajectoryRestriction implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUTrajectoryRestrictionResolvedProps;
+  readonly props: GPUTrajectoryRestrictionProps;
   /** Resolved coordinate context: always planar. */
   readonly spatialContext: GPUSpatialContext;
-  constructor(input: GPUTrajectoryRestrictionProps) {
+  constructor(source: GPUTrajectoryRestrictionProps) {
+    const input = captureConstructionFields(source, [
+      'id',
+      'spatialContext',
+      'temporalContext',
+      'positions',
+      'timestamps',
+      'trackOffsets',
+      'timeOrigin',
+      'parameters',
+      'pairwiseTracks',
+      'pairs',
+      'intervalsPerPair',
+      'polygonRingVertexCounts',
+      'timeBoundary',
+      'geometryBoundary',
+      'intervalsPerSegment',
+      'mergeIntervals',
+      'output'
+    ]);
     this.id = input.id ?? 'trajectory-restriction';
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
@@ -182,18 +197,39 @@ export class GPUTrajectoryRestriction implements GPUCommandNodeProducer {
         ? Object.freeze({...GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT, measure: 'distance'} as const)
         : GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT
     );
-    const {times, offsets} = getGPUTrajectoryTimeColumns(this.id, input);
-    resolveGPUTrajectoryTemporalContext(this.id, times, input.temporalContext);
-    this.props = {...input, times, offsets};
+    validateTrajectoryTimeColumns(this.id, input);
+    const temporalContext = resolveGPUTrajectoryTemporalContext(
+      this.id,
+      input.timestamps,
+      snapshotTrajectoryTemporalContext(input.temporalContext)
+    );
+    this.props = {
+      ...input,
+      temporalContext,
+      pairs: input.pairs && captureConstructionFields(input.pairs, ['first', 'second', 'count']),
+      pairwiseTracks: input.pairwiseTracks?.map(pair => [...pair]),
+      polygonRingVertexCounts: input.polygonRingVertexCounts?.slice(),
+      output: captureConstructionFields(input.output, [
+        'intervals',
+        'positions',
+        'status',
+        'relationships',
+        'compactIntervals',
+        'compactPositions',
+        'compactSources',
+        'compactStatus',
+        'compactSummary'
+      ])
+    };
     const {props} = this;
     for (const view of [props.positions, props.output.intervals])
       validateSinglePackedView(view, ['float32x2'], this.id);
-    validateSinglePackedView(props.times, ['float32', 'uint32x2'], this.id);
+    validateSinglePackedView(props.timestamps, ['float32', 'uint32x2'], this.id);
     validateSinglePackedView(props.parameters, ['float32'], this.id);
     validateRequirement(
       this.id,
-      (props.times.format === 'uint32x2') === Boolean(props.timeOrigin),
-      'word times need timeOrigin and float times must not have one'
+      (props.timestamps.format === 'uint32x2') === Boolean(props.timeOrigin),
+      'word timestamps need timeOrigin and float timestamps must not have one'
     );
     if (props.timeOrigin) {
       validateSinglePackedView(props.timeOrigin, ['uint32'], this.id);
@@ -203,7 +239,7 @@ export class GPUTrajectoryRestriction implements GPUCommandNodeProducer {
         'timeOrigin must hold at least two rows'
       );
     }
-    for (const view of [props.offsets, props.output.status])
+    for (const view of [props.trackOffsets, props.output.status])
       validateSinglePackedView(view, ['uint32'], this.id);
     validateSinglePackedView(props.output.positions, ['float32x4'], this.id);
     validateSinglePackedView(props.output.relationships, ['uint32x4'], this.id);
@@ -296,7 +332,8 @@ export class GPUTrajectoryRestriction implements GPUCommandNodeProducer {
         (props.pairwiseTracks ?? []).length <= 4096 &&
           (props.pairwiseTracks ?? []).every(pair =>
             pair.every(
-              track => Number.isInteger(track) && track >= 0 && track < props.offsets.length - 1
+              track =>
+                Number.isInteger(track) && track >= 0 && track < props.trackOffsets.length - 1
             )
           ),
         'pairwiseTracks must hold at most 4096 pairs of track indices below the track count'
@@ -315,13 +352,13 @@ export class GPUTrajectoryRestriction implements GPUCommandNodeProducer {
         : props.positions.length * slots;
     validateRequirement(
       this.id,
-      props.offsets.length >= 1 &&
+      props.trackOffsets.length >= 1 &&
         props.parameters.length === 7 + 2 * vertexCount &&
-        props.times.length === props.positions.length &&
+        props.timestamps.length === props.positions.length &&
         props.output.intervals.length === intervalRows &&
         props.output.positions.length === intervalRows &&
         props.output.status.length === intervalRows &&
-        props.output.relationships.length === (pairCapacity ?? props.offsets.length - 1),
+        props.output.relationships.length === (pairCapacity ?? props.trackOffsets.length - 1),
       'view lengths must match the observation, track, parameter and interval counts'
     );
     // Separate passes cannot preserve independently named outputs in overlapping storage.
@@ -346,8 +383,8 @@ export class GPUTrajectoryRestriction implements GPUCommandNodeProducer {
     ]);
     validateGraphOutputsDisjointFromInputs(this.id, Object.values(props.output), [
       props.positions,
-      props.times,
-      props.offsets,
+      props.timestamps,
+      props.trackOffsets,
       props.parameters,
       props.timeOrigin,
       props.pairs?.first,
@@ -362,8 +399,8 @@ export class GPUTrajectoryRestriction implements GPUCommandNodeProducer {
     const {id, props} = this;
     validateGraphViewsBelongToGraph(id, graph, [
       props.positions,
-      props.times,
-      props.offsets,
+      props.timestamps,
+      props.trackOffsets,
       props.parameters,
       props.timeOrigin,
       props.pairs?.first,
@@ -371,12 +408,12 @@ export class GPUTrajectoryRestriction implements GPUCommandNodeProducer {
       props.pairs?.count,
       ...Object.values(props.output)
     ]);
-    if (props.times.format === 'uint32x2')
+    if (props.timestamps.format === 'uint32x2')
       validateTrajectoryScratch(graph, id, {
         'relative word times': Math.max(2 * props.positions.length, 1) * 4
       });
     const wordTime =
-      props.times.format === 'uint32x2'
+      props.timestamps.format === 'uint32x2'
         ? createRestrictionWordTimeNodes(graph, id, props)
         : undefined;
     const timeTable = wordTime?.timeTable;
@@ -409,12 +446,12 @@ export class GPUTrajectoryRestriction implements GPUCommandNodeProducer {
         id,
         operation: 'GPUTrajectoryRestriction',
         variant: `closed-planar-rectangle${time.suffix}`,
-        invocationCount: props.offsets.length - 1,
+        invocationCount: props.trackOffsets.length - 1,
         workgroupSize: 32,
         bindings: [
           {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
           ...time.bindings,
-          {name: 'offsets', view: props.offsets, type: 'u32', access: 'read'},
+          {name: 'offsets', view: props.trackOffsets, type: 'u32', access: 'read'},
           {name: 'parameters', view: props.parameters, type: 'f32', access: 'read'},
           {name: 'intervals', view: props.output.intervals, type: 'f32', access: 'read_write'},
           {name: 'clipped', view: props.output.positions, type: 'f32', access: 'read_write'},

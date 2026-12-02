@@ -218,7 +218,14 @@ it('prepared controls describe refresh requests without promising equal cost', (
 it('wind snippet defines field, viewport and camera-derived seed placements', () => {
   const snippet = source(scenes + 'raster/wind-flow.scene.ts').split('snippet: state =>')[1];
   expect(snippet).toContain('const fieldPlacement =');
-  expect(snippet).toContain('const viewportPlacement =');
+  // The viewport placement is the LIC output grid's affine (D9), derived from the viewport bounds.
+  expect(snippet).toContain('const outputGrid = makeGPURasterMetadata({');
+  expect(snippet).toContain('origin: [west, south]');
+  expect(snippet).toContain('cellSize: [(east - west) / 896, (north - south) / 704]');
+  expect(snippet).toContain('grid: outputGrid,');
+  expect(snippet).toMatch(
+    /getGPULineIntegralConvolutionParameterValues\(\{\s*fieldPlacement,[^;]*\}, outputGrid\)\);/
+  );
   expect(snippet).toContain('const cellY = cellX * Math.cos(camera.latitude * Math.PI / 180)');
   expect(snippet).toContain('cellSize: [cellX, cellY]');
 });

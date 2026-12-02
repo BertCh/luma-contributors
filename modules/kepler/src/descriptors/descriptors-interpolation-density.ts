@@ -452,7 +452,7 @@ export const INTERPOLATION_DENSITY_OPERATION_DESCRIPTORS: readonly KeplerOperati
             accepts: ['number', 'integer'],
             // A sum needs a total; a mean of a rate is rarely meaningful.
             measurement: ['count', 'amount'],
-            required: {whenParameter: 'statistic', equals: ['sum', 'mean']},
+            required: {parameter: 'statistic', equals: ['sum', 'mean']},
             parameter: 'weightProperty'
           }
         ]

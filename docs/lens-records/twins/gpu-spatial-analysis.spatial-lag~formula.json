@@ -13,7 +13,7 @@
     "value": "3/3"
   },
   "figure": {
-    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>spatial-lag</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{lag}{[Wx]_i}=\\sum_j\\term{weight}{w_{ij}}\\term{value}{x_j}</pre><p class=\"lens-ascii\">Without normalize: [Wx]_i = sum_j w_ij x_j over included neighbors in the value range; masked rows output zero. With normalize, divide by the included weight sum, returning zero when that sum is nonpositive. This example uses row weights and normalize=false.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-lag-compiled:spatial-lag-incomplete-0\" data-value=\"lag\">lag · output · output</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-lag-compiled:spatial-lag-lag\" data-value=\"weight\">weight · input · weight</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-lag-compiled:spatial-weights-transform-row\" data-value=\"value\">value · input · values</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
+    "html": "<section class=\"lens-view lens-formula-card\"><header><h3>spatial-lag</h3><span class=\"lens-provenance lens-provenance--derived\" data-provenance=\"derived\">curated formula</span></header><div><pre class=\"lens-tex\">\\term{lag}{[Wx]_i}=\\sum_j\\term{weight}{w_{ij}}\\term{value}{x_j}</pre><p class=\"lens-ascii\">Without normalize: [Wx]_i = sum_j w_ij x_j over included neighbors in the value range; masked rows output zero. With normalize, divide by the included weight sum, returning zero when that sum is nonpositive. This example uses row weights and normalize=false.</p></div><div class=\"lens-symbols\"><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-lag-compiled:spatial-lag-incomplete-0\" data-value=\"gpu-spatial-analysis.spatial-lag-compiled:spatial-lag-incomplete-0\" data-symbol-id=\"lag\">lag · output · output</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-lag-compiled:spatial-lag-lag\" data-value=\"gpu-spatial-analysis.spatial-lag-compiled:spatial-lag-lag\" data-symbol-id=\"weight\">weight · input · weight</button><button type=\"button\" class=\"lens-symbol-chip lens-symbol-chip--bound\" data-action=\"bind\" data-axis=\"node\" data-key=\"gpu-spatial-analysis.spatial-lag-compiled:spatial-weights-transform-row\" data-value=\"gpu-spatial-analysis.spatial-lag-compiled:spatial-weights-transform-row\" data-symbol-id=\"value\">value · input · values</button></div><div class=\"lens-kernels\"></div><p>apple</p></section>",
     "width": 640,
     "height": 0
   },
@@ -81,8 +81,8 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-12-01T17:38:31.248Z",
-    "runId": "run-28b10691",
+    "date": "2026-12-02T09:40:51.496Z",
+    "runId": "run-212bf9ab",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -90,7 +90,7 @@
     ]
   },
   "state": {
-    "runId": "run-28b10691",
+    "runId": "run-212bf9ab",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

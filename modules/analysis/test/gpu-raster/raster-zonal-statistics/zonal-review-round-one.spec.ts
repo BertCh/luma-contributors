@@ -45,9 +45,9 @@ it('B2 fused-memory boundary preserves counts and extrema at capacities 1364 and
           }
         },
         output: {
-          cellCounts: importGraphBuffer(graph, 'counts', owned[2], 'uint32', capacity),
-          minimums: importGraphBuffer(graph, 'minimums', owned[3], 'float32', capacity),
-          maximums: importGraphBuffer(graph, 'maximums', owned[4], 'float32', capacity)
+          cellCount: importGraphBuffer(graph, 'counts', owned[2], 'uint32', capacity),
+          minimum: importGraphBuffer(graph, 'minimums', owned[3], 'float32', capacity),
+          maximum: importGraphBuffer(graph, 'maximums', owned[4], 'float32', capacity)
         }
       })
     );
@@ -109,7 +109,7 @@ for (const sumOrder of ['sorted', 'atomic'] as const) {
               }
             },
             parameters: importGraphBuffer(graph, 'parameters', owned[2], 'float32', 7),
-            output: {weightSums: importGraphBuffer(graph, 'weights', owned[3], 'float32', 1)}
+            output: {weightSum: importGraphBuffer(graph, 'weights', owned[3], 'float32', 1)}
           })
         );
         const compiled = graph.compile();
@@ -153,13 +153,13 @@ for (const sumOrder of ['sorted', 'atomic'] as const) {
             }
           },
           output: {
-            cellCounts: importGraphBuffer(graph, 'cell-counts', owned[2], 'uint32', zoneCapacity),
-            valueCounts: importGraphBuffer(graph, 'value-counts', owned[3], 'uint32', zoneCapacity),
-            means: importGraphBuffer(graph, 'means', owned[4], 'float32', zoneCapacity),
-            minimums: importGraphBuffer(graph, 'minimums', owned[5], 'float32', zoneCapacity),
-            maximums: importGraphBuffer(graph, 'maximums', owned[6], 'float32', zoneCapacity),
-            variances: importGraphBuffer(graph, 'sample', owned[7], 'float32', zoneCapacity),
-            populationVariances: importGraphBuffer(
+            cellCount: importGraphBuffer(graph, 'cell-counts', owned[2], 'uint32', zoneCapacity),
+            validCount: importGraphBuffer(graph, 'value-counts', owned[3], 'uint32', zoneCapacity),
+            mean: importGraphBuffer(graph, 'means', owned[4], 'float32', zoneCapacity),
+            minimum: importGraphBuffer(graph, 'minimums', owned[5], 'float32', zoneCapacity),
+            maximum: importGraphBuffer(graph, 'maximums', owned[6], 'float32', zoneCapacity),
+            sampleVariance: importGraphBuffer(graph, 'sample', owned[7], 'float32', zoneCapacity),
+            populationVariance: importGraphBuffer(
               graph,
               'population',
               owned[8],

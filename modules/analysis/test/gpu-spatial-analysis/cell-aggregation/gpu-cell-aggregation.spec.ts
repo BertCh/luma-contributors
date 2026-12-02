@@ -54,11 +54,11 @@ const SUM_SCALE = 65536;
 
 type TableBuffers = Record<
   | 'cells'
-  | 'counts'
-  | 'sums'
-  | 'sumValues'
-  | 'minimums'
-  | 'maximums'
+  | 'rowCount'
+  | 'fixedPointSum'
+  | 'sum'
+  | 'minimum'
+  | 'maximum'
   | 'count'
   | 'overflow'
   | 'candidateOverflow'
@@ -74,7 +74,7 @@ type ActualTable = {
   sumOverflow: number;
   total: number;
   rows: OracleCell[];
-  sumValues: number[];
+  sum: number[];
   /** True when every row past `count` holds the empty key and a zero count. */
   hasEmptyTail: boolean;
 };
@@ -99,11 +99,11 @@ class Fixture {
     return {
       capacity,
       cells: this.output(2 * capacity),
-      counts: this.output(capacity),
-      sums: this.output(2 * capacity),
-      sumValues: this.output(capacity),
-      minimums: this.output(capacity),
-      maximums: this.output(capacity),
+      rowCount: this.output(capacity),
+      fixedPointSum: this.output(2 * capacity),
+      sum: this.output(capacity),
+      minimum: this.output(capacity),
+      maximum: this.output(capacity),
       count: this.output(1),
       overflow: this.output(1),
       candidateOverflow: this.output(1),
@@ -123,17 +123,17 @@ function importTable(graph: GPUCommandGraph, prefix: string, table: TableBuffers
   const {capacity} = table;
   return {
     cells: importGraphBuffer(graph, `${prefix}-cells`, table.cells, 'uint32x2', capacity),
-    counts: importGraphBuffer(graph, `${prefix}-counts`, table.counts, 'uint32', capacity),
-    sums: importGraphBuffer(graph, `${prefix}-sums`, table.sums, 'uint32x2', capacity),
-    sumValues: importGraphBuffer(
+    rowCount: importGraphBuffer(graph, `${prefix}-counts`, table.rowCount, 'uint32', capacity),
+    fixedPointSum: importGraphBuffer(
       graph,
-      `${prefix}-sum-values`,
-      table.sumValues,
-      'float32',
+      `${prefix}-sums`,
+      table.fixedPointSum,
+      'uint32x2',
       capacity
     ),
-    minimums: importGraphBuffer(graph, `${prefix}-minimums`, table.minimums, 'float32', capacity),
-    maximums: importGraphBuffer(graph, `${prefix}-maximums`, table.maximums, 'float32', capacity),
+    sum: importGraphBuffer(graph, `${prefix}-sum-values`, table.sum, 'float32', capacity),
+    minimum: importGraphBuffer(graph, `${prefix}-minimums`, table.minimum, 'float32', capacity),
+    maximum: importGraphBuffer(graph, `${prefix}-maximums`, table.maximum, 'float32', capacity),
     status: {
       count: importGraphBuffer(graph, `${prefix}-count`, table.count, 'uint32', 1),
       overflow: importGraphBuffer(graph, `${prefix}-overflow`, table.overflow, 'uint32', 1),
@@ -164,11 +164,11 @@ async function readTable(table: TableBuffers): Promise<ActualTable> {
   const [sumOverflow] = await readUint32(table.sumOverflow, 1);
   const [total] = await readUint32(table.total, 1);
   const cells = await readUint32(table.cells, 2 * capacity);
-  const counts = await readUint32(table.counts, capacity);
-  const sums = await readUint32(table.sums, 2 * capacity);
-  const sumValues = await readFloat32(table.sumValues, capacity);
-  const minimums = await readFloat32(table.minimums, capacity);
-  const maximums = await readFloat32(table.maximums, capacity);
+  const counts = await readUint32(table.rowCount, capacity);
+  const sums = await readUint32(table.fixedPointSum, 2 * capacity);
+  const sumValues = await readFloat32(table.sum, capacity);
+  const minimums = await readFloat32(table.minimum, capacity);
+  const maximums = await readFloat32(table.maximum, capacity);
   const rows: OracleCell[] = [];
   for (let row = 0; row < count; row++) {
     rows.push({
@@ -191,7 +191,7 @@ async function readTable(table: TableBuffers): Promise<ActualTable> {
     sumOverflow,
     total,
     rows,
-    sumValues: sumValues.slice(0, count),
+    sum: sumValues.slice(0, count),
     hasEmptyTail
   };
 }
@@ -219,7 +219,7 @@ function expectTable(actual: ActualTable, expected: OracleCell[], capacity: numb
       `${label} max ${row}`
     ).toBe(true);
     const sumValue = Number(cell.sum) / SUM_SCALE;
-    expect(Math.abs(actual.sumValues[row] - sumValue)).toBeLessThanOrEqual(
+    expect(Math.abs(actual.sum[row] - sumValue)).toBeLessThanOrEqual(
       Math.abs(sumValue) * 1e-6 + 1e-6
     );
   }
@@ -392,12 +392,12 @@ it('GPUCellAggregation saturates fixed-point sums and reports sumOverflow (DGGS-
       const name = `${label} tile ${scratchTileSize ?? 'none'}`;
       expectTable(actual, expected, 8, name);
       expect(actual.sumOverflow, name).toBe(sumOverflow);
-      for (const sumValue of actual.sumValues) {
+      for (const sumValue of actual.sum) {
         expect(Number.isFinite(sumValue), name).toBe(true);
       }
       if (sumOverflow) {
-        expect(actual.sumValues[0], name).toBeGreaterThan(1.4e14);
-        expect(actual.sumValues[2], name).toBeLessThan(-1.4e14);
+        expect(actual.sum[0], name).toBeGreaterThan(1.4e14);
+        expect(actual.sum[2], name).toBeLessThan(-1.4e14);
       }
       aggregation.compiled.destroy();
       fixture.destroy();
@@ -910,11 +910,11 @@ it.each([
             // Compare all words, including unused rows, NaN payloads and float32 styling sums.
             for (const column of [
               'cells',
-              'counts',
-              'sums',
-              'sumValues',
-              'minimums',
-              'maximums',
+              'rowCount',
+              'fixedPointSum',
+              'sum',
+              'minimum',
+              'maximum',
               'count',
               'overflow',
               'candidateOverflow',
@@ -926,7 +926,7 @@ it.each([
                 column === 'candidateOverflow' ||
                 column === 'total'
                   ? 1
-                  : capacity * (column === 'cells' || column === 'sums' ? 2 : 1);
+                  : capacity * (column === 'cells' || column === 'fixedPointSum' ? 2 : 1);
               expect(await readUint32(table[column], length)).toEqual(
                 await readUint32(packed.table[column], length)
               );
@@ -977,7 +977,7 @@ it('GPUCellAggregation counts more than 2^24 / 16 rows across three record batch
       family: 'quadbin',
       resolution: 0,
       positions: createVectorView('positions', 'float32x2', chunks),
-      output: {cells: imported.cells, counts: imported.counts, status: imported.status}
+      output: {cells: imported.cells, rowCount: imported.rowCount, status: imported.status}
     })
   );
   const compiled = graph.compile();
@@ -987,7 +987,7 @@ it('GPUCellAggregation counts more than 2^24 / 16 rows across three record batch
     expect(totalRows).toBeGreaterThan(2 ** 24 / 16);
     expect(await readUint32(table.count, 1)).toEqual([1]);
     expect(await readUint32(table.overflow, 1)).toEqual([0]);
-    expect(await readUint32(table.counts, 1)).toEqual([totalRows]);
+    expect(await readUint32(table.rowCount, 1)).toEqual([totalRows]);
     expect(await readUint32(table.cells, 2)).toEqual(splitCellKey(quadbinPointToCell(0, 0, 0)));
   } finally {
     compiled.destroy();
@@ -1345,17 +1345,19 @@ it('tiled extrema compile with runtime NaNs and refresh empty rows across encodi
         sumScale: SUM_SCALE
       });
       expectTable(actual, expected, 3, 'runtime extrema NaNs');
-      expect(await readFloat32(run.table.minimums, 3)).toEqual([
+      expect(await readFloat32(run.table.minimum, 3)).toEqual([
         frame.minimum,
         Number.NaN,
         Number.NaN
       ]);
-      expect(await readFloat32(run.table.maximums, 3)).toEqual([
+      expect(await readFloat32(run.table.maximum, 3)).toEqual([
         frame.maximum,
         Number.NaN,
         Number.NaN
       ]);
-      expect(await readUint32(run.table.counts, 3)).toEqual(frame.mask[0] ? [5, 0, 0] : [0, 0, 0]);
+      expect(await readUint32(run.table.rowCount, 3)).toEqual(
+        frame.mask[0] ? [5, 0, 0] : [0, 0, 0]
+      );
     }
   } finally {
     run.compiled.destroy();
@@ -1531,13 +1533,13 @@ for (const scratchTileSize of [undefined, 2]) {
     const compiled = graph.compile();
     try {
       submitGraph(device, compiled, undefined);
-      expect(await readUint32(table.sums, 2)).toEqual([0x08000000, 0]);
-      const [value] = await readFloat32(table.sumValues, 1);
+      expect(await readUint32(table.fixedPointSum, 2)).toEqual([0x08000000, 0]);
+      const [value] = await readFloat32(table.sum, 1);
       expect(Number.isFinite(value)).toBe(true);
       expect(value).toBe(2 ** -100);
       expect(value).not.toBe(0);
       expect(await readUint32(table.sumOverflow, 1)).toEqual([0]);
-      expect(await readUint32(table.counts, 1)).toEqual([5]);
+      expect(await readUint32(table.rowCount, 1)).toEqual([5]);
       expect(await readUint32(table.count, 1)).toEqual([1]);
     } finally {
       compiled.destroy();
@@ -1606,12 +1608,15 @@ for (const sign of [1, -1]) {
       try {
         submitGraph(device, compiled, undefined);
         // Hand-worked: 4v-2v = +/-6*2^60, representable signed int64; no row clamps.
-        expect(await readUint32(table.sums, 2)).toEqual([0, sign === 1 ? 0x60000000 : 0xa0000000]);
+        expect(await readUint32(table.fixedPointSum, 2)).toEqual([
+          0,
+          sign === 1 ? 0x60000000 : 0xa0000000
+        ]);
         expect(await readUint32(table.sumOverflow, 1)).toEqual([0]);
-        const [sum] = await readFloat32(table.sumValues, 1);
+        const [sum] = await readFloat32(table.sum, 1);
         expect(Number.isFinite(sum)).toBe(true);
         expect(sum).toBe(sign * 6 * 2 ** 60);
-        expect(await readUint32(table.counts, 1)).toEqual([8]);
+        expect(await readUint32(table.rowCount, 1)).toEqual([8]);
       } finally {
         compiled.destroy();
         fixture.destroy();
@@ -1657,7 +1662,7 @@ it('a clamped row on a union-dropped key does not invalidate retained sums (earl
       submitGraph(device, compiled, undefined);
       // Lower Morton key x=0,y=0,z=1 is retained; the other key's clamped row is discarded.
       expect(await readUint32(table.cells, 2)).toEqual([0xffffffff, 0x4813ffff]);
-      expect(await readUint32(table.sums, 2)).toEqual([1, 0]);
+      expect(await readUint32(table.fixedPointSum, 2)).toEqual([1, 0]);
       expect(await readUint32(table.sumOverflow, 1)).toEqual([0]);
       expect(await readUint32(table.overflow, 1)).toEqual([1]);
     } finally {
@@ -1678,7 +1683,7 @@ it('pyramid reports fine-row saturation when only the coarsest flag is requested
     if (index === 2) return table;
     return {
       cells: table.cells,
-      counts: table.counts,
+      rowCount: table.rowCount,
       status: {
         count: table.status.count,
         overflow: table.status.overflow,
@@ -1711,7 +1716,7 @@ it('pyramid reports fine-row saturation when only the coarsest flag is requested
   try {
     submitGraph(device, compiled, undefined);
     // 2^47*65536=2^63 clamps the fine row to 2^62-2^38; rollups must retain that loss.
-    expect(await readUint32(buffers[2].sums, 2)).toEqual([0, 0x3fffffc0]);
+    expect(await readUint32(buffers[2].fixedPointSum, 2)).toEqual([0, 0x3fffffc0]);
     expect(await readUint32(buffers[2].sumOverflow, 1)).toEqual([1]);
     expect(levels[0].status.sumOverflow).toBeUndefined();
     expect(levels[1].status.sumOverflow).toBeUndefined();

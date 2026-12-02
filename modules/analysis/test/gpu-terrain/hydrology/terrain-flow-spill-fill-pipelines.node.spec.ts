@@ -31,7 +31,7 @@ function buildSpillFill(
     width,
     height,
     cellSizeMode: 'uniform',
-    maxIterations: 512,
+    maximumIterations: 512,
     elevation: createTransientView(graph, 'elevation', 'float32', cellCount),
     filled: createTransientView(graph, 'filled', 'float32', cellCount),
     settings: createTransientView(graph, 'settings', 'float32', 8),

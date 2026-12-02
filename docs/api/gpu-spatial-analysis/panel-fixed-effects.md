@@ -76,8 +76,20 @@ series mode does not take an eigenvalue port.
 The named GPU and CPU panel-error operations also accept an optional
 `weights.status.complete` scalar port. Zero suppresses the fit (code 3) and pooled
 diagnostics (code 1); restoring a positive certificate permits recomputation when
-other loss checks are clear. The spectrum representation is inferred from its
-length in every panel-error form.
+other loss checks are clear. The spectrum representation is inferred from its length in every
+panel-error form.
+
+The panel-error model-result reader requires and returns the fitted
+`effects`. It reports `absorbedEffectCount` as `N` for `'unit'`, `T` for `'time'` and `N + T - 1`
+for `'twoWay'`. It adds the predictors and lambda to that count for `parameterCount`. It preserves
+the failed fit status and a withheld `NaN` row count. If the row count is withheld, pass the fitted
+`periodCount` to recover both counts for time and two-way effects. Without a row count or
+`periodCount`, those modes report `NaN` for both counts. Information criteria remain `null`.
+
+The CPU estimator detects an exact fit by comparing the exact ranks of the original
+predictors and the predictors plus the response after eliminating the selected effects.
+An exact fit has no finite positive-variance maximum and reports code 3. The pooled
+LM diagnostic and the trace standard errors are computed independently.
 
 The named GPU and CPU panel-lag operations accept an optional graph name in
 `weights.status.overflow`. The pure CPU function accepts an optional `Uint32Array` at

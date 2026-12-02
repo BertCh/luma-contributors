@@ -306,6 +306,210 @@ it('CMP-13 classifies two resident classes from three edges', () => {
   }
 });
 
+function runColorClassification(
+  scale: GPUColorScaleSettings['scale'],
+  values: Float32Array,
+  domain: Float32Array,
+  paletteCount = 2,
+  interpolation: GPUColorScaleSettings['interpolation'] = 'step'
+) {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const classIndices = view(graph, 'uint32', values.length);
+    const colors = view(graph, 'uint32', values.length);
+    const props = {
+      values: view(graph, 'float32', values.length),
+      domain: view(graph, 'float32', domain.length),
+      palette: view(graph, 'uint32', paletteCount),
+      parameters: view(graph, 'float32', GPU_COLOR_SCALE_PARAMETER_LENGTH),
+      maximumDomainCount: domain.length,
+      maximumPaletteCount: paletteCount,
+      output: {classIndices, colors}
+    };
+    const kernels = new GPUColorScale(props)
+      .getCommandNodes(graph)
+      .map(node => getWGSLKernelNodeRecord(graph, node.id)!);
+    const [classification] = kernels;
+    const positions = classification.bindings.find(binding => binding.name === 'positions')!.view;
+    const memory = createCPUGraphMemory();
+    memory.write(props.values, values);
+    memory.write(props.domain, domain);
+    memory.write(
+      props.palette,
+      Uint32Array.from({length: paletteCount}, (_, index) => {
+        const shade = Math.round((index * 255) / (paletteCount - 1));
+        return packGPUColor(shade, shade, shade);
+      })
+    );
+    memory.write(
+      props.parameters,
+      getGPUColorScaleParameterValues({
+        scale,
+        domainCount: domain.length,
+        paletteCount,
+        interpolation
+      })
+    );
+    // Replay the recorded arithmetic with launch uniforms the interpreter supports.
+    const replay = kernels.map(kernel =>
+      createWGSLKernelNode(graph, {
+        id: `${kernel.id}-arithmetic`,
+        operation: kernel.operation,
+        bindings: [...kernel.bindings],
+        invocationCount: kernel.invocationCount,
+        declarations: kernel.declarations,
+        body: kernel.body
+      })
+    );
+    executeCommandNodesOnCPU(replay, memory);
+    return {
+      classes: memory.readUint32(classIndices),
+      colors: memory.readUint32(colors),
+      positions: memory.readFloat32(positions),
+      positionWords: memory.readUint32(positions),
+      declarations: classification.declarations,
+      body: classification.body
+    };
+  } finally {
+    device.destroy();
+  }
+}
+
+it.each([
+  {
+    label: 'Y4 descending four-colour step ramp',
+    stopWords: [0x3bbfff2c, 0x3b00005c],
+    valueWord: 0x3b3fe7f6,
+    paletteCount: 4,
+    interpolation: 'step',
+    expectedClass: 2,
+    expectedColor: 0xffaaaaaa
+  },
+  {
+    label: 'X07 F2 midpoint',
+    stopWords: [0x3b7fffc0, 0x3b800020],
+    valueWord: 0x3b800000,
+    paletteCount: 2,
+    interpolation: 'linear',
+    expectedClass: 1,
+    expectedColor: 0xff808080
+  },
+  {
+    label: 'F4-xreview #2 wider midpoint',
+    stopWords: [0x3b7ff100, 0x3b800880],
+    valueWord: 0x3b800080,
+    paletteCount: 2,
+    interpolation: 'linear',
+    expectedClass: 1,
+    expectedColor: 0xff808080
+  }
+] as const)('preserves the base symlog words for $label', ({
+  stopWords,
+  valueWord,
+  paletteCount,
+  interpolation,
+  expectedClass,
+  expectedColor
+}) => {
+  const domain = new Float32Array(Uint32Array.from(stopWords).buffer);
+  const values = new Float32Array(Uint32Array.of(valueWord).buffer);
+  const result = runColorClassification('symlog', values, domain, paletteCount, interpolation);
+  expect([...result.classes]).toEqual([expectedClass]);
+  expect([...result.colors]).toEqual([expectedColor]);
+});
+
+it('matches the shader on a descending multi-stop symlog ramp', () => {
+  const domain = Float32Array.of(3, 2, 1);
+  const values = Float32Array.of(2, 1.5);
+  const result = runColorClassification('symlog', values, domain, 3, 'linear');
+  const oracle = computeColorScaleOnCPU({
+    values,
+    domain,
+    scale: 'symlog',
+    interpolation: 'linear',
+    palette: [0xff000000, 0xff808080, 0xffffffff],
+    activeDomainCount: 3,
+    maximumDomainCount: 3,
+    maximumPaletteCount: 3,
+    paletteCount: 3
+  });
+  expect([...oracle.classIndices]).toEqual([1, 1]);
+  expect([...oracle.colors]).toEqual([0xff808080, 0xffb9b9b9]);
+  expect(result.classes).toEqual(oracle.classIndices);
+  expect(result.colors).toEqual(oracle.colors);
+});
+
+it('quantizes both sides of a finite span that would overflow float32', () => {
+  const edge = 2 ** 127;
+  const result = runColorClassification(
+    'quantize',
+    Float32Array.of(-edge, -edge / 2, 0, edge / 2, edge),
+    Float32Array.of(-edge, edge)
+  );
+  expect([...result.classes]).toEqual([0, 0, 1, 1, 1]);
+  expect(result.body).toContain('lowEdge = scaleDownFloat32(lowEdge, 3u);');
+  expect(result.body).toContain('highEdge = scaleDownFloat32(highEdge, 3u);');
+  expect(result.body).toContain('coordinate = scaleDownFloat32(coordinate, 3u);');
+});
+
+it('interpolates continuously across a finite span that would overflow float32', () => {
+  const edge = 2 ** 127;
+  const result = runColorClassification(
+    'linear',
+    Float32Array.of(-edge, -edge / 2, 0, edge / 2, edge),
+    Float32Array.of(-edge, edge)
+  );
+  expect([...result.positions]).toEqual([0, 0.25, 0.5, 0.75, 1]);
+  expect([...result.classes]).toEqual([0, 0, 1, 1, 1]);
+  // The interpreter keeps the written evaluation order. Ensure scaling is expressed
+  // with exponent bits so a shader optimizer cannot factor it out of the subtraction.
+  expect(result.declarations).toContain('bitcast<f32>(bits - (shift << 23u))');
+  expect(result.declarations).toContain(
+    '(scaleDownFloat32(value, 66u) - scaledFirst) / (scaleDownFloat32(last, 66u) - scaledFirst)'
+  );
+});
+
+it.each([
+  false,
+  true
+])('classifies adjacent large float32 endpoints (descending=%s)', descending => {
+  const values = new Float32Array(Uint32Array.of(0x60ad78ed, 0x60ad78ee).buffer);
+  const domain = descending ? values.slice().reverse() : values;
+  const result = runColorClassification('linear', values, domain);
+  const expected = descending ? [1, 0] : [0, 1];
+  expect([...result.positions]).toEqual(expected);
+  expect([...result.classes]).toEqual(expected);
+});
+
+it.each([
+  'linear',
+  'symlog',
+  'quantize'
+] as const)('preserves the old %s classification words across ordinary inputs', scale => {
+  const values = Float32Array.from({length: 65}, (_, index) => (index - 32) / 7);
+  const domain = Float32Array.of(-3.25, 2.75);
+  const round = Math.fround;
+  const oldTransform = (value: number) => {
+    if (scale !== 'symlog') return value;
+    const magnitude = round(Math.log(round(1 + Math.abs(value))));
+    return value < 0 ? -magnitude : magnitude;
+  };
+  const first = oldTransform(domain[0]);
+  const last = oldTransform(domain[1]);
+  const positions = new Float32Array(values.length);
+  const classes = Uint32Array.from(values, (value, row) => {
+    const position = round(round(oldTransform(value) - first) / round(last - first));
+    if (position < 0 || position > 1) return 0xffffffff;
+    if (scale !== 'quantize') positions[row] = position;
+    return Math.min(Math.floor(round(position * 2)), 1);
+  });
+  const result = runColorClassification(scale, values, domain);
+  expect(result.classes).toEqual(classes);
+  expect(result.positionWords).toEqual(new Uint32Array(positions.buffer));
+});
+
 it('GPUColorScale accepts valid props and returns deterministic node IDs', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
@@ -471,4 +675,22 @@ it('GPUColorScale native options preserve legacy controls and the nine-word layo
   expect(native[0]).toBe(9);
   expect(native[4]).toBe(2);
   expect(getGPUColorScaleParameterValues({...settings, extrapolate: true, clamp: true})[4]).toBe(1);
+});
+
+it('the double-precision oracle keeps the tiny symlog domain distinct (known float32 shader collapse)', () => {
+  // Base reference behaviour: the shader's float32 log(1 + x) collapses [0, 2^-26] to one
+  // value (roadmap "Symlog colour-stop precision"); the oracle must not reproduce that defect.
+  const oracle = computeColorScaleOnCPU({
+    values: Float32Array.of(0, 2 ** -28, 2 ** -26),
+    domain: [0, 2 ** -26],
+    scale: 'symlog',
+    interpolation: 'linear',
+    palette: [0xff000000, 0xffffffff],
+    activeDomainCount: 2,
+    maximumDomainCount: 2,
+    maximumPaletteCount: 2,
+    paletteCount: 2
+  });
+  expect([...oracle.colors]).toEqual([0xff000000, 0xff404040, 0xffffffff]);
+  expect([...oracle.ambiguous]).toEqual([1, 0, 1]);
 });
