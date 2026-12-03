@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {computeDelaunayTessellationOnCPU} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/cpu-delaunay-tessellation-operation';
+import {computeDelaunayTessellationOnCPU} from '../../../src/analysis-core/delaunay-tessellation/cpu-delaunay-tessellation-operation';
 
 // Independent oracle: singleton repeated four times has three duplicates;
 // a convex quadrilateral has exactly two triangles; one non-finite site cancels.

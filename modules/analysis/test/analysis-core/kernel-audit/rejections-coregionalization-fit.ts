@@ -33,5 +33,19 @@ export const COREGIONALIZATION_FIT_REJECTIONS: readonly KernelAuditRejection[] =
     kind: 'binding',
     limit: 256,
     rejects: /^Error: coregionalization-fit distances.length must be an integer in \[0, 256\]$/
+  },
+  {
+    exportName: 'GPUCoregionalizationFit',
+    name: 'extended-variableCount-above-maximum',
+    kind: 'binding',
+    limit: 8,
+    rejects: /^Error: coregionalization-fit variableCount must be an integer in \[2, 8\]$/
+  },
+  {
+    exportName: 'GPUCoregionalizationFit',
+    name: 'extended-structureCount-above-maximum',
+    kind: 'binding',
+    limit: 8,
+    rejects: /^Error: coregionalization-fit structureCount must be an integer in \[1, 8\]$/
   }
 ];

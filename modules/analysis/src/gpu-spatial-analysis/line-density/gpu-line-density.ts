@@ -57,7 +57,7 @@ import {
 import {
   getGeometrySortScratchByteLengths,
   validateGeometryScratchByteLengths
-} from '../geometry-edit/geometry-storage-validation';
+} from '../../analysis-core/graph-support/geometry-storage-validation';
 
 const OPERATION = 'GPULineDensity';
 const LINE_DENSITY_SUPPORT: GPUSpatialContextSupport = Object.freeze({

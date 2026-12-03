@@ -4,12 +4,12 @@
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {expectFiniteCoordinatePrefix} from './coordinate-readback-expectations';
-import {GPUDelaunayTessellationOperation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation-operation';
-import {GPUDelaunayTessellation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {GPUDelaunayTessellationOperation} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation-operation';
+import {GPUDelaunayTessellation} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {GPUVoronoiDiagram} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-voronoi-diagram';
 import {createOutputOracleFixture} from '../cell-topology/output-oracle-test-utils';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
-import {CPUDelaunayTessellationOperation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/cpu-delaunay-tessellation-operation';
+import {CPUDelaunayTessellationOperation} from '../../../src/analysis-core/delaunay-tessellation/cpu-delaunay-tessellation-operation';
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 
 for (const scenario of ['capacity', 'exhausted', 'complete'] as const) {

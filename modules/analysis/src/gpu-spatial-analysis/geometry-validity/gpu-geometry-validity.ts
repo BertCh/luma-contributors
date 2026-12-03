@@ -43,9 +43,9 @@ import type {
 import {getReadPointWGSL} from '../shared/spatial-wgsl-point-helpers';
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {validateGeometryScratchByteLengths} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryScratchByteLengths} from '../../analysis-core/graph-support/geometry-storage-validation';
 
-import {validateSegmentIntersectionScratch} from '../segment-intersection/segment-storage-validation';
+import {validateSegmentIntersectionScratch} from '../../analysis-core/graph-support/segment-storage-validation';
 import {validateOutlineOutputPasses} from '../outline-geometry/validate-outline-output-passes';
 import {
   snapshotLineFeatureGeometry,

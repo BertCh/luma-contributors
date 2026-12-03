@@ -3908,6 +3908,7 @@ __metadata:
   dependencies:
     "@math.gl/core": "npm:^5.0.5"
     "@math.gl/geospatial": "npm:^5.0.5"
+    a5-js: "npm:0.8.0"
   peerDependencies:
     "@luma.gl/core": ~10.0.0
     "@luma.gl/graph": ~10.0.0
@@ -7654,6 +7655,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"a5-js@npm:0.8.0, a5-js@npm:^0.8.0":
+  version: 0.8.0
+  resolution: "a5-js@npm:0.8.0"
+  dependencies:
+    gl-matrix: "npm:^3.4.3"
+  checksum: 10c0/cbec6372f69f254e6540f5883916320078d768a9c41d799a72376c4d043e6a5720a44f9421e776d2aeba1b4e92e782d767a628eb4388bd56288dc40aa58aff51
+  languageName: node
+  linkType: hard
+
 "a5-js@npm:^0.10.0":
   version: 0.10.1
   resolution: "a5-js@npm:0.10.1"
@@ -7667,15 +7677,6 @@ __metadata:
   dependencies:
     gl-matrix: "npm:^3.4.3"
   checksum: 10c0/cbbb8d0bc0b1d9677c12bf88b94364320e4bb612407811049b50d348cfebd880c0a8a6b9e08ae5c86307edd7947f903d50ac3d5d01ae58649634de692a19aa72
-  languageName: node
-  linkType: hard
-
-"a5-js@npm:^0.8.0":
-  version: 0.8.0
-  resolution: "a5-js@npm:0.8.0"
-  dependencies:
-    gl-matrix: "npm:^3.4.3"
-  checksum: 10c0/cbec6372f69f254e6540f5883916320078d768a9c41d799a72376c4d043e6a5720a44f9421e776d2aeba1b4e92e782d767a628eb4388bd56288dc40aa58aff51
   languageName: node
   linkType: hard
 

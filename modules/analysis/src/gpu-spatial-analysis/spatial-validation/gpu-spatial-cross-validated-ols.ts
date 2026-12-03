@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getOrdinaryLeastSquaresAllocationLengths} from '../spatial-regression/gpu-ordinary-least-squares';
-import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {
   captureConstructionFields,
   snapshotConstructionSpatialContext
@@ -118,7 +118,12 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
                 'minimumTrainingFraction',
                 'candidates',
                 'candidateCount',
-                'maximumFoldFraction'
+                'candidateMethod',
+                'maximumFoldFraction',
+                'responseKind',
+                'response',
+                'classCount',
+                'quantileCount'
               ])
             }
           : {}),
@@ -176,7 +181,9 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
         props.predictors,
         props.response,
         props.folds.positions,
-        ...(!props.folds.design || props.folds.design.mode === 'groups'
+        ...(!props.folds.design ||
+        props.folds.design.mode === 'groups' ||
+        props.folds.design.mode === 'balanced-blocks'
           ? [props.folds.blocks]
           : []),
         ...(props.folds.mask ? [props.folds.mask] : []),

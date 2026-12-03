@@ -40,7 +40,7 @@ export const NETWORK_OPTIMIZATION_PACK: NetworkPackPart = {
     GPUNetworkTimeRouting: {
       formula: 'none',
       reason:
-        'FIFO affine or piecewise arrival curves, including first-sample waiting, are evaluated at each expanded-state arrival, followed by bounded relaxation and target-state selection.'
+        'Bounded relaxation evaluates FIFO curves or eligible departure windows and timetable legs at expanded-state arrivals, then selects the earliest destination state.'
     },
     GPUNetworkRationalAccess: {
       formula: 'none',

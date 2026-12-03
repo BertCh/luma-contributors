@@ -7,6 +7,13 @@ import {
   GPUAdaptiveBandwidthKernelDensity,
   GPUColocationQuotient,
   GPULocalCategoryDependence,
+  GPUColocationQuotientInference,
+  GPULocalCategoryConfiguration,
+  GPU_CATEGORICAL_INFERENCE_MAXIMUM_CATEGORIES,
+  GPU_CATEGORICAL_INFERENCE_MAXIMUM_PERMUTATIONS,
+  GPU_CATEGORICAL_INFERENCE_PARAMETER_LENGTH,
+  GPU_COLOCATION_INFERENCE_MAXIMUM_ROWS,
+  GPU_LOCAL_CONFIGURATION_MAXIMUM_ROWS,
   GPU_ADAPTIVE_BANDWIDTH_KERNEL_DENSITY_PARAMETER_LENGTH,
   GPU_ADAPTIVE_BANDWIDTH_MAXIMUM_FACTOR_LIMIT,
   GPU_CATEGORY_PAIR_COUNTS_MAXIMUM_CATEGORY_COUNT,
@@ -49,6 +56,67 @@ export const STX08_SECOND_GROUP_AUDIT_CASES: readonly KernelAuditCase[] = [
           output: {
             statistics: view('float32', 1000 * GPU_LOCAL_CATEGORY_DEPENDENCE_COLUMNS.length),
             categoryRowCounts: view('uint32', categoryCount)
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUColocationQuotientInference',
+    name: 'all outputs at the maximum rows, categories and permutation count',
+    build: ({graph, view, weights}) => {
+      const rows = GPU_COLOCATION_INFERENCE_MAXIMUM_ROWS;
+      const categoryCount = GPU_CATEGORICAL_INFERENCE_MAXIMUM_CATEGORIES;
+      graph.add(
+        new GPUColocationQuotientInference({
+          weights: {
+            ...weights(rows, rows - 1),
+            status: {
+              overflow: view('uint32', 1),
+              candidateOverflow: view('uint32', 1),
+              complete: view('uint32', 1)
+            }
+          },
+          categories: view('uint32', rows),
+          categoryCount,
+          permutationCount: GPU_CATEGORICAL_INFERENCE_MAXIMUM_PERMUTATIONS,
+          parameters: view('uint32', GPU_CATEGORICAL_INFERENCE_PARAMETER_LENGTH),
+          output: {
+            globalPValues: view('float32', categoryCount ** 2),
+            localPValues: view('float32', rows * categoryCount),
+            globalValidPermutationCounts: view('uint32', categoryCount ** 2)
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPULocalCategoryConfiguration',
+    name: 'all outputs at the maximum rows, categories and permutation count',
+    build: ({graph, view, weights}) => {
+      const rows = GPU_LOCAL_CONFIGURATION_MAXIMUM_ROWS;
+      const categoryCount = GPU_CATEGORICAL_INFERENCE_MAXIMUM_CATEGORIES;
+      const pairCount = (categoryCount * (categoryCount + 1)) / 2;
+      graph.add(
+        new GPULocalCategoryConfiguration({
+          weights: {
+            ...weights(rows, rows - 1),
+            status: {
+              overflow: view('uint32', 1),
+              candidateOverflow: view('uint32', 1),
+              complete: view('uint32', 1)
+            }
+          },
+          categories: view('uint32', rows),
+          categoryCount,
+          permutationCount: GPU_CATEGORICAL_INFERENCE_MAXIMUM_PERMUTATIONS,
+          parameters: view('uint32', GPU_CATEGORICAL_INFERENCE_PARAMETER_LENGTH),
+          output: {
+            joinCounts: view('uint32', rows * pairCount),
+            joinPValues: view('float32', rows * pairCount),
+            chiSquare: view('float32', rows),
+            pValues: view('float32', rows),
+            validity: view('uint32', rows)
           }
         })
       );

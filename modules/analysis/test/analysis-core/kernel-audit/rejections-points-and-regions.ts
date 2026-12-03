@@ -7,6 +7,28 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the points-and-regions cases. */
 export const POINTS_AND_REGIONS_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPUAccessibilityInverse',
+    name: 'facilities above the maximum',
+    kind: 'dispatch',
+    limit: 16,
+    rejects:
+      /^Error: accessibility-inverse initialFacilities\.length must be an integer in \[1, 16\]$/
+  },
+  {
+    exportName: 'GPUAccessibilityInverse',
+    name: 'observations above the maximum',
+    kind: 'binding',
+    limit: 16384,
+    rejects: /^Error: accessibility-inverse positions\.length must be an integer in \[1, 16384\]$/
+  },
+  {
+    exportName: 'GPUAccessibilityInverse',
+    name: 'iterations above the maximum',
+    kind: 'dispatch',
+    limit: 512,
+    rejects: /^Error: accessibility-inverse maximumIterations must be an integer in \[0, 512\]$/
+  },
+  {
     exportName: 'GPUHuffTradeAreas',
     name: 'normalization scratch one row above the binding limit',
     kind: 'binding',

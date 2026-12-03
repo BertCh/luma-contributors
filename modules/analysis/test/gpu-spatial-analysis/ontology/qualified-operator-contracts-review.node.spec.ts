@@ -18,8 +18,8 @@ import {CPUMultipleTestingAdjustmentOperation} from '../../../src/gpu-spatial-an
 import {GPUMultipleTestingAdjustmentOperation} from '../../../src/gpu-spatial-analysis/multiple-testing/gpu-multiple-testing-adjustment-operation';
 import {createSamplingCPUInputs} from '../point-process/validation-sampling-operation-test-utils';
 import {getGPUSpatialPredicateJoinExecutionPlan} from '../../../src/gpu-spatial-analysis/spatial-join/spatial-predicate-route-plan';
-import {computeDelaunayTessellationOnCPU} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/cpu-delaunay-tessellation-operation';
-import {GPUDelaunayTessellationOperation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation-operation';
+import {computeDelaunayTessellationOnCPU} from '../../../src/analysis-core/delaunay-tessellation/cpu-delaunay-tessellation-operation';
+import {GPUDelaunayTessellationOperation} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation-operation';
 import {addExcessRiskRecipe} from '../../../src/gpu-spatial-analysis/recipes/rate-mapping-recipes';
 import {addRasterZonalDistributionRecipe} from '../../../src/gpu-spatial-analysis/recipes/raster-summary-recipes';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
@@ -749,8 +749,25 @@ it('B9 supports cast-free narrowed search-to-lookup and output description', () 
 });
 
 it('B10 independently pins contributor/form identities and outline conditions', () => {
+  const arrayOwners: Readonly<Record<string, string>> = {
+    computePolygonContiguityOnCPU: 'GPUContiguityWeights',
+    computePointsInPolygonsChoroplethOnCPU: 'addPointsInPolygonsChoroplethRecipe',
+    // The counts-only entry shares the sparse join implementation.
+    computePointInPolygonCountsOnCPU: 'GPUPointInPolygonJoin',
+    computeBoxInstanceDeduplicationOnCPU: 'GPUInstanceDeduplication',
+    computeA5PointToCellOnCPU: 'CPUA5PointToCellOperation',
+    computeAdaptiveS2PredicatesOnCPU: 'GPUAdaptiveS2PredicateFilter',
+    computeS2CoveringMinimizationOnCPU: 'computeS2CoveringMinimizationOnCPU',
+    computeSpatialDifferenceInDifferencesOnCPU: 'GPUSpatialSyntheticControl'
+  };
+  const geospatialCPUForms: Readonly<Record<string, string>> = {
+    CPUA5PointToCellOperation: 'CPUA5PointToCellOperation',
+    GPUAdaptiveS2PredicateFilter: 'CPUAdaptiveS2PredicateOperation',
+    computeS2CoveringMinimizationOnCPU: 'CPUS2CoveringMinimizationOperation'
+  };
   for (const operator of getGPUAnalysisOperatorCatalog()) {
     const forms = operator.forms;
+    const geospatialCPUForm = geospatialCPUForms[operator.exportName];
     if (operator.exportName === 'addPointsInPolygonsChoroplethRecipe') {
       expect(forms?.cpu).toMatchObject({
         package: operator.package,
@@ -760,6 +777,12 @@ it('B10 independently pins contributor/form identities and outline conditions', 
         package: operator.package,
         exportName: 'createPointsInPolygonsChoroplethOperation'
       });
+    } else if (geospatialCPUForm) {
+      expect(forms?.cpu).toMatchObject({
+        package: '@luma-contributors/analysis/geospatial-analysis',
+        exportName: geospatialCPUForm
+      });
+      expect(forms?.gpu).toBeUndefined();
     } else if (forms?.cpu) {
       const stem = operator.exportName.slice(3);
       expect(forms.cpu).toMatchObject({
@@ -774,14 +797,7 @@ it('B10 independently pins contributor/form identities and outline conditions', 
       );
     }
     for (const array of forms?.arrays ?? []) {
-      const expected =
-        array.exportName === 'computePolygonContiguityOnCPU'
-          ? 'GPUContiguityWeights'
-          : array.exportName === 'computePointsInPolygonsChoroplethOnCPU'
-            ? 'addPointsInPolygonsChoroplethRecipe'
-            : array.exportName === 'computePointInPolygonCountsOnCPU'
-              ? 'GPUPointInPolygonJoin' // Counts-only entry shares the sparse join implementation.
-              : `GPU${array.exportName.slice(7, -5)}`;
+      const expected = arrayOwners[array.exportName] ?? `GPU${array.exportName.slice(7, -5)}`;
       expect(operator.exportName).toBe(expected);
       expect(array.package).toBe(operator.package);
     }
@@ -883,7 +899,7 @@ it('UNFINISHED FRM-13 declares all qualified recipes and the named prepared/tile
   const recipes = getGPUAnalysisOperatorCatalog().filter(operator =>
     /^add.*Recipe$/.test(operator.exportName)
   );
-  expect(recipes).toHaveLength(45);
+  expect(recipes).toHaveLength(51);
   for (const recipe of recipes) {
     expect(recipe.forms?.recipeStages, recipe.exportName).toBeDefined();
     expect(recipe.forms?.recipeImplementation, recipe.exportName).toBeTruthy();
@@ -981,7 +997,15 @@ it('B10 pins each qualified recipe stage mapping independently of the catalog ta
   };
   for (const [packageName, expected] of [
     [SPATIAL, spatial],
-    ['@luma-contributors/analysis/gpu-network', network]
+    ['@luma-contributors/analysis/gpu-network', network],
+    [
+      '@luma-contributors/analysis/gpu-terrain',
+      {
+        MeanRadiantTemperature:
+          'TerrainHorizon SolarIrradiance SolarShadowMask TerrainCastShadow MeanRadiantTemperature',
+        ViewshedCoverageMasks: 'TerrainViewshed'
+      }
+    ]
   ] as const) {
     for (const [stem, stages] of Object.entries(expected)) {
       const recipe = getGPUAnalysisOperator({package: packageName, exportName: `add${stem}Recipe`});

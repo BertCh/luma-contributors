@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+export const PACKED_TRANSITION_DIAGNOSTICS_FIXTURE = `class GPUTransitionDiagnostics {
+  constructor(props) {
+    if (props.output.status.complete) {
+      throw new Error(props.id + ' output.status.complete has no writer; supported fields: converged');
+    }
+    this.props = props;
+  }
+}`;
+
 /** Shared installed-package contract doubles. Keep dependency/peer probes in the calling spec. */
 export function createPackedConsumerContractFixture(mode = 'unchanged') {
   const publicEntryKeys = [
@@ -15,10 +24,13 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
     './pointcloud-analysis',
     './splat-analysis',
     './geospatial-analysis',
-    './analysis-core'
+    './analysis-core',
+    './testing/inverse-problem'
   ];
   const exportNames = [
     'GPUZonalStatistics',
+    'GPUTransitionDiagnostics',
+    'GPUTiledInference',
     'GPUComputationRecorder',
     'getGraphViewChunks',
     'validateGraphViewsBelongToGraph',
@@ -30,6 +42,7 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
   // The fixture symbol emulates analysis's cross-format kernel recording protocol.
   const source = `
     const kernelRecordsKey = Symbol.for('packed-fixture/kernel-records');
+    ${PACKED_TRANSITION_DIAGNOSTICS_FIXTURE}
     class GPUZonalStatistics {
       constructor(props) {this.props = props; this.sumOrder = 'atomic';}
       getCommandNodes(graph) {
@@ -45,6 +58,17 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
         if (${mode === 'reverse-zonal-preparation-only' ? "moduleFormat === 'import'" : 'false'}) return [preparation];
         if (${mode === 'reverse-zonal-missing-second-chunk' ? "moduleFormat === 'import'" : 'false'}) return [preparation, accumulation[0]];
         return [preparation, ...accumulation];
+      }
+    }
+    class GPUTiledInference {
+      constructor(props) {this.props = props;}
+      getCommandNodes(graph) {
+        this.props.model.addTileToGraph(graph, {
+          id: 'fixture-tile',
+          input: this.props.input[0].storage.values,
+          prediction: this.props.output.values
+        });
+        return [];
       }
     }
     class GPUComputationRecorder {

@@ -18,6 +18,25 @@ import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/g
 import {VARIOGRAM_MODEL_SHAPE_WGSL} from './variogram-model';
 import type {GPUCoregionalizationFit} from './gpu-coregionalization-fit';
 
+/** Certify the rotated matrix before clipping eigenvalues in the extended fit. */
+function getCoregionalizationProjectionCheckWGSL(squareCount: number): string {
+  return /* wgsl */ `
+fn hasResolvedCoregionalizationPairs(matrix: ptr<function, array<f32, ${squareCount}>>) -> bool {
+  for (var row = 0u; row < VARIABLE_COUNT; row++) {
+    let firstDiagonal = (*matrix)[row * VARIABLE_COUNT + row];
+    if (!isFiniteValue(firstDiagonal)) { return false; }
+    for (var column = row + 1u; column < VARIABLE_COUNT; column++) {
+      let secondDiagonal = (*matrix)[column * VARIABLE_COUNT + column];
+      let coupling = (*matrix)[row * VARIABLE_COUNT + column];
+      // Multiply one root by the tolerance first to avoid overflow at the float32 limit.
+      let couplingTolerance = (1e-7 * sqrt(abs(firstDiagonal))) * sqrt(abs(secondDiagonal));
+      if (!isFiniteValue(coupling) || abs(coupling) > couplingTolerance) { return false; }
+    }
+  }
+  return true;
+}`;
+}
+
 /** @internal Reference-tier sufficient statistics, gated block updates, and publication. */
 export function getCoregionalizationFitNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -26,8 +45,11 @@ export function getCoregionalizationFitNodes<Parameters>(
   const {id, props, maximumIterations} = contributor;
   const variableCount = props.variableCount;
   const structureCount = props.structureCount;
+  const extended = props.layout === 'extended';
   const squareCount = variableCount ** 2;
   const coefficientCount = structureCount * squareCount;
+  // For shape g and normalized bin weights w, first store G[j,k] = sum(w*g[j]*g[k])
+  // and T[j] = sum(w*g[j]*Gamma). A block update projects (T[j] - sum(G[j,k]*B[k], k != j))/G[j,j].
   const targetOffset = structureCount ** 2;
   const matrixOffset = targetOffset + coefficientCount;
   const loadingOffset = matrixOffset + coefficientCount;
@@ -192,17 +214,39 @@ state[stateOffset + VALIDITY] = 1.0;
 ${gate.armWGSL}`
     )
   ];
+  const eigenCall = `getSymmetricEigen_${variableCount}(&matrix, &vectors, VARIABLE_COUNT, 24u, 1e-7)`;
+  // Retry from the original block when the shared solver's global norm hides local coupling.
+  // The retry uses a zero relative tolerance and is certified by the same pairwise check.
+  const project = extended
+    ? `let originalMatrix = matrix;
+  var eigen = ${eigenCall};
+  if (eigen.status != 1u) {
+    var resolved = hasResolvedCoregionalizationPairs(&matrix);
+    if (!resolved) {
+      matrix = originalMatrix;
+      eigen = getSymmetricEigen_${variableCount}(&matrix, &vectors, VARIABLE_COUNT, 24u, 0.0);
+      resolved = eigen.status != 1u && hasResolvedCoregionalizationPairs(&matrix);
+    }
+    eigen.status = select(4u, 0u, resolved);
+  }`
+    : `let eigen = ${eigenCall};`;
+  const sweepDeclarations = `${constants}\n${getSymmetricEigenWGSL(variableCount)}${
+    extended ? getCoregionalizationProjectionCheckWGSL(squareCount) : ''
+  }`;
   for (let iteration = 0; iteration < maximumIterations; iteration++) {
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-sweep-${iteration}`,
         operation: 'GPUCoregionalizationFit',
-        // contract-allow: single-invocation reference tier; GPU_COREGIONALIZATION_MAXIMUM_STRUCTURE_COUNT = 4 PSD projections, each bounded by GPU_COREGIONALIZATION_MAXIMUM_VARIABLE_COUNT = 4 variables.
+        // GPU_COREGIONALIZATION_EXTENDED_MAXIMUM_STRUCTURE_COUNT = 8 PSD projections.
+        // Each projection uses at most GPU_COREGIONALIZATION_EXTENDED_MAXIMUM_VARIABLE_COUNT = 8 variables.
+        // The extended check permits one retry, with at most 24 Jacobi sweeps per solve.
+        // contract-allow: single-invocation reference tier
         invocationCount: 1,
         workgroupSize: 32,
         ...gate.getGate(0),
         bindings: [parameterBinding, stateBinding],
-        declarations: `${constants}\n${getSymmetricEigenWGSL(variableCount)}`,
+        declarations: sweepDeclarations,
         body: `
 var previous: array<f32, ${coefficientCount}>;
 for (var entry = 0u; entry < COEFFICIENT_COUNT; entry++) { previous[entry] = state[stateOffset + MATRIX + entry]; }
@@ -217,7 +261,7 @@ for (var structure = 0u; structure < STRUCTURE_COUNT; structure++) {
     }
     matrix[entry] = numerator / denominator;
   }
-  let eigen = getSymmetricEigen_${variableCount}(&matrix, &vectors, VARIABLE_COUNT, 24u, 1e-7);
+  ${project}
   if (eigen.status != 0u) { state[stateOffset + VALIDITY] = 0.0; return; }
   for (var row = 0u; row < VARIABLE_COUNT; row++) {
     for (var column = 0u; column < VARIABLE_COUNT; column++) {

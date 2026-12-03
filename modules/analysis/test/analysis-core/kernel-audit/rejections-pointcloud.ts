@@ -133,6 +133,43 @@ export const POINTCLOUD_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: gpu-pointcloud-neighborhoods grid cell count must be at most 4294967294$/
   },
   {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'projected radius one above the cell limit',
+    kind: 'dispatch',
+    limit: 16,
+    rejects:
+      /^Error: gpu-pointcloud-rasterize radius projected onto either grid axis in cells must be at most 16$/
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'affine condition number above the maximum',
+    kind: 'dispatch',
+    limit: 32,
+    rejects: /^Error: gpu-pointcloud-rasterize grid\.affine condition number must be at most 32$/
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'grid axis one above the maximum',
+    kind: 'dispatch',
+    limit: 131072,
+    rejects: /^Error: gpu-pointcloud-rasterize grid\.width must be an integer in \[1, 131072\]$/
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'grid cell count one above the maximum',
+    kind: 'binding',
+    limit: 1157049,
+    rejects: /^Error: gpu-pointcloud-rasterize grid cell count must be at most 1157049$/
+  },
+  {
+    exportName: 'GPUPointCloudRasterize',
+    name: 'point count one above the maximum',
+    kind: 'binding',
+    limit: 11184810,
+    rejects:
+      /^Error: gpu-pointcloud-rasterize positions\.length must be an integer in \[0, 11184810\]$/
+  },
+  {
     exportName: 'GPUPointCloudHeight',
     name: 'inverse-distance reach one above 64 cells',
     kind: 'dispatch',

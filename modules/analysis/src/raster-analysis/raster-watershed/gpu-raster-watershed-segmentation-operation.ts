@@ -4,15 +4,23 @@
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {
   resolveRasterOperationBand,
   snapshotRasterOperationBand,
+  validateRasterOperationBand,
   validateRasterOperationOutputNames,
   type RasterOperationBand
 } from '../raster-grid/raster-operation-band';
-import {GPURasterWatershedSegmentation} from '../gpu-raster-watershed-segmentation';
+import {
+  GPURasterWatershedSegmentation,
+  validateGPUWatershedOptions,
+  type GPURasterWatershedSegmentationProps
+} from '../gpu-raster-watershed-segmentation';
 
 /** Vector-only buffer-band operation; output labels have `grid.width * grid.height` rows. */
 export type RasterWatershedSegmentationOperationProps = {
@@ -21,7 +29,7 @@ export type RasterWatershedSegmentationOperationProps = {
   input: RasterOperationBand;
   markers: string;
   connectivity?: 4 | 8;
-  method?: 'fifo' | 'minimum-spanning-forest';
+  method?: GPURasterWatershedSegmentationProps['method'];
   maximumSteps?: number;
   maximumIterations?: number;
   output: {labels: string; status: {converged: string; iterationLimitReached?: string}};
@@ -41,6 +49,7 @@ export class GPURasterWatershedSegmentationOperation extends GPUContributorOpera
       'maximumIterations',
       'output'
     ]);
+    const id = captured.id ?? 'raster-watershed-segmentation';
     const output = captureConstructionFields(captured.output, ['labels', 'status']);
     const props = Object.freeze({
       ...captured,
@@ -48,10 +57,15 @@ export class GPURasterWatershedSegmentationOperation extends GPUContributorOpera
       input: snapshotRasterOperationBand(captured.input),
       output: Object.freeze({
         ...output,
-        status: captureConstructionFields(output.status, ['converged', 'iterationLimitReached'])
+        status: captureWritableStatusFields(
+          id,
+          output.status,
+          ['converged', 'iterationLimitReached'],
+          'output.status',
+          'resource-names'
+        )
       })
     });
-    const id = props.id ?? 'raster-watershed-segmentation';
     validateRasterOperationOutputNames(
       id,
       {
@@ -65,6 +79,9 @@ export class GPURasterWatershedSegmentationOperation extends GPUContributorOpera
         markers: props.markers
       }
     );
+    validateRasterOperationBand(id, props.input, props.grid);
+    const count = props.grid.width * props.grid.height;
+    validateGPUWatershedOptions(id, count, props);
     const iterationLimitReached = props.output.status.iterationLimitReached;
     super({
       id,
@@ -77,7 +94,7 @@ export class GPURasterWatershedSegmentationOperation extends GPUContributorOpera
         labels: {
           value: props.output.labels,
           format: 'uint32',
-          length: props.grid.width * props.grid.height
+          length: count
         },
         converged: {value: props.output.status.converged, format: 'uint32', length: 1},
         ...(iterationLimitReached !== undefined

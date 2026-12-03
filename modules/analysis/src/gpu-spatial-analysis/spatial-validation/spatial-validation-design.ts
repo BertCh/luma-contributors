@@ -17,7 +17,8 @@ import {
   validateSinglePackedView,
   validateGraphViewsBelongToGraph,
   validateRequirement,
-  validateGraphOutputsDisjointFromInputs
+  validateGraphOutputsDisjointFromInputs,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateRegressionOutputDispatches} from '../spatial-regression/regression-output-dispatches';
 import {
@@ -28,11 +29,25 @@ import {
 import type {GPUSpatialCrossValidationProps} from './gpu-spatial-cross-validation';
 import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsSpatialContext} from '../spatial-weights/weights-construction-snapshot';
-import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {getValidationBufferMembershipWGSL} from './validation-buffer-membership-wgsl';
 import type {SpatialCrossValidationOperationProps} from './gpu-spatial-cross-validation-operation';
 import type {CPUSpatialCrossValidationOptions} from './cpu-spatial-cross-validation-operation';
+import {
+  createBalancedBlockDesignNode,
+  createHierarchicalBlockDesignNode
+} from '../spatial-cross-validation/spatial-block-design-nodes';
+import {
+  getHierarchicalCandidateCount,
+  getHierarchicalCutSizes,
+  getHierarchicalMaximumFoldSize,
+  type GPUSpatialValidationBalancedBlocksDesign,
+  validateBalancedBlockDesign,
+  validateHierarchicalBlockDesign,
+  validateHierarchicalMaximumFoldFraction,
+  validateKNNDMBlockCandidateMethod
+} from '../spatial-cross-validation/spatial-block-design-parameters';
 
 const CROSS_VALIDATION_FIELDS = [
   'id',
@@ -122,7 +137,12 @@ export function snapshotSpatialCrossValidationProps(input: CrossValidationInput)
             'minimumTrainingFraction',
             'candidates',
             'candidateCount',
+            'candidateMethod',
             'maximumFoldFraction',
+            'responseKind',
+            'response',
+            'classCount',
+            'quantileCount',
             'diagnostics'
           ])
         }
@@ -151,8 +171,9 @@ const MAXIMUM_NNDM_ROW_COUNT = 64;
 /** Most kNNDM candidate partitions: each is clustered and scored in the same serial invocation. */
 const MAXIMUM_CANDIDATE_COUNT = 64;
 
-/** Finite, reproducible designs over resident rows. Environmental features never include outcomes. */
+/** Finite, reproducible designs over resident rows. Outcomes are optional strata for balanced blocks. */
 export type GPUSpatialValidationDesign =
+  | GPUSpatialValidationBalancedBlocksDesign
   | {
       /** Rank numeric group IDs and cycle ranks through folds; leave-group-out when groups == folds. */
       mode: 'groups';
@@ -180,14 +201,21 @@ export type GPUSpatialValidationDesign =
       predictionPositions: GraphDataView<'float32x2'>;
       /** Explicit candidate partitions, candidate-major row fold IDs. Generated clustering graphs compose directly. */
       candidates?: GraphDataView<'uint32'>;
-      /** Default8 deterministic farthest-first/Lloyd restarts when candidates are omitted. */
+      /** Default 8 Lloyd restarts, or up to 8 logarithmically spaced Ward cuts in hierarchical mode. */
       candidateCount?: number;
+      /** Use Ward cuts and merge overclusters along the first principal axis. Default lloyd. */
+      candidateMethod?: 'lloyd' | 'hierarchical';
       maximumFoldFraction?: number;
+      /**
+       * [status, candidate count, pre-buffer Wasserstein score, selected candidate].
+       * The score uses cross-fold rows before buffer exclusion. Actual training can be empty.
+       */
       diagnostics?: GraphDataView<'float32'>;
     };
 
 export function getSpatialDesignInputs(design?: GPUSpatialValidationDesign): GraphDataView[] {
   if (!design || design.mode === 'groups') return [];
+  if (design.mode === 'balanced-blocks') return [design.response];
   if (design.mode === 'environmental') return [design.features];
   return [
     design.predictionPositions,
@@ -199,8 +227,9 @@ export function getSpatialDesignInputs(design?: GPUSpatialValidationDesign): Gra
 export function validateSpatialValidationDesignMode(id: string, mode: unknown): void {
   validateRequirement(
     id,
-    typeof mode === 'string' && ['groups', 'environmental', 'nndm', 'knndm'].includes(mode),
-    `design.mode must be groups, environmental, nndm or knndm; received ${String(mode)}`
+    typeof mode === 'string' &&
+      ['groups', 'environmental', 'nndm', 'knndm', 'balanced-blocks'].includes(mode),
+    `design.mode must be groups, environmental, nndm, knndm or balanced-blocks; received ${String(mode)}`
   );
 }
 export function validateSpatialValidationDesign(
@@ -211,7 +240,21 @@ export function validateSpatialValidationDesign(
   if (!design) return;
   validateSpatialValidationDesignMode(id, design.mode);
   const rows = props.positions.length;
-  validateCapacity(id, 'design rows', rows, 2, MAXIMUM_DESIGN_ROW_COUNT);
+  const identity = {id, contributor: 'GPUSpatialCrossValidation'};
+  const hierarchical = design.mode === 'knndm' && design.candidateMethod === 'hierarchical';
+  if (!hierarchical && design.mode !== 'balanced-blocks') {
+    validateCapacity(id, 'design rows', rows, 2, MAXIMUM_DESIGN_ROW_COUNT);
+  }
+  if (design.mode === 'balanced-blocks') {
+    validateBalancedBlockDesign(id, design, rows, props.foldCount);
+    validateSinglePackedView(
+      design.response,
+      [design.responseKind === 'classes' ? 'uint32' : 'float32'],
+      identity,
+      'design.response'
+    );
+    validateViewLength(id, 'design.response', design.response, rows);
+  }
   if (design.mode === 'environmental') {
     validateCapacity(id, 'featureCount', design.featureCount, 1, MAXIMUM_FEATURE_COUNT);
     validateCapacity(id, 'cluster count', props.foldCount, 2, MAXIMUM_CLUSTER_COUNT);
@@ -227,10 +270,19 @@ export function validateSpatialValidationDesign(
       throw new Error(`${id}: feature shape mismatch`);
   }
   if (design.mode === 'nndm' || design.mode === 'knndm') {
-    validateSinglePackedView(design.predictionPositions, ['float32x2'], id);
+    if (hierarchical) {
+      validateSinglePackedView(
+        design.predictionPositions,
+        ['float32x2'],
+        identity,
+        'design.predictionPositions'
+      );
+    } else {
+      validateSinglePackedView(design.predictionPositions, ['float32x2'], id);
+    }
     validateCapacity(
       id,
-      'prediction rows',
+      hierarchical ? 'design.predictionPositions rows' : 'prediction rows',
       design.predictionPositions.length,
       1,
       MAXIMUM_PREDICTION_ROW_COUNT
@@ -249,33 +301,67 @@ export function validateSpatialValidationDesign(
       )
         throw new Error(`${id}: invalid NNDM bounds`);
     } else {
-      validateCapacity(
+      validateKNNDMBlockCandidateMethod(
         id,
-        'candidateCount',
-        design.candidateCount ?? 8,
-        1,
-        MAXIMUM_CANDIDATE_COUNT
+        design.candidateMethod,
+        design.candidates !== undefined
       );
-      if (!design.candidates)
-        validateCapacity(id, 'generated cluster count', props.foldCount, 2, MAXIMUM_CLUSTER_COUNT);
-      if (design.candidates) validateSinglePackedView(design.candidates, ['uint32'], id);
-      if (
-        (design.candidates && design.candidates.length !== rows * (design.candidateCount ?? 8)) ||
-        !(
-          (design.maximumFoldFraction ?? 0.8) > 1 / props.foldCount &&
-          (design.maximumFoldFraction ?? 0.8) < 1
+      if (hierarchical) {
+        validateHierarchicalBlockDesign(id, rows, props.foldCount, design.candidateCount);
+        validateHierarchicalMaximumFoldFraction(id, props.foldCount, design.maximumFoldFraction);
+      } else {
+        validateCapacity(
+          id,
+          'candidateCount',
+          design.candidateCount ?? 8,
+          1,
+          MAXIMUM_CANDIDATE_COUNT
+        );
+        if (!design.candidates)
+          validateCapacity(
+            id,
+            'generated cluster count',
+            props.foldCount,
+            2,
+            MAXIMUM_CLUSTER_COUNT
+          );
+        if (design.candidates) validateSinglePackedView(design.candidates, ['uint32'], id);
+        if (
+          (design.candidates && design.candidates.length !== rows * (design.candidateCount ?? 8)) ||
+          !(
+            (design.maximumFoldFraction ?? 0.8) > 1 / props.foldCount &&
+            (design.maximumFoldFraction ?? 0.8) < 1
+          )
         )
-      )
-        throw new Error(`${id}: invalid kNNDM candidates or balance limit`);
+          throw new Error(`${id}: invalid kNNDM candidates or balance limit`);
+      }
     }
   }
   if (design.diagnostics) {
-    validateSinglePackedView(design.diagnostics, ['float32'], id);
-    if (design.diagnostics.length !== 4 + (design.mode === 'nndm' ? rows : 0))
-      throw new Error(`${id}: diagnostics shape mismatch`);
-  }
-  if (design.diagnostics) {
+    if (design.mode === 'balanced-blocks' || hierarchical) {
+      validateSinglePackedView(design.diagnostics, ['float32'], identity, 'design.diagnostics');
+      validateViewLength(id, 'design.diagnostics', design.diagnostics, 4);
+    } else {
+      validateSinglePackedView(design.diagnostics, ['float32'], id);
+      if (design.diagnostics.length !== 4 + (design.mode === 'nndm' ? rows : 0))
+        throw new Error(`${id}: diagnostics shape mismatch`);
+    }
     validateRegressionOutputDispatches(id, {...props.output, diagnostics: design.diagnostics}, []);
+  }
+  if (design.mode === 'balanced-blocks' || hierarchical) {
+    validateGraphOutputsDisjointFromInputs(
+      id,
+      {...props.output, 'design.diagnostics': design.diagnostics},
+      {
+        positions: props.positions,
+        blocks: design.mode === 'balanced-blocks' ? props.blocks : undefined,
+        mask: props.mask,
+        'design.response': design.mode === 'balanced-blocks' ? design.response : undefined,
+        'design.predictionPositions':
+          design.mode === 'knndm' ? design.predictionPositions : undefined
+      }
+    );
+    return;
   }
   validateGraphOutputsDisjointFromInputs(
     id,
@@ -302,37 +388,53 @@ export function createSpatialValidationDesignNodes<Parameters>(
   const design = props.design!;
   const rows = props.positions.length;
   if (design.mode === 'knndm' && !design.candidates) {
-    const candidateCount = design.candidateCount ?? 8;
+    const candidateCount =
+      design.candidateMethod === 'hierarchical'
+        ? getHierarchicalCandidateCount(rows, props.foldCount, design.candidateCount)
+        : (design.candidateCount ?? 8);
     const candidates = createTransientView(
       graph,
       `${id}-generated-candidates`,
       'uint32',
       rows * candidateCount
     );
-    const features = graph.createDataView(props.positions.buffer, {
-      format: 'float32',
-      length: rows * 2,
-      byteOffset: props.positions.byteOffset
-    });
     const generated: GPUCommandNode<Parameters>[] = [];
-    for (let candidate = 0; candidate < candidateCount; candidate++) {
-      const folds = graph.createDataView(candidates.buffer, {
-        format: 'uint32',
-        length: rows,
-        byteOffset: 4 * candidate * rows
-      });
+    if (design.candidateMethod === 'hierarchical') {
       generated.push(
-        ...createSpatialValidationDesignNodes(
+        createHierarchicalBlockDesignNode(
           graph,
-          {
-            ...props,
-            seed: ((props.seed ?? 0) + candidate * 2654435761) >>> 0,
-            design: {mode: 'environmental', features, featureCount: 2, standardize: false},
-            output: {...props.output, folds}
-          },
-          `${id}-candidate-${candidate}`
-        ).nodes
+          id,
+          props.positions,
+          candidates,
+          props.foldCount,
+          getHierarchicalCutSizes(rows, props.foldCount, candidateCount)
+        )
       );
+    } else {
+      const features = graph.createDataView(props.positions.buffer, {
+        format: 'float32',
+        length: rows * 2,
+        byteOffset: props.positions.byteOffset
+      });
+      for (let candidate = 0; candidate < candidateCount; candidate++) {
+        const folds = graph.createDataView(candidates.buffer, {
+          format: 'uint32',
+          length: rows,
+          byteOffset: 4 * candidate * rows
+        });
+        generated.push(
+          ...createSpatialValidationDesignNodes(
+            graph,
+            {
+              ...props,
+              seed: ((props.seed ?? 0) + candidate * 2654435761) >>> 0,
+              design: {mode: 'environmental', features, featureCount: 2, standardize: false},
+              output: {...props.output, folds}
+            },
+            `${id}-candidate-${candidate}`
+          ).nodes
+        );
+      }
     }
     const matched = createSpatialValidationDesignNodes(
       graph,
@@ -350,10 +452,36 @@ export function createSpatialValidationDesignNodes<Parameters>(
       4 + (design.mode === 'nndm' ? rows : 0)
     );
   validateGraphViewsBelongToGraph(id, graph, [...getSpatialDesignInputs(design), state]);
+  if (design.mode === 'balanced-blocks') {
+    return {
+      state,
+      nodes: [createBalancedBlockDesignNode(graph, id, props, design, props.output.folds, state)]
+    };
+  }
+  const hierarchical = design.mode === 'knndm' && design.candidateMethod === 'hierarchical';
   const declarations = `${GET_NAN_WGSL}\n${IS_FINITE_BITS_WGSL}
 fn location(row: u32) -> vec2<f32> { return vec2<f32>(positions[positionsOffset+2u*row], positions[positionsOffset+2u*row+1u]); }
 fn valid(row: u32) -> bool { let point=location(row); return isFiniteBits(point.x)&&isFiniteBits(point.y)${props.mask ? '&&mask[maskOffset+row]!=0u' : ''}; }
-fn rowDistance(first:u32,second:u32)->f32 { return distance(location(first),location(second)); }`;
+${
+  hierarchical
+    ? /* wgsl */ `
+fn spatialMatchDistance(first: vec2<f32>, second: vec2<f32>) -> f32 {
+  let separation = distance(first, second);
+  // Below 2^-63 the squared norm can enter the subnormal range or round to zero.
+  // Distinguish exact coincidences, including signed zeros, from underflow.
+  let firstBits = bitcast<vec2<u32>>(first);
+  let secondBits = bitcast<vec2<u32>>(second);
+  let changed = firstBits ^ secondBits;
+  let magnitudes = (firstBits | secondBits) & vec2<u32>(0x7fffffffu);
+  if (separation < 1.0842021724855044e-19 &&
+    ((changed.x != 0u && magnitudes.x != 0u) || (changed.y != 0u && magnitudes.y != 0u))) {
+    return getNaN();
+  }
+  return separation;
+}`
+    : ''
+}
+fn rowDistance(first:u32,second:u32)->f32 { return ${hierarchical ? 'spatialMatchDistance' : 'distance'}(location(first),location(second)); }`;
   const bindings: WGSLKernelBinding[] = [
     {name: 'positions', view: props.positions, type: 'f32' as const, access: 'read' as const},
     ...(props.mask
@@ -487,7 +615,7 @@ if(!isFiniteBits(objective)){state[stateOffset]=1.0;return;}state[stateOffset]=s
       body += `for(var row=0u;row<${rows}u;row++){state[stateOffset+row+4u]=0.0;}`;
     }
     body += `var predictionDistances:array<f32,${predictions}>; for(var row=0u;row<${rows}u;row++){if(!valid(row)){state[stateOffset]=1.0;return;}}
-for(var sample=0u;sample<${predictions}u;sample++){let point=vec2<f32>(prediction[predictionOffset+sample*2u],prediction[predictionOffset+sample*2u+1u]);if(!isFiniteBits(point.x)||!isFiniteBits(point.y)){state[stateOffset]=1.0;return;}var nearest=3.402823e38;for(var row=0u;row<${rows}u;row++){let separation=distance(point,location(row));if(!isFiniteBits(separation)){state[stateOffset]=1.0;return;}nearest=min(nearest,separation);}predictionDistances[sample]=nearest;}`;
+for(var sample=0u;sample<${predictions}u;sample++){let point=vec2<f32>(prediction[predictionOffset+sample*2u],prediction[predictionOffset+sample*2u+1u]);if(!isFiniteBits(point.x)||!isFiniteBits(point.y)){state[stateOffset]=1.0;return;}var nearest=3.402823e38;for(var row=0u;row<${rows}u;row++){let separation=${hierarchical ? 'spatialMatchDistance' : 'distance'}(point,location(row));if(!isFiniteBits(separation)){state[stateOffset]=1.0;return;}nearest=min(nearest,separation);}predictionDistances[sample]=nearest;}`;
     if (design.mode === 'nndm') {
       extraDeclarations = `${getValidationBufferMembershipWGSL(0)}
 fn nearer(row:u32,candidate:u32,current:u32)->bool{if(current==0xffffffffu){return true;}return isValidationNeighborCloser(location(candidate),location(row),location(current));}`;
@@ -530,9 +658,12 @@ var next=3.402823e38;for(var row=0u;row<${rows}u;row++){if(select(nearest[row]>r
 for(var row=0u;row<${rows}u;row++){folds[foldsOffset+row]=row;state[stateOffset+row+4u]=nearest[row];}`;
     } else {
       bindings.push({name: 'candidates', view: design.candidates!, type: 'u32', access: 'read'});
+      const fitsFoldSize = hierarchical
+        ? `counts[fold]<=${getHierarchicalMaximumFoldSize(rows, design.maximumFoldFraction)}u`
+        : `f32(counts[fold])<=${getWGSLFloatLiteral((design.maximumFoldFraction ?? 0.8) * rows)}`;
       body += `var nearest:array<f32,${rows}>;var best=3.402823e38;var selected=0xffffffffu;
 for(var candidate=0u;candidate<${design.candidateCount ?? 8}u;candidate++){var counts:array<u32,${props.foldCount}>;var validCandidate=true;for(var row=0u;row<${rows}u;row++){let fold=candidates[candidatesOffset+candidate*${rows}u+row];if(fold>=${props.foldCount}u){validCandidate=false;break;}counts[fold]++;var value=3.402823e38;for(var other=0u;other<${rows}u;other++){if(candidates[candidatesOffset+candidate*${rows}u+other]!=fold){let separation=rowDistance(row,other);if(!isFiniteBits(separation)){state[stateOffset]=1.0;return;}value=min(value,separation);}}nearest[row]=value;}
-for(var fold=0u;fold<${props.foldCount}u;fold++){validCandidate=validCandidate&&counts[fold]>0u&&f32(counts[fold])<=${getWGSLFloatLiteral((design.maximumFoldFraction ?? 0.8) * rows)};}if(!validCandidate){continue;}
+for(var fold=0u;fold<${props.foldCount}u;fold++){validCandidate=validCandidate&&counts[fold]>0u&&${fitsFoldSize};}if(!validCandidate){continue;}
 var previous=0.0;var objective=0.0;for(var step=0u;step<${rows + predictions}u;step++){var next=3.402823e38;var trainBelow=0u;var predictionBelow=0u;for(var row=0u;row<${rows}u;row++){trainBelow+=u32(nearest[row]<=previous);if(nearest[row]>previous){next=min(next,nearest[row]);}}for(var sample=0u;sample<${predictions}u;sample++){predictionBelow+=u32(predictionDistances[sample]<=previous);if(predictionDistances[sample]>previous){next=min(next,predictionDistances[sample]);}}if(next==3.402823e38){break;}objective+=abs(f32(trainBelow)/${getWGSLFloatLiteral(rows)}-f32(predictionBelow)/${getWGSLFloatLiteral(predictions)})*(next-previous);previous=next;}
 if(objective<best){best=objective;selected=candidate;}}
 state[stateOffset+1u]=${getWGSLFloatLiteral(design.candidateCount ?? 8)};if(selected==0xffffffffu){state[stateOffset]=2.0;return;}state[stateOffset+2u]=best;state[stateOffset+3u]=f32(selected);for(var row=0u;row<${rows}u;row++){folds[foldsOffset+row]=candidates[candidatesOffset+selected*${rows}u+row];}`;

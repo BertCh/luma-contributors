@@ -7,6 +7,13 @@ import {
   GPUAdjacencyMatrixOrder,
   GPUEdgeBundling,
   GPUFlowAggregation,
+  GPUGraphSignalFilter,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_POLYNOMIAL_DEGREE,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_ITERATIONS,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_FILTER_COUNT,
+  GPUGraphCoarsening,
+  GPU_GRAPH_COARSENING_MAXIMUM_EDGE_CAPACITY,
+  GPU_GRAPH_COARSENING_MAXIMUM_NODE_COUNT,
   GPUMapMatching,
   addDriveTimeCatchmentRecipe,
   GPUNetworkAccessibility,
@@ -14,8 +21,10 @@ import {
   GPUNetworkCoarsening,
   GPUNetworkCostWeights,
   GPUNetworkLineGraph,
+  GPUNetworkNearestPOIs,
   GPUNetworkNoding,
   GPUNetworkStatistics,
+  GPUStreetStatistics,
   GPUNetworkSubgraphFilter,
   getGPUNetworkStatisticsLength,
   getGPUNetworkSubgraphFilterParameterLength,
@@ -40,6 +49,7 @@ import {
   GPUNetworkCostTable,
   GPUNetworkReachability,
   GPUNetworkSnapping,
+  GPUNetworkTraversalAdapter,
   GPU_NETWORK_SNAPPING_MAXIMUM_UNINDEXED_WORK,
   GPU_NETWORK_ACCESSIBILITY_PARAMETER_LENGTH,
   GPU_NETWORK_REACHABILITY_MAXIMUM_ITERATIONS,
@@ -66,6 +76,7 @@ import {
 } from '../../../src/gpu-spatial-analysis/index';
 import type {TextureFormat} from '@luma.gl/core';
 import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
+import {createCoarseningOutput} from '../../gpu-network/graph-coarsening/graph-coarsening-fixture';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
 import {K_SHORTEST_PATHS_AUDIT_CASES} from './cases-k-shortest-paths';
@@ -1463,6 +1474,39 @@ const NETWORK_SERVICE_AREAS_CASES: KernelAuditCase[] = [
 
 const NEIGHBORHOOD_NODES = 1000;
 
+const NETWORK_TRAVERSAL_ADAPTER_CASES: KernelAuditCase[] = [
+  {name: 'singleton unit adjacency', format: 'uint32', dimension: () => 1},
+  {
+    name: 'weighted dense adjacency at the binding limit',
+    format: 'float32',
+    dimension: ({maximumRows}: KernelAuditContext) => Math.floor(Math.sqrt(maximumRows(4)))
+  },
+  {
+    name: 'weighted dense adjacency above the binding limit',
+    format: 'float32',
+    dimension: ({maximumRows}: KernelAuditContext) => Math.floor(Math.sqrt(maximumRows(4))) + 1
+  }
+].map(({name, format, dimension}) => ({
+  exportName: 'GPUNetworkTraversalAdapter',
+  name,
+  build: context => {
+    const {graph, view, construct, declare} = context;
+    const nodeCount = dimension(context);
+    const slotCount = nodeCount * nodeCount;
+    const adapter = construct(GPUNetworkTraversalAdapter, {
+      kind: 'dense',
+      nodeCount,
+      adjacency: view(format as 'uint32' | 'float32', slotCount),
+      output: {
+        offsets: view('uint32', nodeCount + 1),
+        neighbors: view('uint32', slotCount),
+        weights: view('float32', slotCount)
+      }
+    });
+    declare(() => graph.add(adapter));
+  }
+}));
+
 /** Every optional output of one neighborhood. */
 function neighborhoodOutput(
   {view}: KernelAuditContext,
@@ -2131,6 +2175,26 @@ function coarseningOutput(
 }
 
 const NETWORK_COARSENING_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUGraphCoarsening',
+    name: 'two levels, live target and all outputs at maximum CSR capacity',
+    build: context => {
+      const {graph, view} = context;
+      const nodeCount = GPU_GRAPH_COARSENING_MAXIMUM_NODE_COUNT;
+      const slotCapacity = GPU_GRAPH_COARSENING_MAXIMUM_EDGE_CAPACITY;
+      const maximumIterations = 2;
+      graph.add(
+        context.construct(GPUGraphCoarsening, {
+          topology: topology(context, nodeCount, slotCapacity, {positions: false}),
+          nodeWeights: view('float32', nodeCount),
+          targetNodeCount: view('uint32', 1),
+          maximumIterations,
+          maximumMatchingIterations: 2,
+          output: createCoarseningOutput(view, nodeCount, slotCapacity, maximumIterations)
+        })
+      );
+    }
+  },
   ...[false, true].map(
     (directed): KernelAuditCase => ({
       exportName: 'GPUNetworkCoarsening',
@@ -3163,7 +3227,158 @@ const NETWORK_CENTRALITY_CASES: KernelAuditCase[] = [
   }
 ];
 
+const GRAPH_SIGNAL_FILTER_CASES: KernelAuditCase[] = [
+  {name: 'weighted-path layout, scalar rows', vertexCount: 4, edgeCount: 4, filterCount: 3},
+  {
+    name: 'two CSR blocks, workgroup rows, maximum filter bank and budgets',
+    vertexCount: 4097,
+    edgeCount: 4097 * 32,
+    filterCount: GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_FILTER_COUNT
+  }
+].map(({name, vertexCount, edgeCount, filterCount}) => ({
+  exportName: 'GPUGraphSignalFilter',
+  name,
+  build: ({graph, view, construct}) => {
+    const kinds = ['heat', 'bandPass', 'wavelet'] as const;
+    graph.add(
+      construct(GPUGraphSignalFilter, {
+        topology: {
+          offsets: view('uint32', vertexCount + 1),
+          neighbors: view('uint32', edgeCount),
+          weights: view('float32', edgeCount),
+          status: {complete: view('uint32', 1)}
+        },
+        signal: view('float32', vertexCount),
+        filters: Array.from({length: filterCount}, (_, index) => ({
+          kind: kinds[index % kinds.length],
+          name: `band-${index}`
+        })),
+        parameters: view('float32', 1 + 2 * filterCount),
+        polynomialDegree: GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_POLYNOMIAL_DEGREE,
+        maximumIterations: GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_ITERATIONS,
+        output: {
+          filtered: view('float32', vertexCount * filterCount),
+          validity: view('uint32', vertexCount * filterCount),
+          lambdaUpperBound: view('float32', 1),
+          status: {
+            complete: view('uint32', 1),
+            approximation: view('uint32', 1),
+            invalidCount: view('uint32', 1),
+            converged: view('uint32', 1),
+            iterationCount: view('uint32', 1),
+            iterationLimitReached: view('uint32', 1),
+            inputIncomplete: view('uint32', 1)
+          }
+        }
+      })
+    );
+  }
+}));
 /** Kernel-audit cases for network. */
+function nearestPOIAuditProps(
+  context: KernelAuditContext,
+  {queryCount = 5, poiCount = 64, neighborCount = 16, laneCount = 2, maximumIterations = 8} = {}
+) {
+  const {view} = context;
+  const rankCount = queryCount * neighborCount;
+  return {
+    topology: {
+      offsets: view('uint32', NODES + 1),
+      neighbors: view('uint32', EDGES),
+      weights: view('float32', EDGES)
+    },
+    queryNodes: view('uint32', queryCount),
+    poiNodes: view('uint32', poiCount),
+    poiIds: view('uint32', poiCount),
+    neighborCount,
+    laneCount,
+    maximumIterations,
+    activeIterations: view('uint32', 1),
+    output: {
+      poiRows: view('uint32', rankCount),
+      poiIds: view('uint32', rankCount),
+      costs: view('float32', rankCount),
+      validity: view('uint32', rankCount),
+      status: {
+        converged: view('uint32', 1),
+        iterationCount: view('uint32', 1),
+        iterationLimitReached: view('uint32', 1)
+      }
+    }
+  };
+}
+
+const NETWORK_NEAREST_POIS_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUNetworkNearestPOIs',
+    name: '64 POI rows, 16 ranks and three query batches',
+    build: context => {
+      context.graph.add(new GPUNetworkNearestPOIs(nearestPOIAuditProps(context)));
+    }
+  },
+  ...[
+    {name: 'POI rows above the maximum', options: {poiCount: 65}},
+    {name: 'rank slots above the maximum', options: {neighborCount: 17}},
+    {
+      name: 'query batches above the command budget',
+      options: {queryCount: 40, laneCount: 1, maximumIterations: 1024}
+    }
+  ].map(
+    ({name, options}): KernelAuditCase => ({
+      exportName: 'GPUNetworkNearestPOIs',
+      name,
+      build: context => {
+        const props = nearestPOIAuditProps(context, options);
+        context.graph.add(context.construct(GPUNetworkNearestPOIs, props));
+      }
+    })
+  )
+];
+
+function streetStatisticsAuditProps(
+  {view}: KernelAuditContext,
+  segmentCount: number,
+  distanceCount = segmentCount
+) {
+  const streetCount = 5;
+  return {
+    streetOffsets: view('uint32', streetCount + 1),
+    segmentLengths: view('float32', segmentCount),
+    segmentEndpointDistances: view('float32', distanceCount),
+    output: {
+      segmentCount: view('uint32', streetCount),
+      validCount: view('uint32', streetCount),
+      sum: view('float32', streetCount),
+      mean: view('float32', streetCount),
+      circuity: view('float32', streetCount),
+      validity: view('uint32', streetCount),
+      status: {complete: view('uint32', 1)}
+    }
+  };
+}
+
+const STREET_STATISTICS_CASES: KernelAuditCase[] = [
+  ...[0, 1024].map(
+    (segmentCount): KernelAuditCase => ({
+      exportName: 'GPUStreetStatistics',
+      name: `five streets and ${segmentCount} physical segments`,
+      build: context => {
+        context.graph.add(
+          new GPUStreetStatistics(streetStatisticsAuditProps(context, segmentCount))
+        );
+      }
+    })
+  ),
+  {
+    exportName: 'GPUStreetStatistics',
+    name: 'endpoint distances shorter than segment lengths',
+    build: context => {
+      const props = streetStatisticsAuditProps(context, 10, 9);
+      context.graph.add(context.construct(GPUStreetStatistics, props));
+    }
+  }
+];
+
 export const NETWORK_CASES: KernelAuditCase[] = [
   ...K_SHORTEST_PATHS_AUDIT_CASES,
   ...ADJACENCY_MATRIX_CASES,
@@ -3177,17 +3392,21 @@ export const NETWORK_CASES: KernelAuditCase[] = [
   ...NETWORK_CENTRALITY_CASES,
   ...NETWORK_ACCESSIBILITY_CASES,
   ...NETWORK_REACHABILITY_CASES,
+  ...NETWORK_TRAVERSAL_ADAPTER_CASES,
   ...NETWORK_PATH_EXTRACTION_CASES,
   ...NETWORK_SERVICE_AREAS_CASES,
+  ...NETWORK_NEAREST_POIS_CASES,
   ...NETWORK_NEIGHBORHOOD_CASES,
   ...NETWORK_ANALYTICS_COLUMNS_CASES,
   ...NETWORK_ISOCHRONES_CASES,
   ...NETWORK_K_FUNCTION_CASES,
   ...NETWORK_COARSENING_CASES,
+  ...GRAPH_SIGNAL_FILTER_CASES,
   ...NETWORK_COST_WEIGHTS_CASES,
   ...NETWORK_LINE_GRAPH_CASES,
   ...NETWORK_NODING_CASES,
   ...NETWORK_STATISTICS_CASES,
+  ...STREET_STATISTICS_CASES,
   ...NETWORK_SUBGRAPH_FILTER_CASES,
   ...DRIVE_TIME_CATCHMENT_RECIPE_CASES
 ];

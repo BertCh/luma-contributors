@@ -22,13 +22,13 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
+import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 import {getNextPowerOfTwo} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {validateSegmentBVHScratch} from '../segment-intersection/segment-storage-validation';
+import {validateSegmentBVHScratch} from '../../analysis-core/graph-support/segment-storage-validation';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,

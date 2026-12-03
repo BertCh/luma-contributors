@@ -176,7 +176,9 @@ describe('shared website analysis metadata', () => {
     for (const entry of entries) {
       const resolved = attachCatalogAnalysisMetadata(entry);
       expect(resolved.questions.length, entry.symbol).toBeGreaterThan(0);
-      expect(resolved.interpretation?.summary, entry.symbol).toBe(entry.explanation);
+      expect(resolved.interpretation?.summary, entry.symbol).toBe(
+        entry.interpretation?.summary ?? entry.explanation
+      );
       expect(Array.isArray(resolved.interpretation?.cautions), entry.symbol).toBe(true);
       expect(
         inventory.symbols.some(

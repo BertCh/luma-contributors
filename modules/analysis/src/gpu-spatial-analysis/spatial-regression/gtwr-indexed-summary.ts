@@ -17,7 +17,7 @@ import {
   type GraphDataView,
   type GPUCommandNode
 } from '@luma.gl/graph/gpu-core';
-import {getBoundsReductionNodes} from '../hilbert-keys/bounds-reduction';
+import {getBoundsReductionNodes} from '../../analysis-core/graph-support/bounds-reduction';
 import {GPU_GEOGRAPHICALLY_WEIGHTED_REGRESSION_STATUS} from './geographically-weighted-regression-parameters';
 import {
   validateRequirement,

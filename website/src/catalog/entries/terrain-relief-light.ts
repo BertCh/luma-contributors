@@ -1219,6 +1219,246 @@ parameters.write(getGPUTerrainLineOfSightParameterValues(
     maturity: 'stable'
   },
   {
+    id: 'viewshed-coverage-placement',
+    symbol: 'GPUViewshedCoveragePlacement',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Viewshed coverage placement',
+    summary:
+      'Chooses observer sites that add the most weighted visibility under a site or cost budget.',
+    explanation:
+      'Supply one packed visibility mask per candidate, or generate masks from a DEM on the same graph. Greedy picks add the most uncovered weight, or gain per cost, after accounting for any fixed sites. Gain per cost has no global approximation guarantee.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['relate', 'route'],
+    domains: ['hydrology', 'urban'],
+    params: [
+      {
+        name: 'candidateCount',
+        type: 'number',
+        required: true,
+        description: 'Number of candidates, up to 4,096.'
+      },
+      {
+        name: 'targetCount',
+        type: 'number',
+        required: true,
+        description: 'Number of targets, up to 1,048,576.'
+      },
+      {
+        name: 'visibilityMasks',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Candidate-major packed visibility, up to 4,194,304 words.'
+      },
+      {
+        name: 'maximumSiteCount',
+        type: 'number',
+        required: true,
+        description: 'Total site cap, including fixed sites, up to 64.'
+      },
+      {
+        name: 'fixedSites',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: 'Distinct candidate indices whose coverage seeds the search.'
+      },
+      {
+        name: 'targetWeights',
+        type: 'GraphDataView<"float32"> | undefined',
+        description: 'One weight per target, either zero or in [2^-100, 2^100].'
+      },
+      {
+        name: 'costs',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: 'One integer cost per candidate in [1, 2^24] for gain per cost.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: 'One live costBudget word, required when costs are supplied.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'ids',
+        type: 'GraphDataView<"uint32">',
+        description: 'New candidate indices in greedy order, through status.count.'
+      },
+      {
+        name: 'marginalGains',
+        type: 'GraphDataView<"float32">',
+        description: 'Newly covered weight for each chosen site, in selection order.'
+      },
+      {
+        name: 'coveredWeight',
+        type: 'GraphDataView<"float32">',
+        description: 'One sum of weights over targets seen by any fixed or chosen site.'
+      },
+      {
+        name: 'coverageCounts',
+        type: 'GraphDataView<"uint32">',
+        description:
+          'How many fixed or chosen sites see each target, including zero-weight targets.'
+      },
+      {
+        name: 'status',
+        type: 'GPUViewshedCoveragePlacementStatus',
+        description: 'One-row status views including count, complete and iterationLimitReached.'
+      }
+    ],
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  addViewshedCoverageMasksRecipe,
+  GPUViewshedCoveragePlacement,
+  type GPUViewshedCoverageMasksRecipeProps,
+  type GPUViewshedCoveragePlacementOutput
+} from '${IMPORT_PATH}';
+
+export function placeObservers(
+  graph: GPUCommandGraph,
+  masks: GPUViewshedCoverageMasksRecipeProps,
+  output: GPUViewshedCoveragePlacementOutput
+) {
+  const {outputs} = addViewshedCoverageMasksRecipe(graph, masks);
+  // Supply at least three candidates.
+  // Allocate exactly three rows in output.ids and output.marginalGains.
+  graph.add(new GPUViewshedCoveragePlacement({
+    candidateCount: masks.candidateParameters.length,
+    targetCount: masks.grid.width * masks.grid.height,
+    visibilityMasks: outputs.visibilityMasks,
+    maximumSiteCount: 3,
+    output
+  }));
+}`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Pin one candidate and see how the new picks change coverage.',
+      seed: 453
+    },
+    related: ['viewshed', 'cumulative-viewshed', 'line-of-sight'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'virtual-depth-camera',
+    symbol: 'GPUVirtualDepthCamera',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Virtual depth camera',
+    summary:
+      'Simulates pinhole depth and incidence images over terrain and optional building heights.',
+    explanation:
+      'Use a planar elevation grid and optional relative building heights to simulate a depth sensor. Rays trace a triangulated heightfield with interpolated building transitions. Seeded depth noise, quantisation and grazing-angle dropout model sensor returns.',
+    interpretation: {
+      summary:
+        'Depth measures distance along the optical axis. Incidence is measured from the facet normal.',
+      cautions: [
+        {text: 'Missing samples leave holes. The traversal budget can leave rays unresolved.'}
+      ]
+    },
+    dataTypes: {input: ['terrain'], output: ['raster']},
+    useCases: ['measure', 'simulate'],
+    domains: ['hydrology', 'three-d'],
+    params: [
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Planar grid with the source raster affine.'
+      },
+      {
+        name: 'elevation',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Calibrated terrain elevations at raster pixel centers.'
+      },
+      {
+        name: 'buildingHeights',
+        type: 'GPURasterBand | undefined',
+        description: 'Aligned heights above terrain. Open areas use valid zero samples.'
+      },
+      {
+        name: 'imageWidth',
+        type: 'number',
+        required: true,
+        description: 'Image columns. Both axes are at most 8,192 with at most 4,194,304 pixels.'
+      },
+      {
+        name: 'imageHeight',
+        type: 'number',
+        required: true,
+        description: 'Image rows, starting at the top.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: '24 live words for intrinsics, pose, affine, clipping and sensor noise.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: '1024',
+        description: 'Per-ray traversal budget up to 4,096. Corner checks share a step.'
+      },
+      {
+        name: 'output',
+        type: 'GPUVirtualDepthCameraOutput',
+        required: true,
+        description: 'Caller-owned image planes and scalar status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'depth',
+        type: 'GraphDataView<"float32">',
+        description: 'Noisy axial depth in native units. NaN without a return.'
+      },
+      {
+        name: 'incidenceAngle',
+        type: 'GraphDataView<"float32">',
+        description: 'Acute angle from the facet normal in radians. NaN without a return.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a measured return and zero otherwise.'
+      },
+      {
+        name: 'status',
+        type: 'GPUVirtualDepthCameraStatus',
+        description: 'One-word complete, converged, iterationCount and iterationLimitReached views.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  getGPUVirtualDepthCameraParameterValues,
+  GPU_VIRTUAL_DEPTH_CAMERA_PARAMETER_LENGTH,
+  GPUVirtualDepthCamera
+} from '${IMPORT_PATH}';
+
+const camera = new GPUParameterBuffer(device, {
+  id: 'camera', format: 'uint32', length: GPU_VIRTUAL_DEPTH_CAMERA_PARAMETER_LENGTH
+});
+// Supply aligned bands and output views for a 64 × 48 image.
+graph.add(new GPUVirtualDepthCamera({
+  grid, elevation, buildingHeights, imageWidth: 64, imageHeight: 48,
+  parameters: camera.importToGraph(graph), output
+}));
+camera.write(getGPUVirtualDepthCameraParameterValues({
+  grid, focalLength: [60, 60], principalPoint: [32, 24],
+  cameraPosition: [70, 63, 92], cameraForward: [0, 0.19, -1], cameraUp: [0, 1, 0],
+  maximumDepth: 140, depthResolution: 1, seed: 453
+}));`,
+    preview: {
+      kind: 'raster',
+      caption: 'Probe optical-axis depth and incidence over synthetic terrain and buildings.',
+      seed: 453
+    },
+    related: ['viewshed', 'splat-depth', 'splat-simulate-lidar'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
+  {
     id: 'line-of-sight',
     symbol: 'GPUTerrainLineOfSight',
     kind: 'class',
@@ -2187,6 +2427,96 @@ parameters.write(getGPUSolarIrradianceParameterValues({sampleCount: 96}));`,
     lensScenario: 'gpu-terrain.solar-irradiance',
     reference: REFERENCE,
     maturity: 'stable'
+  },
+  {
+    id: 'mean-radiant-temperature',
+    symbol: 'GPUMeanRadiantTemperature',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Mean radiant temperature',
+    summary: 'Estimates outdoor mean radiant temperature for a standing person at one instant.',
+    explanation:
+      'Compare radiation in shaded streets and sunlit spaces. The model combines six directional shortwave and longwave fluxes with an equivalent uniform horizon. Urban mode uses wall properties for the entire blocked sky fraction.',
+    dataTypes: {input: ['terrain', 'raster'], output: ['raster']},
+    useCases: ['model', 'classify'],
+    domains: ['urban', 'ecology'],
+    params: [
+      gridParameter,
+      {
+        name: 'buildingMask',
+        type: 'GPURasterBufferBand<"uint32">',
+        required: true,
+        description: 'Aligned mask with zero for outdoor cells and nonzero for buildings.'
+      },
+      {
+        name: 'obstructionModel',
+        type: "'urban' | 'terrain-only' | undefined",
+        default: "'urban'",
+        description: 'Material for the blocked sky fraction.'
+      },
+      {
+        name: 'irradianceSkyViewFactor',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Projected fraction of diffuse horizontal sky radiation.'
+      },
+      {
+        name: 'sunVisibility',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Visible fraction of the solar disk at each cell.'
+      },
+      {
+        name: 'horizontalIrradiance',
+        type: 'GraphDataView<"float32"> | undefined',
+        description: 'Optional horizontal beam and sky-diffuse irradiance in W/m².'
+      },
+      parametersParameter,
+      {
+        name: 'output',
+        type: 'GPUMeanRadiantTemperatureOutput',
+        required: true,
+        description: 'Temperature, validity and approximation status destinations.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'temperature',
+        type: 'GraphDataView<"float32">',
+        description: 'Mean radiant temperature in °C, with NaN for invalid cells.'
+      },
+      validityOutput,
+      {
+        name: 'status',
+        type: 'GPUMeanRadiantTemperatureOutput["status"]',
+        description: 'One uint32 approximation word, set to one on each submission.'
+      }
+    ],
+    example: `import {
+  getGPUMeanRadiantTemperatureParameterValues,
+  GPUMeanRadiantTemperature
+} from '${IMPORT_PATH}';
+
+${SETUP_NOTE}
+// Precompute irradianceSkyViewFactor and sunVisibility on this grid.
+parameters.write(getGPUMeanRadiantTemperatureParameterValues({
+  azimuthDegrees: 135, altitudeDegrees: 35,
+  directNormalIrradiance: 750, diffuseHorizontalIrradiance: 100,
+  skyTemperatureKelvin: 275, groundTemperatureKelvin: 310, wallTemperatureKelvin: 315
+}));
+graph.add(new GPUMeanRadiantTemperature({
+  grid, buildingMask, irradianceSkyViewFactor, sunVisibility,
+  parameters: parameters.importToGraph(graph),
+  output: {temperature, validity, status: {approximation}}
+}));`,
+    preview: {
+      kind: 'raster',
+      caption: 'Street-level mean radiant temperature in °C around synthetic buildings.',
+      seed: 424
+    },
+    related: ['horizon-angles', 'solar-shadow-mask', 'solar-irradiance'],
+    reference: REFERENCE,
+    maturity: 'experimental'
   },
   // ---------------------------------------------------------------- relief shading
   {

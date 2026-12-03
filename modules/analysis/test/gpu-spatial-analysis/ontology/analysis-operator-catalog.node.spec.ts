@@ -21,6 +21,7 @@ import * as gpuTerrain from '../../../src/gpu-terrain/index';
 import * as pointcloudAnalysis from '../../../src/pointcloud-analysis/index';
 import * as splatAnalysis from '../../../src/splat-analysis/index';
 import * as rasterAnalysis from '../../../src/raster-analysis/index';
+import * as inverseProblemTesting from '../../../src/testing/inverse-problem/index';
 import {
   REUSED_ANALYSIS_OPERATORS,
   GPU_SPATIAL_ANALYSIS_AUDIT,
@@ -71,6 +72,30 @@ it.each([
   }
 });
 
+it('registers certified decisions with GPU deferral and caller-owned rechecking', () => {
+  const identity = {
+    package: '@luma-contributors/analysis/analysis-core',
+    exportName: 'GPUCertifiedDecision'
+  } as const;
+  expect(getGPUAnalysisOperator(identity)).toMatchObject({
+    primaryCapability: 'certified-decision',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'robust-exact',
+    deterministic: 'unspecified',
+    status: ['count', 'requiredCount', 'overflow', 'unresolvedCount', 'complete'],
+    readback: 'none',
+    tier: 'scale'
+  });
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'certified-decision')
+  ).toMatchObject({
+    outputBound: 'mixed',
+    operators: ['GPUCertifiedDecision']
+  });
+});
 it('browses all geospatial transformation models without widening the datum transform record', () => {
   expect(
     getGPUAnalysisCapabilityCatalog().find(
@@ -83,6 +108,20 @@ it('browses all geospatial transformation models without widening the datum tran
       exportName: 'GPUDatumGridTransform'
     })?.coordinateModels
   ).toEqual(['ellipsoidal', 'planar']);
+});
+
+it('registers GeoParquet row-group decoding as a geospatial preparation operator', () => {
+  const identity = {
+    package: '@luma-contributors/analysis/geospatial-analysis',
+    exportName: 'GPUGeoParquetTable'
+  } as const;
+  expect(getGPUAnalysisOperator(identity)).toMatchObject({
+    primaryCapability: 'geoparquet-ingestion',
+    dimensionality: '2d',
+    cardinality: 'capacity-bounded',
+    tier: 'scale',
+    readback: 'none'
+  });
 });
 
 it('links the advanced spatial models opportunity to shipped SUR and probit operators', () => {
@@ -142,6 +181,27 @@ it('registers stream-power erosion with a revised surface and solver diagnostics
   ).toMatchObject({inputs, outputs, outputBound: 'source-sized', operators: [exportName]});
 });
 
+it('registers vegetation succession as a source-sized simulation on the input grid', () => {
+  const exportName = 'GPUVegetationStandModel';
+  const inputs = ['surface', 'parameters'];
+  const outputs = ['surface'];
+  expect(getGPUAnalysisOperator(exportName)).toMatchObject({
+    package: '@luma-contributors/analysis/gpu-terrain',
+    primaryCapability: 'vegetation-stand-model',
+    coordinateModels: ['grid'],
+    inputs,
+    outputs,
+    cardinality: 'source-sized',
+    deterministic: true,
+    status: ['iterationCount', 'converged', 'iterationLimitReached', 'validity'],
+    readback: 'none',
+    tier: 'scale'
+  });
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'vegetation-stand-model')
+  ).toMatchObject({inputs, outputs, outputBound: 'source-sized', operators: [exportName]});
+});
+
 it('registers both raster codec modes and keeps packed blocks distinct from a surface', () => {
   const packageName = '@luma-contributors/analysis/raster-analysis';
   const inputs = ['surface', 'compressed-raster', 'parameters'];
@@ -161,6 +221,51 @@ it('registers both raster codec modes and keeps packed blocks distinct from a su
   expect(
     getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'raster-block-codec')
   ).toMatchObject({inputs, outputs, outputBound: 'fixed-sized'});
+});
+it('registers downstream codec evaluation as a raster-to-table operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const exportName = 'GPUAnalysisAwareCodecSelection';
+  const primaryCapability = 'raster-analysis-aware-codec';
+  const inputs = ['surface', 'parameters'];
+  const outputs = ['attributes', 'summary'];
+  expect(getGPUAnalysisOperator({package: packageName, exportName})).toMatchObject({
+    primaryCapability,
+    inputs,
+    outputs,
+    cardinality: 'fixed-sized',
+    status: ['complete', 'validity', 'approximation'],
+    readback: 'none',
+    tier: 'scale'
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    inputs,
+    outputs,
+    outputBound: 'fixed-sized',
+    operators: [exportName]
+  });
+});
+
+it('registers compressed raster statistics and its named graph operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const exportName = 'GPURasterBlockCompressedStatistics';
+  const primaryCapability = 'raster-block-compressed-statistics';
+  const inputs = ['compressed-raster', 'attributes', 'points', 'parameters'];
+  const outputs = ['surface', 'attributes', 'summary'];
+  expect(getGPUAnalysisOperator({package: packageName, exportName})).toMatchObject({
+    primaryCapability,
+    inputs,
+    outputs,
+    coordinateModels: ['grid', 'planar'],
+    cardinality: 'fixed-sized',
+    status: ['approximation'],
+    forms: {gpu: {package: packageName, exportName: 'GPURasterBlockCompressedStatisticsOperation'}}
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    inputs,
+    outputs,
+    outputBound: 'fixed-sized',
+    operators: [exportName]
+  });
 });
 
 it('registers RAFT Small optical flow and its named graph operation', () => {
@@ -186,6 +291,29 @@ it('registers RAFT Small optical flow and its named graph operation', () => {
   });
 });
 
+it('registers BootsTAPIR video point tracking and its named graph operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const primaryCapability = 'video-point-tracking';
+  const inputs = ['surface', 'time-series', 'points', 'parameters'];
+  const outputs = ['trajectories', 'attributes', 'summary'];
+  expect(
+    getGPUAnalysisOperator({package: packageName, exportName: 'GPUVideoPointTracking'})
+  ).toMatchObject({
+    primaryCapability,
+    inputs,
+    outputs,
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    status: ['complete', 'iterationCount', 'iterationLimitReached'],
+    forms: {gpu: {package: packageName, exportName: 'GPUVideoPointTrackingOperation'}}
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    inputs,
+    outputs,
+    outputBound: 'fixed-sized'
+  });
+});
+
 it('registers monocular depth and its named graph operation', () => {
   const packageName = '@luma-contributors/analysis/raster-analysis';
   const primaryCapability = 'raster-monocular-depth';
@@ -200,6 +328,28 @@ it('registers monocular depth and its named graph operation', () => {
   });
   expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
     outputs: ['surface', 'summary'],
+    outputBound: 'fixed-sized'
+  });
+});
+
+it('registers multiview depth and its named graph operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const primaryCapability = 'image-multiview-depth';
+  const coordinateModels = ['grid', 'local-cartesian'];
+  const outputs = ['surface', 'attributes', 'summary'];
+  expect(
+    getGPUAnalysisOperator({package: packageName, exportName: 'GPUImageMultiviewDepth'})
+  ).toMatchObject({
+    primaryCapability,
+    coordinateModels,
+    cardinality: 'fixed-sized',
+    status: ['complete'],
+    forms: {gpu: {package: packageName, exportName: 'GPUImageMultiviewDepthOperation'}}
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    stage: 'infer',
+    coordinateModels,
+    outputs,
     outputBound: 'fixed-sized'
   });
 });
@@ -227,6 +377,95 @@ it('registers MobileSAM segmentation and its named graph operation', () => {
   });
 });
 
+it('registers SAM 2.1 segmentation and its named graph operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const primaryCapability = 'image-segment-anything-2';
+  const inputs = ['surface', 'points', 'parameters'];
+  const outputs = ['surface', 'attributes', 'summary'];
+  const operator = getGPUAnalysisOperator({
+    package: packageName,
+    exportName: 'GPUImageSegmentAnything2'
+  });
+  expect(operator).toMatchObject({
+    primaryCapability,
+    inputs,
+    outputs,
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    status: ['complete'],
+    forms: {gpu: {package: packageName, exportName: 'GPUImageSegmentAnything2Operation'}}
+  });
+  expect(operator?.limits?.map(({maximum}) => maximum)).toEqual([4096, 64, 1e18]);
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    inputs,
+    outputs,
+    outputBound: 'fixed-sized'
+  });
+});
+it('registers the prompt extraction image cache and world-prompt decoder', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const primaryCapability = 'prompt-extraction';
+  const encode = 'addPromptExtractionImageRecipe';
+  const decode = 'addPromptExtractionRecipe';
+  const recipeStages = [
+    {package: packageName, exportName: 'GPUImageSegmentAnything', appliesWhen: 'always'}
+  ];
+  expect(getGPUAnalysisOperator({package: packageName, exportName: encode})).toMatchObject({
+    primaryCapability,
+    inputs: ['surface', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    cardinality: 'fixed-sized',
+    status: ['complete'],
+    forms: {recipeStages}
+  });
+  expect(getGPUAnalysisOperator({package: packageName, exportName: decode})).toMatchObject({
+    primaryCapability,
+    inputs: ['attributes', 'points', 'parameters'],
+    outputs: ['surface', 'polygons', 'summary'],
+    cardinality: 'capacity-bounded',
+    status: expect.arrayContaining(['approximation', 'complete', 'requiredCount', 'overflow']),
+    forms: {
+      recipeStages: [
+        ...recipeStages,
+        {package: packageName, exportName: 'GPURasterMaskPolygons', appliesWhen: 'always'}
+      ]
+    }
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    operators: [encode, decode],
+    coordinateModels: ['grid', 'planar'],
+    outputBound: 'capacity-bounded'
+  });
+});
+
+it('registers the tiled instance segmentation recipe and its contributor stages', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const primaryCapability = 'raster-instance-segmentation';
+  const inputs = ['surface', 'points', 'regions', 'parameters'];
+  const outputs = ['surface', 'polygons', 'attributes', 'summary'];
+  expect(
+    getGPUAnalysisOperator({package: packageName, exportName: 'addInstanceSegmentationRecipe'})
+  ).toMatchObject({
+    primaryCapability,
+    inputs,
+    outputs,
+    coordinateModels: ['grid', 'planar'],
+    cardinality: 'capacity-bounded',
+    tier: 'reference',
+    forms: {
+      recipeStages: [
+        'GPUImageSegmentAnything',
+        'GPUInstanceDeduplication',
+        'GPURasterMaskPolygons'
+      ].map(exportName => ({package: packageName, exportName, appliesWhen: 'always'}))
+    }
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    inputs,
+    outputs,
+    outputBound: 'capacity-bounded'
+  });
+});
 it('registers XFeat matching and its named graph operation', () => {
   const packageName = '@luma-contributors/analysis/raster-analysis';
   const primaryCapability = 'image-feature-match';
@@ -309,6 +548,35 @@ it('registers dense image features and their named graph operation', () => {
   });
 });
 
+it('registers RF-DETR object detection and its named graph operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const primaryCapability = 'image-object-detection';
+  const inputs = ['surface', 'parameters'];
+  const outputs = ['regions', 'attributes', 'summary'];
+  const coordinateModels = ['grid', 'planar'];
+  const operator = getGPUAnalysisOperator({
+    package: packageName,
+    exportName: 'GPUImageObjectDetection'
+  });
+  expect(operator).toMatchObject({
+    primaryCapability,
+    inputs,
+    outputs,
+    coordinateModels,
+    cardinality: 'capacity-bounded',
+    status: ['complete', 'count', 'invalidCount', 'overflow', 'requiredCount'],
+    readback: 'none',
+    forms: {gpu: {package: packageName, exportName: 'GPUImageObjectDetectionOperation'}}
+  });
+  expect(operator?.limits?.map(({maximum}) => maximum)).toEqual([512, 256, 300]);
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    inputs,
+    outputs,
+    coordinateModels,
+    outputBound: 'capacity-bounded'
+  });
+});
+
 it('registers Tessera inference and its named graph operation', () => {
   const packageName = '@luma-contributors/analysis/raster-analysis';
   const operator = getGPUAnalysisOperator({
@@ -337,6 +605,79 @@ it('registers Tessera inference and its named graph operation', () => {
   expect(
     getGPUAnalysisCapabilityCatalog().find(({id}) => id === operator?.primaryCapability)
   ).toMatchObject({outputs: ['surface', 'summary'], outputBound: 'source-sized'});
+});
+
+it('registers Galileo inference and its named graph operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const primaryCapability = 'raster-galileo-encoder';
+  const inputs = ['surface', 'time-series', 'parameters'];
+  const outputs = ['surface', 'summary'];
+  const operator = getGPUAnalysisOperator({
+    package: packageName,
+    exportName: 'GPURasterGalileoEncoder'
+  });
+  expect(operator).toMatchObject({
+    primaryCapability,
+    dimensionality: '2d+time',
+    coordinateModels: ['grid'],
+    inputs,
+    outputs,
+    cardinality: 'fixed-sized',
+    status: ['complete'],
+    readback: 'none',
+    forms: {
+      gpu: {
+        package: packageName,
+        exportName: 'GPURasterGalileoEncoderOperation',
+        contract: {
+          signature:
+            'new GPURasterGalileoEncoderOperation(props: GPURasterGalileoEncoderOperationProps)'
+        }
+      }
+    }
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    inputs,
+    outputs,
+    outputBound: 'fixed-sized'
+  });
+});
+
+it('registers Prithvi inference and its named graph operation', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const primaryCapability = 'raster-prithvi-encoder';
+  const inputs = ['surface', 'time-series', 'parameters'];
+  const outputs = ['surface', 'summary'];
+  const operator = getGPUAnalysisOperator({
+    package: packageName,
+    exportName: 'GPURasterPrithviEncoder'
+  });
+  expect(operator).toMatchObject({
+    primaryCapability,
+    inputs,
+    outputs,
+    coordinateModels: ['grid'],
+    dimensionality: '2d+time',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    status: ['complete'],
+    readback: 'none',
+    forms: {
+      gpu: {
+        package: packageName,
+        exportName: 'GPURasterPrithviEncoderOperation',
+        contract: {
+          signature:
+            'new GPURasterPrithviEncoderOperation(props: RasterPrithviEncoderOperationProps)'
+        }
+      }
+    }
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === primaryCapability)).toMatchObject({
+    inputs,
+    outputs,
+    outputBound: 'fixed-sized'
+  });
 });
 
 it('registers raster reconstruction diagnostics and their named graph operation', () => {
@@ -415,11 +756,35 @@ it('UCO-17 describes reserved and readable output lengths explicitly', () => {
   ).toThrow(/chunk.*substring/);
 });
 
-it('FRM-13 links all graph pairs and array references to public qualified exports', () => {
-  let pairs = 0;
+it('describes tiled raster prediction windows and optional labels', () => {
+  const identity = {
+    package: '@luma-contributors/analysis/raster-analysis',
+    exportName: 'GPUTiledInference'
+  } as const;
+  const description = describeOutputs(identity, 'default', {
+    cellCount: 10,
+    predictionChannelCount: 3
+  });
+  expect(description.declaration).toBe('declared');
+  expect(description.outputs.find(output => output.path === 'output.values')).toMatchObject({
+    capacity: 30,
+    activeLength: 30,
+    status: ['output.status.complete']
+  });
+  expect(description.outputs.find(output => output.path === 'output.labels')).toMatchObject({
+    optional: true,
+    activeLength: 10
+  });
+  expect(() =>
+    describeOutputs(identity, 'default', {cellCount: 0xffffffff, predictionChannelCount: 2})
+  ).toThrow(/cellCount \* predictionChannelCount/);
+});
+it('FRM-13 links graph forms and array references to public qualified exports', () => {
+  const cpuForms = new Set<string>();
   const arrays = new Set<string>();
   for (const operator of getGPUAnalysisOperatorCatalog()) {
-    if (operator.forms?.cpu && operator.forms.gpu) pairs++;
+    const cpu = operator.forms?.cpu;
+    if (cpu) cpuForms.add(`${cpu.package}:${cpu.exportName}`);
     for (const graphForm of [operator.forms?.cpu, operator.forms?.gpu]) {
       if (graphForm)
         expect(
@@ -432,18 +797,20 @@ it('FRM-13 links all graph pairs and array references to public qualified export
       expect(ENTRY_POINTS[form.package]?.[form.exportName], form.exportName).toBeTypeOf('function');
     }
   }
-  const expectedPairs = Object.values(ENTRY_POINTS).flatMap(entry =>
-    Object.keys(entry).filter(
-      name =>
-        /^CPU\w+Operation$/.test(name) || name === 'createCPUPointsInPolygonsChoroplethOperation'
-    )
+  const expectedCpuForms = Object.entries(ENTRY_POINTS).flatMap(([packageName, entry]) =>
+    Object.keys(entry)
+      .filter(
+        name =>
+          /^CPU\w+Operation$/.test(name) || name === 'createCPUPointsInPolygonsChoroplethOperation'
+      )
+      .map(name => `${packageName}:${name}`)
   );
   const expectedArrays = Object.entries(ENTRY_POINTS).flatMap(([packageName, entry]) =>
     Object.keys(entry)
       .filter(name => /^compute\w+OnCPU$/.test(name))
       .map(name => `${packageName}:${name}`)
   );
-  expect(pairs).toBe(expectedPairs.length);
+  expect([...cpuForms].sort()).toEqual(expectedCpuForms.sort());
   expect([...arrays].sort()).toEqual(expectedArrays.sort());
 });
 
@@ -576,6 +943,7 @@ it('UCO-17 rejects missing or invalid sizes and freezes declarations', () => {
 
 const ENTRY_POINTS: Record<string, Record<string, unknown>> = {
   '@luma-contributors/analysis/analysis-core': analysisCore,
+  '@luma-contributors/analysis/testing/inverse-problem': inverseProblemTesting,
   '@luma-contributors/analysis/computation-record': computationRecord,
   '@luma-contributors/analysis/gpu-spatial-analysis': gpuSpatialAnalysis,
   '@luma-contributors/analysis/gpu-network': gpuNetwork,
@@ -625,6 +993,25 @@ it('resolves every catalog operator from the entry point it declares', () => {
     new Set(operators.map(({package: packageName, exportName}) => `${packageName}:${exportName}`))
       .size
   ).toBe(operators.length);
+});
+
+it('registers host-paged depression filling as a terrain preparation operator', () => {
+  const packageName = '@luma-contributors/analysis/gpu-terrain';
+  const operator = getGPUAnalysisOperator({
+    package: packageName,
+    exportName: 'TerrainPagedDepressionFill'
+  });
+  expect(operator).toMatchObject({
+    primaryCapability: 'terrain-paged-depression-fill',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    tier: 'unknown',
+    readback: 'explicit-adapter',
+    status: ['complete', 'invalidCount']
+  });
+  expect(
+    queryGPUAnalysisOperators({package: packageName, input: 'surface', output: 'summary'})
+  ).toContain(operator);
 });
 
 it('finds raster diffusion by its summary output', () => {
@@ -711,6 +1098,29 @@ it('finds reaction–diffusion by its summary output', () => {
   ).toContainEqual(expect.objectContaining({id: 'raster-reaction-diffusion'}));
 });
 
+it('publishes ensemble Kalman data assimilation as a fixed-sized reference operator', () => {
+  expect(getGPUAnalysisOperator('GPUEnsembleKalmanFilter')).toMatchObject({
+    package: '@luma-contributors/analysis/analysis-core',
+    primaryCapability: 'ensemble-kalman-filter',
+    coordinateModels: ['grid'],
+    cardinality: 'fixed-sized',
+    tier: 'reference',
+    status: [
+      'approximation',
+      'complete',
+      'converged',
+      'invalidCount',
+      'iterationCount',
+      'iterationLimitReached',
+      'unresolvedCount'
+    ],
+    readback: 'none'
+  });
+  expect(queryGPUAnalysisOperators({input: 'surface', output: 'summary'})).toContainEqual(
+    expect.objectContaining({exportName: 'GPUEnsembleKalmanFilter'})
+  );
+});
+
 it.each([
   [
     'GPUTerrainNoisePropagation',
@@ -766,6 +1176,24 @@ it('finds hydraulic erosion by validity and mass balance status', () => {
   }
 });
 
+it('finds sediment transport by accepted physical steps and Courant status', () => {
+  expect(getGPUAnalysisOperator('GPUTerrainSedimentTransport')).toMatchObject({
+    package: '@luma-contributors/analysis/gpu-terrain',
+    primaryCapability: 'terrain-sediment-transport',
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    cardinality: 'source-sized',
+    readback: 'none'
+  });
+  for (const status of ['stepCount', 'cflExceeded', 'massBalanceExceeded'] as const) {
+    expect(
+      queryGPUAnalysisOperators({status, package: '@luma-contributors/analysis/gpu-terrain'}).map(
+        ({exportName}) => exportName
+      )
+    ).toContain('GPUTerrainSedimentTransport');
+  }
+});
+
 it('publishes raster vortex diagnostics and their optional compact centre status', () => {
   expect(getGPUAnalysisOperator('GPULagrangianVortexBoundaries')).toMatchObject({
     primaryCapability: 'raster-flow-visualization',
@@ -786,6 +1214,30 @@ it('publishes raster vortex diagnostics and their optional compact centre status
     readback: 'none'
   });
 });
+it('publishes variational hyperbolic lines and their bounded trace status', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const exportName = 'GPUVariationalHyperbolicLCS';
+  expect(getGPUAnalysisOperator(exportName)).toMatchObject({
+    package: packageName,
+    primaryCapability: 'raster-flow-visualization',
+    tier: 'scale',
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['surface', 'lines', 'attributes', 'summary'],
+    coordinateModels: ['grid', 'planar'],
+    cardinality: 'capacity-bounded',
+    status: expect.arrayContaining([
+      'complete',
+      'iterationLimitReached',
+      'unresolvedCount',
+      'validity'
+    ]),
+    readback: 'none',
+    forms: {gpu: {package: packageName, exportName: 'GPUVariationalHyperbolicLCSOperation'}}
+  });
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'raster-flow-visualization')?.operators
+  ).toContain(exportName);
+});
 
 it('publishes fixed raster residence diagnostics and scalar approximation status', () => {
   expect(getGPUAnalysisOperator('GPUResidenceTime')).toMatchObject({
@@ -801,6 +1253,52 @@ it('publishes fixed raster residence diagnostics and scalar approximation status
   expect(
     getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'raster-flow-visualization')?.operators
   ).toContain('GPUResidenceTime');
+});
+
+it('publishes fixed raster flow histories with per-trace diagnostics', () => {
+  const exportName = 'GPUFlowPathlines';
+  const capability = 'raster-flow-pathlines';
+  expect(getGPUAnalysisOperator(exportName)).toMatchObject({
+    primaryCapability: capability,
+    tier: 'scale',
+    dimensionality: '2d+time',
+    coordinateModels: ['grid', 'planar'],
+    cardinality: 'fixed-sized',
+    inputs: ['surface', 'points', 'parameters'],
+    outputs: ['trajectories', 'lines', 'attributes'],
+    status: ['approximation'],
+    readback: 'none'
+  });
+  expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === capability)).toMatchObject({
+    operators: [exportName],
+    outputBound: 'fixed-sized'
+  });
+});
+
+it('publishes fixed raster footprints, per-release sensitivity and escape counts', () => {
+  const operator = getGPUAnalysisOperator('GPUParticleFootprint');
+  expect(operator).toMatchObject({
+    primaryCapability: 'raster-flow-visualization',
+    tier: 'scale',
+    dimensionality: '2d+time',
+    cardinality: 'fixed-sized',
+    coordinateModels: ['grid', 'planar'],
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary'],
+    status: [
+      'approximation',
+      'complete',
+      'escapedCount',
+      'invalidCount',
+      'particleCount',
+      'stepCount',
+      'unresolvedCount'
+    ],
+    readback: 'none'
+  });
+  expect(
+    queryGPUAnalysisOperators({input: 'surface', output: 'summary', status: 'escapedCount'})
+  ).toContain(operator);
 });
 
 it('publishes source-sized finite-size separation rates and per-seed status codes', () => {
@@ -951,6 +1449,81 @@ it('publishes capped planar feature displacement and its unresolved-pair diagnos
   });
 });
 
+it('publishes bounded planar map generalization and its mixed geometry kinds', () => {
+  expect(getGPUAnalysisOperator('GPUMapGeneralization')).toMatchObject({
+    package: '@luma-contributors/analysis/gpu-spatial-analysis',
+    primaryCapability: 'map-generalization',
+    tier: 'reference',
+    coordinateModels: ['planar'],
+    inputs: ['polygons', 'parameters'],
+    outputs: ['points', 'lines', 'polygons'],
+    cardinality: 'capacity-bounded',
+    status: expect.arrayContaining(['complete', 'count', 'unresolvedCount']),
+    readback: 'none'
+  });
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'map-generalization')
+  ).toMatchObject({
+    operators: ['GPUMapGeneralization'],
+    stage: 'transform',
+    outputBound: 'capacity-bounded'
+  });
+});
+
+it('registers bounded geometry preparation and source row outputs', () => {
+  for (const [exportName, capabilityId, inputs, outputs] of [
+    [
+      'GPUPolygonOverlayWithMembership',
+      'polygon-overlay-with-membership',
+      ['polygons'],
+      ['polygons', 'pairs']
+    ],
+    ['GPUAntimeridianLineCut', 'antimeridian-line-cut', ['lines'], ['lines', 'attributes']]
+  ] as const) {
+    expect(getGPUAnalysisOperator(exportName)).toMatchObject({
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      primaryCapability: capabilityId,
+      tier: 'scale',
+      inputs,
+      outputs,
+      coordinateModels: ['planar'],
+      cardinality: 'capacity-bounded',
+      status: expect.arrayContaining(['complete', 'count', 'overflow', 'requiredCount']),
+      readback: 'none'
+    });
+    expect(getGPUAnalysisCapabilityCatalog().find(({id}) => id === capabilityId)).toMatchObject({
+      operators: [exportName],
+      stage: 'transform',
+      outputBound: 'capacity-bounded'
+    });
+  }
+});
+
+it('registers prediction reconciliation with per-feature and mixed-size summaries', () => {
+  expect(getGPUAnalysisOperator('GPUPredictionReconciliation')).toMatchObject({
+    package: '@luma-contributors/analysis/gpu-spatial-analysis',
+    primaryCapability: 'prediction-reconciliation',
+    tier: 'scale',
+    coordinateModels: ['planar'],
+    cardinality: 'mixed',
+    status: expect.arrayContaining([
+      'candidateOverflow',
+      'complete',
+      'inputIncomplete',
+      'validity'
+    ]),
+    readback: 'none'
+  });
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'prediction-reconciliation')
+  ).toMatchObject({
+    operators: ['GPUPredictionReconciliation', 'addGPUPredictionReconciliationPolygonInput'],
+    inputs: ['polygons', 'surface', 'parameters'],
+    outputs: ['attributes', 'summary', 'polygons'],
+    outputBound: 'mixed'
+  });
+});
+
 it('registers capacity-constrained allocation with source-sized results and stopping diagnostics', () => {
   const operator = getGPUAnalysisOperator('GPUCapacityConstrainedAllocation');
   expect(operator).toMatchObject({
@@ -1002,6 +1575,28 @@ it('discovers reference winding for planar rings and local Cartesian meshes', ()
   });
 });
 
+it('discovers aligned planar predicate probabilities and their validity status', () => {
+  const operator = getGPUAnalysisOperator('GPUProbabilisticGeometry');
+  expect(operator).toMatchObject({
+    package: '@luma-contributors/analysis/gpu-spatial-analysis',
+    primaryCapability: 'probabilistic-geometry',
+    tier: 'scale',
+    dimensionality: '2d',
+    coordinateModels: ['planar'],
+    inputs: ['points', 'lines', 'polygons', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    cardinality: 'source-sized',
+    topology: 'dynamic-parameters',
+    semantics: 'approximate',
+    deterministic: true,
+    status: ['approximation', 'unresolvedCount'],
+    readback: 'none',
+    evidence: {contract: 'GPUProbabilisticGeometryProps'}
+  });
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'probabilistic-geometry')
+  ).toMatchObject({operators: ['GPUProbabilisticGeometry'], outputBound: 'source-sized'});
+});
 it('discovers shared label interfaces as a capacity-bounded categorical volume mesh', () => {
   const operator = getGPUAnalysisOperator('GPULabelSurfaceNets');
   expect(operator).toMatchObject({
@@ -1036,6 +1631,26 @@ it('discovers shared label interfaces as a capacity-bounded categorical volume m
     outputBound: 'capacity-bounded'
   });
 });
+it('discovers dense volume voxelization by its geometry and voxel-grid kinds', () => {
+  const packageName = '@luma-contributors/analysis/raster-analysis';
+  const operator = getGPUAnalysisOperator({
+    package: packageName,
+    exportName: 'GPUVolumeVoxelization'
+  });
+  expect(operator).toMatchObject({
+    package: packageName,
+    primaryCapability: 'raster-volume-voxelization',
+    dimensionality: '3d',
+    inputs: ['polygons', 'triangle-mesh', 'points', 'parameters'],
+    outputs: ['voxel-grid'],
+    cardinality: 'fixed-sized',
+    readback: 'none',
+    status: ['candidateOverflow', 'complete', 'invalidCount']
+  });
+  for (const input of ['polygons', 'triangle-mesh', 'points'] as const) {
+    expect(queryGPUAnalysisOperators({input, output: 'voxel-grid'})).toContain(operator);
+  }
+});
 
 it('discovers adaptive DEM meshes with capacity and validity diagnostics', () => {
   const operator = getGPUAnalysisOperator('GPUTerrainAdaptiveMesh');
@@ -1057,12 +1672,35 @@ it('discovers adaptive DEM meshes with capacity and validity diagnostics', () =>
     outputBound: 'capacity-bounded'
   });
 });
+it('discovers tensor-field street tracing as a bounded planar network construction', () => {
+  const operator = getGPUAnalysisOperator({
+    package: '@luma-contributors/analysis/gpu-network',
+    exportName: 'GPUTensorFieldStreetTracing'
+  });
+  expect(operator).toMatchObject({
+    primaryCapability: 'raster-tensor-street-tracing',
+    inputs: ['surface', 'parameters'],
+    outputs: ['lines', 'network', 'surface'],
+    coordinateModels: ['grid', 'planar'],
+    cardinality: 'capacity-bounded',
+    tier: 'scale',
+    readback: 'none',
+    status: expect.arrayContaining(['complete', 'validity', 'candidateOverflow', 'uncertainCount'])
+  });
+  expect(queryGPUAnalysisOperators({input: 'surface', output: 'network'})).toContain(operator);
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'raster-tensor-street-tracing')
+  ).toMatchObject({
+    operators: ['GPUTensorFieldStreetTracing'],
+    outputBound: 'capacity-bounded'
+  });
+});
 
 it('keeps the original exports unchanged and adds the other entry points beside them', () => {
   // Consumers (the website inventory generator, the kepler catalog bindings) enumerate these.
-  expect(GPU_SPATIAL_ANALYSIS_OPERATORS).toHaveLength(261);
+  expect(GPU_SPATIAL_ANALYSIS_OPERATORS).toHaveLength(263);
   expect(GPU_SPATIAL_ANALYSIS_CAPABILITIES).toHaveLength(49);
-  expect(GPU_SPATIAL_ANALYSIS_AUDIT.operatorCount).toBe(261);
+  expect(GPU_SPATIAL_ANALYSIS_AUDIT.operatorCount).toBe(263);
   const packages = new Set(GPU_SPATIAL_ANALYSIS_OPERATORS.map(({package: name}) => name));
   // GPUParameterBuffer is catalogued here but exported only from analysis-core (STD-09).
   expect([...packages].sort()).toEqual([
@@ -1072,21 +1710,28 @@ it('keeps the original exports unchanged and adds the other entry points beside 
   ]);
 
   const all = getGPUAnalysisOperatorCatalog();
-  // 290 operators in the additive entry-point families, plus the other qualified registrations.
+  // 407 operators in the additive entry-point families, plus the other qualified registrations.
   expect(all.length).toBe(
-    261 +
-      290 +
+    263 +
+      1 + // Network traversal adapter.
+      2 + // Raster model tensor preparation and restoration.
+      3 + // Inverse-problem testing helpers.
+      3 + // Raster spectral factorization.
+      407 +
       SPATIOTEMPORAL_REVIEW_OPERATORS.length +
       FITTING_KERNEL_OPERATORS.length +
       REUSED_ANALYSIS_OPERATORS.length +
       2 + // Named reference and local tessellation routes added after the historical catalog.
       1 + // Qualified network addVisibilityGraphRecipe, appended separately.
+      2 + // GAP-03 nearest POIs and street statistics.
       1 + // Point-cloud coverage validity, registered alongside ground/surface operations.
-      36 // Splat analysis.
+      1 + // Capacitated p-median.
+      2 + // Viewshed coverage placement and mask preparation.
+      43 // Splat analysis.
   );
   expect(
     all
-      .slice(0, 261)
+      .slice(0, 263)
       .map(
         ({
           cpuTwin: _cpuTwin,
@@ -1143,10 +1788,24 @@ it('records a tier for every operator and the limits of every reference operator
     ({exportName}) => exportName
   );
   expect(reference).toContain('GPUNetworkFacilityOptimization');
+  expect(reference).toContain('GPUCapacitatedPMedian');
   expect(reference).not.toContain('GPUNetworkFlow');
   expect(reference).not.toContain('GPUNetworkReachability');
 });
 
+it('discovers projected splat training as a planar reference operator', () => {
+  const packageName = '@luma-contributors/analysis/splat-analysis';
+  expect(
+    getGPUAnalysisOperator({package: packageName, exportName: 'GPUSplatTrainingStep'})
+  ).toMatchObject({
+    tier: 'reference',
+    coordinateModels: ['grid', 'planar'],
+    dimensionality: '2d',
+    cardinality: 'mixed',
+    status: ['approximation', 'candidateOverflow', 'complete', 'invalidCount'],
+    readback: 'none'
+  });
+});
 it('discovers splat contributors as local Cartesian operators with named limits', () => {
   const packageName = '@luma-contributors/analysis/splat-analysis';
   const operators = queryGPUAnalysisOperators({
@@ -1154,9 +1813,16 @@ it('discovers splat contributors as local Cartesian operators with named limits'
     coordinateModel: 'local-cartesian'
   });
   expect(operators.map(({exportName}) => exportName).sort()).toEqual(
-    listExportedContributors(splatAnalysis)
+    listExportedContributors(splatAnalysis).filter(
+      exportName => exportName !== 'GPUSplatTrainingStep'
+    )
   );
   for (const operator of operators) {
+    if (operator.exportName === 'GPUVolumeSplatFit') {
+      expect(operator.tier, operator.exportName).toBe('reference');
+      expect(operator.limits?.length ?? 0, operator.exportName).toBeGreaterThan(0);
+      continue;
+    }
     expect(operator.tier, operator.exportName).toBe('scale');
     expect(operator.limits?.length ?? 0, operator.exportName).toBeGreaterThan(0);
   }
@@ -1227,6 +1893,15 @@ it('matches every splat operator status and named limit to its source declaratio
           ? checker.getTypeAtLocation(variable.name)
           : undefined;
       const label = `${operator.exportName}: ${limit.name}`;
+      if (
+        variable &&
+        (limit.name === 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS' ||
+          limit.name === 'GPU_VOLUME_SPLAT_FIT_MAXIMUM_DENSITY')
+      ) {
+        // These constants are computed at module load and their declaration types are number.
+        expect(splatAnalysis[limit.name], label).toBe(limit.maximum);
+        continue;
+      }
       expect(type && type.isNumberLiteral() && type.value, label).toBe(limit.maximum);
     }
   }
@@ -1238,7 +1913,7 @@ it('records the facility search limit as candidates, not demand rows', () => {
 });
 
 it('describes added operators with a summary, existing documentation and a spec', () => {
-  const added = getGPUAnalysisOperatorCatalog().slice(261);
+  const added = getGPUAnalysisOperatorCatalog().slice(263);
   for (const operator of added) {
     expect(operator.summary, operator.exportName).toBeTruthy();
     expect(existsSync(resolve(operator.evidence.tests)), operator.evidence.tests).toBe(true);
@@ -1259,12 +1934,14 @@ it('marks temporal operators as 2d+time', () => {
     'GPUCalendarBuckets',
     'GPUTemporalReduction',
     'GPUTimeWindowFilter',
+    'GPUStreamingWindowAggregation',
     'GPUSpaceTimeVariogram',
     'GPUChangeDetection',
     'GPURasterTemporal',
     'GPURasterSeasonalBreak',
     'GPUSolarIrradiance',
     // TC-08: operators of gpu-spatial-analysis that read times or tracks.
+    'GPUObjectLineage',
     'GPUKnoxTest',
     'GPUMantelTest',
     'GPUEmergingHotSpots',
@@ -1297,6 +1974,7 @@ it('finds time-series consumers of the dataframe and raster entry points by data
     'GPUCubeLayoutTranspose',
     'GPUPeriodIndex',
     'GPUTimeWordsRelative',
+    'GPUStreamingWindowAggregation',
     'GPUValueCube',
     'GPUCellPeriodKeys',
     'GPURasterTemporal',
@@ -1326,6 +2004,13 @@ it('queries operators by package, tier and capability', () => {
   });
   expect(network.length).toBeGreaterThanOrEqual(37);
   expect(network.map(({exportName}) => exportName)).toContain('GPUNetworkReachability');
+  expect(network.find(({exportName}) => exportName === 'GPUGraphCoarsening')).toMatchObject({
+    primaryCapability: 'network-construction',
+    coordinateModels: ['topological'],
+    cardinality: 'capacity-bounded',
+    inputs: ['network', 'attributes', 'parameters'],
+    outputs: ['network', 'attributes', 'summary']
+  });
   expect(
     queryGPUAnalysisOperators({primaryCapability: 'pointcloud-ground'}).map(
       ({exportName}) => exportName
@@ -1337,6 +2022,74 @@ it('queries operators by package, tier and capability', () => {
     'GPUPointCloudCoverageValidity',
     'GPUPointCloudHeight'
   ]);
+});
+
+it('queries signed height over scattered ground by its transform capability', () => {
+  const operators = queryGPUAnalysisOperators({primaryCapability: 'pointcloud-ground-height'});
+  expect(operators.map(({exportName}) => exportName)).toEqual(['GPUPointCloudGroundHeight']);
+  expect(operators[0]).toMatchObject({
+    package: '@luma-contributors/analysis/pointcloud-analysis',
+    tier: 'scale',
+    inputs: ['points', 'attributes', 'surface', 'parameters'],
+    outputs: ['attributes'],
+    cardinality: 'source-sized',
+    readback: 'none'
+  });
+});
+
+it('queries the point-cloud rasterizer by its aggregation capability', () => {
+  const packageName = '@luma-contributors/analysis/pointcloud-analysis';
+  const operators = queryGPUAnalysisOperators({
+    package: packageName,
+    primaryCapability: 'pointcloud-rasterize'
+  });
+  expect(operators.map(({exportName}) => exportName)).toEqual(['GPUPointCloudRasterize']);
+  expect(operators[0]).toMatchObject({
+    tier: 'scale',
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['surface'],
+    cardinality: 'fixed-sized',
+    status: ['complete']
+  });
+});
+
+it('queries the point-cloud voxel centroids by their aggregation capability', () => {
+  const operators = queryGPUAnalysisOperators({
+    package: '@luma-contributors/analysis/pointcloud-analysis',
+    primaryCapability: 'pointcloud-voxel-centroids'
+  });
+  expect(operators.map(({exportName}) => exportName)).toEqual(['GPUPointCloudVoxelCentroids']);
+  expect(operators[0]).toMatchObject({
+    tier: 'scale',
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['points', 'attributes', 'voxel-grid'],
+    cardinality: 'fixed-sized',
+    status: ['complete']
+  });
+});
+
+it('queries point-cloud normal orientation by capability and convergence status', () => {
+  const operators = queryGPUAnalysisOperators({
+    package: '@luma-contributors/analysis/pointcloud-analysis',
+    primaryCapability: 'pointcloud-normal-orientation',
+    status: 'iterationLimitReached'
+  });
+  expect(operators.map(({exportName}) => exportName)).toEqual(['GPUPointCloudNormalOrientation']);
+  expect(operators[0]).toMatchObject({
+    tier: 'scale',
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    cardinality: 'source-sized',
+    readback: 'none',
+    status: [
+      'complete',
+      'converged',
+      'iterationCount',
+      'iterationLimitReached',
+      'candidateOverflow',
+      'inputIncomplete'
+    ]
+  });
 });
 
 it('classifies extracted preparation and exact summaries as operations, and their arithmetic/upload building blocks as helpers', () => {
@@ -1438,7 +2191,7 @@ it('GEO-129 records package-qualified CPU and GPU operation forms without extra 
       expect(getGPUAnalysisOperator(form)).toBeUndefined();
     }
   }
-  expect(GPU_SPATIAL_ANALYSIS_OPERATORS).toHaveLength(261);
+  expect(GPU_SPATIAL_ANALYSIS_OPERATORS).toHaveLength(263);
 });
 
 it('review B4 queries the dispatcher by its route kinds without a network result', () => {
@@ -1486,6 +2239,23 @@ it('classifies ensemble reliability outputs with mixed row counts', () => {
   );
   expect(capability?.outputBound).toBe('mixed');
   expect(getGPUAnalysisOperator('GPUEnsembleReliability')?.cardinality).toBe('mixed');
+});
+it('classifies sensitivity estimates and their scalar completion certificate', () => {
+  const capability = getGPUAnalysisCapabilityCatalog().find(
+    ({id}) => id === 'dataframe-sensitivity-indices'
+  );
+  expect(capability).toMatchObject({
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'summary'],
+    outputBound: 'mixed',
+    operators: ['GPUSensitivityIndices']
+  });
+  expect(getGPUAnalysisOperator('GPUSensitivityIndices')).toMatchObject({
+    cardinality: 'mixed',
+    coordinateModels: ['none'],
+    status: ['complete'],
+    readback: 'none'
+  });
 });
 
 it('reports label conflicts as both pairs and an adjacency network', () => {

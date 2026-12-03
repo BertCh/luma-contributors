@@ -6,6 +6,41 @@ export * from './terrain-processing/index';
 
 // Re-export public APIs through their subdirectory barrels.
 
+export {
+  addViewshedCoverageMasksRecipe,
+  getGPUViewshedCoveragePlacementParameterValues,
+  GPU_VIEWSHED_COVERAGE_MASK_RECIPE_MAXIMUM_CANDIDATE_COUNT,
+  GPU_VIEWSHED_COVERAGE_MASK_RECIPE_MAXIMUM_SAMPLES_PER_CANDIDATE,
+  GPU_VIEWSHED_COVERAGE_MAXIMUM_CANDIDATE_COUNT,
+  GPU_VIEWSHED_COVERAGE_MAXIMUM_COST,
+  GPU_VIEWSHED_COVERAGE_MAXIMUM_MASK_WORD_COUNT,
+  GPU_VIEWSHED_COVERAGE_MAXIMUM_SITE_COUNT,
+  GPU_VIEWSHED_COVERAGE_MAXIMUM_TARGET_COUNT,
+  GPU_VIEWSHED_COVERAGE_MAXIMUM_WEIGHT,
+  GPU_VIEWSHED_COVERAGE_MINIMUM_POSITIVE_WEIGHT,
+  GPU_VIEWSHED_COVERAGE_PLACEMENT_PARAMETER_LENGTH,
+  GPUViewshedCoveragePlacement
+} from './sensor-placement/index';
+export type {
+  GPUViewshedCoverageMasksRecipeProps,
+  GPUViewshedCoverageMasksRecipeResult,
+  GPUViewshedCoveragePlacementOutput,
+  GPUViewshedCoveragePlacementProps,
+  GPUViewshedCoveragePlacementStatus
+} from './sensor-placement/index';
+
+export {
+  getGPUVirtualDepthCameraParameterValues,
+  GPU_VIRTUAL_DEPTH_CAMERA_PARAMETER_LENGTH,
+  GPUVirtualDepthCamera
+} from './virtual-depth-camera/index';
+export type {
+  GPUVirtualDepthCameraOutput,
+  GPUVirtualDepthCameraProps,
+  GPUVirtualDepthCameraSettings,
+  GPUVirtualDepthCameraStatus
+} from './virtual-depth-camera/index';
+
 export * from './geomorphons/index';
 export {
   getGPUTerrainHydraulicErosionParameterValues,
@@ -57,6 +92,23 @@ export type {
   GPURasterInundationRecordSettings
 } from './inundation-record/index';
 export {
+  addMeanRadiantTemperatureRecipe,
+  getGPUMeanRadiantTemperatureParameterValues,
+  getGPUMeanRadiantTemperatureRecipeParameterValues,
+  GPU_MEAN_RADIANT_TEMPERATURE_PARAMETER_LENGTH,
+  GPUMeanRadiantTemperature
+} from './mean-radiant-temperature/index';
+export type {
+  GPUMeanRadiantTemperatureOutput,
+  GPUMeanRadiantTemperatureProps,
+  GPUMeanRadiantTemperatureRecipeParameterOptions,
+  GPUMeanRadiantTemperatureRecipeParameterValues,
+  GPUMeanRadiantTemperatureRecipeProps,
+  GPUMeanRadiantTemperatureRecipeResult,
+  GPUMeanRadiantTemperatureSettings,
+  GPUMeanRadiantTemperatureSolarSource
+} from './mean-radiant-temperature/index';
+export {
   getGPUTerrainNoisePropagationParameterValues,
   GPU_TERRAIN_NOISE_MAXIMUM_PAIR_COUNT,
   GPU_TERRAIN_NOISE_MAXIMUM_PROFILE_SAMPLES,
@@ -70,6 +122,21 @@ export type {
   GPUTerrainNoisePropagationProps,
   GPUTerrainNoisePropagationSettings
 } from './noise-propagation/index';
+export {
+  TERRAIN_DEPRESSION_DEFAULT_TILE_SIZE,
+  TERRAIN_DEPRESSION_MAXIMUM_PERIMETER_COUNT,
+  TERRAIN_DEPRESSION_MAXIMUM_SPILL_EDGE_COUNT,
+  TERRAIN_DEPRESSION_MAXIMUM_TILE_SIZE,
+  TerrainPagedDepressionFill
+} from './paged-depression-fill/index';
+export type {
+  TerrainDepressionTile,
+  TerrainDepressionTileInput,
+  TerrainDepressionTileOutput,
+  TerrainPagedDepressionFillOutput,
+  TerrainPagedDepressionFillProps,
+  TerrainPagedDepressionFillStatus
+} from './paged-depression-fill/index';
 export * from './point-horizon/index';
 export {
   getGPUTerrainRadioCoverageParameterValues,
@@ -89,6 +156,36 @@ export type {
   GPUTerrainRadioCoverageSettings
 } from './radio-coverage/index';
 export * from './relief-visualization/index';
+export {
+  getGPUTerrainSedimentTransportParameterValues,
+  GPU_TERRAIN_SEDIMENT_TRANSPORT_MAXIMUM_CELL_COUNT,
+  GPU_TERRAIN_SEDIMENT_TRANSPORT_MAXIMUM_STEP_COUNT,
+  GPU_TERRAIN_SEDIMENT_TRANSPORT_PARAMETER_LENGTH,
+  GPUTerrainSedimentTransport
+} from './sediment-transport/index';
+export type {
+  GPUTerrainSedimentTransportFlow,
+  GPUTerrainSedimentTransportMassBalance,
+  GPUTerrainSedimentTransportOutput,
+  GPUTerrainSedimentTransportProps,
+  GPUTerrainSedimentTransportSettings,
+  GPUTerrainSedimentTransportStatus
+} from './sediment-transport/index';
+export {
+  GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_CELL_COUNT,
+  GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_ITERATIONS,
+  GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_REALIZATION_COUNT,
+  GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_SEGMENT_INTERVALS,
+  GPU_TERRAIN_ROCKFALL_ENSEMBLE_MAXIMUM_VISITATION_BYTES,
+  GPUTerrainRockfallEnsemble
+} from './rockfall-ensemble/index';
+export type {
+  GPUTerrainRockfallEnsembleOutput,
+  GPUTerrainRockfallEnsembleProps,
+  GPUTerrainRockfallEnsembleReleaseZone,
+  GPUTerrainRockfallEnsembleSettings,
+  GPUTerrainRockfallEnsembleStatus
+} from './rockfall-ensemble/index';
 export {
   getGPUSkyVisibilityDilutionParameterValues,
   GPU_SKY_VISIBILITY_DILUTION_CELL_FLAGS,
@@ -152,6 +249,43 @@ export type {
   GPURasterTracerTransportSettings,
   GPURasterTracerTransportStatus
 } from './tracer-transport/index';
+
+export {
+  getGPUTerrainTraversabilityCostParameterValues,
+  GPU_TERRAIN_TRAVERSABILITY_COST_PARAMETER_LENGTH,
+  GPU_TERRAIN_TRAVERSABILITY_DIRECTIONS,
+  GPU_TERRAIN_TRAVERSABILITY_MAXIMUM_SURFACE_CLASS_COUNT,
+  GPU_TERRAIN_TRAVERSABILITY_PROFILES,
+  GPUTerrainTraversabilityCost
+} from './traversability-cost/index';
+export type {
+  GPUTerrainTraversabilityCostOutput,
+  GPUTerrainTraversabilityCostProps,
+  GPUTerrainTraversabilityCostSettings,
+  GPUTerrainTraversabilityProfile,
+  GPUTerrainTraversabilityProfileName,
+  GPUTerrainTraversabilityWindow
+} from './traversability-cost/index';
+export {
+  getGPUVegetationStandModelParameterValues,
+  getGPUVegetationStandSpeciesParameterValues,
+  GPU_VEGETATION_STAND_DEFAULT_MAXIMUM_ITERATIONS,
+  GPU_VEGETATION_STAND_MAXIMUM_CELL_COUNT,
+  GPU_VEGETATION_STAND_MAXIMUM_ITERATIONS,
+  GPU_VEGETATION_STAND_MAXIMUM_SPECIES_COUNT,
+  GPU_VEGETATION_STAND_PARAMETER_LENGTH,
+  GPU_VEGETATION_STAND_SPECIES_PARAMETER_LENGTH,
+  GPUVegetationStandModel
+} from './vegetation-stand/index';
+export type {
+  GPUVegetationStandModelOutput,
+  GPUVegetationStandModelProps,
+  GPUVegetationStandModelSettings,
+  GPUVegetationStandModelStatus,
+  GPUVegetationStandNiche,
+  GPUVegetationStandSpeciesOutput,
+  GPUVegetationStandSpeciesSettings
+} from './vegetation-stand/index';
 
 // Top-level files. The contributor contract is exported from
 // '@luma-contributors/analysis/analysis-core', not from this entry point.

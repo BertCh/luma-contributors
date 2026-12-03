@@ -7,6 +7,21 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the geometry cases, one step above each documented maximum. */
 export const GEOMETRY_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPUAdaptiveS2PredicateFilter',
+    name: 'crossing row count above the maximum',
+    kind: 'binding',
+    limit: 262144,
+    rejects: /^Error: adaptive-s2-predicate-filter rowCount must be an integer in \[1, 262144\]$/
+  },
+  {
+    exportName: 'GPUAdaptiveS2PredicateFilter',
+    name: 'aligned fourth binding above the device limit',
+    kind: 'binding',
+    limit: 36,
+    rejects:
+      /^Error: adaptive-s2-predicate-filter fourth chunk 0 needs 40 bytes in one binding \(limit 36\)/
+  },
+  {
     exportName: 'GPULabelConflictGraph',
     name: 'candidate count above the maximum',
     kind: 'binding',
@@ -49,6 +64,29 @@ export const GEOMETRY_REJECTIONS: readonly KernelAuditRejection[] = [
     rejects: /^Error: feature-displacement maximumIterations must be an integer in \[0, 256\]$/
   },
   {
+    exportName: 'GPUPredictionReconciliation',
+    name: 'candidate capacity above the maximum',
+    kind: 'binding',
+    limit: 262144,
+    rejects:
+      /^Error: GPUPredictionReconciliation candidateCapacity must be an integer in \[1, 262144\]$/
+  },
+  {
+    exportName: 'GPUPredictionReconciliation',
+    name: 'vertex bound above the maximum',
+    kind: 'binding',
+    limit: 64,
+    rejects:
+      /^Error: GPUPredictionReconciliation maximumVerticesPerFeature must be an integer in \[3, 64\]$/
+  },
+  {
+    exportName: 'GPUPredictionReconciliation',
+    name: 'insufficient storage bindings',
+    kind: 'binding',
+    limit: 7,
+    rejects: /^Error: GPUPredictionReconciliation storage bindings per pass must be at most 7$/
+  },
+  {
     exportName: 'GPUWindingNumber',
     name: 'triangle count above the maximum',
     kind: 'binding',
@@ -68,6 +106,14 @@ export const GEOMETRY_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'dispatch',
     limit: 256,
     rejects: /^Error: winding-number maximumIterations must be an integer in \[0, 256\]$/
+  },
+  {
+    exportName: 'GPUProbabilisticGeometry',
+    name: 'scalar probability interval destination',
+    kind: 'binding',
+    limit: 32,
+    rejects:
+      /^Error: probabilistic-geometry output\.probabilityInterval must be packed, uint32-aligned float32x2 GPU data; received float32$/
   },
   {
     exportName: 'GPUSegmentIntersection',

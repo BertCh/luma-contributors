@@ -94,6 +94,105 @@ device.submit();`,
     maturity: 'stable'
   },
   {
+    id: 'colocation-quotient-inference',
+    symbol: 'GPUColocationQuotientInference',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Colocation quotient inference',
+    summary:
+      'Tests weighted global and local colocation quotients by fixed-frequency random labeling.',
+    explanation:
+      'Test whether a weighted neighbor share is unusual under relabeling with the same category frequencies. Local tests keep the focal mark fixed. This reference method supports up to 64 rows, eight categories and 255 draws.',
+    interpretation: {
+      summary: 'Small p-values flag weighted neighbor shares unusual under random relabeling.',
+      cautions: [
+        'multiple-testing-uncorrected',
+        {text: 'Read the observed quotient for the direction of the association.'},
+        {text: 'A NaN denotes an undefined test.'}
+      ]
+    },
+    dataTypes: {input: ['points', 'spatial-weights'], output: ['table']},
+    useCases: ['find-patterns', 'relate'],
+    domains: ['spatial-statistics', 'ecology'],
+    params: [
+      {
+        name: 'weights',
+        type: 'GPUSpatialWeights',
+        required: true,
+        description: 'Complete square weighted CSR, with at most 64 rows.'
+      },
+      {
+        name: 'categories',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Category per row. Out-of-range values mark missing categories.'
+      },
+      {
+        name: 'categoryCount',
+        type: 'number',
+        required: true,
+        description: 'Number of categories, from 1 to 8.'
+      },
+      {
+        name: 'permutationCount',
+        type: 'number',
+        required: true,
+        description: 'Fixed Monte Carlo budget, from 1 to 255 draws.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Two per-frame words, seed and scenario.'
+      },
+      {
+        name: 'output',
+        type: 'GPUColocationQuotientInferenceOutput',
+        required: true,
+        description: 'Global p-values, local p-values or both.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'globalPValues',
+        type: 'GraphDataView<"float32">',
+        description: 'Two-sided p-values in source-major category-pair order.'
+      },
+      {
+        name: 'localPValues',
+        type: 'GraphDataView<"float32">',
+        description: 'Two-sided p-values in row-major row-by-category order.'
+      },
+      {
+        name: 'globalValidPermutationCounts',
+        type: 'GraphDataView<"uint32">',
+        description: 'Valid draws per ordered pair. Requires globalPValues.'
+      }
+    ],
+    example: `${GRAPH_IMPORT}
+import {
+  getGPUCategoricalInferenceParameterValues,
+  GPUColocationQuotientInference
+} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'colocation-inference'});
+graph.add(
+  new GPUColocationQuotientInference({
+    weights,
+    categories,
+    categoryCount: 3,
+    permutationCount: 127,
+    parameters,
+    output: {globalPValues, localPValues}
+  })
+);
+parametersBuffer.write(getGPUCategoricalInferenceParameterValues(831, 17));`,
+    preview: {kind: 'raster', seed: 3110, caption: 'Global p-values for ordered category pairs.'},
+    related: ['colocation-quotient', 'local-category-configuration', 'category-pair-counts'],
+    reference: 'api/gpu-spatial-analysis/colocation-category-dependence-adaptive-density',
+    maturity: 'experimental'
+  },
+  {
     id: 'local-category-dependence',
     symbol: 'GPULocalCategoryDependence',
     kind: 'class',
@@ -169,6 +268,114 @@ graph.add(
     related: ['colocation-quotient', 'category-pair-counts', 'local-morans-i'],
     reference: 'api/gpu-spatial-analysis/colocation-category-dependence-adaptive-density',
     maturity: 'stable'
+  },
+  {
+    id: 'local-category-configuration',
+    symbol: 'GPULocalCategoryConfiguration',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Local category configuration',
+    summary: 'Tests unordered category join counts inside each row’s induced neighborhood.',
+    explanation:
+      'Use it to test how a neighborhood’s categories are arranged given their local frequencies. It shuffles the marks inside each window, including the focal mark. This reference method supports up to 32 rows, eight categories and 255 draws.',
+    interpretation: {
+      summary: 'Small omnibus p-values flag unusual arrangements of neighborhood marks.',
+      cautions: [
+        'multiple-testing-uncorrected',
+        {text: 'The null conditions on local category composition.'},
+        {text: 'The tests apply no global spatial autocorrelation adjustment.'}
+      ]
+    },
+    dataTypes: {input: ['polygons', 'spatial-weights'], output: ['table']},
+    useCases: ['find-patterns'],
+    domains: ['spatial-statistics', 'demographics'],
+    params: [
+      {
+        name: 'weights',
+        type: 'GPUSpatialWeights',
+        required: true,
+        description: 'Complete square CSR, with at most 32 rows.'
+      },
+      {
+        name: 'categories',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Category per row. Out-of-range values mark missing categories.'
+      },
+      {
+        name: 'categoryCount',
+        type: 'number',
+        required: true,
+        description: 'Number of categories, from 1 to 8.'
+      },
+      {
+        name: 'permutationCount',
+        type: 'number',
+        required: true,
+        description: 'Fixed Monte Carlo budget, from 1 to 255 draws.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Two per-frame words, seed and scenario.'
+      },
+      {
+        name: 'output',
+        type: 'GPULocalCategoryConfigurationOutput',
+        required: true,
+        description: 'Join counts, pairwise and omnibus p-values and optional diagnostics.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'joinCounts',
+        type: 'GraphDataView<"uint32">',
+        description: 'Undirected joins per row and unordered category pair.'
+      },
+      {
+        name: 'joinPValues',
+        type: 'GraphDataView<"float32">',
+        description: 'Two-sided p-values in joinCounts order.'
+      },
+      {
+        name: 'pValues',
+        type: 'GraphDataView<"float32">',
+        description: 'One Pearson discrepancy permutation p-value per row.'
+      },
+      {
+        name: 'chiSquare',
+        type: 'GraphDataView<"float32">',
+        description: 'Optional Pearson discrepancy per row.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'Optional mask for focal rows with an eligible edge.'
+      }
+    ],
+    example: `${GRAPH_IMPORT}
+import {
+  getGPUCategoricalInferenceParameterValues,
+  GPULocalCategoryConfiguration
+} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'local-configuration'});
+graph.add(
+  new GPULocalCategoryConfiguration({
+    weights,
+    categories,
+    categoryCount: 2,
+    permutationCount: 127,
+    parameters,
+    output: {joinCounts, joinPValues, pValues}
+  })
+);
+parametersBuffer.write(getGPUCategoricalInferenceParameterValues(831, 17));`,
+    preview: {kind: 'classification', seed: 3111, caption: 'Permutation p-values on focal nodes.'},
+    related: ['local-category-dependence', 'colocation-quotient-inference', 'category-pair-counts'],
+    reference: 'api/gpu-spatial-analysis/colocation-category-dependence-adaptive-density',
+    maturity: 'experimental'
   },
   {
     id: 'spatial-entropy',
@@ -560,6 +767,99 @@ parametersBuffer.write(detector.getParameterValues({penalty: 0.2, minimumSegment
     maturity: 'stable'
   },
   {
+    id: 'bayesian-change-accumulation',
+    symbol: 'GPUBayesianChangeAccumulation',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Bayesian change accumulation',
+    summary:
+      'Updates the probability of object disappearance or modification at each observation epoch.',
+    explanation:
+      'Use it when object or region identities are matched across observations. Supply prior weights and independent evidence under each fixed change hypothesis. Occluded epochs carry evidence forward.',
+    interpretation: {
+      summary:
+        'The disappearance and modification probabilities add up to the probability of any change at that epoch.',
+      cautions: [
+        {
+          text: 'The model scores a fixed category relative to a baseline. Timing onset or reversal requires a transition model.'
+        },
+        {
+          text: 'Log evidence is quantized. Float32 can flush subnormal category weights before summing, so a small combined change probability can round to zero.'
+        }
+      ]
+    },
+    dataTypes: {input: ['time-series'], output: ['table']},
+    useCases: ['detect-change'],
+    domains: ['remote-sensing', 'spatial-statistics'],
+    params: [
+      {
+        name: 'epochCount',
+        type: 'number',
+        required: true,
+        description: 'Slots per object, from 0 to 256.'
+      },
+      {
+        name: 'priors',
+        type: 'GraphDataView<"float32x3">',
+        required: true,
+        description: 'Unchanged, disappearance and modification weights per object.'
+      },
+      {
+        name: 'likelihoods',
+        type: 'GraphDataView<"float32x3">',
+        required: true,
+        description: 'Three conditional probabilities per epoch row, at most 1,048,576 rows.'
+      },
+      {
+        name: 'mask',
+        type: 'GraphDataView<"uint32">',
+        description: 'Zero skips the observation and preserves accumulated evidence.'
+      },
+      {
+        name: 'output',
+        type: 'GPUBayesianChangeAccumulationOutput',
+        required: true,
+        description: 'Caller-owned posterior, validity and batch status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'posterior',
+        type: 'GraphDataView<"float32x4">',
+        description: 'Unchanged, disappearance, modification and combined change probabilities.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One for a defined posterior on the row.'
+      },
+      {
+        name: 'status',
+        type: 'GPUBayesianChangeAccumulationOutput["status"]',
+        description: 'One uint32 each for invalidCount, complete and approximation.'
+      }
+    ],
+    example: `${GRAPH_IMPORT}
+import {GPUBayesianChangeAccumulation} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph({device});
+graph.add(new GPUBayesianChangeAccumulation({
+  epochCount: 5,
+  priors,       // float32x3, one row per object
+  likelihoods,  // float32x3, five rows per object
+  mask,         // uint32, zero where no observation is available
+  output: {posterior, validity, status: {invalidCount, complete, approximation}}
+}));`,
+    preview: {
+      kind: 'time-series',
+      seed: 3198,
+      caption: 'Each cell shows change probability for one object and epoch.'
+    },
+    related: ['location-change-points', 'pettitt-test', 'change-detection'],
+    reference: 'api/gpu-spatial-analysis/change-points-and-expectation-based-scan',
+    maturity: 'experimental'
+  },
+  {
     id: 'redcap-single-linkage',
     symbol: 'GPUConstrainedSingleLinkageRegions',
     kind: 'class',
@@ -654,6 +954,121 @@ parametersBuffer.write(getGPUConstrainedSingleLinkageRegionsParameterValues({reg
     related: ['skater-regions', 'ward-regions', 'spatial-weights-minimum-spanning-tree'],
     reference: 'api/gpu-spatial-analysis/geographical-detector-redcap-entropy',
     maturity: 'stable'
+  },
+  {
+    id: 'redcap-ssd-regions',
+    symbol: 'GPURedcapSSDRegions',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'REDCAP regions with minimum-SSD cuts',
+    summary: 'Partitions a contiguity-constrained linkage forest into a fixed number of regions.',
+    explanation:
+      'Compare single, average, complete and full-order Ward linkage on a small contiguity graph. The reference implementation finds a minimum-SSD cut of the chosen forest with a region-size floor. It supports 16 rows, 32 attribute columns and 32,768 candidate masks.',
+    interpretation: {
+      summary: 'Each label is the smallest member row of a contiguous region.',
+      cautions: [
+        {text: 'The optimum is over edge cuts of the constructed forest.'},
+        {text: 'Near ties are float32-sensitive. Check completion before interpreting a partition.'}
+      ]
+    },
+    dataTypes: {input: ['polygons', 'spatial-weights', 'table'], output: ['table']},
+    useCases: ['find-patterns', 'classify'],
+    domains: ['spatial-statistics', 'demographics'],
+    params: [
+      {
+        name: 'weights',
+        type: 'GPUSpatialWeights',
+        required: true,
+        description: 'Symmetric contiguity CSR, with at most 16 rows.'
+      },
+      {
+        name: 'values',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Row-major attribute table.'
+      },
+      {
+        name: 'columnCount',
+        type: 'number',
+        default: '1',
+        description: 'Attribute columns, from 1 to 32.'
+      },
+      {
+        name: 'standardize',
+        type: 'boolean',
+        default: 'true',
+        description: 'Standardize each attribute column with population statistics.'
+      },
+      {
+        name: 'linkage',
+        type: 'GPURedcapSSDLinkage',
+        default: 'average',
+        description: 'Single, average, complete or Ward linkage.'
+      },
+      {
+        name: 'constraint',
+        type: 'GPURedcapSSDConstraint',
+        default: 'full-order',
+        description: 'First-order or full-order scoring. Ward requires full order.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Two per-frame words, regionCount and minimumRegionSize.'
+      },
+      {
+        name: 'output',
+        type: 'GPURedcapSSDRegionsOutput',
+        required: true,
+        description: 'Labels and optional region count, objective and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'labels',
+        type: 'GraphDataView<"uint32">',
+        description: 'Minimum member row per region, or 0xffffffff if withheld.'
+      },
+      {
+        name: 'regionCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'Optional count, zero if the cut is withheld.'
+      },
+      {
+        name: 'objective',
+        type: 'GraphDataView<"float32">',
+        description: 'Optional within-region SSD in the scale used for fitting.'
+      },
+      {
+        name: 'status',
+        type: 'GPURedcapSSDRegionsOutput["status"]',
+        description: 'Optional completion, input completeness and attribute diagnostics.'
+      }
+    ],
+    example: `${GRAPH_IMPORT}
+import {getGPURedcapSSDParameterValues, GPURedcapSSDRegions} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'redcap-ssd'});
+graph.add(
+  new GPURedcapSSDRegions({
+    weights,
+    values: attributes,
+    columnCount: 2,
+    linkage: 'ward',
+    parameters,
+    output: {labels, objective, status: {complete}}
+  })
+);
+parametersBuffer.write(getGPURedcapSSDParameterValues({regionCount: 2, minimumRegionSize: 2}));`,
+    preview: {
+      kind: 'classification',
+      seed: 3112,
+      caption: 'Contiguous regions on a four-area cycle.'
+    },
+    related: ['redcap-single-linkage', 'skater-regions', 'ward-regions'],
+    reference: 'api/gpu-spatial-analysis/geographical-detector-redcap-entropy',
+    maturity: 'experimental'
   },
   {
     id: 'raster-false-discovery-rate-mask',
@@ -806,7 +1221,7 @@ parametersBuffer.write(getGPURasterFalseDiscoveryRateMaskParameterValues({alpha:
         name: 'output',
         type: 'GPUSinkhornDivergenceOutput',
         required: true,
-        description: 'Divergence and optional components and status.'
+        description: 'Divergence and optional components, errors, cross-plan factors and status.'
       }
     ],
     outputs: [
@@ -824,6 +1239,11 @@ parametersBuffer.write(getGPURasterFalseDiscoveryRateMaskParameterValues({alpha:
         name: 'marginalError',
         type: 'GraphDataView<"float32">',
         description: 'Optional L1 marginal error of the last iteration.'
+      },
+      {
+        name: 'crossPlan',
+        type: "NonNullable<GPUSinkhornDivergenceOutput['crossPlan']>",
+        description: 'Optional cross log masses, dual potentials and live epsilon.'
       }
     ],
     example: `${GRAPH_IMPORT}
@@ -853,6 +1273,111 @@ parametersBuffer.write(
     related: ['distance-field', 'change-detection', 'spatial-pearson'],
     reference: 'api/gpu-spatial-analysis/sinkhorn-divergence',
     maturity: 'stable'
+  },
+  {
+    id: 'transport-morph',
+    symbol: 'GPUTransportMorph',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Optimal transport morph',
+    summary:
+      'Moves point masses or raster density between distributions using a transport coupling.',
+    explanation:
+      'Use sorted 1D supports for exact quantile coupling within the integer mass range, or supply a dense point plan or Sinkhorn grid factors. Dense and grid routes cap Cartesian work, and raster deposition and regularization approximate the displacement. Inspect completeness for mass errors, rejected inputs and atom truncation.',
+    dataTypes: {input: ['points', 'raster', 'table'], output: ['points', 'raster', 'table']},
+    useCases: ['interpolate', 'transform'],
+    domains: ['spatial-statistics', 'cartography'],
+    params: [
+      {
+        name: 'input',
+        type: 'GPUTransportMorphPointInput | GPUTransportMorphRasterInput',
+        required: true,
+        description: 'Sorted 1D supports, a supplied point plan or Sinkhorn grid factors.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed time in [0, 1], mass tolerance and the grid affine for rasters.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTransportMorphOutput',
+        required: true,
+        description: 'Caller-owned destinations for atoms, row maps, diagnostics and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: 'GraphDataView<"float32x2">',
+        description: 'Displaced atom positions.'
+      },
+      {
+        name: 'mass',
+        type: 'GraphDataView<"float32">',
+        description: 'Positive mass per emitted atom.'
+      },
+      {
+        name: 'sourceRows / targetRows',
+        type: 'GraphDataView<"uint32">',
+        description: 'Two views giving each atom’s source and target row.'
+      },
+      {
+        name: 'barycentricPositions / projectedPositions',
+        type: 'GraphDataView<"float32x2">',
+        description: 'Target mean and displaced position per source row, in two views.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'Validity of both maps per source row.'
+      },
+      {
+        name: 'massDiagnostics',
+        type: 'GraphDataView<"float32x4">',
+        description: 'Total mass, both marginal L1 errors and the raster integral.'
+      },
+      {
+        name: 'raster',
+        type: '{density: GraphDataView<"float32">; validity: GraphDataView<"uint32">}',
+        description: 'Density and validity in input grid order for Sinkhorn-grid mode.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTransportMorphStatus',
+        description: 'Atom counts, overflow, completeness, invalid count and approximation.'
+      }
+    ],
+    example: `${GRAPH_IMPORT}
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUTransportMorph, getGPUTransportMorphParameterValues,
+  type GPUTransportMorphPointDistribution, type GPUTransportMorphOutput
+} from '${IMPORT_PATH}';
+
+// Source and target views hold weighted, ascending x positions with y = 0.
+function addMorph(
+  graph: GPUCommandGraph,
+  source: GPUTransportMorphPointDistribution,
+  target: GPUTransportMorphPointDistribution,
+  parameters: GPUParameterBuffer<'float32'>,
+  output: GPUTransportMorphOutput
+) {
+  parameters.write(getGPUTransportMorphParameterValues({time: 0.5}));
+  graph.add(new GPUTransportMorph({
+    input: {kind: 'points', source, target, plan: {kind: 'quantile'}},
+    parameters: parameters.importToGraph(graph),
+    output
+  }));
+}`,
+    preview: {
+      kind: 'raster',
+      caption: 'Displaced synthetic mass, from the left pair to the right.'
+    },
+    related: ['sinkhorn-divergence', 'flow-cartogram'],
+    reference: 'api/gpu-spatial-analysis/sinkhorn-divergence',
+    maturity: 'experimental'
   },
   {
     id: 'contiguity-order-correlogram-recipe',

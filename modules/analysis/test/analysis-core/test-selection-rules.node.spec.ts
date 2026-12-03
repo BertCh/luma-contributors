@@ -842,7 +842,8 @@ it('bounds the focused structural distance-field edit with unknown old names', (
   const path = 'modules/analysis/src/raster-analysis/distance-field/index.ts';
   const content = plan(path, 'focused', false);
   const structural = plan(path, 'focused');
-  expect(structural.node.length + structural.headless.length).toBeLessThanOrEqual(166);
+  // The website settlement spec follows the run registry into the raster family.
+  expect(structural.node.length + structural.headless.length).toBeLessThanOrEqual(167);
   expect(structural.typecheckRoots.length).toBeLessThanOrEqual(2 * content.typecheckRoots.length);
 });
 

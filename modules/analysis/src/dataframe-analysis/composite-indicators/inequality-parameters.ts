@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Device} from '@luma.gl/core';
+import {validateRequirement} from '../../analysis-core/kernels/analysis-validation-error';
 import {getStorageBindingElementLimit} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 /** Number of float32 elements in a `GPUInequality` parameter view. */
@@ -84,32 +85,43 @@ export function getGPUInequalityParameterValues(
   settings: GPUInequalitySettings = {},
   target: Float32Array = new Float32Array(GPU_INEQUALITY_PARAMETER_LENGTH)
 ): Float32Array {
-  if (target.length < GPU_INEQUALITY_PARAMETER_LENGTH) {
-    throw new Error(`target must hold ${GPU_INEQUALITY_PARAMETER_LENGTH} values`);
-  }
+  validateRequirement(
+    'inequality',
+    target.length >= GPU_INEQUALITY_PARAMETER_LENGTH,
+    `target must hold at least ${GPU_INEQUALITY_PARAMETER_LENGTH} float32 elements`
+  );
   const epsilon = settings.epsilon ?? 1;
-  const top = settings.palmaTopShare ?? GPU_INEQUALITY_DEFAULT_PALMA_TOP_SHARE;
-  const bottom = settings.palmaBottomShare ?? GPU_INEQUALITY_DEFAULT_PALMA_BOTTOM_SHARE;
+  validateRequirement(
+    'inequality',
+    Number.isFinite(epsilon) && epsilon >= 0 && epsilon <= GPU_INEQUALITY_MAXIMUM_EPSILON,
+    `epsilon must be in [0, ${GPU_INEQUALITY_MAXIMUM_EPSILON}]`
+  );
   const packedEpsilon = Math.fround(epsilon);
-  if (
-    !Number.isFinite(epsilon) ||
-    epsilon < 0 ||
-    epsilon > GPU_INEQUALITY_MAXIMUM_EPSILON ||
-    (epsilon > 0 && !(packedEpsilon > 0))
-  ) {
-    throw new Error(`epsilon must be in [0, ${GPU_INEQUALITY_MAXIMUM_EPSILON}]`);
-  }
-  for (const [name, share] of [
-    ['palmaTopShare', top],
-    ['palmaBottomShare', bottom]
-  ] as const) {
-    if (!(share > 0 && share <= 1 && Math.fround(share) > 0 && Math.fround(share) <= 1)) {
-      throw new Error(`${name} must be in (0, 1]`);
-    }
-  }
-  target[0] = packedEpsilon;
-  target[1] = top;
-  target[2] = bottom;
-  target[3] = 0;
+  validateRequirement(
+    'inequality',
+    packedEpsilon >= 0 &&
+      packedEpsilon <= GPU_INEQUALITY_MAXIMUM_EPSILON &&
+      (epsilon === 0 || packedEpsilon > 0),
+    `epsilon must stay in [0, ${GPU_INEQUALITY_MAXIMUM_EPSILON}] in float32 and remain positive when supplied as positive`
+  );
+  const topShare = packPalmaShare(
+    'palmaTopShare',
+    settings.palmaTopShare ?? GPU_INEQUALITY_DEFAULT_PALMA_TOP_SHARE
+  );
+  const bottomShare = packPalmaShare(
+    'palmaBottomShare',
+    settings.palmaBottomShare ?? GPU_INEQUALITY_DEFAULT_PALMA_BOTTOM_SHARE
+  );
+  target.set([packedEpsilon, topShare, bottomShare, 0]);
   return target;
+}
+
+function packPalmaShare(name: 'palmaTopShare' | 'palmaBottomShare', value: number): number {
+  const packed = typeof value === 'number' ? Math.fround(value) : NaN;
+  validateRequirement(
+    'inequality',
+    packed > 0 && packed <= 1 && value <= 1,
+    `${name} must be in (0, 1] before and after float32 packing`
+  );
+  return packed;
 }

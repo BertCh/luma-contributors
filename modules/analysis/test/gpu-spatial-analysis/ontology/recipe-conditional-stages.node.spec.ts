@@ -11,19 +11,23 @@ import {expect, it, vi} from 'vitest';
 import {GPUParameterBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import * as dataframe from '../../../src/dataframe-analysis/index';
 import * as network from '../../../src/gpu-network/index';
+import * as terrain from '../../../src/gpu-terrain/index';
 import * as raster from '../../../src/raster-analysis/index';
 import * as spatial from '../../../src/gpu-spatial-analysis/index';
 import {
   getGPUAnalysisOperatorCatalog,
   getGPUAnalysisOperatorForms
 } from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog';
+import {createMeanRadiantTemperatureRecipeProps} from '../../gpu-terrain/mean-radiant-temperature/mean-radiant-temperature-fixture';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 const SPATIAL = '@luma-contributors/analysis/gpu-spatial-analysis';
 const NETWORK = '@luma-contributors/analysis/gpu-network';
+const TERRAIN = '@luma-contributors/analysis/gpu-terrain';
 const ENTRY_POINTS: Record<string, Record<string, unknown>> = {
   [SPATIAL]: spatial,
   [NETWORK]: network,
+  [TERRAIN]: terrain,
   '@luma-contributors/analysis/dataframe-analysis': dataframe,
   '@luma-contributors/analysis/raster-analysis': raster
 };
@@ -443,7 +447,17 @@ const declarations: Record<string, readonly ((fixture: Fixture) => void)[]> = {
         maximumDistance: 10,
         edgeCapacity: 16
       })
-  ]
+  ],
+  [`${TERRAIN}:addMeanRadiantTemperatureRecipe`]: (
+    ['solar-irradiance', 'solar-shadow-mask', 'terrain-cast-shadow'] as const
+  ).map(
+    source =>
+      ({graph}: Fixture) =>
+        terrain.addMeanRadiantTemperatureRecipe(
+          graph,
+          createMeanRadiantTemperatureRecipeProps(graph, source)
+        )
+  )
 };
 
 const recipes = getGPUAnalysisOperatorCatalog().flatMap(

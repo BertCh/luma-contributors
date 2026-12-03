@@ -15,7 +15,7 @@ import {
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {LOCAL_REGRESSION_INTERCEPT_WGSL} from './local-regression-intercept-wgsl';
 import {getPairArithmeticWGSL} from './local-regression-pairs-wgsl';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 /** Options of {@link getGWRFitWGSL}. @internal */
 export type GWRFitWGSLOptions = {

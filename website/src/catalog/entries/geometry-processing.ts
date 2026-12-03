@@ -403,6 +403,115 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     maturity: 'stable'
   },
   {
+    id: 'temporal-label-placement',
+    symbol: 'GPUTemporalLabelPlacement',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Temporal label placement',
+    summary:
+      'Places screen labels across frames with priority tiers, transition budgets and fades.',
+    explanation:
+      'Reuse stable slots in a caller-owned buffer as the camera moves. The GPU tries the previous compass position and uses visibility fractions to decide when labels are eligible. Competing replacements can wait when the group exceeds a frame budget.',
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['classify'],
+    domains: ['cartography'],
+    params: [
+      makeParam('anchors', 'GraphDataView<"float32x2">', 'Current screen anchor per slot.', {
+        required: true
+      }),
+      makeParam('labelSizes', 'GraphDataView<"float32x2">', 'Measured width and height per slot.', {
+        required: true
+      }),
+      makeParam(
+        'priorityTiers',
+        'GraphDataView<"uint32">',
+        'Higher tiers take priority. Range 0 to 255.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'state',
+        'GraphDataView<"uint32x4">',
+        'Persistent history with one initially zeroed row per slot.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'parameters',
+        'GraphDataView<"float32">',
+        'Packed grid, fade steps, visibility thresholds and budgets.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'output',
+        'GPUTemporalLabelPlacementOutput',
+        'Row-aligned draw views and scalar status views.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'visibilityFractions',
+        'GraphDataView<"float32"> | undefined',
+        'Optional per-slot visibility fraction from the caller.'
+      ),
+      makeParam(
+        'maximumIterations',
+        'number | undefined',
+        'Priority-round budget per pass. Range 0 to 64.',
+        {
+          default: '32'
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'chosenPositions',
+        'GraphDataView<"uint32">',
+        'Compass index or GPU_POINT_LABEL_NOT_PLACED.'
+      ),
+      makeOutput('boxes', 'GraphDataView<"float32x4">', 'Drawable screen bounds or four NaNs.'),
+      makeOutput('opacity', 'GraphDataView<"float32">', 'Per-slot opacity from zero to one.'),
+      makeOutput('validity', 'GraphDataView<"uint32">', 'One when the box can be drawn.'),
+      makeOutput(
+        'status',
+        'GPUTemporalLabelPlacementStatus',
+        'Placement counts, admission changes and completion flags.'
+      )
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUTemporalLabelPlacement, getGPUTemporalLabelPlacementParameterValues
+} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'temporal-labels'});
+// Import the inputs, state and distinct output views on graph.
+// Zero each state row before its first use. Keep slots stable across frames.
+parameterBuffer.write(getGPUTemporalLabelPlacementParameterValues({
+  cellSize: 160, gap: 4, maximumAppearances: 12, maximumDisappearances: 8
+}));
+graph.add(new GPUTemporalLabelPlacement({
+  anchors, labelSizes, priorityTiers, state, visibilityFractions,
+  parameters: parameterBuffer.importToGraph(graph),
+  output: {chosenPositions, boxes, opacity, validity, status}
+}));
+const compiled = await graph.compileAsync();
+// Replay in order after updating anchors, visibility fractions and controls.
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'points',
+      seed: 4206,
+      caption: 'Pan between two synthetic views and see which labels persist or fade in.'
+    },
+    related: ['point-label-placement', 'label-conflict-graph', 'feature-displacement'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
     id: 'feature-displacement',
     symbol: 'GPUFeatureDisplacement',
     kind: 'class',
@@ -484,6 +593,89 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       caption: 'Move across the panel to change spacing and the movement cap.'
     },
     related: ['point-label-placement', 'label-point'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
+    id: 'map-generalization',
+    symbol: 'GPUMapGeneralization',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Map generalization',
+    summary: 'Selects, aggregates or collapses building footprints at a target map scale.',
+    explanation:
+      'Use this for up to 32 strictly convex single-ring footprints with 3–16 distinct vertices each. Greedy typification can miss a feasible count, and unresolved connectivity retains original footprints. Aggregation proposes convex hulls and collapse proposes centroids or straight-skeleton segments, with inclusive clearance checks.',
+    dataTypes: {input: ['polygons'], output: ['points', 'lines', 'polygons']},
+    useCases: ['transform'],
+    domains: ['cartography', 'urban'],
+    params: [
+      makeParam('mode', 'GPUMapGeneralizationMode', 'Typification, aggregation or collapse.', {
+        required: true
+      }),
+      makeParam(
+        'positions',
+        'GraphDataView<"float32x2">',
+        'Packed planar rings with area at least 2^-81 in squared input units.',
+        {required: true}
+      ),
+      RING_OFFSETS,
+      makeParam('parameters', 'GraphDataView<"float32">', 'Five packed scale-adjusted settings.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPUMapGeneralizationOutput',
+        'Caller-owned compact geometry and status.',
+        {
+          required: true
+        }
+      ),
+      SPATIAL_CONTEXT
+    ],
+    outputs: [
+      makeOutput('positions', 'GraphDataView<"float32x2">', 'Compact output vertices.'),
+      makeOutput(
+        'geometryOffsets',
+        'GraphDataView<"uint32">',
+        'Feature offsets and terminal offset.'
+      ),
+      makeOutput(
+        'geometryTypes',
+        'GraphDataView<"uint32">',
+        '1 for point, 2 for line, 3 for polygon.'
+      ),
+      makeOutput('sourceFeatureRows', 'GraphDataView<"uint32">', 'Representative source rows.'),
+      makeOutput(
+        'representativeRows',
+        'GraphDataView<"uint32">',
+        'Output row or 0xffffffff per input.'
+      ),
+      makeOutput(
+        'status',
+        'GPUMapGeneralizationStatus',
+        'Published, invalid and unresolved counts.'
+      )
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUMapGeneralization, getGPUMapGeneralizationParameterValues} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'map-generalization'});
+// Import positions, ringOffsets and all output views on graph before adding the operation.
+parameterBuffer.write(getGPUMapGeneralizationParameterValues({
+  targetScale: 10000, minimumArea: 0.0000002, minimumWidth: 0.0002
+}));
+graph.add(new GPUMapGeneralization({
+  mode: 'collapse', positions, ringOffsets,
+  parameters: parameterBuffer.importToGraph(graph), output
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'polygons',
+      seed: 4292,
+      caption: 'Move away from the handle to increase the scale denominator.'
+    },
+    related: ['feature-displacement', 'group-convex-hull', 'convex-straight-skeleton'],
     reference: 'api/gpu-spatial-analysis/operators-geometry',
     maturity: 'experimental'
   },
@@ -706,6 +898,91 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-spatial-analysis.geometry-predicates',
     reference: 'api/gpu-spatial-analysis/operators-validity',
     maturity: 'stable'
+  },
+  {
+    id: 'probabilistic-geometry',
+    symbol: 'GPUProbabilisticGeometry',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Probabilistic geometry',
+    summary:
+      'Estimates geometry predicate probabilities for points with Gaussian positional uncertainty.',
+    explanation:
+      'Each pair uses isotropic point error in planar coordinates. Distance and half-plane use CDFs, capsules use bounds, and polygon tests use seeded samples. Coarse float32 coordinates can leave polygon pairs unresolved.',
+    dataTypes: {input: ['points', 'lines', 'polygons', 'table'], output: ['table']},
+    useCases: ['relate'],
+    domains: ['cartography'],
+    params: [
+      makeParam('points', 'GraphDataView<"float32x2">', 'Packed mean positions, one per pair.', {
+        required: true
+      }),
+      makeParam(
+        'standardDeviation',
+        'GraphDataView<"float32">',
+        'Isotropic sigma per pair in coordinate units. Zero fixes the point.',
+        {required: true}
+      ),
+      makeParam(
+        'spatialContext',
+        'GPUSpatialContext',
+        'Planar coordinates with the native metric.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'predicate',
+        'GPUProbabilisticGeometryPredicate',
+        'Distance, directed half-plane, segment buffer or polygon operands.',
+        {required: true}
+      ),
+      makeParam(
+        'output',
+        'GPUProbabilisticGeometryOutput',
+        'Caller-owned probability, interval, validity and status views.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'probability',
+        'GraphDataView<"float32">',
+        'One probability per pair. NaN for invalid rows.'
+      ),
+      makeOutput(
+        'probabilityInterval',
+        'GraphDataView<"float32x2">',
+        'Point interval, capsule bounds or a 95% polygon sampling interval.'
+      ),
+      makeOutput('validity', 'GraphDataView<"uint32">', 'One for each usable probability.'),
+      makeOutput(
+        'status',
+        'GPUProbabilisticGeometryOutput["status"]',
+        'Scalar approximation flag and unresolved pair count.'
+      )
+    ],
+    example: [
+      "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPUProbabilisticGeometry} from '${IMPORT_PATH}';`,
+      '',
+      'const graph = new GPUCommandGraph(device);',
+      '// Use packed input and output views owned by graph.',
+      'graph.add(new GPUProbabilisticGeometry({',
+      '  points, standardDeviation,',
+      "  spatialContext: {coordinateSpace: 'planar', metric: 'native'},",
+      "  predicate: {kind: 'distance', otherPoints, otherStandardDeviation, radii},",
+      '  output',
+      '}));',
+      'const compiled = await graph.compileAsync();',
+      'compiled.encode(device.commandEncoder, {parameters: undefined});'
+    ].join('\n'),
+    preview: {
+      kind: 'buffers',
+      caption: 'Chance of an uncertain point falling within the radius of another.'
+    },
+    related: ['geometry-predicates', 'winding-number', 'segment-intersection'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'partial'
   },
   {
     id: 'winding-number',

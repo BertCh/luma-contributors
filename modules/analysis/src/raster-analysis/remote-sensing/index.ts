@@ -11,6 +11,18 @@ export type {
   GPURasterRectilinearGrid
 } from './gpu-raster-conservative-remapping';
 export {
+  GPURasterCurvilinearConservativeRemapping,
+  GPU_RASTER_CURVILINEAR_REMAP_STATUS,
+  MAXIMUM_CURVILINEAR_CORNER_COORDINATE,
+  getGPURasterCurvilinearConservativeRemappingParameterValues
+} from './curvilinear-remapping/index';
+export type {
+  GPURasterCurvilinearConservativeRemappingOutput,
+  GPURasterCurvilinearConservativeRemappingProps,
+  GPURasterCurvilinearGrid,
+  GPURasterCurvilinearPreparedWeights
+} from './curvilinear-remapping/index';
+export {
   GPURasterTexture,
   MAXIMUM_TEXTURE_LEVELS,
   MAXIMUM_TEXTURE_RADIUS
@@ -49,6 +61,33 @@ export {
   UNMIXING_WORKING_MEMORY_FLOAT_COUNT
 } from './gpu-raster-spectral-unmixing';
 export type {GPURasterSpectralUnmixingProps} from './gpu-raster-spectral-unmixing';
+export {
+  getGPUSpectralUnmixingParameterValues,
+  GPURasterEndmemberDiscovery,
+  GPURasterSpectralISRA,
+  GPURasterSpectralNMF,
+  GPU_SPECTRAL_UNMIXING_PARAMETER_LENGTH,
+  MAXIMUM_SPECTRAL_DISCOVERY_BAND_COUNT,
+  MAXIMUM_SPECTRAL_DISCOVERY_CELL_COUNT,
+  MAXIMUM_SPECTRAL_DISCOVERY_ENDMEMBER_COUNT,
+  MAXIMUM_SPECTRAL_DISCOVERY_ITERATIONS,
+  MAXIMUM_SPECTRAL_ISRA_ITERATIONS,
+  MAXIMUM_SPECTRAL_NMF_BAND_COUNT,
+  MAXIMUM_SPECTRAL_NMF_CELL_COUNT,
+  MAXIMUM_SPECTRAL_NMF_ENDMEMBER_COUNT,
+  MAXIMUM_SPECTRAL_NMF_ITERATIONS
+} from './spectral-unmixing/index';
+export type {
+  GPURasterEndmemberDiscoveryOutput,
+  GPURasterEndmemberDiscoveryProps,
+  GPURasterEndmemberDiscoveryStatus,
+  GPURasterSpectralFitStatus,
+  GPURasterSpectralISRAOutput,
+  GPURasterSpectralISRAProps,
+  GPURasterSpectralNMFOutput,
+  GPURasterSpectralNMFProps,
+  GPUSpectralUnmixingSettings
+} from './spectral-unmixing/index';
 export {
   GPURasterSeasonalBreak,
   MAXIMUM_SEASONAL_BREAK_SLICE_COUNT

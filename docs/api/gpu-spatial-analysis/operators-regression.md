@@ -1822,8 +1822,9 @@ history (Li and Fotheringham, 2020, [*Computational improvements to multi-scale 
 weighted regression*](https://doi.org/10.1080/13658816.2020.1720692)). This is the trace in
 `inference.output.summary[0]`, and each `tr(R_j)` is in `effectiveParameters`. Summing independent
 scalar `H_j` traces would give a different full-model effective parameter count. Standard errors
-remain conditional on bandwidth history; bandwidth confidence intervals and full selection
-uncertainty are not provided.
+remain conditional on bandwidth history. Optional [bandwidth confidence intervals](./statistical-expansion.md#bandwidth-confidence-intervals)
+describe the last sweep's evaluated AICc candidates. Coefficient uncertainty from bandwidth
+reselection remains outside the inference calculation.
 
 At extreme float32 magnitudes, GPU full inference accumulates residual squares exactly from
 the stored response and fitted values and rounds the variance once, with ties to even.
@@ -1876,12 +1877,15 @@ golden-section uses two bounds per component and `bandwidthCandidateCount: 2`.
 | `output.status.codes` | `n` | uint32, primary result rows |
 | `output.status.iterationCount` | `1` | uint32, completed sweeps |
 | `output.selectedBandwidths` (optional) | `p + 1` | float32 |
+| `output.partialResponses` (optional) | `n * (p + 1)` | float32, row-major, intercept first |
 | `output.conditionalStandardErrors` (optional) | `n * (p + 1)` | float32; requires exactly one float32 `noiseVariance` |
 | `output.status.componentSearchIterationLimitReached` (optional) | `p + 1` | uint32 |
 | `inference.output.standardErrors` | `n * (p + 1)` | float32 |
 | `inference.output.effectiveParameters` | `p + 1` | float32 |
 | `inference.output.summary` | `4` | float32 |
 | `inference.output.status` | `1` | uint32 |
+| `bandwidthConfidenceInterval.output.bounds` (optional) | `p + 1` | float32x2, lower and upper distance bounds |
+| `bandwidthConfidenceInterval.output.validity` (optional) | `p + 1` | uint32, one flag per design column |
 
 The full-inference ports apply only when `inference` is requested, under both guards above.
 `conditionalStandardErrors` is the separate fixed-noise conditional route; requesting it alone
@@ -1901,3 +1905,145 @@ searches using dense or untruncated Gaussian traversal are capped at **4,096 tot
 (`GENERALIZED_GWR_MAXIMUM_SEARCH_ROWS`), even with an explicit grid. Finite-support indexed
 selection retains its 16,777,216-row bound subject to bindings and command budget. See
 [AICc bandwidth-selection limits](./adaptive-generalized-gwr.md#aicc-golden-section-bandwidth-selection).
+
+### Partial responses for prediction
+
+Request `output.partialResponses` to retain the inputs to the last completed update of
+each component. Allocate one row-major float32 value per observation and design column,
+with the intercept first. Excluded rows and failed fits write NaN. A finite
+iteration-limit result retains its last sweep's partial responses and can still predict.
+Pass this view, `output.selectedBandwidths` and `output.status.codes` into
+[`GPULocalRegressionPrediction`](./operators-regression.md#gpulocalregressionprediction)
+along with the original training inputs and the new query inputs.
+
+The named CPU and GPU MGWR operations expose the same optional `partialResponses` port.
+The typed-array CPU fit accepts `computePartialResponses: true` to return the equivalent
+array.
+
+## `GPULocalRegressionPrediction`
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`. Add the fit and then the
+prediction producer to the same command graph. Pass the original training positions and
+predictors, separate query positions and predictors, and the fit's spatial context and
+resolved Gaussian cutoff when applicable. Both predictor matrices use row-major float32
+values in the same column order with an implicit intercept. Positions are packed
+`float32x2`. Supported distances are planar Euclidean and great-circle. A supplied
+great-circle radius must remain positive and finite in float32.
+
+- For `model.kind: 'gwr'`, supply `response`, the training `mask` if used, the original
+  `parameters` buffer, and the fit's `output.selectedBandwidth` two-value view. Each
+  query gets a fresh centered weighted regression over eligible training rows. Adaptive
+  bandwidth uses the k-th retained training distance. The Gaussian kernel normalizes
+  weights relative to the nearest eligible training observation and honors a supplied cutoff.
+- For `model.kind: 'mgwr'`, match the fit's `kernel`. Supply `selectedBandwidths`,
+  `partialResponses` and `codes` from the fit. Prediction solves a scalar weighted
+  regression for each component from its captured partial response, then combines the
+  coefficients with the query predictors. Excluded training rows are skipped.
+
+Allocate `output.predictions` and `output.validity` for one float32 value and one uint32
+flag per query. An invalid query or unsolved component writes NaN and validity 0.
+Optional one-word uint32 `output.status.approximation` reports truncated Gaussian support.
+Optional `output.status.iterationLimitReached` reports a finite MGWR iteration-limit fit
+and is zero for GWR.
+
+The GPU route is bounded to 4,096 training rows, 65,536 query rows and 8,388,608
+training/query pairs. GWR supports 1–11 predictors and adaptive counts from 2 to the
+configured maximum of at most 128. MGWR supports 1–24 predictors with distance
+bandwidths per component.
+
+`GPULocalRegressionPredictionOperation` and `CPULocalRegressionPredictionOperation`
+use named resources and share the same port names, formats and lengths.
+`computeLocalRegressionPredictionOnCPU` accepts typed arrays. The CPU forms use
+float64 distances and accumulation with weighted QR for GWR. The GPU dispatch row and
+pair limits do not apply to the CPU forms.
+
+{/* lens:GPULocalRegressionPrediction */}
+
+## `GPUSpatialLaggedRegression`
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`. Supply finite row-major
+`predictors`, the `response` and validated square whole or chunked CSR `weights`.
+The lag stage applies the supplied weights without normalization. It writes the
+lag of every input predictor to `output.laggedPredictors`, and the original predictors
+followed by selected lagged columns to `output.design`. Set `laggedPredictorColumns` to
+unique zero-based indices in coefficient order. Omission selects every column.
+
+| `model.kind` | Estimator | Dependence coefficient |
+| --- | --- | --- |
+| `slx` | Ordinary least squares on the augmented design. The optional OLS mask filters fitting rows after computing the lag. | — |
+| `durbin` | Spatial lag maximum likelihood on the augmented design with an endogenous response lag. | `rho`, after the lagged predictor coefficients. |
+| `sdem` | Spatial error maximum likelihood on the augmented design. | `lambda`, after the lagged predictor coefficients. |
+
+All three estimators add one implicit intercept. The original and selected lagged
+predictors together occupy at most 15 columns for SLX and SDEM or 14 for Durbin.
+Pass the selected estimator's output views as `model.output`. SLX supports scalar
+`status.code`. The maximum-likelihood variants can also write scalar `status.converged`.
+Incoming weight overflow and candidate overflow invalidate dependent results.
+The lag stage rejects input completion certificates. Durbin-specific impacts require
+a separate analysis.
+
+{/* lens:GPUSpatialLaggedRegression */}
+
+## `GPUSpatialPanelErrorRandomEffectsMaximumLikelihood`
+
+Fits a balanced spatial-error panel with independent unit random intercepts. Supply packed
+period-major responses and predictors, a time-invariant entity CSR, and a three-word parameter
+view filled by `getGPUSpatialPanelErrorRandomEffectsParameterValues`. Predictor values for a
+row are contiguous. The fit supports 2–16 entities, 2–16 periods, 1–7 predictors, and 1–8
+search rounds. Each round evaluates a 17 × 17 likelihood grid.
+
+The caller owns the coefficient, summary, and status views. Coefficients start with the
+intercept. `GPU_PANEL_ERROR_RANDOM_EFFECTS_SUMMARY` names the six summary slots, which hold
+lambda, the variance ratio, innovation variance, random-intercept variance, log likelihood,
+and boundary flags. The spatial interval is symmetric about zero and uses the requested
+scaled-lambda bound divided by the largest weight row sum. Either parameter bound can be set
+to zero to fix that parameter. `converged` reports grid resolution, and
+`iterationLimitReached` identifies a usable fit that exhausted its budget.
+
+Optional outputs include marginal residuals and a coefficient covariance matrix clustered by
+entity or time. For a column `v`, whitening applies `A = I - lambda W` to its time deviations
+and `chol(I + T * ratio * A A')^-1 A` to its entity means. Cluster scores use the products of
+whitened design and residual rows. The lower Cholesky factor uses input entity order, which can
+affect the clustered covariance. CR0 conditions on the fitted covariance parameters.
+
+The fit centers predictors and response before profiling, and restores the intercept and
+its covariance to caller units. Centered magnitudes above `1e17` return `NUMERICAL_FAILURE`.
+Detected loss in the supplied CSR returns `INCOMPLETE_WEIGHTS`. Failed fits publish NaN float
+outputs and clear covariance validity.
+
+Use `GPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOperation` for named GPU graph values.
+Prefer `CPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOperation` or
+`computeSpatialPanelErrorRandomEffectsMaximumLikelihoodOnCPU` for CPU-resident panels.
+Both operations accept the same named graph ports. The CPU fit uses float64 profile arithmetic.
+
+The model uses `A = I - lambda W` and `y_t = X_t beta + mu + A^-1 epsilon_t`. Independent
+unit intercepts have variance `ratio * innovationVariance`. The search bounds default to 0.9
+for `maximumScaledLambda` and 32 for `maximumVarianceRatio`. The default grid-spacing
+`tolerance` is 0.001 in scaled lambda and `log(1 + periodCount * ratio)`. Grid resolution
+can be finer than parameter accuracy on a flat float32 likelihood. The cluster scores must
+be independent across groups for CR0 inference, and the matrix can be singular with few
+contributing groups. The fit needs more observations than coefficients. The `boundary` summary
+uses bits 1 for a spatial endpoint, 2 for a zero ratio and 4 for the upper ratio bound. An
+invalid frame CSR or parameter gives code 1, a numerical failure gives code 2 and incomplete
+weights give code 3.
+
+{/* lens:GPUSpatialPanelErrorRandomEffectsMaximumLikelihood */}
+
+{/* parameters: GPUSpatialPanelErrorRandomEffectsMaximumLikelihood generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUSpatialPanelErrorRandomEffectsMaximumLikelihood` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpatialPanelErrorRandomEffectsMaximumLikelihood`.
+
+- Packer: `getGPUSpatialPanelErrorRandomEffectsParameterValues(options?)`, writes the `float32` parameter view.
+  - Input port: `parameters`.
+
+Parameter-buffer settings packed by `getGPUSpatialPanelErrorRandomEffectsParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `maximumScaledLambda` (optional) | `number` | Maximum \|lambda\| times the largest weight row sum. Zero fixes lambda to zero. Default 0.9. |
+| `maximumVarianceRatio` (optional) | `number` | Upper bound on random-effect variance / innovation variance. Zero fixes it to zero. Default 32. |
+| `tolerance` (optional) | `number` | Maximum grid spacing on both the scaled-lambda and log(1 + T * ratio) axes. Default 0.001. |
+
+{/* /parameters */}

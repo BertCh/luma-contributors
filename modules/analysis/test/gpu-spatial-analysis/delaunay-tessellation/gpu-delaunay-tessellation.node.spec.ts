@@ -12,7 +12,7 @@ import {
 import {
   getDelaunayStepCount,
   getDelaunayParallelStepCount
-} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {getInlinedCallSites, getUndeclaredCalls} from '../segment-intersection/wgsl-call-sites';
 import {
   createNullWebGPUDevice,

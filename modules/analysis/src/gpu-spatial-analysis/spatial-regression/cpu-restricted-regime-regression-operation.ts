@@ -135,34 +135,39 @@ export function computeRestrictedRegimeRegressionOnCPU(
   const id = 'computeRestrictedRegimeRegressionOnCPU';
   validateOptions(id, options);
   const {predictorCount, regimeCount, common} = options;
-  const robust = options.robust;
+  const robustOptions = options.robust;
+  let robust: CPURestrictedRegimeRegressionOptions['robust'];
   let kernelStatus: RestrictedRegimeKernelStatus<Uint32Array> | undefined;
   const rowCount = input.response.length;
-  if (robust) {
+  if (robustOptions) {
+    const {type} = robustOptions;
     validateRequirement(
       id,
-      robust.type === 'white' || robust.type === 'hac',
+      type === 'white' || type === 'hac',
       "robust.type must be 'white' or 'hac'"
     );
-    if (robust.type === 'white')
+    if (type === 'white') {
+      const {smallSample} = robustOptions;
+      robust = {type, smallSample};
       validateRequirement(
         id,
-        robust.smallSample === undefined || typeof robust.smallSample === 'boolean',
+        smallSample === undefined || typeof smallSample === 'boolean',
         'robust.smallSample must be boolean'
       );
-    else {
-      validateKernelInformation(id, robust.kernelWeights.information, rowCount);
+    } else {
+      const {offsets, neighbors, weights, information, status} = robustOptions.kernelWeights;
+      robust = {type, kernelWeights: {offsets, neighbors, weights, information, status}};
+      validateKernelInformation(id, information, rowCount);
       validateRequirement(
         id,
-        robust.kernelWeights.offsets.length === rowCount + 1,
+        offsets.length === rowCount + 1,
         'robust.kernelWeights.offsets length must equal response length + 1'
       );
       validateRequirement(
         id,
-        robust.kernelWeights.neighbors.length === robust.kernelWeights.weights.length,
+        neighbors.length === weights.length,
         'robust.kernelWeights.weights length must equal neighbors length'
       );
-      const status = robust.kernelWeights.status;
       kernelStatus = status && snapshotRestrictedRegimeKernelStatus(id, status);
       for (const [name, values] of Object.entries(kernelStatus ?? {}))
         if (values)

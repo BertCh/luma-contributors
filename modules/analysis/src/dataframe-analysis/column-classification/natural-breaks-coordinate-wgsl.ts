@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {FLOAT32_SCALE_DOWN_WGSL} from './float32-scale-down-wgsl';
+
 /** Local coordinates for each coarse range and each refinement break. @internal */
 export const NATURAL_BREAKS_COORDINATE_WGSL = /* wgsl */ `
+${FLOAT32_SCALE_DOWN_WGSL}
 const NATURAL_SCALE_DOWN: f32 = 5.421010862427522e-20;
 const NATURAL_SCALE_UP: f32 = 1.8446744073709552e19;
 
@@ -12,6 +15,13 @@ fn getNaturalCoordinateScale(minimum: f32, maximum: f32) -> f32 {
   if (magnitude > 1e19) { return NATURAL_SCALE_DOWN; }
   if (magnitude > 0.0 && magnitude < 1e-19) { return NATURAL_SCALE_UP; }
   return 1.0;
+}
+
+fn scaleNaturalCoordinate(value: f32, scale: f32) -> f32 {
+  // Change the exponent bits on the wide route. A floating multiply can be factored out
+  // of a subtraction by the backend, exposing the original overflowing span again.
+  if (scale == NATURAL_SCALE_DOWN) { return scaleDownFloat32(value, 64u); }
+  return value * scale;
 }
 
 fn increaseNaturalDistance(value: f32, limit: f32) -> f32 {

@@ -80,7 +80,7 @@ import {
 
 import {SPATIAL_ANALYSIS_QUOTIENT_WGSL} from './spatial-analysis-quotient';
 import {MULTIPLICATION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/multiplication-rounding-error-wgsl';
-import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 const OPERATION = 'GPUGeographicDistribution';
 

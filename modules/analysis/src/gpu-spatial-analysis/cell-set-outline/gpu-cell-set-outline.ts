@@ -35,7 +35,7 @@ import {
   validateCellDispatchOutputs,
   validateCellReadWriteDispatch,
   getCellPackedFields
-} from '../cell-indexing/cell-dispatch-validation';
+} from '../../analysis-core/graph-support/cell-dispatch-validation';
 import type {GPUCellTopologyFamily} from '../cell-indexing/cell-index-families';
 import {S2_GEOMETRY_WGSL} from '../cell-indexing/gpu-cell-geometry';
 import {S2_NEIGHBORS_WGSL} from '../cell-topology/s2-neighbor-wgsl';

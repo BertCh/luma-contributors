@@ -73,9 +73,94 @@ graph.add(new GPURadiationFlowModel({
       seed: 4410,
       caption: 'Expected flows out of one zone, from populations alone.'
     },
-    related: ['kernel-flow-smoothing', 'flow-aggregation'],
+    related: ['scalable-radiation-flow-model', 'kernel-flow-smoothing', 'flow-aggregation'],
     reference: 'api/gpu-network/origin-destination-flow-models',
     maturity: 'partial'
+  },
+  {
+    id: 'scalable-radiation-flow-model',
+    symbol: 'GPUScalableRadiationFlowModel',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Scalable radiation flow model',
+    summary:
+      'Predicts origin–destination flows from populations and distances for up to 4,096 zones.',
+    explanation:
+      'Use it as a commuting or migration baseline. A tiled distance sort gives each equally distant group the same intervening population. The model writes a dense matrix, up to 64 MiB, and float32 distance keys can merge close ranks.',
+    interpretation: {
+      summary: 'Each matrix row gives the expected trips from one origin to every destination.',
+      cautions: [
+        {text: 'Finite-size correction can change the row sum when destination distances tie.'},
+        {
+          text: 'Extreme planar distances can compare as zero or infinity. A flow just above half the smallest positive float32 can round to zero.'
+        },
+        {text: 'Publication requires seven storage bindings in one shader stage.'}
+      ]
+    },
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['simulate', 'model'],
+    domains: ['urban', 'transport'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'One centroid per zone, for 2–4,096 zones.'
+      },
+      {
+        name: 'populations',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Finite nonnegative population or opportunity weight per zone.'
+      },
+      {
+        name: 'outflows',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Finite nonnegative weight of trips leaving each zone.'
+      },
+      {
+        name: 'normalization',
+        type: "'none' | 'finite-size'",
+        default: "'none'",
+        description: 'Finite-size multiplies by total population over outside-origin population.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Planar distance by default, or great-circle order on longitude/latitude.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'flows',
+        type: "GraphDataView<'float32'>",
+        description: 'Expected flow at origin * zoneCount + destination, with a zero diagonal.'
+      },
+      {
+        name: 'status.invalidInput',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional flag per origin. Invalid rows receive NaN off the diagonal.'
+      }
+    ],
+    example: `import {GPUScalableRadiationFlowModel} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+// positions, populations, outflows, flows and invalidInput are views on graph.
+graph.add(new GPUScalableRadiationFlowModel({
+  positions,
+  populations,
+  outflows,
+  normalization: 'finite-size',
+  output: {flows, status: {invalidInput}}
+}));`,
+    preview: {
+      kind: 'flows',
+      seed: 4412,
+      caption: 'Expected trips from a selected origin to synthetic zones.'
+    },
+    related: ['radiation-flow-model', 'kernel-flow-smoothing', 'flow-aggregation'],
+    reference: 'api/gpu-spatial-analysis/movement-semantics',
+    maturity: 'experimental'
   },
   {
     id: 'kernel-flow-smoothing',
@@ -84,9 +169,10 @@ graph.add(new GPURadiationFlowModel({
     importPath: '@luma-contributors/analysis/gpu-network',
     title: 'Kernel flow smoothing',
     summary:
-      'Smooths origin-destination flows by borrowing from neighboring origins and destinations.',
+      'Smooths origin–destination flows with a Nadaraya–Watson mean and two adaptive Gaussian zone kernels.',
     explanation:
-      'Use it to see the regional pattern under noisy zone-to-zone flows. Each flow is re-estimated as a Gaussian-weighted mean of flows between nearby origins and nearby destinations. Reads the pairs that `GPUFlowAggregation` writes.',
+      'Use it to see regional patterns in noisy flows. Each endpoint includes the complete boundary shell and the weights are row-normalized. Absent flows count as zero, and the total flow can change.',
+
     dataTypes: {input: ['network', 'table'], output: ['network', 'table']},
     useCases: ['summarize', 'interpolate'],
     domains: ['urban', 'transport'],

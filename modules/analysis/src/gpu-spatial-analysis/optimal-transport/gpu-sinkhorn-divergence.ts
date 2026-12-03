@@ -35,7 +35,8 @@ import {
   validateGPUStorageBindingByteLength,
   validateMaximumCount,
   validateSinglePackedView,
-  validateRequirement
+  validateRequirement,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
@@ -91,6 +92,13 @@ const SINKHORN_STATUS_FIELDS = [
   'iterationCount',
   'invalidCount',
   'approximation'
+] as const;
+const CROSS_PLAN_FIELDS = [
+  'sourceLogMass',
+  'targetLogMass',
+  'sourcePotential',
+  'targetPotential',
+  'epsilon'
 ] as const;
 
 /**
@@ -164,6 +172,20 @@ export type GPUSinkhornDivergenceOutput = {
    * symmetric self plans to meet tolerance.
    */
   marginalError?: GraphDataView<'float32'>;
+  /**
+   * Optional destinations for reconstructing the cross coupling. The log masses and potential
+   * views each have one float32 row per grid cell in raster order. Zero-mass cells use the solver's
+   * finite masked-log sentinel. Epsilon has one row and is the live regularization of the last
+   * executed update, including a schedule stopped by the iteration budget. An unusable solve
+   * writes NaN in every destination. Consult status for convergence and input diagnostics.
+   */
+  crossPlan?: {
+    sourceLogMass: GraphDataView<'float32'>;
+    targetLogMass: GraphDataView<'float32'>;
+    sourcePotential: GraphDataView<'float32'>;
+    targetPotential: GraphDataView<'float32'>;
+    epsilon: GraphDataView<'float32'>;
+  };
   /** Optional diagnostic scalars. */
   status?: GPUIterationStatusPort & GPUInvalidStatusPort & GPUApproximationStatusPort;
 };
@@ -284,10 +306,21 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
       'transportRadius',
       'output'
     ]);
+    const {crossPlan} = captureConstructionFields(fields.output, ['crossPlan']);
+    validateRequirement(
+      fields.id ?? 'sinkhorn-divergence',
+      crossPlan === undefined || (crossPlan !== null && typeof crossPlan === 'object'),
+      'output.crossPlan must provide five packed float32 destinations'
+    );
     props = {
       ...fields,
       grid: captureSinkhornGrid(fields.grid),
-      output: captureSinkhornOutput(fields.id ?? 'sinkhorn-divergence', fields.output)
+      output: Object.freeze({
+        ...captureSinkhornOutput(fields.id ?? 'sinkhorn-divergence', fields.output),
+        ...(crossPlan !== undefined && {
+          crossPlan: captureConstructionFields(crossPlan, CROSS_PLAN_FIELDS)
+        })
+      })
     };
     this.id = props.id ?? 'sinkhorn-divergence';
     this.props = props;
@@ -362,6 +395,15 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
         'output.marginalError must contain exactly one row'
       );
     }
+    const {crossPlan: crossPlanOutput} = output;
+    if (crossPlanOutput) {
+      for (const name of CROSS_PLAN_FIELDS) {
+        const path = `output.crossPlan.${name}`;
+        const view: GraphDataView<'float32'> = crossPlanOutput[name];
+        validateSinglePackedView(view, ['float32'], {id, contributor: OPERATION}, path);
+        validateViewLength(id, path, view, name === 'epsilon' ? 1 : cellCount);
+      }
+    }
     for (const [name, view] of Object.entries(output.status ?? {})) {
       if (view) {
         validateSinglePackedView(view, ['uint32'], `${id} output.status.${name}`);
@@ -378,10 +420,23 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
         write: {
           divergence: output.divergence,
           components: output.components,
-          marginalError: output.marginalError
+          marginalError: output.marginalError,
+          epsilon: crossPlanOutput?.epsilon
         }
       },
-      {write: output.status ?? {}}
+      {write: output.status ?? {}},
+      ...(crossPlanOutput
+        ? [
+            {
+              write: {
+                sourceLogMass: crossPlanOutput.sourceLogMass,
+                targetLogMass: crossPlanOutput.targetLogMass,
+                sourcePotential: crossPlanOutput.sourcePotential,
+                targetPotential: crossPlanOutput.targetPotential
+              }
+            }
+          ]
+        : [])
     ]);
     validateInterpolationOutputsDisjointFromInputs(id, outputViews, [
       props.source,
@@ -389,7 +444,9 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
       props.parameters
     ]);
     this.estimatedCommandNodeCount =
-      FIXED_COMMAND_NODE_COUNT + ITERATION_COMMAND_NODE_COUNT * this.maximumIterations;
+      FIXED_COMMAND_NODE_COUNT +
+      ITERATION_COMMAND_NODE_COUNT * this.maximumIterations +
+      Number(crossPlanOutput !== undefined);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -403,6 +460,9 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
       'output.divergence': output.divergence,
       'output.components': output.components,
       'output.marginalError': output.marginalError,
+      ...Object.fromEntries(
+        CROSS_PLAN_FIELDS.map(name => [`output.crossPlan.${name}`, output.crossPlan?.[name]])
+      ),
       ...Object.fromEntries(
         Object.entries(output.status ?? {}).map(([name, view]) => [`output.status.${name}`, view])
       )
@@ -901,7 +961,8 @@ fn accumulateRow(row: u32, terms: ptr<function, array<f32, TERM_COUNT>>) {
           read('finalSums', finalSums),
           write('divergence', output.divergence),
           ...(output.components ? [write('components', output.components)] : []),
-          ...(output.marginalError ? [write('marginalError', output.marginalError)] : [])
+          ...(output.marginalError ? [write('marginalError', output.marginalError)] : []),
+          ...(output.crossPlan ? [write('planEpsilon', output.crossPlan.epsilon)] : [])
         ],
         declarations: `${stateConstants}\n${nanDeclaration}`,
         body: `let valid = state[stateOffset + S_VALID] != 0.0;
@@ -914,9 +975,38 @@ fn accumulateRow(row: u32, terms: ptr<function, array<f32, TERM_COUNT>>) {
   components[componentsOffset + 2u] = select(invalidValue, 2.0 * finalSums[finalSumsOffset + 3u], valid);`
       : ''
   }
-  ${output.marginalError ? 'marginalError[marginalErrorOffset] = select(invalidValue, state[stateOffset + S_MARGINAL_ERROR], valid);' : ''}`
+  ${output.marginalError ? 'marginalError[marginalErrorOffset] = select(invalidValue, state[stateOffset + S_MARGINAL_ERROR], valid);' : ''}
+  ${output.crossPlan ? 'planEpsilon[planEpsilonOffset] = select(invalidValue, state[stateOffset + S_EPSILON], valid);' : ''}`
       })
     );
+    if (output.crossPlan) {
+      const {crossPlan: plan} = output;
+      nodes.push(
+        createWGSLKernelNode<Parameters>(graph, {
+          id: `${id}-publish-cross-plan`,
+          operation: OPERATION,
+          variant: 'publish-cross-plan',
+          invocationCount: cellCount,
+          bindings: [
+            read('state', state),
+            read('logSource', logSource),
+            read('logTarget', logTarget),
+            read('potentials', potentials),
+            write('sourceLogMass', plan.sourceLogMass),
+            write('targetLogMass', plan.targetLogMass),
+            write('sourcePotential', plan.sourcePotential),
+            write('targetPotential', plan.targetPotential)
+          ],
+          declarations: `${stateConstants}\n${nanDeclaration}\nconst CELL_COUNT: u32 = ${cellCount}u;`,
+          body: `let valid = state[stateOffset + S_VALID] != 0.0;
+  let missing = getNaN();
+  sourceLogMass[sourceLogMassOffset + index] = select(missing, logSource[logSourceOffset + index], valid);
+  targetLogMass[targetLogMassOffset + index] = select(missing, logTarget[logTargetOffset + index], valid);
+  sourcePotential[sourcePotentialOffset + index] = select(missing, potentials[potentialsOffset + index], valid);
+  targetPotential[targetPotentialOffset + index] = select(missing, potentials[potentialsOffset + CELL_COUNT + index], valid);`
+        })
+      );
+    }
     const statusBindings = (
       [
         ['converged', status.converged],

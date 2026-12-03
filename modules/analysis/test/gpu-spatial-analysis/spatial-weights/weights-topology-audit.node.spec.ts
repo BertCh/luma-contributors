@@ -4,7 +4,7 @@
 import {expect, it} from 'vitest';
 import {computePolygonContiguityOnCPU} from '../../../src/gpu-spatial-analysis/spatial-weights/prepare-polygon-contiguity-topology';
 import {getIslandAttachmentFallbackBatchCount} from '../../../src/gpu-spatial-analysis/spatial-weights/island-attachment-fallback';
-import {getKeyGroupTransientWordCount} from '../../../src/gpu-spatial-analysis/spatial-weights/key-pair-grouping';
+import {getKeyGroupTransientWordCount} from '../../../src/analysis-core/kernels/key-pair-grouping';
 import {getGPUSpatialWeightsCapacityPlan} from '../../../src/gpu-spatial-analysis/spatial-weights/spatial-weights';
 
 it('capacity headroom saturates at uint32 and an unrepresentable requirement is explicitly limited', () => {

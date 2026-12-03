@@ -3,9 +3,19 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {GPUCoregionalizationFit} from './gpu-coregionalization-fit';
-import type {CoregionalizationFitOptions} from './coregionalization-parameters';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  COREGIONALIZATION_FIT_STATUS_FIELDS,
+  GPUCoregionalizationFit
+} from './gpu-coregionalization-fit';
+import {
+  validateCoregionalizationFitOptions,
+  type CoregionalizationFitOptions
+} from './coregionalization-parameters';
 
 /** Same logical values and props for the GPU operation and its CPU twin. */
 export type CoregionalizationFitOperationProps = CoregionalizationFitOptions & {
@@ -34,6 +44,7 @@ export function snapshotCoregionalizationFitOperationProps(
 ): CoregionalizationFitOperationProps {
   const snapshot = captureConstructionFields(props, [
     'id',
+    'layout',
     'variableCount',
     'structureCount',
     'maximumIterations',
@@ -43,24 +54,35 @@ export function snapshotCoregionalizationFitOperationProps(
     'parameters',
     'output'
   ]);
+  const id = snapshot.id ?? 'coregionalization-fit';
   const output = captureConstructionFields(snapshot.output, [
     'matrices',
     'loadings',
     'diagnostics',
     'status'
   ]);
+  validateRequirement(
+    id,
+    output.status !== null && typeof output.status === 'object',
+    'output.status must contain all five status names'
+  );
+  const status = captureWritableStatusFields(
+    id,
+    output.status,
+    COREGIONALIZATION_FIT_STATUS_FIELDS,
+    'output.status',
+    'resource-names'
+  );
+  for (const field of COREGIONALIZATION_FIT_STATUS_FIELDS) {
+    validateRequirement(
+      id,
+      typeof status[field] === 'string' && status[field].length > 0,
+      `output.status.${field} must be a non-empty graph value name`
+    );
+  }
   return Object.freeze({
     ...snapshot,
-    output: Object.freeze({
-      ...output,
-      status: captureConstructionFields(output.status, [
-        'validity',
-        'iterationCount',
-        'converged',
-        'iterationLimitReached',
-        'invalidCount'
-      ])
-    })
+    output: Object.freeze({...output, status})
   });
 }
 
@@ -72,6 +94,7 @@ export class GPUCoregionalizationFitOperation extends GPUContributorOperation {
   constructor(props: CoregionalizationFitOperationProps) {
     props = snapshotCoregionalizationFitOperationProps(props);
     const id = props.id ?? 'coregionalization-fit';
+    validateCoregionalizationFitOptions(id, props, true);
     const length = props.structureCount * props.variableCount ** 2;
     super({
       id,

@@ -252,7 +252,8 @@ describe('operator kind supplements', () => {
         '@luma-contributors/analysis/dataframe-analysis',
         '@luma-contributors/analysis/pointcloud-analysis',
         '@luma-contributors/analysis/splat-analysis',
-        '@luma-contributors/analysis/geospatial-analysis'
+        '@luma-contributors/analysis/geospatial-analysis',
+        '@luma-contributors/analysis/testing/inverse-problem'
       ])
     );
   });
@@ -917,10 +918,18 @@ describe('operator paths', () => {
 
   it('returns nothing for an unreachable pair and for the same kind', () => {
     const empty = {paths: [], truncated: false, totalFound: 0};
-    // Ray batches are caller inputs, and summary consumers do not turn them into points.
+    // Ray batches are caller inputs.
     expect(findGPUAnalysisOperatorPaths('points', 'ray-batch', 3)).toEqual(empty);
-    expect(findGPUAnalysisOperatorPaths('summary', 'points', 3)).toEqual(empty);
+    expect(findGPUAnalysisOperatorPaths('summary', 'points', 1)).toEqual(empty);
     expect(findGPUAnalysisOperatorPaths('points', 'points', 3)).toEqual(empty);
+  });
+
+  it('finds cell centers from an S2 covering completeness summary', () => {
+    const {paths} = findGPUAnalysisOperatorPaths('summary', 'points', 2);
+    expect(paths.map(path => path.map(step => step.exportName))).toContainEqual([
+      'computeS2CoveringMinimizationOnCPU',
+      'GPUCellGeometry'
+    ]);
   });
 
   it('finds the training path from points to neural-field parameters through a surface', () => {

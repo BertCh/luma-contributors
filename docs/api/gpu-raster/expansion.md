@@ -73,9 +73,9 @@ required results.
 | C10 | [`GPUConcaveHull`, `GPUGroupConcaveHull`](../gpu-spatial-analysis/operators-geometry.md#hull-construction) | Alpha-complex area hulls retain Delaunay triangles by maximum circumradius. Directed boundary edges preserve holes and disconnected components. This is radius-based alpha geometry, not GEOS ratio-based concave hull. Collinear/isolated points emit no area. |
 | C21 | `GPURasterWalkingCost` | Directed eight-neighbor movement from elevation and friction. Tobler time or explicitly supplied GRASS-style energy coefficients; nonnegative finite edges only. Whole-grid Jacobi rounds are gated on the GPU and stop once a round changes nothing; the current costs are always published and `status.converged` tells whether they are final. Required `parameters` (packed by `getGPURasterWalkingCostParameterValues`, 16 float32 values) carry the affine, row edges, `frictionWeight` and GRASS coefficients per frame, so a changed georeference does not recompile. Optional `cellSizeMode` (`'uniform'` default, `'web-mercator'`, `'geographic'`) converts steps and slopes to WGS84 ground meters per row. |
 | C22 | `GPURasterReconstruction`, `GPURasterFillHoles` | Grayscale geodesic dilation/erosion under a mask. Hole filling reconstructs background from the boundary. `connectivity` is 4 or 8. Reconstruction defaults to 8 (the 3 x 3 square, the default footprint of `skimage.morphology.reconstruction` and of the published `GPURasterDilation`). It defaulted to 4 before 2026-11-10. Hole filling defaults to a 4-connected background (the rule of `scipy.ndimage.binary_fill_holes`). The current values are always published. `status.converged = 0` marks an unfinished run, whose hole mask reports unreached background as holes. `status.iterationCount` includes the verification pass. Fill holes keeps its border flood because published connected-component labeling in luma.gl 10.0.0 clears all labels on exhaustion. |
-| C23 | `GPURasterReprojection` | Generates destination centers, applies an explicit inverse `CompiledProjection`, inverts a nonsingular source affine and samples nearest/bilinear values. Supports rotated grids. One caller-selected source tile; no tile fetching. Same-CRS composition is computed on the host in float64; explicit projections use local float32 or double-single coordinates, subtracting the split source origin before tile-relative float32 sampling. Grids in the same CRS are differenced at their origins in float64, so large projected origins (UTM northings) keep sub-cell accuracy; with an inverse projection, keep `destinationGrid` in a local frame and set the projection's `destinationOrigin` near the source grid origin. |
+| C23 | `GPURasterReprojection` | Generates destination centers, applies an explicit inverse `CompiledProjection`, inverts a nonsingular source affine and samples with nearest, bilinear, Keys cubic or Lanczos-3. Supports rotated grids. One caller-selected source tile; no tile fetching. Same-CRS composition is computed on the host in float64; explicit projections use local float32 or double-single coordinates, subtracting the split source origin before tile-relative float32 sampling. Grids in the same CRS are differenced at their origins in float64, so large projected origins (UTM northings) keep sub-cell accuracy; with an inverse projection, keep `destinationGrid` in a local frame and set the projection's `destinationOrigin` near the source grid origin. |
 | C24 | [`GPUConstrainedDelaunayTriangulation`](../gpu-spatial-analysis/operators-geometry.md#constrained-delaunay-triangulation) | Existing shell/hole triangulation followed by bounded constrained Lawson flips. Boundary edges remain fixed. Per-polygon triangulation validity and Delaunay convergence are separate; exhaustion retains a valid initial/refined mesh with `output.status.converged=0`. |
-| C25 | `GPURasterWatershedSegmentation` | Default `method: 'fifo'` preserves marker priority flooding by path maximum elevation and discovery age, within 16,384 cells. Explicit `'minimum-spanning-forest'` uses parallel rooted Boruvka contraction with linear scratch and device-sized domains. Both support four/eight connectivity and fixed markers; their plateau tie policies differ. The FIFO order is by path maximum, not by the cell's own value as in `skimage.segmentation.watershed`, so the two can differ where fronts from higher markers meet on lower ground. |
+| C25 | `GPURasterWatershedSegmentation` | Default `'fifo'` and opt-in `'scikit-image'` are marker-controlled priority floods for GPU grids of up to 16,384 cells. `'minimum-spanning-forest'` uses parallel rooted Boruvka contraction with linear scratch and device-sized domains. All three support four- or eight-neighbor connectivity and fixed markers. See [Watershed methods](#watershed-methods) for the plateau rules and parity limits. |
 | C26 | `GPURasterSkeleton`, `GPURasterMedialAxis` | Zhang–Suen thinning is separate from maximal Euclidean disk centers. The thinning is the 1984 algorithm unchanged, so an isolated 2 x 2 block is deleted completely and two-pixel-thick strokes can vanish. Medial axis uses an exact distance transform and an integer lattice-step containment test, with linear storage and dimensions up to 32,768 subject to device storage limits. Exterior pixels are background; radii remain in pixel units. Even-width plateaus can retain multiple centers. |
 
 ## Hydrology
@@ -84,39 +84,67 @@ See also [drainage outputs](#drainage-outputs).
 
 ### Watershed methods
 
-The default FIFO method orders pending cells by the maximum elevation along their flood path,
-then by discovery age. Seeds enter in row-major order. `maximumSteps` bounds the number of popped
-cells; it applies only to this method. Its binary heap uses O(N log N) queue work and O(N) storage.
+Use `GPURasterWatershedSegmentation` for a direct GPU contributor.
+`CPURasterWatershedSegmentationOperation` and `GPURasterWatershedSegmentationOperation`
+expose the same methods through named graph values and report whether the segmented result converged.
 
-For larger complete domains, select `method: 'minimum-spanning-forest'`. Grid edges are ordered by
+The default `method: 'fifo'` and opt-in `method: 'scikit-image'` order pending cells by the
+maximum elevation along their flood path, then by discovery age. Both seed the heap in raster
+row-major order. FIFO gives successive ages to the seeds. The scikit-image method gives all
+seeds age zero and uses strict binary heap comparisons. Marker values are basin IDs. With
+eight-connectivity, the scikit-image method visits orthogonal neighbors first and diagonals
+second, in row-major order within each group.
+
+On a flat four-cell row with markers `[90, 3, 0, 70]`, FIFO gives `[90, 3, 3, 70]` and the
+scikit-image method gives `[90, 3, 70, 70]`. See the pinned
+[flood](https://github.com/scikit-image/scikit-image/blob/v0.26.0/src/skimage/segmentation/_watershed_cy.pyx),
+[heap comparator](https://github.com/scikit-image/scikit-image/blob/v0.26.0/src/skimage/segmentation/heap_watershed.pxi),
+and [neighbor order](https://github.com/scikit-image/scikit-image/blob/v0.26.0/src/skimage/morphology/_util.py).
+
+`method: 'scikit-image'` matches completed `skimage.segmentation.watershed` results in
+scikit-image 0.26.0 with explicit markers, standard four- or eight-neighbor connectivity,
+`compactness=0`, and `watershed_line=False`. Use the same valid domain and identical
+post-calibration elevations in the normal float32 range or zero. Use marker IDs from `1`
+through `0xfffffffd` and `0` for unmarked pixels. Mask invalid pixels and reserved marker words
+in the reference input. The CPU twin rounds the scikit-image route's calibration multiply and
+add separately to nearest-even float32. WGSL can round differently or fuse those operations,
+which can change ties. GPU comparisons can flush subnormals to zero. The CPU FIFO and forest
+routes retain float64 arithmetic. See [WGSL floating-point evaluation](https://www.w3.org/TR/WGSL/#floating-point-evaluation).
+
+The direct contributor accepts buffer and sampled-texture bands. Buffer bands require exactly
+one value and, when supplied, one validity flag per grid cell. The CPU and GPU graph operation
+forms use buffer bands, and labels follow the input raster order.
+
+Both GPU priority floods accept up to 16,384 cells. Each runs in one invocation with
+O(N log N) heap work and O(N) queue storage. `maximumSteps` is a positive integer that bounds
+queue pops and defaults to the grid cell count. The GPU caps pops at that count. A drained
+queue sets `status.converged = 1` and `status.iterationLimitReached = 0`, including domains with
+no seeds. Exhaustion with pending work sets `status.converged = 0` and
+`status.iterationLimitReached = 1`, preserves marker IDs, and assigns `0xfffffffe` to usable
+non-marker cells. Invalid cells, reserved marker barriers and unseeded components in completed
+floods have label zero.
+
+For larger domains, select `method: 'minimum-spanning-forest'`. Grid edges are ordered by
 maximum endpoint elevation, then by canonical edge ID: four times the row-major source cell plus
 the direction index (right, down-left, down, down-right). Four-connectivity omits diagonal edges.
 Signed zero elevations compare equally. Parallel contraction keeps each marker fixed and excludes
 invalid pixels and reserved marker words. Unseeded connected components retain label zero.
-This static edge order can assign plateaus differently from FIFO; it is an explicit alternative,
-not FIFO or scikit-image output parity.
+The static edge order can give plateaus different basin assignments from either priority flood.
 
-Neither method reproduces `skimage.segmentation.watershed` in general. The FIFO method orders by
-the maximum elevation along the flood path; scikit-image orders its queue by the cell's own value.
-For the row `5, 2, 2, 2, 2, 2, 5` with markers on the two ends the FIFO method labels
-`1 1 1 1 2 2 2` (both fronts hold priority 5 and advance in turn) and scikit-image labels
-`1 1 1 1 1 1 2`. The committed scikit-image watershed fixture is a case where the two orders
-agree; it checks the labelling of that case, not parity of the queue order.
-
-The forest method accepts `maximumIterations` from 1 through 32, defaulting to
+The forest method accepts `maximumIterations` from 1 through 32 on the GPU, defaulting to
 `ceil(log2(width * height)) + 1`. It requires fewer than 2^30 cells and scratch buffers that fit
-the device's storage binding limits. Supplying `maximumSteps` with this method, or
-`maximumIterations` with FIFO, is rejected. Exhaustion reports `converged = 0` and labels valid
-non-marker cells unresolved (`0xfffffffe`), rather than publishing a partial partition as complete.
-Neither method assembles tiles; independent tile segmentation does not preserve global ownership.
+the device's storage binding limits. `maximumSteps` applies only to the priority floods.
+`maximumIterations` applies only to the forest. Independent tiles produce independent basin
+ownership.
 
-The CPU function and CPU/GPU operation forms honor the same explicit budgets: FIFO counts queue
-pops and the forest counts synchronous rooted Boruvka contractions. If reachable work remains,
-`status.converged` is 0, `status.iterationLimitReached` is 1, and usable non-marker labels are
-`0xfffffffe`. For elevations `[5, 0, 0]` and markers `[7, 0, 0]`, one forest round joins cells 1
-and 2 but leaves their component unseeded; two rounds finish with labels `[7, 7, 7]`.
-Without an explicit CPU forest budget, the complete Kruskal solution retains its existing tie
-order. CPU arithmetic remains float64; elevations tied only after float32 rounding can differ.
+The CPU function and CPU/GPU operation forms honor explicit queue-pop and contraction budgets.
+A forest run with contractions pending publishes the same exhaustion flags and unresolved
+labels as a priority flood with work pending. For elevations `[5, 0, 0]` and markers `[7, 0, 0]`,
+one forest round joins cells 1 and 2 and leaves their component unseeded. Two rounds finish
+with labels `[7, 7, 7]`. Without an explicit CPU forest budget, the complete Kruskal solution
+retains its existing tie order. The direct and graph operation forms accept `converged` and
+optional `iterationLimitReached` as the writable status fields.
+
 CPU and GPU watershed operations capture these budgets at construction; changing the original
 props object later does not change the operation's budget.
 They also capture each band's raw nodata, calibration and logical port names, and every output
@@ -220,6 +248,141 @@ does not rescale pixel-unit distances. This operation does not perform thinning 
 promise a one-pixel-wide or topology-preserving skeleton. Storage is linear in cell count, but the
 distance-transform scratch still needs to fit device limits; the dimension bound alone is not a
 memory or throughput guarantee.
+
+### `GPURasterSkeletonNetwork`
+
+Import from `@luma-contributors/analysis/raster-analysis`. A buffer-backed `uint32` raster band
+provides one value per cell. A nonzero sample is foreground when it passes the optional validity
+and nodata filters.
+
+Pack the ten float32 words with
+`getGPURasterSkeletonNetworkParameterValues({grid, cellSizeMode, spatialContext, localOrigin, minimumSpurLength})`.
+Create a `GPUParameterBuffer<'float32'>` from them and pass its imported view as `parameters`.
+The raster affine maps area-pixel centres at `column + 0.5, row + 0.5` and point-pixel centres
+at `column, row`. Row order follows the affine. The packer subtracts `localOrigin` in float64
+before packing the placement. Choose a nearby origin if the float32 placement fails the
+quarter-cell precision check. Both node positions and vertices are relative to this origin
+in the declared affine frame. Add it back in float64 for coordinates in that frame. If the
+frame itself uses relative storage, also add its storage origin for absolute CRS coordinates.
+
+For nodata filtering, use a one-word `GPUParameterBuffer<'uint32'>` initialized with
+`getGPURasterSkeletonNetworkUint32ParameterValues(input.noDataValue)` and pass its imported
+view as `uint32Parameters`. With this view present, its word is the authoritative sentinel.
+The exact `input.noDataValue` metadata, when declared, requires the view and supplies the
+initial value for the caller to pack. Zero disables nodata filtering. Repack either parameter
+buffer on replay with the same grid dimensions, pixel interpretation, cell size mode, spatial
+context, output origin, and port shapes. Call `graph.add(new GPURasterSkeletonNetwork(props))`
+before compiling and submitting the graph. Destroy the compiled graph before destroying
+application-owned buffers.
+
+`GPURasterSkeleton` performs Zhang–Suen thinning. Its diagonal, border and small-stroke
+behaviour carries through to the network. In the result, all eight immediate foreground
+neighbours contribute to a cell's degree, including diagonal contacts at right-angle corners.
+An endpoint has one neighbour. A junction has at least three. The contributor merges connected
+junction cells into one node at their minimum row-major index. A cycle made only of degree-two
+cells gets a node at its minimum cell and one closed self-edge. The result retains isolated nodes
+and orders nodes by representative index. The smaller attachment arc determines each edge's
+orientation and order, using row-major cell and clockwise direction starting north as the key.
+Parallel edges and self-edges can occur.
+
+Each edge follows the original cell centres between its attachment cells. A junction's
+attachment and representative can be distinct. Edge lengths are attachment-to-attachment
+costs for the contracted graph, which assigns zero travel cost inside a junction cluster.
+The `uniform` mode sums affine step lengths, including shear and rotation. The `web-mercator`
+(EPSG:3857) and `geographic` (WGS84 longitude/latitude degrees) modes use WGS84 scale at each
+step midpoint. Geographic cell centres must be within latitude ±90°. These two modes require an
+axis-aligned affine, publish approximate ground metres and set `output.status.approximation`.
+Any supplied ground-mode CRS declarations must identify EPSG:3857 for Web Mercator or
+EPSG:4326/OGC:CRS84 for geographic longitude/latitude. WKT and PROJJSON declarations need
+a compatible top-level authority identifier. An east/north EPSG:3857 frame may declare
+an origin-relative northing. The packer restores that origin for metric scaling and keeps
+an independent northing parameter so local output placement has no effect on lengths.
+
+A pruning round discards every edge strictly shorter than `minimumSpurLength` with one
+degree-one end and another end of degree greater than one. The threshold uses the same units
+as the edge lengths. Degree counts self-edges twice. A standalone edge with two degree-one
+endpoints stays even below the threshold. Pruning removes nodes that lose their final edge and
+retains nodes that were isolated before pruning. Surviving junction nodes keep their identities
+even if their degree falls to two. The threshold defaults to zero.
+`maximumIterations` defaults to 8 and can be 0 through 64. The final probe reports
+whether another removal round would change the result. `maximumThinningIterations`
+defaults to 64 and can be 1 through 1,024.
+
+| Output | Format and layout |
+| --- | --- |
+| `nodes.positions` | `float32x2`, one row per node capacity |
+| `edges.endpoints` | `uint32x2`, indices into the published node prefix |
+| `edges.polylineOffsets` | `uint32`, edge capacity plus one, starting at zero and ending at the published vertex count |
+| `edges.vertices` | `float32x2`, packed polyline vertices, including both attachments |
+| `edges.lengths` | `float32`, one attachment-to-attachment cost per edge capacity |
+| `edges.sourceFeatureRows` | `uint32`, input row-major cell of the canonical start attachment per edge |
+| `edges.endAttachmentCells` | `uint32`, input row-major cell of the canonical end attachment per edge |
+| `nodes.status`, `edges.status` | Scalar `uint32` views for `count`, `requiredCount` and `overflow`. Edges also publish `vertexCount` and `requiredVertexCount` |
+| `status` | Scalar `uint32` views for `complete`, `converged`, `iterationCount`, `iterationLimitReached` and `approximation` |
+
+The live edge prefix ends before the first edge that would reference an omitted node,
+overflow edge capacity or split a polyline at vertex capacity. Required counts describe
+the current post-pruning result before truncation. Read the published prefixes and the
+terminal offset. If thinning exhausts its budget, the graph describes the current skeleton.
+If component labels fail to stabilize, the result is empty. If pruning exhausts its budget,
+the current edges are published. Every such case clears `converged` and sets
+`iterationLimitReached`. `iterationCount` counts executed pruning rounds, excluding the final
+probe. `complete` requires convergence and capacity for the full result.
+
+#### Routing and accessibility
+
+Check `output.status.complete` before building a full-network topology. Read the live
+node and edge prefixes. Skip routing when the live node count is zero. For routing on the
+contracted graph, group the two directed copies of each undirected edge by source node.
+Emit `offsets` with exactly `nodeCount + 1` uint32 rows, `neighbors` with one uint32
+target per directed slot, and `weights` with the aligned float32 attachment costs. Each
+row's slots occupy `[offsets[node], offsets[node + 1])`. Keep both copies of a self-edge
+for undirected degree semantics, or omit it for shortest-path routing with nonnegative
+costs. Parallel edges can stay in network CSR. Set optional `nodePositions` from the live
+node prefix in the same coordinate frame as downstream queries. Pass the resulting
+`GPUNetworkTopology` to `GPUNetworkCostMatrix`. Feed its costs and convergence certificate
+to `GPUNetworkAccessibility` as `costs` and `costsComplete`.
+
+For travel measured along the skeleton, preserve each directed edge's entry and exit cells
+from `sourceFeatureRows` and `endAttachmentCells`, swapping them for the reverse copy. Recover
+junction cells from the same thinned mask (same input filters and thinning budget) and retain
+their eight-neighbour links as connector arcs between the attachments. Use the expanded
+junction graph for routing when connector costs can change the chosen path. For a fixed
+route, insert the connector path between consecutive attachment cells before measuring its
+distance. On the unit-grid plus fixture the contracted west-to-east cost is 6. The junction
+path `39 → 40 → 41` contributes two more units, so the reconstructed route measures 8.
+
+#### Known limits
+
+The grid is limited to 262,144 cells. Junction and foreground component labelling each have a
+64-round budget. Zhang–Suen thinning can erase isolated 2 × 2 blocks and some two-pixel-wide
+strokes. The parameter packer and constructor refuse an affine whose conservative upper bound
+on a single ground-step component exceeds 2^126. This keeps large divisors within WGSL's float32
+division accuracy range. Repacking a per-frame affine applies the same check.
+
+{/* lens:GPURasterSkeletonNetwork */}
+
+{/* parameters: GPURasterSkeletonNetwork generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPURasterSkeletonNetwork` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSkeletonNetwork`.
+
+- Packer: `getGPURasterSkeletonNetworkParameterValues(options)`, writes the `float32` parameter view.
+- Packer: `getGPURasterSkeletonNetworkUint32ParameterValues(noDataValue?)`, writes the `uint32` parameter view.
+  - `noDataValue` (`unknown`)
+
+Parameter-buffer settings packed by `getGPURasterSkeletonNetworkParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `grid` | `GPURasterMetadata` | - |
+| `cellSizeMode` (optional) | `GPURasterCellSizeMode` | - |
+| `spatialContext` (optional) | `GPUSpatialContext` | - |
+| `localOrigin` (optional) | `readonly [number, number]` | Additional float64 origin subtracted from the affine in its declared frame. Defaults to [0, 0]. |
+| `minimumSpurLength` (optional) | `number` | Remove terminal branches shorter than this value. Zero disables pruning. |
+
+{/* /parameters */}
 
 ## Geometry and coverage
 
@@ -494,6 +657,16 @@ Without `parameters` the contributor owns a buffer containing the initial affine
 after destroying its compiled graph, including for same-CRS sampling. Tile reprojection forwards
 this same parameter view to its sampler; source tile bounds stay fixed in source pixel coordinates.
 
+`GPURasterReprojection.destroy()` attempts to release both owned parameter buffers and retries
+cleanup of a buffer left live by a failed parameter upload. Registration preserves the upload
+error and blocks replacement allocation while cleanup is pending. After a failed allocation,
+call `destroy()` to finish cleanup before retrying registration. If the buffer from that failed
+allocation is still live, or if both owned buffers are still live, `destroy()` throws an
+`AggregateError` that counts all pending buffers for the contributor. When the only cleanup
+failure is a single owned buffer that remains live, `destroy()` propagates its error. If the
+backend throws after luma.gl has marked a buffer destroyed, cleanup is terminal. Later `destroy()`
+calls retain the error in `AggregateError.errors`, and further registration is blocked.
+
 The 20-word packed layout is now **version 3**, exposed as
 `GPU_RASTER_REPROJECTION_PARAMETER_VERSION`, with the version stored in word 17. Repack manual
 parameter buffers using the current packer. A different version produces NaN values and validity
@@ -520,6 +693,25 @@ Nearest sampling compares the coordinate's fractional part to 0.5 before increme
 on both axes. Exact ties select the higher index. This avoids rounding a coordinate just below
 the half-cell boundary up when adding 0.5 in float32.
 
+#### Interpolation and nodata
+
+`method` accepts `'nearest'`, `'bilinear'` (default), `'cubic'` and `'lanczos-3'` in both
+reprojection contributors. Cubic uses the separable four-tap Keys kernel with `a = -0.5`.
+Lanczos-3 uses six taps per axis with kernel `sinc(d) sinc(d / 3)` for `|d| < 3`, where
+`sinc(d) = sin(πd) / (πd)` and `sinc(0) = 1`. Both signed filters can overshoot the input range.
+On either axis, an exact integer sample coordinate uses only the center tap. The supplied
+affines and pixel interpretations govern both axes.
+
+The default `'propagate'` requires all nonzero-weight taps, including negative weights, to be
+valid. `'renormalize'` divides by the signed sum of valid weights, which can be negative. The
+signed filters return NaN with validity zero when the sum's magnitude is at most `1e-6` times
+the sum of absolute valid weights. Source edges and uncovered tile cells count as missing support.
+
+Cubic and Lanczos-3 limit each source axis to `2^24` cells. Under either policy, a valid tap
+with nonzero weight and calibrated magnitude above `2^122` (about `5.32e36`) invalidates the
+destination. A nonfinite normalized result also yields NaN and validity zero. For tiled sources,
+see [automatic source windows](./tile-reprojection.md#automatic-source-windows).
+
 {/* parameters: GPURasterReprojection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
 #### `GPURasterReprojection` parameters
@@ -542,12 +734,11 @@ Parameter-buffer settings packed by `getGPURasterReprojectionParameterValues`:
 
 `GPURasterReprojection` accepts an inverse projection already compiled for destination-to-source
 coordinates. Without one, CRS metadata must match. Source pixels outside the provided support and
-invalid projection domains remain nodata. Bilinear sampling with `'propagate'` requires every
-positive-weight tap to be valid. Renormalization uses surviving support. A projection-bearing
-contributor registers once and owns its projection parameter buffer. Destroy the contributor
-after destroying its compiled graph.
-Renormalization divides by the actual positive weight, so a lone value of 7 remains 7 even at
-normal float32 weight 1e-32. Zero support uses a safe denominator and remains invalid.
+invalid projection domains remain nodata. The interpolation and nodata rules above also apply to
+projected samples. A projection-bearing contributor registers once and owns its projection
+parameter buffer. Destroy the contributor after destroying its compiled graph.
+Bilinear renormalization divides by the actual positive weight, so a lone value of 7 remains 7
+even at normal float32 weight 1e-32. Zero support remains invalid.
 
 Reconstruction, fill holes, thinning and walking perform an additional check round to establish the
 final fixed point. The rounds run as GPU-gated iterations: once a round changes nothing, later rounds

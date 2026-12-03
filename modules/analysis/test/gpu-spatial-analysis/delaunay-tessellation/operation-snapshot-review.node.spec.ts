@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {CPUDelaunayTessellationOperation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/cpu-delaunay-tessellation-operation';
+import {CPUDelaunayTessellationOperation} from '../../../src/analysis-core/delaunay-tessellation/cpu-delaunay-tessellation-operation';
 import {
   GPUDelaunayTessellationOperation,
   type DelaunayTessellationOperationProps
-} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation-operation';
+} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation-operation';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 

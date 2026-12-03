@@ -39,6 +39,7 @@ for the bounded expansion APIs, their result contracts and reference checks.
 ### Analyze topology and spatial patterns
 
 - [GPUNetworkLouvain](./louvain.md)
+- [Graph signal filtering](./operators.md#gpugraphsignalfilter)
 - [Visibility graph and network centrality](./visibility-graph.md)
 - [Network structure, routes and spatial topology extensions](./expansion.md)
 - [Network point processes](./point-process.md)

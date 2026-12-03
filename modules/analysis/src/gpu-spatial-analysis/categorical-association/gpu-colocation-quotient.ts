@@ -40,14 +40,12 @@ import {
   createCategoricalSuppressionNodes,
   validateCategoricalCompleteness
 } from './categorical-association-contract';
+import {
+  COLOCATION_SHARE_SCALE_EXPONENT_BITS,
+  COLOCATION_WEIGHT_SCALE_WGSL
+} from './colocation-weight-scale-wgsl';
 
 const OPERATION = 'GPUColocationQuotient';
-
-/**
- * Biased exponent of 1.0. Every per-row neighbour fraction is in `[0, 1]`, so the fixed-point
- * unit of the global sums is known without a scale reduction.
- */
-const FRACTION_SCALE_EXPONENT_BITS = 127;
 
 /** Properties for {@link GPUColocationQuotient}. */
 export type GPUColocationQuotientProps = {
@@ -267,7 +265,7 @@ export class GPUColocationQuotient implements GPUCommandNodeProducer {
         operation: OPERATION,
         view: scale,
         type: 'u32',
-        value: `${FRACTION_SCALE_EXPONENT_BITS}u`
+        value: `${COLOCATION_SHARE_SCALE_EXPONENT_BITS}u`
       }),
       createFixedPointClearNode(graph, {
         id: `${id}-clear-shares`,
@@ -298,20 +296,7 @@ const CATEGORIES: u32 = ${categoryCount}u;
 ${GET_NAN_WGSL}
 ${FIXED_POINT_WGSL}
 ${getFixedPointAtomicAddWGSL('shareWords')}
-fn getScaledColocationWeight(weight: f32) -> f32 {
-  let bits = bitcast<u32>(weight);
-  // Divide by 2^64 through exponent bits where the result is normal. In particular,
-  // do not divide by the largest weight: its reciprocal can flush to zero on Metal.
-  if (bits >= 0x20800000u) { return bitcast<f32>(bits - 0x20000000u); }
-  return weight * 5.421010862427522e-20;
-}
-fn getRaisedColocationWeight(weight: f32) -> f32 {
-  let bits = bitcast<u32>(weight);
-  // Multiply by 2^64 without arithmetic on a subnormal input: its integer
-  // significand times 2^-85 is normal even for the smallest positive f32.
-  if (bits < 0x00800000u) { return f32(bits) * 2.5849394142282115e-26; }
-  return bitcast<f32>(bits + 0x20000000u);
-}`,
+${COLOCATION_WEIGHT_SCALE_WGSL}`,
         constants,
         body: `let own = categories[categoriesOffset + index];
   if (own >= CATEGORIES) {
@@ -364,7 +349,7 @@ fn getRaisedColocationWeight(weight: f32) -> f32 {
     return;
   }
   atomicAdd(&linkedCounts[linkedCountsOffset + own], 1u);
-  let unitExponent = getFixedPointUnitExponent(${FRACTION_SCALE_EXPONENT_BITS}u, FIXED_POINT_HEADROOM_BITS);
+  let unitExponent = getFixedPointUnitExponent(${COLOCATION_SHARE_SCALE_EXPONENT_BITS}u, FIXED_POINT_HEADROOM_BITS);
   for (var b = 0u; b < CATEGORIES; b++) {
     let share = shares[b] / total;
     addFixedPointToShareWords(own * CATEGORIES + b, quantizeFixedPoint(share, unitExponent));

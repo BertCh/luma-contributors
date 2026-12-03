@@ -5,7 +5,7 @@ import {getDenseLUWGSL} from '../../analysis-core/kernels/dense-solve-wgsl';
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
 import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {MULTIPLICATION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/multiplication-rounding-error-wgsl';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 /** Bounded interpolation candidates, never a sample-based decision: every row verifies the result. */
 export const SPATIAL_ERROR_GM_AFFINE_CANDIDATE_ROW_COUNT = 256;

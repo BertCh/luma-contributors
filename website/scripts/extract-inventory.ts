@@ -35,6 +35,16 @@ const websiteDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = resolve(websiteDirectory, '..');
 const analysisSource = join(repositoryRoot, 'modules/analysis/src');
 const packageName = '@luma-contributors/analysis';
+const lensesSource = join(repositoryRoot, 'modules/lenses/src');
+const LENS_SELECTION_ENTRY_POINT = {
+  importPath: '@luma-contributors/lenses/computation-views',
+  file: join(lensesSource, 'computation-views/index.ts'),
+  symbol: 'GPUCrossfilterMaskBackend'
+};
+// Explicit host helpers whose names do not match the factory convention.
+const PUBLIC_HOST_HELPERS = new Set([
+  `${packageName}/analysis-core:validateGPURepresentationDescriptor`
+]);
 // These qualified core helpers publish a single product instead of a record of outputs.
 const PUBLIC_CORE_HELPER_PRODUCTS = new Map([
   [`${packageName}/raster-analysis:makeGPURasterBand`, 'band']
@@ -112,6 +122,7 @@ function listEntryPoints(): {importPath: string; file: string}[] {
     const file = join(analysisSource, target.import.slice('./dist/'.length).replace(/\.js$/, '.ts'));
     if (existsSync(file)) entryPoints.push({importPath, file});
   }
+  entryPoints.push(LENS_SELECTION_ENTRY_POINT);
   return entryPoints;
 }
 
@@ -570,7 +581,17 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
       );
       if (!declaration) continue;
       const declarationFile = declaration.getSourceFile().fileName;
-      if (!declarationFile.startsWith(analysisSource) || declarationFile.includes('/testing/'))
+      const isPublicLensSelection =
+        entryPoint.importPath === LENS_SELECTION_ENTRY_POINT.importPath &&
+        name === LENS_SELECTION_ENTRY_POINT.symbol &&
+        declarationFile.startsWith(dirname(LENS_SELECTION_ENTRY_POINT.file) + '/');
+      const isPublicInverseProblem =
+        entryPoint.importPath === `${packageName}/testing/inverse-problem` &&
+        declarationFile.startsWith(join(analysisSource, 'testing/inverse-problem') + '/');
+      if (
+        !(declarationFile.startsWith(analysisSource) || isPublicLensSelection) ||
+        (declarationFile.includes('/testing/') && !isPublicInverseProblem)
+      )
         continue;
       const isClass = ts.isClassDeclaration(declaration);
       const identity = `${entryPoint.importPath}:${name}`;
@@ -580,7 +601,9 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
         isClass && (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Abstract) !== 0;
       const included = isClass
         ? !isAbstract && (/^GPU[A-Z]/.test(name) || isOperator)
-        : (FUNCTION_NAME_PATTERN.test(name) && !LOW_LEVEL_PATTERN.test(name)) || isOperator;
+        : (FUNCTION_NAME_PATTERN.test(name) && !LOW_LEVEL_PATTERN.test(name)) ||
+          isOperator ||
+          PUBLIC_HOST_HELPERS.has(identity);
       const isCoreInternal =
         /\/analysis-core\/(kernels|graph-support|contracts|ring-assembly)\//.test(declarationFile);
       // Exports tagged @internal in their JSDoc (for example the pointcloud grid-index builder that
@@ -593,7 +616,12 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
       const formKind = getOperationFormKind(checker, declaration, operationFormBases);
       if (formKind) {
         if (!isAbstract) operationForms.set(identity, {kind: formKind, target});
-        continue;
+        const cpuForm = operatorByIdentity.get(identity)?.forms?.cpu;
+        const isStandaloneCpuOperator =
+          formKind === 'cpu' &&
+          cpuForm?.package === entryPoint.importPath &&
+          cpuForm.exportName === name;
+        if (!isStandaloneCpuOperator) continue;
       }
       if (WIDE_NUMERIC_HELPER_FILE_PATTERN.test(declarationFile) && !isOperator) continue;
       if (!included || (isCoreInternal && !isOperator && !returnedProductName))
@@ -606,6 +634,18 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
         ? targetType.getConstructSignatures()
         : targetType.getCallSignatures();
       const contracts: ExtractedInventoryContract[] = signatures.map(signature => {
+        const constructor = signature.getDeclaration();
+        if (
+          isClass &&
+          constructor &&
+          ts.isConstructorDeclaration(constructor) &&
+          (ts.getCombinedModifierFlags(constructor) & ts.ModifierFlags.Private) !== 0
+        ) {
+          const factory = targetType.getProperty('create');
+          const factorySignature =
+            factory && checker.getTypeOfSymbolAtLocation(factory, declaration).getCallSignatures()[0];
+          if (factorySignature) signature = factorySignature;
+        }
         // Skip leading infrastructure parameters (device, graph) to reach the options object.
         const parameter = signature.getParameters().find(candidate => {
           const typeText = checker.typeToString(
@@ -705,7 +745,10 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
         kind,
         importPath,
         sourceFile: sourcePath,
-        directory: relative(analysisSource, dirname(declarationFile))
+        directory: relative(
+          isPublicLensSelection ? lensesSource : analysisSource,
+          dirname(declarationFile)
+        )
           .split('/')
           .slice(0, 2)
           .join('/'),

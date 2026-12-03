@@ -2197,6 +2197,155 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUCapacityCons
 
 {/* /parameters */}
 
+### `GPUSparseFacilityLocation`
+
+Use `GPUSparseFacilityLocation` from `@luma-contributors/analysis/gpu-spatial-analysis` to
+open exactly `maximumFacilityCount` sites among planar candidates. Supply packed
+`float32x2` candidate and demand coordinates in a common projected or local frame and
+one finite nonnegative `float32` weight per demand row. Add the contributor with
+`graph.add(producer)`.
+
+The graph builds candidate-major compressed sparse rows (CSR) of demand points within
+the inclusive Euclidean cutoff using the grid index. Supply a five-word `float32`
+`parameters` view packed by `getGPUSparseFacilityLocationParameterValues({bounds, cutoffDistance})`.
+The lattice bounds must contain every demand point. Candidates may be outside those bounds.
+Each packed lattice span must be finite and at least 2^-126, including after subnormal
+endpoints flush to zero. The cutoff range is 2^-63 through 2^39 in native units and
+demand weights may be at most 2^39. Point, weight, parameter and optional seed contents
+can change between submissions. Layouts, spatial context, objective, grid shape,
+facility budget, iteration budget and start count are fixed at construction.
+
+Bind distinct output buffers. `output.coverage.offsets` has one more row than the
+candidate input. `demandRows`, `distances` and `weights` share an edge capacity. Only
+the prefix ending at `output.coverage.status.count` is live. Each candidate row lists
+ascending demand IDs with aligned Euclidean distances and original weights.
+`requiredCount` is the number of pairs before truncation, saturated at the maximum
+`uint32`. `overflow` flags truncation. A truncated row can retain a different subset
+across runs, and overflow withholds the allocation.
+
+`maximum-coverage` maximizes total served weight. `p-median` first maximizes served
+weight, then minimizes weighted Euclidean distance on the served subset. For usable
+results, `selectedFacilities` contains exactly the requested number of one flags,
+`assignments` gives the nearest open candidate with ties resolved by lower row, and
+`assignedCosts` gives its distance. Unserved demand has assignment `0xffffffff`
+and cost `+Infinity`. The scalar `coveredWeight` reports served weight in both modes.
+The scalar `objective` reports covered weight for maximum coverage and weighted
+distance on served demand for p-median.
+
+The first start is greedy with ties resolved by lower candidate row. Each additional
+start uses a one-row `uint32` seed to rotate an evenly spaced first pick, then finishes
+greedily. The graph scores open-to-closed swaps in parallel on the sparse coverage lists
+and verifies the winning gain with a separate GPU pass before applying it. It ranks
+served weights and weighted distances using exact sums and products of the stored
+float32 values, then rounds the winning totals once for publication. Swap ties prefer
+the lower removed row, then the lower added row. Tied starts preserve the earliest result.
+
+All nine status bindings across the coverage and allocation outputs are one-row
+`uint32` views. Allocation `complete` certifies full coverage input and a usable fixed-size
+selection. `approximation` identifies that selection as heuristic. `iterationCount`
+totals applied swaps across starts. `converged` requires every start to verify local
+convergence or every candidate to be open. `iterationLimitReached` marks exhaustion
+of at least one start's budget before convergence is proved. Exhausted starts keep their
+incumbents, and a zero swap budget gives a greedy result. If independent gain verification
+disagrees with a proposed move, the start keeps its incumbent and clears convergence.
+`invalidCount` counts nonfinite coordinate rows and invalid weight rows separately.
+With usable lattice bounds, a demand outside them counts as invalid. Coverage overflow
+or invalid input clears selection flags, emits missing assignments and publishes NaN totals.
+
+Each point input can have up to 1,048,576 rows. The grid may have up to 1,048,576
+cells and coverage may have up to 16,777,216 edge slots. The facility count is 1 to 64
+and cannot exceed the candidate count. `startCount` is 1 to 8 (default 1) and
+`maximumIterations` is 0 to 1,000 applied swaps per start (default 32). Enabled swaps
+also require at most 16,777,216 candidate-by-open score slots. The 32,768 command-node
+ceiling and device storage and dispatch limits further constrain these combinations.
+
+The dense route of [`GPULocationAllocation`](#gpulocationallocation) uses four bytes
+per candidate-demand pair in one binding. An aligned zero-offset view at a 128 MiB
+binding limit fits 33,554,432 pairs, or 5,792 candidates and demands in a square
+problem. With 10,000 candidates it fits 3,355 demand rows. A 10,000-by-10,000 matrix
+needs 400,000,000 bytes. The sparse contributor stores coverage proportional to
+the chosen edge capacity and uses tiled score reductions. It works best with small
+cutoffs and sparse grid occupancy. Dense clusters and large cutoffs increase search
+and swap work.
+
+The small exhaustive CPU fixtures verify the gap for the returned facility IDs. The
+planted maximum-coverage example improves from 37 to the exact 41 served weight,
+and the cutoff p-median example retains 27 served weight while reducing weighted
+distance from 84 to the exact 78. These are fixture results. The runtime certificates
+describe coverage, usability and swap-local convergence.
+
+{/* lens:GPUSparseFacilityLocation */}
+
+{/* parameters: GPUSparseFacilityLocation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUSparseFacilityLocation` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSparseFacilityLocation`.
+
+- Packer: `getGPUSparseFacilityLocationParameterValues(settings)`, writes `GPU_SPARSE_FACILITY_LOCATION_PARAMETER_LENGTH` (5) `float32` values.
+
+Parameter-buffer settings packed by `getGPUSparseFacilityLocationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `bounds` | `readonly [number, number, number, number]` | Inclusive demand-grid extent in native planar units. Each float32 span must be finite and at least 2^-126 even if subnormal endpoints flush. |
+| `cutoffDistance` | `number` | Inclusive Euclidean cutoff in the same units. |
+
+{/* /parameters */}
+
+
+### `GPURobustFacilityChoice`
+
+Compare supplied facility plans or other intervention options over equally probable cost scenarios.
+Pass a packed float32 `costs` view from the same graph, with cost at
+`decision * scenarioCount + scenario`. Use the same units throughout the matrix. Lower costs
+are preferred. Pack the one-row float32 `parameters` view with
+`getGPURobustFacilityChoiceParameterValues(alpha)` and declare the contributor with
+`graph.add(new GPURobustFacilityChoice(props))`. The graph owns scratch, and the caller owns the
+packed inputs and outputs. Keep each output binding range disjoint. Matrix and parameter contents
+can change before replay. Counts, view shapes and presence of the optional one-row uint32
+`costsComplete` input are fixed when the contributor is declared.
+
+| Output | Format and length | Meaning |
+| --- | --- | --- |
+| `scenarioMinimum` | float32, `scenarioCount` | Lowest cost among supplied decisions in each scenario. |
+| `regrets` | float32, `decisionCount * scenarioCount` | Cost minus that scenario’s minimum in input order. |
+| `maximumRegret` | float32, `decisionCount` | Largest regret for each decision. |
+| `conditionalValueAtRisk` | float32, `decisionCount` | Upper-tail cost CVaR for each decision. |
+| `expectedCost` | float32, `decisionCount` | Arithmetic mean cost for each decision. |
+| `selectedDecisions` | uint32, 3 | Lowest-scoring decision per criterion. The order in `GPU_ROBUST_FACILITY_CHOICE_SELECTION` is minimax regret, cost CVaR, expected cost. Equal published scores select the lowest decision index. |
+| `status.complete` | uint32, 1 | One certifies all outputs for this submission. |
+| `status.invalidCount` | uint32, 1 | Exact count of nonfinite, subnormal or oversized cost cells. |
+
+For `S` equally probable scenarios, let `m = S * (1 - alpha)`. Starting at the largest cost,
+CVaR gives the first `floor(m)` costs unit weight and gives the next cost the fractional
+part of `m` when it is positive. Divide the weighted sum by `m` to get the empirical upper-tail form of the
+[Rockafellar–Uryasev objective](https://sites.math.washington.edu/~rtr/papers/rtr187-CVaR2.pdf).
+At `alpha = 0` it yields the mean. At `m <= 1` it yields the maximum. The GPU derives the tail
+mass from the packed alpha bits and accumulates the mean and tail numerators in exact signed
+integer units. It rounds the final averages once to float32, ties to even, and writes subnormal
+results as positive zero.
+
+The matrix supports 1–2,047 decisions and 1–256 scenarios. Each cost must be zero or a finite
+signed float32 value with magnitude in `[2^-126, 2^118]`. Alpha must be in `[0, 1)` after
+float32 packing. An invalid cost, invalid alpha or supplied `costsComplete` other than one
+clears `status.complete`, writes NaN to every float output and writes `0xffffffff` to each
+selection slot. `status.invalidCount` counts only invalid cost cells. The fixed 14-node graph
+uses scratch proportional to the matrix size and 14,336 bytes of workgroup storage for the
+cost reduction. Candidate generation and scenario scoring are upstream workflow steps.
+
+{/* lens:GPURobustFacilityChoice */}
+
+{/* parameters: GPURobustFacilityChoice generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPURobustFacilityChoice` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPURobustFacilityChoice`.
+
+- Packer: `getGPURobustFacilityChoiceParameterValues(alpha)`, writes the `float32` parameter view.
+  - `alpha` (`number`)
+
+{/* /parameters */}
 ### `GPUDBSCAN`
 
 Cluster planar points by density (DBSCAN), returning compact cluster labels, core flags and the cluster count.
@@ -2544,6 +2693,99 @@ Parameter-buffer settings packed by `getGPUHDBSCANParameterValues`:
 | Field | Type | Description |
 |---|---|---|
 | `timeScale` | `number` | Spatial position units per temporal-context tick. Finite and non-negative; zero ignores time distances. |
+
+{/* /parameters */}
+
+
+### `GPUPointMinimumSpanningForest`
+
+Build a minimum spanning forest with `GPUPointMinimumSpanningForest` from
+`@luma-contributors/analysis/gpu-spatial-analysis`. The producer runs Boruvka rounds on
+an undirected graph. Construct it with `{input, parameters, output, maximumIterations?}`
+and add it with `graph.add(producer)`.
+
+- For `input.kind: 'points'`, supply packed `float32x2` planar `positions`,
+  `neighborCount`, and optional planar `spatialContext`. The candidates are the
+  undirected union of the directed nearest-neighbor rows. One direction suffices.
+- For `input.kind: 'edges'`, supply `vertexCount`, packed `uint32x2` `endpoints` and
+  equally long packed `float32` `weights`. Use finite nonnegative weights, including
+  zero. Parallel edges are allowed. Self loops are ignored.
+
+Pack the `float32` `parameters` view of length `GPU_POINT_SPANNING_FOREST_PARAMETER_LENGTH`
+(2) with `getGPUPointMinimumSpanningForestParameterValues`. The inclusive `distanceThreshold`
+defaults to positive infinity. The inclusive `verificationRadius` defaults to zero.
+Write new input or parameter contents before replaying the graph. Input route, shapes,
+neighbor count, verification mode, and the round budget are fixed at construction.
+
+Supply caller-owned output views. The length of `output.ids` sets the common edge
+capacity for `ids` (`uint32`), `endpoints` (`uint32x2`), `weights` (`float32`) and
+`persistencePairs` (`float32x2`). The valid prefix is ordered by weight, lower endpoint,
+higher endpoint and source slot. IDs identify caller edge rows or directed CSR slots in
+the current point submission. Endpoints identify the original vertices. Each finite H0
+pair is `(0, weight)`, including a zero-death pair for a zero-weight edge. The essential
+classes have no finite pair.
+
+`output.clusterLabels` is one `uint32` per vertex. It stores the minimum vertex index in
+each component after cutting edges above `distanceThreshold`. Labels use the entire
+incumbent, including edges beyond the compact output capacity.
+
+| Status view | Meaning |
+| --- | --- |
+| `count`, `requiredCount`, `overflow` | Written edge prefix, total incumbent edges, and flag for output truncation. |
+| `candidateOverflow` | Candidate generation dropped edges. |
+| `componentCount` | Trees in the entire incumbent before threshold cutting, including isolated vertices. |
+| `invalidCount` | Malformed edge rows or invalid positions. Invalid positions stay isolated. |
+| `iterationCount`, `iterationLimitReached`, `converged` | Merge rounds run, budget exhaustion, and whether any crossing edge remains. Exhaustion publishes the incumbent. |
+| `complete` | The graph converged with valid input, certified neighbor membership on the point route, and no candidate loss or output truncation. An invalid raw threshold clears this flag and writes missing labels (`0xffffffff`). |
+| `approximation` | Zero for caller edges. One on the point route until the full Euclidean tree is certified. |
+| `cutPropertyVerified` | Every pair within the verification radius passes the exact forest path check. |
+| `euclideanMinimumSpanningTreeVerified` | The radius check certifies the full Euclidean tree. |
+
+Each status is a one-row `uint32` view. Supply both verification status views only with
+`input.verification: 'radius-cut'`.
+
+The forest is exact for the available graph after convergence, using float32 edge weights.
+The kNN graph can omit Euclidean MST edges. The point route scales positions by one
+power of two for the indexed search and rounds edge lengths once against exact squared
+midpoints in the original units. It requests an extra neighbor where the indexed k limit
+allows, then trims the rows to k by rank and checks close cutoffs against the original
+coordinates. Close cutoffs or sparse k at the indexed maximum can require scanning every
+point for an affected row. The original indexed search's candidate budget still applies.
+If an omitted neighbor should rank ahead of a retained neighbor, or a spread of more than
+123 set-bit exponents can make a squared difference subnormal after scaling on sparse kNN
+input, `complete` is zero and the available forest is still published.
+
+The optional radius check examines exact squared distances for coordinates on a common
+dyadic lattice with magnitudes fitting 30 bits in lattice units. It withholds both
+certificates if the lattice is unsuitable or the exact edge weights decrease in the rounded
+edge order. Each pair within the radius must have a forest path whose largest edge is at
+most the pair distance. A full certificate also requires one component and a radius that
+covers the exact heaviest forest edge. Pairs outside that radius cannot violate a tree cut.
+The certificates cover the entire incumbent before compact output truncation.
+
+Admitted shapes have 1–65,536 vertices and at most 16,777,216 candidate slots. The point
+route accepts 1–256 neighbors per point (clamped to the available other rows when there
+are at least two vertices), coordinates with absolute value at most 2^61, and at most
+2,048 vertices with radius verification. The Boruvka budget is 0 through
+`ceil(log2(vertexCount)) + 1` and defaults to that upper bound. Device buffer and binding
+limits apply separately.
+
+{/* lens:GPUPointMinimumSpanningForest */}
+
+{/* parameters: GPUPointMinimumSpanningForest generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUPointMinimumSpanningForest` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUPointMinimumSpanningForest`.
+
+- Packer: `getGPUPointMinimumSpanningForestParameterValues(settings?)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPUPointMinimumSpanningForestParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `distanceThreshold` (optional) | `number` | Inclusive single-linkage cutoff, in edge-weight units. Defaults to +Infinity. |
+| `verificationRadius` (optional) | `number` | Inclusive radius for the opt-in cut check, in native point units. Defaults to zero. |
 
 {/* /parameters */}
 
@@ -3440,6 +3682,12 @@ For `cells.kind: 'lattice'`, optional `cells.spatialContext` describes positions
 native planar, and rejects longitude/latitude. `result.spatialContext` returns this resolved context;
 with caller-supplied cell IDs it carries `cells.weights.spatialContext` when declared.
 
+For `output.status`, bind GPU destinations only to `skippedEventCount`, `groupOverflow`, and
+`groupRequiredCount`. An unsupported field declared with GPU storage fails during preparation,
+before the caller graph is changed. This includes inherited and non-enumerable data properties.
+The recipe leaves unsupported status getters, CPU attachment getters, and lazy metadata array
+elements unread. It reads each supported status getter once for preparation and declaration.
+
 Slices are absolute time steps, the ArcGIS "time step interval", so the Mann-Kendall trend runs over
 a monotone axis:
 
@@ -4137,6 +4385,90 @@ Parameter-buffer settings packed by `getGPUSimilarLocationsParameterValues`:
 
 {/* /parameters */}
 
+
+### `GPUMultimodalAnalogueSearch`
+
+Rank geographic analogues for each query with weighted feature-block distances and per-block
+contributions. Import `GPUMultimodalAnalogueSearch` from
+`@luma-contributors/analysis/gpu-spatial-analysis` and add it with
+`graph.add(new GPUMultimodalAnalogueSearch(props))`.
+
+Pack place features as row-major `float32` `values`. Each contiguous block in `blocks` declares its
+`columnCount` and either `'cosine'` or `'euclidean'` as its `metric`. Each `queryIds` entry is a
+source row index into the same table. The source row itself is always excluded from its matches.
+A query can refer to a row excluded by either candidate mask. An out-of-range query ID yields an
+empty result for that query.
+
+Cosine distance uses L2-normalized embeddings. Two zero vectors have distance zero, and one zero
+vector paired with a nonzero vector has distance one. Euclidean distance divides each column
+difference by its population standard deviation (divisor `n`). Each block fits its deviations
+over all complete rows with a nonzero block-presence flag when `blockMask` is supplied. Constant
+columns contribute zero. A zero `blockMask` word in (place, block) order or any nonfinite cell
+makes the whole block missing for that place. The optional `mask` (one word per candidate) and
+`regionMask` (one word per query and candidate, query-major) retain nonzero entries without
+changing those feature statistics.
+
+The first `parameters` word holds `exclusionRadius`, followed by one weight per block. All
+controls are zero or positive normal float32 values. A zero radius disables position testing.
+A positive radius requires packed `positions` and excludes pairs with unusable positions or
+distances at or below the radius. The default is planar native distance. For longitude and
+latitude in degrees, declare `coordinateSpace: 'longitude-latitude'` and `metric: 'great-circle'`
+in `spatialContext`. The radius uses the declared distance units (meters by default). A custom
+sphere radius must be between the smallest positive normal float32 and `2^126`.
+
+For an eligible pair, each shared positive-weight block contributes its distance times its weight,
+divided by the sum of those shared weights. Pairs with no shared positive-weight block yield no
+match. Lower weighted distances rank first. Equal computed distances sort by ascending source row.
+All destinations are caller-owned.
+
+| Output | Layout |
+|---|---|
+| `topIds` | Source row IDs in (query, rank) order. Unfilled slots hold `0xffffffff`. |
+| `distances` | Combined distances in (query, rank) order. Unfilled slots hold NaN. |
+| `validity` | One for every filled slot and zero otherwise, in (query, rank) order. |
+| `counts` | Number of filled slots per query, capped at `resultCapacity`. |
+| `contributions` | Weighted terms in (query, rank, block) order. Missing, disabled and unfilled terms are NaN. Finite terms sum to the distance within float32 rounding. |
+| `status.complete` | One scalar `uint32` for the entire submission. |
+
+Malformed parameter words or a positive radius without positions clear all results and set
+`status.complete` to zero. Completeness also clears when an eligible positive-weight Euclidean
+block has a largest absolute computed standardized difference greater than zero and below
+`2^-63`. Squaring can underflow in float32, so treat the retained ranking and contributions as
+best effort in this case. A frame with all weights zero intentionally returns empty results and
+reports completeness.
+
+The reference-tier route scores and sorts the full query-by-place product even at top-1. It
+supports 1–8 blocks, 1–256 total columns, 1–65,536 places, 1–4,096 queries and up to 256 slots per
+query, limited by the place count. Set `maximumPairCount` explicitly, with a ceiling of
+1,048,576 pairs. The product of pair count and total column count is limited to 67,108,864.
+The selected route needs up to eight storage bindings per shader stage. Aligned views and
+scratch planes must fit the device binding limits.
+
+View shapes, optional port presence, block descriptors, spatial context, result capacity and
+scan budget are fixed at construction. The contents of input views can change on replay.
+Writable views can share a graph handle with disjoint logical ranges and disjoint aligned ranges
+where they are co-bound. Put `topIds` and `contributions` in separate buffers because the
+explanation pass reads the former and writes the latter.
+
+{/* lens:GPUMultimodalAnalogueSearch */}
+
+{/* parameters: GPUMultimodalAnalogueSearch generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUMultimodalAnalogueSearch` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUMultimodalAnalogueSearch`.
+
+- Packer: `getGPUMultimodalAnalogueSearchParameterValues(settings, blockCount)`, writes `getGPUMultimodalAnalogueSearchParameterLength(...)` `float32` values.
+  - `blockCount` (`number`)
+
+Parameter-buffer settings packed by `getGPUMultimodalAnalogueSearchParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `exclusionRadius` (optional) | `number` | Inclusive exclusion radius in spatial context units. Zero disables the radius test. |
+| `weights` (optional) | `ArrayLike<number>` | One non-negative weight per block. Defaults to 1. Zero disables that block. |
+
+{/* /parameters */}
 ### `GPULocalOutlierFactor`
 
 Score each point's local density against its neighbours' over a kNN table, returning k-distance, density, LOF and an outlier mask.

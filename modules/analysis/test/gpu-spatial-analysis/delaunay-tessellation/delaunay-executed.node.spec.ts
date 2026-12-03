@@ -11,7 +11,7 @@ import {useCPUExecutorTestHooks} from '../segment-intersection/cpu-executor-test
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {describe, expect, it} from 'vitest';
 import {GPUDelaunayTessellation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/index';
-import {getDelaunayStepCount} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {getDelaunayStepCount} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,

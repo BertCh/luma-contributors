@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateGeometryReadWriteViews} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryReadWriteViews} from '../../analysis-core/graph-support/geometry-storage-validation';
 
 import {
   resolveGPUSpatialContext,

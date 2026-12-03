@@ -227,7 +227,7 @@ hotSpots.setSettings({significanceLevel: 0.01, seed: 7, permutationCount: 99});`
     summary:
       'Turns timestamped events into an emerging hot spot map: new, sporadic, persistent, diminishing.',
     explanation:
-      'Shows where and when events intensify. It slices events into calendar buckets, counts them into a cell by time cube, then runs Gi* per slice and a trend test. Categories can be colored in the same graph.',
+      'Bins events into a cell-by-time cube for Gi* and trend tests. The graph can also color the categories. Bind GPU status destinations only to documented fields.',
     dataTypes: {input: ['points', 'time-series'], output: ['cells', 'table']},
     useCases: ['find-patterns', 'detect-change'],
     domains: ['spatial-statistics', 'urban'],

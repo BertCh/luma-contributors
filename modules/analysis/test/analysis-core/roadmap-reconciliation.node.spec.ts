@@ -91,31 +91,36 @@ it('R1 retains the rejecting class-breaks boundary and distinguishes quantile ra
 });
 
 it('R2 retains the local-system bound and usable-sample indexing acceptance cases', () => {
-  for (const neighborCount of [32, 33]) {
-    withGraph(graph => {
-      const construct = () =>
-        new GPULocalKriging({
-          positions: createTransientView(graph, 'positions', 'float32x2', 33),
-          observations: createTransientView(graph, 'observations', 'float32x4', 33),
-          supports: createTransientView(graph, 'supports', 'float32x2', 1),
-          neighborCount,
-          mode: 'ordinary',
-          covariance: {model: 'exponential', sill: 1, range: 2},
-          output: {
-            values: createTransientView(graph, 'results', 'float32x4', 1),
-            status: createTransientView(graph, 'status', 'uint32', 1)
-          }
-        });
-      if (neighborCount === 32) expect(construct).not.toThrow();
-      else expect(construct).toThrow(/neighborCount.*32/);
-    });
+  for (const [solver, limit] of [
+    ['private', 32],
+    ['tiled', 48]
+  ] as const) {
+    for (const neighborCount of [limit, limit + 1]) {
+      withGraph(graph => {
+        const construct = () =>
+          new GPULocalKriging({
+            positions: createTransientView(graph, 'positions', 'float32x2', limit + 1),
+            observations: createTransientView(graph, 'observations', 'float32x4', limit + 1),
+            supports: createTransientView(graph, 'supports', 'float32x2', 1),
+            neighborCount,
+            solver: solver === 'private' ? undefined : solver,
+            mode: 'ordinary',
+            covariance: {model: 'exponential', sill: 1, range: 2},
+            output: {
+              values: createTransientView(graph, 'results', 'float32x4', 1),
+              status: createTransientView(graph, 'status', 'uint32', 1)
+            }
+          });
+        if (neighborCount === limit) expect(construct).not.toThrow();
+        else expect(construct).toThrow(new RegExp(`neighborCount.*${limit}`));
+      });
+    }
   }
   const row = readRoadmapRow('IN05 / IN02', 'Interpolation and simulation');
-  expect(row).toContain('local kriging');
-  expect(row).toContain('32');
-  expect(row).toContain('automatic RBF indexing');
-  expect(row).toContain('nonfinite');
-  expect(row).toContain('usable');
+  expect(row).toContain('32 neighbors with the default private solve and 48 with the tiled solve');
+  expect(row).toContain(
+    'Automatic RBF indexing builds the grid over usable samples after excluding masked or nonfinite samples'
+  );
 });
 
 it('R3 keeps a fast table preview from closing any AX-40 map gate', () => {
@@ -224,11 +229,13 @@ it('R6 permits convergence in the second host-controlled GPU-gated batch', async
 
 it('R7 scopes the missing size floor to the direct single-linkage cut and preserves the SSD-route floor', () => {
   const row = readRoadmapRow('STX-08', 'Spatiotemporal and platform');
-  expect(row).toContain('size floor is missing on the direct contributor');
-  expect(row).toContain('minimumRegionSize');
-  expect(row).toContain('both sides');
-  expect(row).toContain('direct contributor');
-  expect(row).toContain('row-count');
+  expect(row).toContain('The direct `GPURedcapSingleLinkage` cut has no minimum region size');
+  expect(row).toContain(
+    '`GPURedcapSSDRegions` adds bounded SSD cuts with first- or full-order linkage on up to 16 rows'
+  );
+  expect(row).toContain(
+    '`minimumRegionSize` row-count floor applies to both sides of each cut and to any uncut component or island'
+  );
 });
 
 // Editorial prose pins below document intended migration guidance; they are not runtime qualification.

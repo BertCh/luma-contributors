@@ -15,7 +15,7 @@ import {
   GPU_S2_COVERING_MAXIMUM_LEVEL,
   GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT,
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT
-} from '../global-coordinates/spherical-limits';
+} from '../../analysis-core/contracts/spherical-limits';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
@@ -33,7 +33,7 @@ import {
   validateGraphViewsBelongToGraph,
   validateGraphOutputsDisjointFromInputs
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {validateAngularTolerance} from '../global-coordinates/spherical-limits';
+import {validateAngularTolerance} from '../../analysis-core/contracts/spherical-limits';
 import {S2_ANALYSIS_WGSL} from './s2-analysis-wgsl';
 import {
   captureConstructionFields,
@@ -47,7 +47,7 @@ import {
 import {
   validateCellDispatchBindings,
   validateCellDispatchOutputs
-} from '../cell-indexing/cell-dispatch-validation';
+} from '../../analysis-core/graph-support/cell-dispatch-validation';
 
 /** Storage scalar indices, lengths and serialized count literals must fit uint32. */
 const MAXIMUM_S2_COVERING_COMPONENT_COUNT = 0xffffffff;

@@ -49,7 +49,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-common';
 import {getPairwiseSumWGSL} from './pairwise-sum-wgsl';
 import {getRegressionTileLayout, getRowTileSumNodes} from './regression-row-tiles';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {getDiagnosticsObservedOriginNodes} from './diagnostics-observed-origin';
 import {getDiagnosticsMoranPrecisionNodes} from './diagnostics-moran-precision-nodes';
 import {validateRegressionAllocations} from './spatial-likelihood-allocations';

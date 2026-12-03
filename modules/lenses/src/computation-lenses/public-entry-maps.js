@@ -18,7 +18,8 @@ export const publicEntryMaps = [
       './gpu-terrain',
       './pointcloud-analysis',
       './raster-analysis',
-      './splat-analysis'
+      './splat-analysis',
+      './testing/inverse-problem'
     ],
     require: [
       '.',
@@ -32,7 +33,8 @@ export const publicEntryMaps = [
       './gpu-terrain',
       './pointcloud-analysis',
       './raster-analysis',
-      './splat-analysis'
+      './splat-analysis',
+      './testing/inverse-problem'
     ]
   },
   {

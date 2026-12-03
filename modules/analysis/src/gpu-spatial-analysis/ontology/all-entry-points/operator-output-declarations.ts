@@ -11,6 +11,7 @@ import type {
 /** Modes with audited output layouts; absent keys are explicitly undisclosed. */
 export const OPERATOR_OUTPUT_MODES = freezeCatalog({
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUOrdinaryLeastSquares': ['default'],
+  '@luma-contributors/analysis/raster-analysis:GPUTiledInference': ['default'],
   '@luma-contributors/analysis/gpu-spatial-analysis:GPULineChunk': ['chunk', 'substring']
 } as Readonly<Record<string, readonly string[]>>);
 
@@ -62,7 +63,37 @@ export function describeOutputs(
       ...(meaning ? {meaning} : {})
     });
   };
-  if (identity.exportName === 'GPUOrdinaryLeastSquares') {
+  if (identity.exportName === 'GPUTiledInference') {
+    const cellCount = size('cellCount');
+    // MAXIMUM_TILED_INFERENCE_CHANNEL_COUNT in tiled-inference-parameters.ts.
+    const predictionChannelCount = size('predictionChannelCount', 1, 384);
+    const predictionLength = cellCount * predictionChannelCount;
+    if (predictionLength > 0xffffffff)
+      throw new Error(
+        'describeOutputs cellCount * predictionChannelCount must be at most 4294967295'
+      );
+    const status = ['output.status.complete'];
+    add(
+      'values',
+      'float32',
+      predictionLength,
+      'cellCount * predictionChannelCount',
+      status,
+      false,
+      predictionLength
+    );
+    add('weightSum', 'float32', cellCount, 'cellCount', status, false, cellCount);
+    add('validity', 'uint32', cellCount, 'cellCount', status, false, cellCount);
+    add('labels', 'uint32', cellCount, 'cellCount', status, true, cellCount);
+    for (const path of [
+      'tileCount',
+      'batchCount',
+      'budgetLimitedBatchCount',
+      'complete',
+      'approximation'
+    ])
+      add(`status.${path}`, 'uint32', 1, '1', [], false, 1);
+  } else if (identity.exportName === 'GPUOrdinaryLeastSquares') {
     const coefficientCount = size('predictorCount', 1, 15) + 1;
     const rowCount = size('rowCount');
     // spatial-regression-solve.ts: sixteen including intercept; OLS accepts active-sized views.

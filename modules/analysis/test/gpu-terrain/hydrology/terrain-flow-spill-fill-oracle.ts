@@ -8,6 +8,7 @@ import {createSeededRandom} from '../terrain-oracle-utils';
  * Literal Priority-Flood (Barnes, Lehman and Mulla 2014, Algorithm 1, epsilon 0) with the same
  * boundary rule as GPUTerrainFlow: a valid cell on the grid edge or next to an invalid cell is an
  * outlet and keeps its elevation. 8-connected. NaN elevation marks an invalid cell, which stays NaN.
+ * Spill levels compare numerically with -0 below +0, matching the resident spill solver.
  */
 export function fillDepressionsPriorityFlood(
   elevation: Float32Array,
@@ -30,6 +31,8 @@ export function fillDepressionsPriorityFlood(
     }
     return neighbors;
   };
+  const isLower = (first: number, second: number) =>
+    first < second || (Object.is(first, -0) && Object.is(second, 0));
   // Binary min-heap of [value, cell].
   const heap: [number, number][] = [];
   const push = (entry: [number, number]) => {
@@ -37,7 +40,7 @@ export function fillDepressionsPriorityFlood(
     let child = heap.length - 1;
     while (child > 0) {
       const parent = (child - 1) >> 1;
-      if (heap[parent][0] <= heap[child][0]) break;
+      if (!isLower(heap[child][0], heap[parent][0])) break;
       [heap[parent], heap[child]] = [heap[child], heap[parent]];
       child = parent;
     }
@@ -52,8 +55,8 @@ export function fillDepressionsPriorityFlood(
         const left = 2 * parent + 1;
         const right = left + 1;
         let smallest = parent;
-        if (left < heap.length && heap[left][0] < heap[smallest][0]) smallest = left;
-        if (right < heap.length && heap[right][0] < heap[smallest][0]) smallest = right;
+        if (left < heap.length && isLower(heap[left][0], heap[smallest][0])) smallest = left;
+        if (right < heap.length && isLower(heap[right][0], heap[smallest][0])) smallest = right;
         if (smallest === parent) break;
         [heap[parent], heap[smallest]] = [heap[smallest], heap[parent]];
         parent = smallest;

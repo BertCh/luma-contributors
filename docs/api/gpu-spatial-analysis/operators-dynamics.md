@@ -211,6 +211,11 @@ Markov transition counts between classes of consecutive periods (giddy `Markov`)
   NaN (giddy raises or returns several distributions). `converged` is one when every chain that has
   transitions got a steady state. The solver is direct, so `iterationLimitReached` is never written.
   A periodic chain is solved (its stationary distribution, not a limit of powers).
+- `GPUTransitionDiagnostics` accepts `converged` as its writable `output.status` field. Binding a
+  GPU destination to an unsupported field such as `output.status.complete` fails at construction.
+  The check includes inherited and non-enumerable data properties, as well as backed views and
+  vectors created through the other module format. An empty graph vector from the other module
+  format has no backing handle and is treated as metadata.
 - The connectivity check uses both directions of the transition support, so rejection is independent
   of state labels: counts `[[1, 0], [1, 0]]` and its relabeling both give NaN and `converged = 0`.
   Completely empty chains give NaN without clearing convergence. If float32 stationary weights

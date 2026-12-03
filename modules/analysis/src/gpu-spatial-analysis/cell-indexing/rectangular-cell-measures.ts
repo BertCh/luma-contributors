@@ -7,7 +7,7 @@ import {
   getCoveringCross,
   getCoveringDot,
   type CPUCoveringVector
-} from '../cell-topology/cpu-s2-covering-geometry';
+} from '../../geospatial-analysis/s2-adaptive/cpu-s2-covering-geometry';
 
 /** Unit-sphere measures before the CPU twin's single output rounding. @internal */
 export type RectangularCellMeasures = {area: number; edges: number[]};

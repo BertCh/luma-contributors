@@ -104,9 +104,15 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 
 - [Bounded remote-sensing contributors](./remote-sensing.md)
 
+- [Raster cloud masking](./remote-sensing.md#gpurastercloudmask)
+
 - [Monocular depth](./monocular-depth.md)
+- [Multiview depth](./multiview-depth.md)
 
 - [Promptable image segmentation](./segment-anything.md)
+- [SAM 2.1 promptable image segmentation](./segment-anything-2.md)
+- [Promptable video segmentation](./segment-anything.md#gpuvideosegmentanything)
+- [Tiled instance segmentation](./segment-anything.md#addinstancesegmentationrecipe)
 - [Sparse image feature matching](./image-feature-match.md)
 - [Monocular metric image geometry](./image-geometry.md)
 - [Dense image features](./image-dense-features.md)
@@ -116,6 +122,7 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 ### Raster analysis: Compress surfaces
 
 - [Raster block compression](#gpurasterblockcodec)
+- [Raster wavelet transform](./operations-analysis.md#gpurasterwavelettransform)
 - [Raster neural fields](./neural-field.md)
 - [Raster reconstruction error](./representation-error.md)
 
@@ -128,6 +135,7 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 - [Raster EOF analysis and lagged correlation](./raster-eof-analysis.md)
 
 - [Raster optical flow](./optical-flow.md)
+- [BootsTAPIR video point tracking](./video-point-tracking.md)
 - [Flow-map and particle diagnostics](./flow-map-and-particle-diagnostics.md)
 
 ## Related pages
@@ -226,6 +234,9 @@ The function returns `valueBits` and `validity`. The full decode route uses the 
 Decode expects words from this codec with the matching dimensions. The format carries no grid
 metadata or integrity check.
 
+Use [`GPURasterBlockCompressedStatistics`](./operations-analysis.md#gpurasterblockcompressedstatistics)
+for zonal and focal summaries or bilinear samples of an encoded raster.
+
 The grid needs positive integer dimensions and at most 1,073,741,823 cells. The device can impose
 lower storage-binding, allocation and dispatch limits. The input band must use identity calibration
 (`scale = 1`, `offset = 0` if supplied). Views may contain trailing capacity, which remains
@@ -254,6 +265,86 @@ Parameter-buffer settings packed by `getGPURasterBlockCodecParameterValues`:
 
 {/* /parameters */}
 
+
+## `GPUAnalysisAwareCodecSelection`
+
+Import `GPUAnalysisAwareCodecSelection` from `@luma-contributors/analysis/raster-analysis`. It
+runs a caller-defined task on the source raster and the reconstructed candidates. The smallest
+payload whose measured task error meets the inclusive tolerance wins. Candidate order breaks ties.
+
+Supply the source grid and one identity-calibrated packed `float32` buffer band. Its values and
+optional `uint32` validity each have exactly `width * height` rows. The grid affine must be finite
+and invertible and passes through unchanged. An optional overview level is a nonnegative integer
+and an optional level-zero origin has two finite coordinates. Use the validity mask for finite
+NoData sentinels. Nonfinite samples are missing.
+
+| Candidate kind | Source of reconstruction | Payload bytes |
+| --- | --- | --- |
+| `'bc4'` | Built-in BC4-style round trip | Full padded 4 × 4 blocks |
+| `'decoded'` | Caller-supplied band from the same source frame and grid | Caller-supplied `encodedByteLength`, including required decoder data |
+| `'uncompressed'` | Reuses the reference task result | Packed samples and any explicit validity mask |
+
+For `'decoded'`, declare the round trip before the selector in the same graph and supply the
+decoder's one-row `uint32` `status.complete`. Write it on each submission. The payload counts
+exclude grid and container metadata. Use `'uncompressed'` when a raw fallback is acceptable.
+
+The task adapter declares its result kind, fixed row count and upper command-node count. Its
+`getCommandNodes` method receives the graph, a dedicated scratch ID prefix, the grid, the band,
+declared read-only side inputs and the result destinations. Side inputs use packed, fixed-width
+formats with four-byte-aligned offsets. The method runs with the captured task as its receiver.
+Return nodes that respect band validity, preserve result row identity, and write the result
+values, validity and `status.complete` on each submission, including incomplete downstream work.
+Result destinations support storage writes and buffer copies. Set `task.copyRaster` when the
+adapter copies from raster views and give caller-owned raster values and validity views
+`Buffer.COPY_SRC`. The selector adds that usage to its BC4 decoded views in this mode.
+
+| Task kind | Error metric | Missing rows |
+| --- | --- | --- |
+| `'statistic'` | Maximum absolute difference between float32 statistic values, in the task's units | Nonfinite values or zero validity are missing. A row present on only one side gives infinite error. |
+| `'classification'` | Mismatched labels divided by the number of rows present in either result | Label `0xffffffff` or zero validity marks a missing row. A row present on only one side counts as a mismatch. |
+
+Rows missing on both sides are excluded. Consult `table.withinTolerance` for the exact comparison
+against the packed float32 tolerance. The displayed `table.error` is rounded to float32.
+
+| Output | Meaning |
+| --- | --- |
+| `table.encodedByteLength` | Payload bytes for each candidate, in input order. |
+| `table.error` | Rounded task error. An unscorable comparison has NaN error. |
+| `table.count`, `table.validity` | Compared rows and score validity. Empty unions and incomplete task or codec results set both fields to zero. |
+| `table.withinTolerance` | One when the candidate has a valid score within the packed tolerance. |
+| `selectedCandidateIndex` | Candidate index or `0xffffffff` when no measured candidate passes. |
+| `status.complete` | One when the tolerance is valid and every candidate was scored. |
+| `status.validity` | One when a measured passing candidate was selected. A passing candidate can coexist with an incomplete table. |
+| `status.approximation` | One when the selected candidate is lossy. |
+
+All table columns are packed `uint32` except `table.error`, which is `float32`. Size each column
+for at least `candidates.length` rows. The index and status views are one-row `uint32` buffers.
+Each submission rewrites the reported rows and leaves any trailing capacity untouched. The selector
+supports 1–16 candidates, up to 8,388,608 raster cells and up to 8,388,608 task rows. Device binding
+and command-node limits also apply. Grid, candidate layout, payload sizes and adapter topology are
+fixed. Raster content, task input values and tolerance may change between submissions. Results apply
+to the supplied raster and task. Use a fresh graph if an adapter throws or exceeds its node
+allowance during declaration, because some transient IDs may already be reserved.
+
+{/* lens:GPUAnalysisAwareCodecSelection */}
+
+{/* parameters: GPUAnalysisAwareCodecSelection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUAnalysisAwareCodecSelection` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUAnalysisAwareCodecSelection`.
+
+- Packer: `getGPUAnalysisAwareCodecParameterValues({tolerance})`, writes `GPU_ANALYSIS_AWARE_CODEC_PARAMETER_LENGTH` (1) `float32` values.
+  - Input port: `parameters`.
+  - This consumer reads only `tolerance`; other settings in the shared layout are ignored.
+
+Parameter-buffer settings packed by `getGPUAnalysisAwareCodecParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `tolerance` | `number` | Inclusive finite nonnegative tolerance. Classification requires a packed value in `[0, 1]`. |
+
+{/* /parameters */}
 ## Geographic area models
 
 Whole-cell `GPURasterZonalStatistics` geographic outputs use the authalic-sphere latitude-strip

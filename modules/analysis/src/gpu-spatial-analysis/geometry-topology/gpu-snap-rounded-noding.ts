@@ -47,7 +47,7 @@ import {
   GPUSegmentIntersection,
   getGPUSegmentIntersectionMaximumVertexCount
 } from '../segment-intersection/index';
-import {getBoundsReductionNodes} from '../hilbert-keys/bounds-reduction';
+import {getBoundsReductionNodes} from '../../analysis-core/graph-support/bounds-reduction';
 import {GPU_TOPOLOGY_NONE, type GPUNodedSegmentPort} from './topology-types';
 import {validateSupportedTopologyStatus} from './topology-status';
 import {

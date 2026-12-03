@@ -5,7 +5,7 @@
 import {snapshotRefinementOperationProps} from './refinement-construction-snapshot';
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {getDelaunayMaximumTriangleCount} from '../delaunay-tessellation/gpu-delaunay-tessellation';
+import {getDelaunayMaximumTriangleCount} from '../../analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {GPURatioConcaveHull, type GPURatioConcaveHullProps} from './gpu-ratio-concave-hull';
 
 /** Graph values for a ratio hull, with the point count made explicit for output allocation. */

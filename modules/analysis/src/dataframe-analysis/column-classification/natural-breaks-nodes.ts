@@ -201,9 +201,6 @@ export function getNaturalBreaksNodes<Parameters>(
 const BIN_COUNT: u32 = ${binCount}u;
 const INVERSE_BIN_COUNT: f32 = ${getWGSLFloatLiteral(1 / binCount)};
 ${CLASS_BREAKS_BIN_WGSL}`;
-  const extremesRead = `let minimum = decodeOrderedKey(extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.minimumKey}u]);
-  let maximum = decodeOrderedKey(extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.maximumKey}u]);
-  let width = (maximum - minimum) * INVERSE_BIN_COUNT;`;
   const nodes: GPUCommandNode<Parameters>[] = [];
   // Saved per-break widths and movement are interpreted in the scale of their last solve.
   // The bulk histogram and every refinement plan select a fresh scale for their local range.
@@ -227,8 +224,8 @@ ${CLASS_BREAKS_BIN_WGSL}`;
   const scaledExtremesRead = `let rawMinimum = decodeOrderedKey(extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.minimumKey}u]);
   let rawMaximum = decodeOrderedKey(extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.maximumKey}u]);
   let scale = getNaturalCoordinateScale(rawMinimum, rawMaximum);
-  let minimum = rawMinimum * scale;
-  let maximum = rawMaximum * scale;
+  let minimum = scaleNaturalCoordinate(rawMinimum, scale);
+  let maximum = scaleNaturalCoordinate(rawMaximum, scale);
   let width = (maximum - minimum) * INVERSE_BIN_COUNT;`;
 
   /**
@@ -300,9 +297,10 @@ ${NATURAL_BREAKS_COORDINATE_WGSL}
     var bin = 0u;
     var offset = 0u;
     if (width > 0.0) {
-      bin = getBinIndex(value * scale, minimum, width);
+      let coordinate = scaleNaturalCoordinate(value, scale);
+      bin = getBinIndex(coordinate, minimum, width);
       // Position inside the bin in 1/${NATURAL_BREAKS_SUBBIN_COUNT} bins.
-      let remainder = (value * scale - minimum) - f32(bin) * width;
+      let remainder = (coordinate - minimum) - f32(bin) * width;
       offset = u32(clamp(floor(remainder * (${NATURAL_BREAKS_SUBBIN_COUNT}.0 / width)), 0.0, ${NATURAL_BREAKS_SUBBIN_COUNT - 1}.0));
     }
     let position = bin * ${NATURAL_BREAKS_SUBBIN_COUNT}u + offset;
@@ -566,7 +564,6 @@ ${NATURAL_BREAKS_COORDINATE_WGSL}
       getCoarseNodes,
       gate,
       binDeclarations,
-      extremesRead,
       scaledExtremesRead,
       coordinateScaleBinding
     })
@@ -583,7 +580,6 @@ type RefinementContext<Parameters> = {
   getCoarseNodes: (stage: string) => GPUCommandNode<Parameters>[];
   gate: string;
   binDeclarations: string;
-  extremesRead: string;
   scaledExtremesRead: string;
   coordinateScaleBinding: WGSLKernelBinding;
 };
@@ -599,8 +595,7 @@ function getRefinementNodes<Parameters>(
   const {operation, values, mask, maximumClassCount, binCount, edges, edgeState} = props;
   const valueChunks = getGraphViewChunks(values);
   const maskChunks = mask ? getGraphViewChunks(mask) : undefined;
-  const {prefix, gate, binDeclarations, extremesRead, scaledExtremesRead, coordinateScaleBinding} =
-    context;
+  const {prefix, gate, binDeclarations, scaledExtremesRead, coordinateScaleBinding} = context;
   // A class count above the bin count cannot be produced; every kernel clamps it the same way.
   const classCountRead = `min(state[stateOffset + ${CLASS_BREAKS_STATE.classCount}u], BIN_COUNT)`;
   const binCountConstant = `const BIN_COUNT: u32 = ${binCount}u;`;
@@ -715,12 +710,18 @@ ${NATURAL_BREAKS_COORDINATE_WGSL}`,
     start = starts[startsOffset + layer * BIN_COUNT + end];
     end = start - 1u;
   }
-  destination[destinationOffset + cut] = (minimum + f32(start) * width) / scale;`
+  let cutCoordinate = minimum + f32(start) * width;
+  if (scale == NATURAL_SCALE_DOWN) {
+    // Roundoff at the top bin must stay inside the scaled finite endpoints before restoring units.
+    destination[destinationOffset + cut] = ldexp(clamp(cutCoordinate, minimum, maximum), 64i);
+  } else {
+    destination[destinationOffset + cut] = cutCoordinate / scale;
+  }`
     });
 
-  // Backtrack the coarse starts into cut values (bin edges), reset the class extents and arm the
-  // extents pass. The dispatch is written before the method gate so a stale arm never survives a
-  // frame that uses another method.
+  // Clear one class's extents per invocation. The first invocation alone writes the edge count
+  // and arms or disarms the extents pass, including on replays using another method.
+  // The per-cut backtrack below is the only coarse cut writer.
   nodes.push(
     createWGSLKernelNode<Parameters>(graph, {
       id: `${prefix}-backtrack`,
@@ -729,35 +730,27 @@ ${NATURAL_BREAKS_COORDINATE_WGSL}`,
       bindings: [
         stateRead,
         {name: 'extremes', view: props.extremes, type: 'u32', access: 'read'},
-        {name: 'starts', view: context.starts, type: 'u32', access: 'read'},
-        {name: 'edges', view: edges, type: 'f32', access: 'read_write'},
         {name: 'edgeState', view: edgeState, type: 'u32', access: 'read_write'},
         {name: 'extents', view: extents, type: 'u32', access: 'read_write'},
         {name: 'dispatch', view: dispatch, type: 'u32', access: 'read_write'}
       ],
-      invocationCount: 1,
-      declarations: `${binDeclarations}
-const MAXIMUM_CLASS_COUNT: u32 = ${maximumClassCount}u;`,
+      invocationCount: maximumClassCount,
+      declarations: maximumClassCountConstant,
       body: `let classCount = ${classCountRead};
-  let isActive = !(${gate}) && classCount >= 2u && extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.minimumKey}u] < extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.maximumKey}u];
-  ${getRowDispatchWGSL(0, 'isActive')}
-  if (${gate}) {
+  let isNatural = !(${gate});
+  if (index == 0u) {
+    let isActive = isNatural && classCount >= 2u && extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.minimumKey}u] < extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.maximumKey}u];
+    ${getRowDispatchWGSL(0, 'isActive')}
+    if (isNatural) {
+      edgeState[edgeStateOffset] = classCount;
+    }
+  }
+  if (!isNatural) {
     return;
   }
-  ${extremesRead}
-  var end = BIN_COUNT - 1u;
-  for (var layer = classCount - 1u; layer > 0u; layer = layer - 1u) {
-    let start = starts[startsOffset + layer * BIN_COUNT + end];
-    // The class starting at bin 'start' begins at that bin's lower edge.
-    edges[edgesOffset + layer] = minimum + f32(start) * width;
-    end = start - 1u;
-  }
-  edgeState[edgeStateOffset] = classCount;
-  for (var index = 0u; index < MAXIMUM_CLASS_COUNT; index = index + 1u) {
-    extents[extentsOffset + index] = 0xffffffffu;
-    extents[extentsOffset + MAXIMUM_CLASS_COUNT + index] = 0u;
-    extents[extentsOffset + 2u * MAXIMUM_CLASS_COUNT + index] = 0u;
-  }`
+  extents[extentsOffset + index] = 0xffffffffu;
+  extents[extentsOffset + MAXIMUM_CLASS_COUNT + index] = 0u;
+  extents[extentsOffset + 2u * MAXIMUM_CLASS_COUNT + index] = 0u;`
     })
   );
 
@@ -923,32 +916,6 @@ const NO_MINIMUM: u32 = ${NO_MINIMUM_KEY};`,
     })
   );
   nodes.push(...context.getCoarseNodes('-bulk'));
-  nodes.push(
-    createWGSLKernelNode<Parameters>(graph, {
-      id: `${prefix}-bulk-backtrack`,
-      operation,
-      variant: 'natural-breaks-bulk-backtrack',
-      bindings: [
-        stateRead,
-        {name: 'extremes', view: props.extremes, type: 'u32', access: 'read'},
-        {name: 'starts', view: context.starts, type: 'u32', access: 'read'},
-        {name: 'bulkEdges', view: bulkEdges, type: 'f32', access: 'read_write'}
-      ],
-      invocationCount: 1,
-      declarations: binDeclarations,
-      body: `if (${gate}) {
-    return;
-  }
-  let classCount = ${classCountRead};
-  ${extremesRead}
-  var end = BIN_COUNT - 1u;
-  for (var layer = classCount - 1u; layer > 0u; layer = layer - 1u) {
-    let start = starts[startsOffset + layer * BIN_COUNT + end];
-    bulkEdges[bulkEdgesOffset + layer] = minimum + f32(start) * width;
-    end = start - 1u;
-  }`
-    })
-  );
   nodes.push(createScaledEdgesNode(`${prefix}-bulk-scaled-edges`, bulkEdges));
   // Restore the shared words, merge the cuts of the second stage into the partition (every
   // non-empty class contributes its smallest value, the split class its sub-classes too), clear
@@ -1115,10 +1082,10 @@ ${breakStateLayout}`,
   }
   let scale = getNaturalCoordinateScale(decodeOrderedKey(lowKey), decodeOrderedKey(highKey));
   plan[planOffset + 4u * cut + 3u] = scale;
-  let lowValue = decodeOrderedKey(lowKey) * scale;
-  let highValue = decodeOrderedKey(highKey) * scale;
+  let lowValue = scaleNaturalCoordinate(decodeOrderedKey(lowKey), scale);
+  let highValue = scaleNaturalCoordinate(decodeOrderedKey(highKey), scale);
   // A cut beside an empty class lies outside the data; centre the window inside the extent.
-  let anchor = min(max(edges[edgesOffset + cut] * scale, lowValue), highValue);
+  let anchor = min(max(scaleNaturalCoordinate(edges[edgesOffset + cut], scale), lowValue), highValue);
   let span = max(anchor - lowValue, highValue - anchor);
   if (!(span > 0.0)) {
     breakState[breakStateOffset + LEVEL_BASE + cut] = ${SETTLED_UNZOOMED_LEVEL}u;
@@ -1193,6 +1160,7 @@ ${breakStateLayout}`,
 ${CLASS_BREAKS_WIDE_WGSL}
 ${binCountConstant}
 ${cellLayout}
+${NATURAL_BREAKS_COORDINATE_WGSL}
 const QUANTIZATION: f32 = ${getWGSLFloatLiteral(quantization)};`,
           body: `let value = values[valuesOffset + index];
   if ((bitcast<u32>(value) & 0x7f800000u) == 0x7f800000u || !(${maskTest})) {
@@ -1228,7 +1196,8 @@ const QUANTIZATION: f32 = ${getWGSLFloatLiteral(quantization)};`,
   if (!(cellWidth > 0.0)) {
     return;
   }
-  let offset = value * plan[planOffset + 4u * cut + 3u] - plan[planOffset + 4u * cut];
+  let coordinate = scaleNaturalCoordinate(value, plan[planOffset + 4u * cut + 3u]);
+  let offset = coordinate - plan[planOffset + 4u * cut];
   // Cell of the row, with the current boundary at cell ${cellMidpoint}: rows of the class on the
   // right of the cut never fall left of it and the other way round.
   var cell = i32(floor(clamp(offset / cellWidth, -${2 * cellCount}.0, ${2 * cellCount}.0))) + ${cellMidpoint};
@@ -1278,6 +1247,7 @@ const QUANTIZATION: f32 = ${getWGSLFloatLiteral(quantization)};`,
 ${CLASS_BREAKS_WIDE_WGSL}
 ${maximumClassCountConstant}
 ${breakStateLayout}
+${NATURAL_BREAKS_COORDINATE_WGSL}
 ${cellLayout}`,
         body: `let cut = index + 1u;
   if (cut >= min(atomicLoad(&state[stateOffset + ${CLASS_BREAKS_STATE.classCount}u]), BIN_COUNT)) {
@@ -1359,7 +1329,7 @@ ${cellLayout}`,
   if (rightMinimum != NO_MINIMUM) {
     let newCut = decodeOrderedKey(rightMinimum);
     let scale = plan[planOffset + 4u * cut + 3u];
-    movement = abs(newCut * scale - edges[edgesOffset + cut] * scale);
+    movement = abs(scaleNaturalCoordinate(newCut, scale) - scaleNaturalCoordinate(edges[edgesOffset + cut], scale));
     edges[edgesOffset + cut] = newCut;
     if (movement > 0.0) {
       atomicOr(&state[stateOffset + ${CLASS_BREAKS_STATE.refinementMoved}u], 1u);

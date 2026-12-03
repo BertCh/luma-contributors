@@ -61,11 +61,20 @@ it('distinguishes panel-error effects and shipped sorted rank-Markov support', (
   const panelRow = roadmap.split('\n').find(line => line.startsWith('| ST03 |'))!;
   expect(panelRow).toContain('takes unit (default), time and two-way fixed effects');
   expect(panelRow).toContain('time and two-way require `predictorCount + periodCount - 1 <= 15`');
-  expect(panelRow).toContain('Random effects are refused');
+  expect(panelRow).toContain("The fixed-effects estimator refuses `effects: 'random'`");
+  expect(panelRow).toContain(
+    '`GPUSpatialPanelErrorRandomEffectsMaximumLikelihood` fits independent unit random intercepts'
+  );
+  expect(panelRow).toContain('entity- or time-clustered CR0 covariance from whitened rows');
+  expect(panelRow).toContain(
+    'GPU and CPU graph operations expose the separate random-intercept fit'
+  );
   expect(panelRow).toContain('Panel lag ML supports fixed and random effects');
   const rankRow = roadmap.split('\n').find(line => line.startsWith('| ST08 |'))!;
   expect(rankRow).toContain('Sorted ranking supports more than 64 states');
-  expect(rankRow).toContain('reference diagnostics remain capped at 64 states');
+  expect(rankRow).toContain(
+    'Optional steady-state, state-sparsity and convergence diagnostics retain the 64-state cap'
+  );
 });
 
 it('documents the forest total-row maximum separately from per-batch work', () => {
@@ -205,9 +214,8 @@ function getCoverageRouteIssues(markdown: string): string[] {
       /Device binding and command budgets can impose smaller configurations/
     ],
     KG03: [
-      /(?<![\w.,+-])64 classes\b/,
-      /(?<![\w.,+-])1024 rows materialized\b/,
-      /(?<![\w.,+-])8192 recomputed\b/
+      /(?<![\w.,+-])1,024 rows with materialized costs and 8,192 rows with recomputed costs, both with up to 64 classes\b/,
+      /tiled double-single route supports 16,384 rows and up to 128 classes when only natural breaks is compiled/
     ],
     EC03: [
       /The raster adapter is exported; its domain and solver limits still apply\./,
@@ -242,15 +250,15 @@ it('CAT-10 pins route-specific Dorling, natural-breaks and raster-resistance cov
     [
       'KG03',
       markdown.replace(
-        '1024 rows materialized, 8192 recomputed',
-        '8192 rows materialized, 1024 recomputed'
+        '1,024 rows with materialized costs and 8,192 rows with recomputed costs',
+        '8,192 rows with materialized costs and 1,024 rows with recomputed costs'
       )
     ],
     [
       'KG03',
       markdown.replace(
-        '64 classes; 1024 rows materialized, 8192 recomputed',
-        '164 classes; 11024 rows materialized, 18192 recomputed'
+        '16,384 rows and up to 128 classes when only natural breaks is compiled',
+        '16,384 rows and up to 128 classes for any classification configuration'
       )
     ],
     [

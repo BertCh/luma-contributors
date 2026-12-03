@@ -5,7 +5,7 @@
 import {GPUBVH, GPUCompaction, GPUScan, GPUSort} from '@luma.gl/graph/gpu-core';
 import {describe, expect, it, vi} from 'vitest';
 import {TypedData, WgslExec} from 'wgsl_reflect';
-import * as boundsReduction from '../../../src/gpu-spatial-analysis/hilbert-keys/bounds-reduction';
+import * as boundsReduction from '../../../src/analysis-core/graph-support/bounds-reduction';
 import {useCPUExecutorTestHooks} from './cpu-executor-test-hooks';
 import {createCPUGraphMemory, executeCommandNodesOnCPU} from './wgsl-graph-executor';
 

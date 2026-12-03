@@ -107,7 +107,7 @@ export const INEQUALITY_ZONE_KEYS_BODY = /* wgsl */ `let row = sortedRows[sorted
  * Legacy reference walk for the other indices (one thread per zone). Its Gini and zero-boundary
  * Atkinson scratch slots are replaced by parallel kernels before GPUInequality publishes outputs.
  */
-export function getInequalityZoneStatsBody(weightExpression: string): string {
+export function getInequalityZoneStatsBody(weightExpression: string, withPalma: boolean): string {
   return /* wgsl */ `let zone = index;
   var searchLow = 0u;
   var searchHigh = ROW_COUNT;
@@ -178,7 +178,6 @@ export function getInequalityZoneStatsBody(weightExpression: string): string {
 
   // Pass 2: Lorenz walk and the mean-relative sums, in the same order.
   let epsilon = params[paramsOffset];
-  let palmaTop = params[paramsOffset + 1u];
   let palmaBottom = params[paramsOffset + 2u];
   let power = 1.0 - epsilon;
   let usePower = epsilon != 1.0;
@@ -186,7 +185,6 @@ export function getInequalityZoneStatsBody(weightExpression: string): string {
   let normalizeWeights = shouldNormalizeAtkinsonWeights(totalWeight);
   let normalizeLogWeights = !usePower && normalizeWeights;
   let palmaBottomTarget = palmaBottom;
-  let palmaTopTarget = 1.0 - palmaTop;
   var cumulativeWeight = 0.0;
   var cumulativeIncome = 0.0;
   var previousP = 0.0;
@@ -198,9 +196,7 @@ export function getInequalityZoneStatsBody(weightExpression: string): string {
   var sumAbsolute = 0.0;
   var nextKnot = 1u;
   var bottomL = nan;
-  var topCutL = nan;
   var isBottomDone = false;
-  var isTopDone = false;
   lorenz[knotBase] = 0.0;
   for (var position = rangeStart; position < rangeEnd; position++) {
     let row = sortedRows[sortedRowsOffset + position];
@@ -242,10 +238,6 @@ export function getInequalityZoneStatsBody(weightExpression: string): string {
       bottomL = interpolateLorenz(palmaBottomTarget, previousP, nextP, previousL, nextL);
       isBottomDone = true;
     }
-    if (!isTopDone && palmaTopTarget <= nextP) {
-      topCutL = interpolateLorenz(palmaTopTarget, previousP, nextP, previousL, nextL);
-      isTopDone = true;
-    }
     previousP = nextP;
     previousL = nextL;
   }
@@ -256,9 +248,6 @@ export function getInequalityZoneStatsBody(weightExpression: string): string {
   }
   if (!isBottomDone) {
     bottomL = previousL;
-  }
-  if (!isTopDone) {
-    topCutL = previousL;
   }
 
   stats[base + 1u] = 1.0 - trapezoidArea;
@@ -287,7 +276,37 @@ export function getInequalityZoneStatsBody(weightExpression: string): string {
   }
   stats[base + 4u] = select(nan, atkinson, isFiniteBits(atkinson));
   stats[base + 5u] = getScaledQuotient(sumAbsolute, totalIncome, 2.0, 0);
-  stats[base + 6u] = select(nan, getScaledQuotient(1.0 - topCutL, bottomL, 1.0, 0), bottomL > 0.0);`;
+  ${
+    withPalma
+      ? `
+  if (bottomL > 0.0) {
+    let palmaTop = params[paramsOffset + 1u];
+    var upperIncomeShare = palmaTop;
+    if (palmaTop > 0.0 && palmaTop < 1.0) {
+      var upperPopulation = 0.0;
+      var upperIncome = 0.0;
+      var previousPopulationShare = 0.0;
+      var previousIncomeShare = 0.0;
+      // The reference route's constructor bounds this walk to the same row cap as the forward walk.
+      for (var position = rangeEnd; position > rangeStart; position--) {
+        let row = sortedRows[sortedRowsOffset + position - 1u];
+        let weight = ${weightExpression};
+        upperPopulation += weight;
+        upperIncome += weight * values[valuesOffset + row];
+        let nextPopulationShare = getScaledQuotient(upperPopulation, totalWeight, 1.0, 0);
+        let nextIncomeShare = getScaledQuotient(upperIncome, totalIncome, 1.0, 0);
+        upperIncomeShare = interpolateLorenz(palmaTop, previousPopulationShare, nextPopulationShare, previousIncomeShare, nextIncomeShare);
+        if (nextPopulationShare >= palmaTop) { break; }
+        previousPopulationShare = nextPopulationShare;
+        previousIncomeShare = nextIncomeShare;
+      }
+    } else if (palmaTop <= 0.0 || palmaTop >= 1.0) {
+      upperIncomeShare = clamp(palmaTop, 0.0, 1.0);
+    }
+    stats[base + 6u] = getScaledQuotient(upperIncomeShare, bottomL, 1.0, 0);
+  }`
+      : ''
+  }`;
 }
 
 /** Lanes of the cooperative workgroup used by the global summary and pooled-Gini finish kernels. */

@@ -12,33 +12,44 @@ and [`@luma.gl/graph/gpu-project`](https://luma.gl/docs/api-reference/experiment
 
 | Export | Use it for |
 | --- | --- |
-| `GPUDatumGridTransform` | Bilinear horizontal and vertical datum shifts from caller-decoded grids. |
+| `GPUDatumGridTransform` | Bilinear horizontal and vertical datum corrections from caller-decoded grids, with optional velocity and paging. |
+| `GPUGeoParquetTable` | GPU decoding of framed GeoParquet pages into packed XY geometry and row-aligned scalar columns. |
 | `GPUPointBuffer` | Inscribed circle vertices around points in geographic or planar coordinates. |
+| `CPUA5PointToCellOperation`, `computeA5PointToCellOnCPU` | Reference A5 0.8 keys and validity from WGS84 longitude and latitude. |
+| `GPUA5CellAggregation`, `GPUA5CellAggregationOperation` | Counts and optional numeric statistics per native A5 cell. |
+| `createA5DGGSJSON`, `createOGCHealpixDGGSJSON` | Numeric zone data for a caller-defined A5 DGGRS or OGC HEALPix. |
+| `GPUAdaptiveS2PredicateFilter` | Certifies orientation and proper minor-arc crossing in packed direction rows. |
+| `createAdaptiveS2PredicateOperations`, `CPUAdaptiveS2PredicateOperation`, `computeAdaptiveS2PredicatesOnCPU` | Resolves uncertain spherical predicates and reports validity and fallback counts. |
+| `CPUS2CoveringMinimizationOperation`, `computeS2CoveringMinimizationOnCPU` | Coarsens a complete S2 cell union within a cell budget. |
 | `getGeographicViewportBounds` | Padded geographic viewport bounds from explicitly packed XY or XYZ batches. |
 
 Contributors implement `GPUCommandNodeProducer`. `graph.add(contributor)` declares their work on a
 caller-owned `GPUCommandGraph`; it does not compile the graph, submit commands, or read results
 back.
 
-Source implementations live in the `datum-grid-transform`, `point-buffer` and `viewport-bounds`
-family folders; the package entry re-exports each family index.
+Source implementations live in the `a5-cells`, `datum-grid-transform`, `geoparquet-table`,
+`point-buffer` and
+`viewport-bounds` family folders. The package entry exposes their public exports.
 
 ## `GPUDatumGridTransform`
 
-Shifts longitude, latitude and height with ordered regular grids. Coverage extends `1e-5` beyond
-the grid bounds in grid coordinates. Covered positions outside the bounds are clamped to the
-grid edge for interpolation. The first covering grid wins, so the shared edge of adjacent grids
-belongs to the earlier grid, including positions within that margin on the other side of the
-edge. Nodata in the selected grid fails the row. Each row gets a status word from
-`GPU_DATUM_GRID_TRANSFORM_STATUS` (`success`, `invalid`, `noCoverage`, `nodata`,
-`inverseExhausted`). Grid samples are decoded by the caller. Inverse transforms iterate a bounded
-number of times until the residual `forward(result) - input` is within `tolerance` degrees
-(default `5e-9`, about 0.56 mm; never less than four f32 spacings of the shift itself). The
-inverse always takes at least one update, so a shift smaller than the tolerance is still applied.
-Pass `positionsLow` and `output.positionsLow` to keep detail below the f32 spacing of a coordinate.
+
+Shifts longitude, latitude and height with ordered regular grids. For unpaged grids, coverage
+extends `1e-5` beyond the bounds in grid coordinates. Covered positions outside the bounds are
+clamped to the grid edge for interpolation. The first covering grid wins, including on shared
+edges and within that margin. Nodata in the selected grid fails the row. Each row gets a status
+word from `GPU_DATUM_GRID_TRANSFORM_STATUS` (`success`, `invalid`, `noCoverage`, `nodata`,
+`inverseExhausted`) or `GPU_DATUM_GRID_TILE_NOT_RESIDENT` for a paged miss.
+
+The horizontal inverse can apply up to `maximumIterations` updates (default 16, maximum 1024)
+to bring the residual `forward(result) - input` within `tolerance` degrees (default `5e-9`,
+about 0.56 mm, with a minimum of four float32 spacings of the shift itself). The inverse always
+takes at least one update, so a shift smaller than the tolerance is still applied. Pass
+`positionsLow` and `output.positionsLow` to retain detail below the float32 spacing of a
+coordinate. Packed position and status views or identically chunked rows are supported.
 
 The constructor copies and validates the ordered grid records. Each origin and spacing tuple must
-contain two components. The samples and mask remain borrowed GPU views.
+contain two components. Samples and masks are borrowed packed GPU views, decoded by the caller.
 
 ```ts
 import {Buffer, type Device} from '@luma.gl/core';
@@ -117,6 +128,67 @@ the input/output height unit.
 Grid and position longitudes are compared as plain numbers, so a grid spanning the antimeridian is
 expressed on one continuous branch (for example 170 to 190) with positions on that branch.
 
+### Epoch-aware datum grid transforms
+
+Give a grid a `velocity` descriptor with a `sampleOffset` into the same packed `samples` and
+`mask` views and a `referenceEpoch` in decimal years. The velocity plane uses the base grid's
+lattice. Convert raw rates to longitude degrees, latitude degrees and signed height metres per
+decimal year. A velocity-only model uses a valid zero-valued base plane. Static and epoch-aware
+grids can share the same ordered list.
+
+Supply `epochParameters` exactly when a descriptor has a velocity plane. It is a packed
+two-word `GraphDataView<'float32'>` from `getGPUDatumGridEpochParameterValues(targetEpoch)`.
+Write new words to a `GPUParameterBuffer` to replay the graph at a different decimal year.
+At each sampled location, the transform adds the bilinear velocity multiplied by
+`targetEpoch - referenceEpoch` to the bilinear base correction. The inverse uses that same
+field in horizontal iteration and evaluates the vertical correction at the recovered source.
+
+Equal encoded epochs require only the four base corners. Distinct encoded epochs require all
+four base and all four velocity corners to be finite and usable, including corners with zero
+weight. A selected resident velocity grid reports status 1 for a nonfinite target epoch or
+elapsed interval before checking corner masks. A nonfinite adjusted correction also reports
+status 1. Epoch equality is limited by the two-word encoding. Elapsed years and adjusted
+corrections use float32 arithmetic. This model uses constant rates. Event steps, rate changes
+and conversion from geocentric velocity are caller preparation.
+
+### `GPUDatumGridTileCache`
+
+Construct `GPUDatumGridTileCache` with `device`, immutable `grids` in global priority order, an
+application-owned `readTile(tileIndex, signal)` decoder, `maximumResidentTiles` and
+`maximumResidentBytes`. The cache accepts 1–512 tile descriptors and a resident tile cap of
+1–512. Each tile needs every sample row and column required to interpolate its outer cells.
+Declare a tile's `referenceEpoch` to require a velocity plane from its decoder. The decoder
+can return typed-array subarrays, including from another realm. The cache copies their declared
+byte windows.
+
+Decoded CPU and uploaded GPU pages each obey the byte cap. Least-recently-used unpinned pages
+are evicted under either the tile or byte cap. A request must fit around the current pins.
+Each upload and each working set binding is also limited by the device. Inspect `stats` for
+residency, bytes, hits, misses, evictions and pins.
+
+Acquire a working set with `await cache.acquireTiles(tileIndices)`. Import it with
+`pages.importToGraph(graph)` and spread the returned `grids`, `samples` and `mask` into
+`new GPUDatumGridTransform(...)` before calling `graph.add`. A compiled graph has a fixed
+working set. Choose the set using the input footprint and include tiles that an inverse update
+may visit. A single selected page is used in place. With several pages, the graph adds one
+packing dispatch per page. It owns 16 bytes of transient storage per packed base or velocity
+sample, separate from the cache's uploaded-page budget.
+
+In a paged grid descriptor, `resident: true` or `resident: false` selects the closed footprint
+between the first and last sample coordinates. The endpoints are compared before rounding the
+interpolation index and must have finite float32 high words. Adjacent tiles need coincident
+encoded endpoints for a shared edge. Global descriptor order resolves an exact shared edge
+or overlap, then interpolation clamps for rounding. The first covering descriptor also wins
+when its page is absent, including on a later inverse update. That row gets NaN positions and
+status 16 (`GPU_DATUM_GRID_TILE_NOT_RESIDENT`). The status decoder exposes
+`tileNotResident: true` for a miss. Status 2 indicates no covering descriptor, and status 4 indicates nodata.
+Select a new working set and retry missed rows as needed.
+
+Keep each page set leased through all submissions using its graph. Release an unused or
+completed set with `pages.release()`, or call `pages.releaseAfter(fence)` with a
+post-submission completion promise. Destroy stale compiled graphs to reclaim their scratch.
+Call `cache.destroy()` when retiring the cache.
+
 ### Read split positions without losing the residual
 
 With both low ports supplied, read back high and low XYZ components and the row statuses together.
@@ -147,6 +219,122 @@ const oneChunkEquivalent = Float64Array.from(high, (value, index) => value + low
 const roundedAgain = high.map((value, index) => value + low[index]);
 // roundedAgain[0] is 120: Float32Array.map stores its result back into float32.
 ```
+
+{/* lens:GPUDatumGridTransform */}
+
+{/* parameters: GPUDatumGridTransform generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUDatumGridTransform` parameters
+
+Import from `@luma-contributors/analysis/geospatial-analysis`: `GPUDatumGridTransform`.
+
+- Packer: `getGPUDatumGridEpochParameterValues(targetEpoch)`, writes the `float32` parameter view.
+  - Input port: `epochParameters`.
+  - `targetEpoch` (`number`)
+
+{/* /parameters */}
+
+## `GPUGeoParquetTable`
+
+{/* lens:GPUGeoParquetTable */}
+
+Decode one framed Parquet row group and materialize one GeoParquet geometry column as packed
+XY positions and offsets. A caller-owned Parquet reader supplies the framed page batch, row
+group row count and footer `geo` JSON. Use luma.gl’s published planner and immutable upload.
+Supply all physical leaves of the selected geometry. Without `geometryColumn`, the contributor
+selects the `primary_column` in the footer. The page plan, upload and destinations are fixed at
+construction. Keep the upload and the output storage alive through submission.
+
+```ts
+import type {Device} from '@luma.gl/core';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  createGPUParquetEncodedPageBatchInputBuffer,
+  planGPUParquetEncodedPageBatch,
+  type LoadersGLParquetEncodedPageBatch
+} from '@luma.gl/graph/gpu-parse';
+import {
+  GPUGeoParquetTable,
+  type GPUGeoParquetTableOutput
+} from '@luma-contributors/analysis/geospatial-analysis';
+
+declare const graph: GPUCommandGraph;
+declare const device: Device;
+declare const framedPages: LoadersGLParquetEncodedPageBatch;
+declare const rowCount: number;
+declare const geo: string;
+declare const output: GPUGeoParquetTableOutput; // packed destination views on graph
+
+const pageBatch = planGPUParquetEncodedPageBatch(framedPages, {requireGPU: true});
+const inputBuffer = createGPUParquetEncodedPageBatchInputBuffer(device, pageBatch);
+const table = new GPUGeoParquetTable({pageBatch, inputBuffer, rowCount, geo, output});
+graph.add(table);
+// Add downstream command nodes before compiling and submitting the graph.
+```
+
+The contributor keeps input axis order and rounds coordinates to float32. `table.metadata`
+describes the selected column. `readGeoParquetGeometryMetadata(geo, geometryColumn?)` reads the
+same metadata without a graph. An omitted CRS means `OGC:CRS84`. An explicit `null` means the
+CRS is unknown. Explicit PROJJSON, the edge model and any coordinate epoch are carried through.
+Choose the downstream spatial context from that metadata.
+
+### Geometry layout and status
+
+`output.validity` and `output.sourceFeatureRows` have exactly `rowCount` entries. Source indices
+are zero-based within the row group. Valid empty features retain validity 1 and have equal
+adjacent offsets. Null and rejected features have validity 0. `geometry.featureOffsets` has
+exactly `rowCount + 1` entries. Each terminal offset equals the live count at the next depth.
+Secondary offset tails repeat their terminal value.
+
+Use `kind: 'points'` with `positionCapacity` and the live prefix in `status.vertexCount`, or
+`kind: 'lines'` with `positions`, `lineOffsets` and `status.lineCount`. The `'polygons'` layout
+uses `positions`, `polygonOffsets`, `ringOffsets`, `status.polygonCount` and `status.ringCount`.
+If a point consumer requires an exact-length view, import the same backing storage in its
+graph and call `createGeoParquetPointGeometryView(graph, geometry, vertexCount)` with the
+published or independently known live count. The adapter reuses the storage bytes.
+Consumers that require complete geometry must check `status.complete`.
+
+For WKB, let `bytes` be the decoded value byte length summed over the selected geometry pages.
+Provide at least `max(1, floor(bytes / 16))` positions, `floor(bytes / 9) + 1` line or polygon
+offsets, and `floor(bytes / 4) + 1` ring offsets as applicable. For native XY, provide at least
+the planned physical count on one axis (one position for an empty group) and `slotCount + 1`
+for each secondary offset array. Destination views have distinct backing storage. Each status
+view is a one-word `uint32` buffer.
+
+WKB publishes accepted features and counts rejected rows in `status.invalidCount`.
+The native path suppresses live geometry when it rejects any features and counts distinct
+rejected source features. If native layout damage makes feature ownership indeterminate,
+`status.layoutInvalid` is 1 and `status.invalidCount` is 0. A V2 page starts at a
+feature boundary. Framed V1 pages without an offset index may continue a feature if the preceding
+slot defines the continued ancestor.
+
+### Scalar attributes
+
+For each requested column, supply `output.attributes[columnName]` with `rowCount` packed
+`values` and `uint32` validity entries and a one-word `uint32` `complete`. Flat physical INT32
+uses `sint32` and FLOAT uses `float32`. Both support PLAIN and BYTE_STREAM_SPLIT. Nulls publish
+zero with validity 0. Values follow source row order across independent attribute page
+boundaries. A layout failure clears validity for the affected page and sets that column’s
+`complete` to 0. To normalize other attributes yourself, call `table.getDecodedAttributePages(graph)`
+after adding the table.
+
+### Limits
+
+One row group and one materialized geometry column per graph. At most 32 planned pages,
+32 projected physical leaves, 1,048,576 source rows or native geometry slots, 64 MiB each for
+the immutable upload and the sum of planned decoded values, and 8,192 WKB bytes per feature.
+Device binding limits also apply.
+
+WKB supports XY Point, LineString and Polygon, including their multi-geometry equivalents,
+with one family per column. A top-level empty Point is valid and has no vertices. Empty
+MultiPoint members are rejected. Native XY uses canonical LIST nesting, required children,
+matching X and Y page types and boundaries, and PLAIN or BYTE_STREAM_SPLIT. Dictionary-encoded
+native coordinates and scalar destinations, optional native children, mixed geometry families,
+geometry collections, Z coordinates, full-file framing and CPU fallback are outside this path.
+
+- [GeoParquet 1.1](https://geoparquet.org/releases/v1.1.0/)
+- [GeoArrow memory layouts](https://geoarrow.org/format.html#memory-layouts)
+- [Parquet nested encoding](https://parquet.apache.org/docs/file-format/nestedencoding/)
 
 ## `GPUPointBuffer`
 
@@ -235,6 +423,162 @@ Viewport bounds include a 5% margin on each axis, at least a float32 relative ep
 to longitude [-180, 180] and latitude [-90, 90]. They are not an unpadded geometry envelope.
 Pass the position size explicitly for all batches. For continuous longitude branches or a compact
 antimeridian fit, use `getGeographicViewportFit(batches, size)` and its center/span output.
+
+## A5 point lookup
+
+Use `computeA5PointToCellOnCPU(positions, {resolution, mask})` from
+`@luma-contributors/analysis/geospatial-analysis`. It accepts packed `Float32Array` or
+`Float64Array` longitude/latitude pairs in degrees and returns one little-endian `uint32x2`
+key and one `uint32` validity word per row. Longitude must lie in [−180°, 180°] and latitude
+in [−90°, 90°]. A masked, nonfinite or out-of-range row writes zero for both outputs. The
+optional spatial context accepts WGS84 datum aliases. The A5 0.8.0 binary64 reference
+chooses faces, quintants and boundaries at resolution 0–29. The row limit is 1,048,576.
+
+### `CPUA5PointToCellOperation`
+
+`CPUA5PointToCellOperation` accepts a named packed `float32x2` position input, optional named
+`uint32` mask, `rowCount`, and `output: {cells, validity}` destination names. The mixed
+executor materializes GPU-resident inputs for CPU lookup and uploads keys for downstream
+GPU consumers. Use `GPUCellGeometry` with `family: 'a5'` for centres and boundaries.
+GPU-native lookup, A5 topology and A5 1.x keys remain open.
+
+## `GPUA5CellAggregation`
+
+Supply a single packed `uint32x2` view of native A5 0.8 keys and their `resolution` (0–29).
+An optional packed `uint32` `mask` keeps nonzero rows. An optional packed `float32` `values`
+view enables any of `output.sum`, `output.minimum` and `output.maximum`. Aggregation excludes
+malformed or wrong-resolution keys, masked rows and rows with a nonfinite supplied value.
+
+Each caller-owned per-cell view holds exactly `cellCapacity` rows. The input and capacity
+each accept 1–1,048,576 rows, subject to device limits. Stable sorting on both key words, a
+run-start scan and fixed-order reductions publish distinct cells in ascending unsigned key
+order with exact `uint32` `rowCount` values. Unused rows are zero. A float32 sum can overflow
+on large finite inputs.
+
+| Status view | Meaning |
+| --- | --- |
+| `count` | Number of written cell rows. |
+| `requiredCount` | Number of distinct accepted cells before truncation. |
+| `overflow` | One if capacity dropped cells. |
+| `invalidCount` | Number of excluded input rows, including masked rows. |
+| `complete` | One if the output contains every accepted cell. |
+
+Supply all five one-row `uint32` views. On overflow, the lowest unsigned keys keep their full
+per-cell statistics. Resolution, capacity and port presence are fixed when the graph is built.
+Buffer contents can change on each submission.
+
+### `GPUA5CellAggregationOperation`
+
+In a mixed graph, use `GPUA5CellAggregationOperation` with named inputs and destinations.
+Pass the CPU lookup's `output.cells` to `cells` and its `output.validity` to `mask`.
+
+{/* lens:GPUA5CellAggregation */}
+
+## DGGS-JSON zone data
+
+`createA5DGGSJSON` and `createOGCHealpixDGGSJSON` accept exact bigint keys or little-endian
+aggregation readback and numeric property columns aligned to the live keys. Readback that reports
+capacity loss, unresolved work or an incomplete certificate throws. Keys must be unique and
+belong to the chosen ancestor at the requested depth. Each property has one entry per descendant,
+with `null` for missing or nonfinite data. Each document has one depth and up to 1,048,576 slots
+per property.
+
+For A5, supply a DGGRS definition URI with native A5 0.8 hexadecimal zone IDs and ascending
+unsigned key order. A resolution-zero face has five children. Subsequent refinements have four.
+The exporter serializes the parsed URI with escapes.
+
+For OGC HEALPix, use `getWGS84AuthalicLatitude` to convert geodetic latitude before HEALPix
+indexing. Pass `latitudeModel: 'WGS84-authalic'` and use keys indexed on that latitude model at
+the zero-degree prime meridian. Set `scheme` to `'nested'` or `'uniq'`. The `ancestor` is
+always a nested key. The exporter remaps root IDs and emits Annex B.8 text ZIRS and scanline
+order. Ancestor orders 0–25 use text levels A–Z. Cell order is at most 26 and at most ten
+levels finer than the ancestor. [OGC API – DGGS Part 1, Annex B.8](https://docs.ogc.org/is/21-038r1/21-038r1.html)
+
+OGC Requirement 24F specifies `null` for missing slots. The published schema uses
+`type: "number"` with `nullable: true` for data items. Draft 2020-12 validators enforce the
+numeric type on those items and reject sparse packets with `null`. Dense finite packets and
+sparse packets have separate tests for the numeric item rule and the required missing-value
+representation. Full-document validation is a separate qualification.
+[OGC Requirement 24](https://docs.ogc.org/is/21-038r1/21-038r1.html#_req_data-json_content) ·
+[Published DGGS-JSON schema](https://github.com/opengeospatial/ogcapi-discrete-global-grid-systems/blob/master/core/schemas/dggs-json/dggs-json.json)
+
+## `GPUAdaptiveS2PredicateFilter`
+
+Import the filter from `@luma-contributors/analysis/geospatial-analysis`. Each of `first`,
+`second` and `third` is a packed `GraphDataView<'float32x3'>` with the same 1–262,144 rows.
+Supply `fourth` only for `predicate: 'crossing'`. Directions represent longitude and latitude
+as finite nonzero xyz vectors with each component in [-1, 1]. Unit length is optional. The
+spatial context uses longitude/latitude with great-circle edges.
+
+For `'orientation'`, the predicate is the sign of `dot(cross(first, second), third)`. For
+`'crossing'`, `first`–`second` and `third`–`fourth` are the two minor arcs. A proper interior
+crossing has relation 1. Disjoint arcs, touches, overlaps, and coincident or antipodal
+endpoints have relation 0.
+
+The filter writes one `sint32` band code per row to the caller-owned `output`. Certified
+orientation signs are -1 and 1. Certified crossing relations are 0 and 1. Code 2 requests a
+CPU recheck. Code 3 marks an invalid direction. The filter uses a float32 determinant band of
+`2 ** -17`. A certified sign contradiction resolves a crossing pair as disjoint even if
+another determinant falls inside the band.
+
+{/* lens:GPUAdaptiveS2PredicateFilter */}
+
+### Adaptive predicate operation forms
+
+Add the stages returned by `createAdaptiveS2PredicateOperations(props)` to a mixed `GPUGraph`
+in returned order. Set `rowCount` to the common length of the direction columns. Give `band`
+an unused logical graph value name and use distinct output
+names for `relation`, `validity`, `status.uncertainCount` and `status.invalidCount`. The mixed
+executor materializes the band vector and can read back GPU-resident input directions. The
+CPU stage rechecks uncertain rows with guarded float64 determinants and uses exact dyadic
+arithmetic when float64 still cannot certify a sign.
+
+### `CPUAdaptiveS2PredicateOperation`
+
+For CPU-only execution, add `new CPUAdaptiveS2PredicateOperation(props)` with the same input
+and final output names and omit `band`. `computeAdaptiveS2PredicatesOnCPU(predicate, input)`
+accepts packed `Float32Array` direction columns and returns `Int32Array` `relation`,
+`Uint32Array` `validity`, and two one-row `Uint32Array` status values. An invalid row has
+relation 0 and validity 0. `uncertainCount` includes exact degeneracies that reach the resolver.
+The CPU and mixed paths can report different fallback counts near the band boundary while
+producing the same relation and validity.
+
+These predicates apply to the supplied binary32 coordinates. Geometric orientation returns
+zero for exact coplanarity, including distinct coplanar directions. Symbolic tie-breaking as
+implemented by S2 `Sign` remains outside the contract.
+
+## `CPUS2CoveringMinimizationOperation`
+
+Minimize one complete S2 cell union using named graph values in
+`CPUS2CoveringMinimizationOperation` or packed arrays in
+`computeS2CoveringMinimizationOnCPU(input, options)`, both from
+`@luma-contributors/analysis/geospatial-analysis`.
+
+Provide low/high words as packed `uint32x2` `input.cells`, one `uint32x2` `input.counts` row
+(`[written, required]`), and one legacy `uint32` `input.status` word. These can come from
+`GPUS2PolygonCoveringOperation` or a `GPUS2CapCoveringOperation` with `capCount: 1`. For a
+caller-prepared union supply matching counts and a zero status. `inputCapacity` is 1–65,536,
+`maximumCellCount` is 0–65,536, and `minimumLevel` is 0–30 with a default of 0. Only the live
+input prefix is inspected. Nonzero producer status, mismatched counts or counts above the
+input capacity set `inputIncomplete = 1`. Malformed live IDs and IDs shallower than
+`minimumLevel` increment `invalidCount`. Both conditions suppress the output.
+
+Both modes remove duplicates and covered descendants, then replace complete groups of four
+siblings with their parent. Exterior mode can also promote incomplete descendant groups. It
+tries deeper ancestors first and ascending cell ID at each level. Each promotion can add
+area, sets `approximation = 1` when used, and collapses newly formed sibling quartets before
+testing the budget again. Interior mode uses only union-preserving merges.
+
+The result is sorted, disjoint, and zero-padded through `maximumCellCount`. `requiredCount`
+counts the selected cover before the final capacity clamp. On overflow, `count` describes the
+available prefix, `overflow = 1` and `complete = 0`. An incomplete exterior prefix can leave
+input cells uncovered. `complete = 1` certifies that the exterior union contains the supplied
+union or that the interior union equals it. The producer's guarantee governs the original
+region. Graph status destinations are seven one-row `uint32` values. The standalone function
+exposes the same seven fields as numbers.
+
+See the [S2 cell hierarchy](https://s2geometry.io/devguide/s2cell_hierarchy) and
+[S2 predicate definitions](https://github.com/google/s2geometry/blob/master/src/s2/s2predicates.h).
 
 ## Related pages
 

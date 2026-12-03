@@ -6,7 +6,7 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {GPUNetworkLouvain} from '../../../src/gpu-network/network-optimization/gpu-network-louvain';
 import {GPUNetworkRationalAccess} from '../../../src/gpu-network/network-optimization/gpu-network-rational-access';
-import {ADAPTIVE_INCIRCLE_WGSL} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {ADAPTIVE_INCIRCLE_WGSL} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {
   GPUTransitionDiagnostics,
   GPU_TRANSITION_HOMOGENEITY

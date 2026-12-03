@@ -8,6 +8,17 @@ import {getGPUDistanceFieldParameterValues} from '../../../src/raster-analysis/d
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {computeDistanceFieldOnCPU} from '../distance-field/distance-field-oracle';
 
+// The seed upload precedes layer construction. Keep the explorer's deck.gl version out
+// of the shared Node worker, where other specs use the kepler deck.gl version.
+vi.mock('../../../../../examples/deck/spatial-analysis-explorer/spatial-analysis-layers', () => {
+  class UnusedLayer {
+    constructor() {
+      throw new Error('Seed upload must occur before layer construction');
+    }
+  }
+  return {SpatialAnalysisRasterLayer: UnusedLayer, SpatialAnalysisSegmentLayer: UnusedLayer};
+});
+
 it('uploads the projected terrain midpoint when no parking seed is inside the terrain', async () => {
   const device = createNullWebGPUDevice();
   const stoppedAtSeedUpload = new Error('Seed upload captured');

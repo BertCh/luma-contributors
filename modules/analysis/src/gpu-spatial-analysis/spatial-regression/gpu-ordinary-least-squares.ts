@@ -55,7 +55,7 @@ import {
   getRowTileMergeScratchLength,
   REGRESSION_TILE_MERGE_GROUP_SIZE
 } from './regression-row-tiles';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {LOCAL_REGRESSION_PAIRS_WGSL} from './local-regression-pairs-wgsl';
 import {
   CENTERED_REGRESSION_PREDICTION_WGSL,

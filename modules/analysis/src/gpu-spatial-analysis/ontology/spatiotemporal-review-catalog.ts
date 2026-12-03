@@ -666,7 +666,7 @@ const SPATIOTEMPORAL_REVIEW_OPERATOR_OVERRIDES: Readonly<
     tests: MOB07_TESTS,
     documentation: MOB07_HOME_RANGE_DOCUMENTATION,
     summary:
-      'Brownian bridge utilization distribution of a track (Horne et al. 2007) on a grid, with per-segment motion variance for the dynamic form.',
+      'Brownian bridge utilization density on a grid. The CPU dynamic variance estimator can supply per-segment variances from sliding-window BIC change points.',
     contract: 'GPUBrownianBridgeUtilizationProps'
   },
   GPUUtilizationVolumeIsopleths: {
@@ -761,7 +761,7 @@ const SPATIOTEMPORAL_REVIEW_OPERATOR_OVERRIDES: Readonly<
     semantics: 'exact',
     tests: CLEANING_TESTS,
     summary:
-      'Int64 word timestamps to float32 ticks after the first row of each track, differenced exactly on the words.',
+      "Rebases signed Int64 word timestamps at each track's first row and rounds the differences to float32 ticks. Rows outside track ranges stay untouched.",
     contract: 'GPUTrajectoryTrackRelativeTimesProps'
   },
   GPUGeographicalDetector: {

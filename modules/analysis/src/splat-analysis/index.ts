@@ -20,6 +20,73 @@ export type {
   GPUSplatCollisionQueryStatus
 } from './collision-query/index';
 export {
+  GPUSplatTrainingStep,
+  GPU_SPLAT_TRAINING_MAXIMUM_IMAGE_AXIS_PIXELS,
+  GPU_SPLAT_TRAINING_MAXIMUM_SPLATS,
+  GPU_SPLAT_TRAINING_MAXIMUM_TILE_SPLATS,
+  GPU_SPLAT_TRAINING_WEIGHT_LENGTH,
+  getGPUSplatTrainingStepWeightValues
+} from './training/index';
+export type {
+  GPUSplatTrainingSplat,
+  GPUSplatTrainingStepOutput,
+  GPUSplatTrainingStepProps,
+  GPUSplatTrainingStepStatus
+} from './training/index';
+export {
+  GPUSplatTransportMorph,
+  GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ITERATIONS,
+  GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ROWS,
+  GPU_SPLAT_TRANSPORT_MORPH_PARAMETER_LENGTH,
+  getGPUSplatTransportMorphParameterValues
+} from './transport-morph/index';
+export type {
+  GPUSplatTransportMorphOutput,
+  GPUSplatTransportMorphProps,
+  GPUSplatTransportMorphSettings
+} from './transport-morph/index';
+export {
+  GPUSplatFeatureLifting,
+  GPU_SPLAT_FEATURE_LIFTING_MAXIMUM_ABSOLUTE_FEATURE,
+  GPU_SPLAT_FEATURE_LIFTING_MAXIMUM_FEATURE_COUNT,
+  GPU_SPLAT_FEATURE_LIFTING_MAXIMUM_VIEW_COUNT,
+  GPU_SPLAT_FEATURE_LIFTING_PARAMETER_LENGTH,
+  getGPUSplatFeatureLiftingParameterValues
+} from './feature-lifting/index';
+export type {
+  GPUSplatFeatureLiftingOutput,
+  GPUSplatFeatureLiftingProps,
+  GPUSplatFeatureLiftingSettings,
+  GPUSplatFeatureLiftingView
+} from './feature-lifting/index';
+export {
+  GPUSplatRelight,
+  GPU_SPLAT_RELIGHT_MAXIMUM_ROWS,
+  GPU_SPLAT_RELIGHT_PARAMETER_LENGTH,
+  getGPUSplatRelightParameterValues
+} from './relight/index';
+export type {
+  GPUSplatRelightLighting,
+  GPUSplatRelightOutput,
+  GPUSplatRelightProps,
+  GPUSplatRelightSettings,
+  GPUSplatRelightSkyInput,
+  GPUSplatRelightSolarInput
+} from './relight/index';
+export {
+  GPUSplatMeasurement,
+  GPU_SPLAT_MEASUREMENT_PARAMETER_LENGTH,
+  getGPUSplatMeasurementParameterValues
+} from './measurement/index';
+export type {
+  GPUSplatMeasurementDistanceOutput,
+  GPUSplatMeasurementOutput,
+  GPUSplatMeasurementProps,
+  GPUSplatMeasurementQueries,
+  GPUSplatMeasurementSettings,
+  GPUSplatMeasurementStatus
+} from './measurement/index';
+export {
   GPUSplatSHRotation,
   GPUSplatViewColor,
   GPU_SPLAT_SH_ROTATION_PARAMETER_LENGTH,
@@ -36,3 +103,42 @@ export type {
   GPUSplatViewColorProps,
   GPUSplatViewColorSettings
 } from './view-color/index';
+export {
+  GPUVolumeSplatFit,
+  GPU_VOLUME_SPLAT_FIT_MAXIMUM_BATCH_SIZE,
+  GPU_VOLUME_SPLAT_FIT_MAXIMUM_DENSITY,
+  GPU_VOLUME_SPLAT_FIT_MAXIMUM_ITERATIONS,
+  GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS,
+  GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS,
+  GPU_VOLUME_SPLAT_FIT_PARAMETER_LENGTH,
+  GPU_VOLUME_SPLAT_FIT_TILE_SIZE,
+  getGPUVolumeSplatFitParameterValues
+} from './volume-fit/index';
+export type {
+  GPUVolumeSplatFitOutput,
+  GPUVolumeSplatFitProps,
+  GPUVolumeSplatFitSettings,
+  GPUVolumeSplatFitStatus
+} from './volume-fit/index';
+export {
+  GPUSplatWalkableSurface,
+  GPU_SPLAT_WALKABLE_SURFACE_LATTICE_PARAMETER_LENGTH,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_CAPSULES,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_COLLISION_PAIRS,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_LAYERS,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_REACH_CELLS,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_SCENE_ROWS,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_VOXELS,
+  GPU_SPLAT_WALKABLE_SURFACE_PARAMETER_LENGTH,
+  getGPUSplatWalkableSurfaceLatticeParameterValues,
+  getGPUSplatWalkableSurfaceParameterValues
+} from './walkable-surface/index';
+export type {
+  GPUSplatWalkableSurfaceCapsules,
+  GPUSplatWalkableSurfaceCollisionOutput,
+  GPUSplatWalkableSurfaceCollisionStatus,
+  GPUSplatWalkableSurfaceOutput,
+  GPUSplatWalkableSurfaceProps,
+  GPUSplatWalkableSurfaceSettings,
+  GPUSplatWalkableSurfaceStatus
+} from './walkable-surface/index';

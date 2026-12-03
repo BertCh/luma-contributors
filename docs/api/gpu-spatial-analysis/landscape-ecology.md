@@ -477,6 +477,9 @@ All supplied binding ranges and STORAGE usages are also checked here, including 
 swap tables and caller-owned inference outputs; an invalid device binding reserves no output IDs.
 Alternative segregation statistics remain separately named analyses.
 
+[`GPUSegregationChange`](./landscape-ecology.md#gpusegregationchange) extends the comparison
+to the global and local `GPUSegregation` tables and offers an additional pooled-row null.
+
 ## Explicit support alignment and counterfactual generation
 
 `addPopulationSupportAlignmentRecipe` joins `sourceIds` and `targetIds` on GPU, reordering focal and
@@ -647,3 +650,102 @@ resident medians were approximately 1.3, 9.2 and 34.4 ms, including seven graph 
 certificate copy. These measurements cover two patches, not high patch-count landscapes. The
 focused final numerical/lens/reference suites passed 88 GPU tests; node/kernel-capacity audits
 passed 35 tests. Final repository-wide gates are recorded separately.
+
+## `GPUSegregationChange`
+
+Use `GPUSegregationChange` from `@luma-contributors/analysis/gpu-spatial-analysis` to attribute
+a change in [segregation indices](./operators-accessibility.md#gpusegregation)
+to population composition and spatial redistribution. Add the producer with
+`graph.add(new GPUSegregationChange(props))`.
+
+Supply four packed, row-major float32 count tables, starting with baseline and ending with
+final. Put the composition-only counterfactual second and the spatial-only counterfactual third.
+Each table has the same unit rows and group columns. Use `supportId` and
+`counterfactualMethod` to identify the alignment and how the counterfactuals were constructed. Each scale uses either `null` for the aspatial
+form or a square CSR weights table on that same support. The default is `[null]`.
+Use `spatialForm: 'environment'` (default) or `'smoothed-population'` as in `GPUSegregation`.
+
+`scope: 'global'` (default) compares every column in `getGPUSegregationLayout` at each scale.
+Choose `localEnvironment`, `localEntropy`, `localDissimilarity` or `localTheil` for the
+corresponding local table, in scale-major order. Rows within a local scale follow unit order
+with group as the inner dimension for `localEnvironment` and `localDissimilarity`.
+Compute the number of floats per scenario or draw with
+`getGPUSegregationChangeValueCount(scope, unitCount, groupCount, scaleCount)`.
+
+| Caller-owned output | Format and layout |
+| --- | --- |
+| `indices` | Float32 values in four consecutive scenario blocks, with scales in order within each block. |
+| `validity` | Uint32 flags in the same layout, 1 for a defined value. |
+| `decomposition` | One float32x4 row per selected value with observed change, composition, spatial and conservation residual in order. |
+| `randomization.distribution` | Float32 final-minus-baseline differences in replicate-major order. |
+| `randomization.pValue` | One float32 two-sided Monte Carlo plus-one p-value per value. |
+| `randomization.validCount` and `randomization.extremeCount` | Uint32 counts of finite and at-least-as-extreme draws per value. |
+| `status.complete` | One uint32 word, set when every decomposition component and requested p-value is finite. |
+| `status.approximation` | Optional uint32 word, set when Monte Carlo inference is requested. |
+
+The observed change is final minus baseline. The composition contribution averages the
+baseline-to-composition-only and spatial-only-to-final differences. The spatial contribution
+averages the baseline-to-spatial-only and composition-only-to-final differences. The residual
+subtracts both contributions from the observed change.
+
+A negative or nonfinite count invalidates its scenario. Undefined statistics are NaN. An
+undefined counterfactual value withholds the corresponding Shapley contributions and residual.
+The endpoint difference and its permutation p-value can still be defined. A nonzero CSR `overflow` or `candidateOverflow`
+flag withholds weight-dependent results at that scale. Supply those two loss flags when present
+and check any other CSR status before calling. Counts, weighted counts and intermediate totals
+must remain finite in float32. Local composition rows with all-zero shares or with a share
+outside `[0, 1]` are withheld.
+
+Numeric defaults are `selfWeight: 1` and `atkinsonInequalityAversion: 0.5`. The live float32
+`parameters` view holds `[selfWeight, atkinsonInequalityAversion]`. A negative or nonfinite
+self weight withholds weighted values that depend on the local environment. Aspatial values and
+environment-form global diversity stay available. Nonfinite aversion or a value outside the
+open interval `(0, 1)` withholds Atkinson columns. The GPU rechecks both settings on submission.
+
+Enable inference with `randomization` and the matching `output.randomization` views. Use
+`paired-support-label-exchange` when the two period labels are jointly exchangeable under
+independent within-unit swaps. Each draw swaps complete group-count vectors between periods
+at matched units. Supply a uint32 seed or a live `swaps` view with one binary uint32 word per
+unit per draw, in replicate-major order. A nonbinary word invalidates its draw. For Monte Carlo
+inference, supplied masks must replay independent uniform draws with replacement under the
+paired null. With a complete enumeration of equally probable assignments, use
+`extremeCount / assignmentCount` after confirming a defined observed change and
+`validCount == assignmentCount`.
+
+Use `pooled-row-permutation` when the two periods' unit vectors are exchangeable across both
+period and location. Each draw shuffles the pooled vectors without replacement across all
+labelled period and unit slots, giving each period the original number of units. Supply a
+numeric uint32 seed or a live one-word uint32 seed view for either seeded model.
+
+The Monte Carlo p-value is `(1 + extremeCount) / (1 + replicates)`. A draw is extreme if its
+computed float32 magnitude is at least the computed magnitude of the observed change.
+Rounding can distinguish mathematically equal changes. An undefined observed change or any
+undefined draw withholds that p-value. Local p-values are per selected value. Apply a
+multiple-testing adjustment when the analysis calls for one.
+
+Use 2–16 groups, up to 65,536 units, 16 scales, and 128 draws. The combined workload must
+fit the shared command budget, and each view and temporary must fit device storage limits.
+The distribution grows as `replicates * valueCount`, which can be large for local scopes.
+Outputs need disjoint logical byte ranges and outputs written together need disjoint aligned
+bindings. The status words can share a buffer in adjacent uint32 slots.
+
+{/* lens:GPUSegregationChange */}
+
+{/* parameters: GPUSegregationChange generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUSegregationChange` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSegregationChange`.
+
+- Packer: `getGPUSegregationParameterValues(settings?, id?)`, writes `GPU_SEGREGATION_PARAMETER_LENGTH` (2) `float32` values.
+  - Input port: `parameters`.
+  - `id` (`unknown`)
+
+Parameter-buffer settings packed by `getGPUSegregationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `selfWeight` (optional) | `number` | Nonnegative weight of a unit in its own environment, defaulting to 1 with zero excluding it. |
+| `atkinsonInequalityAversion` (optional) | `number` | Atkinson inequality-aversion parameter in (0, 1), defaulting to 0.5. |
+
+{/* /parameters */}

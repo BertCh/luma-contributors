@@ -29,21 +29,18 @@ projecting callers' coordinates changes their contract. Tie handling, duplicate 
 minimum-neighbor rules need independent oracle cases before selecting a common default. Existing
 exact-hit, small-lag, duplicate and conditioning specs remain the acceptance tests.
 
-The private-system neighbor limits remain 16 for GPUKriging and 32 for GPULocalKriging. Local kriging's
-64 support points bound the separate quadratic quadrature calculation. Raising the local neighbor
-limit requires a storage-backed or cooperative factorization with bounded query batches, device-size
-prechecks before declarations, and one shader/pipeline across batches. Raising the shared private
-solver capacity alone would increase spilling and cubic invocation work, and is insufficient.
+The private-system neighbor limits are 16 for GPUKriging and 32 for GPULocalKriging.
+GPULocalKriging's `solver: 'tiled'` accepts up to 48 neighbors, with one workgroup per query,
+one reusable pipeline across batches, and device-size prechecks. It shares the private
+solver's symmetric scaling and pivot policy. The 64 support points still bound the separate
+quadratic quadrature calculation.
 
-IN05's degree-above-one local RBF route already exists: degree 2 uses six centered/scaled polynomial
-columns and is the default for the quintic kernel. This does not provide a global dense RBF fit.
-STD-10's shared LU adoption is already present through `equilibrated-solve-wgsl.ts` for local kriging
-and RBF, and directly in the raster kriging kernel. This pass retains their conditioning policies.
+IN05's local RBF degree 2 uses six centered/scaled polynomial columns and is the default for
+the quintic kernel. `GPULocalRBF` now builds a shared grid for usable samples by default above
+4,096 samples when no neighborhoods are supplied. Exact per-query fallback preserves
+`(distance(), source row)` ordering at squared-distance rounding ties or uncertified extents.
+The explicit scan and grid fallback share a 2³² pair ceiling across all query chunks.
+STD-10's private LU factorization remains shared with raster kriging.
 
-Automatic RBF indexing still needs a reusable index of usable samples. Indexing raw positions and
-taking only the nearest `neighborCount` rows changes results: with a nonfinite nearest value, the
-scan skips it and retains a farther usable sample. Per-sample smoothing has the same exclusion rule.
-An index must filter these records on the GPU, preserve `(distance(), source row)` ordering even at
-squared-distance rounding ties, and reuse one resident build across all query chunks. The current
-supplied-neighborhood route remains available; replacing the scan with raw top-k candidates would
-violate the existing numerical contract.
+`GPUGlobalRBF` fits one bounded polynomial-free system for a positive-definite radial kernel
+using published GPU PCG. Indexed joint/global covariance kriging remains open.

@@ -22,6 +22,36 @@ export const RTS_01_03_EMBEDDING_FDR_REJECTIONS: readonly KernelAuditRejection[]
     rejects: /^Error: raster-embedding-similarity queryCount must be an integer in \[1, 64\]$/
   },
   {
+    exportName: 'GPURasterEmbeddingTrajectory',
+    name: 'emb03-years-above-maximum',
+    kind: 'binding',
+    limit: 64,
+    rejects: /^Error: raster-embedding-trajectory yearCount must be an integer in \[1, 64\]$/
+  },
+  {
+    exportName: 'GPURasterEmbeddingTrajectory',
+    name: 'emb03-dimensions-above-maximum',
+    kind: 'binding',
+    limit: 1024,
+    rejects: /^Error: raster-embedding-trajectory dimensions must be an integer in \[1, 1024\]$/
+  },
+  {
+    exportName: 'GPURasterEmbeddingChangeClassifier',
+    name: 'cosine input exceeds packed binding limit',
+    kind: 'binding',
+    limit: 134217728,
+    rejects:
+      /^Error: raster-embedding-change-classifier before byteLength must be at most 134217728$/
+  },
+  {
+    exportName: 'GPURasterEmbeddingChangeClassifier',
+    name: 'learned total scratch exceeds budget',
+    kind: 'binding',
+    limit: 134217728,
+    rejects:
+      /^Error: raster-embedding-change-classifier pixelCount, dimensions, classCount, model\.hiddenWidth and trainingRowCount scratchByteLength must be at most 134217728$/
+  },
+  {
     exportName: 'GPURasterEmbeddingKNearestClassifier',
     name: 'rts03-training-above-maximum',
     kind: 'binding',

@@ -5,6 +5,25 @@
 import {Buffer} from '@luma.gl/core';
 import {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
+  getGPUGeographicallyWeightedRegressionParameterLength,
+  GPU_ORDINARY_LEAST_SQUARES_SUMMARY_LENGTH,
+  GPU_SPATIAL_MAXIMUM_LIKELIHOOD_SUMMARY_LENGTH,
+  GPU_SPATIAL_MAXIMUM_LIKELIHOOD_TABLE_STRIDE,
+  GPULocalRegressionPrediction,
+  GPUSpatialLaggedRegression,
+  GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_PAIR_COUNT,
+  GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_TRAINING_ROW_COUNT,
+  GPUSegregationChange,
+  getGPUSegregationChangeValueCount,
+  GPUSpatialPanelErrorRandomEffectsMaximumLikelihood,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_ENTITY_COUNT,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_ITERATIONS,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_PERIOD_COUNT,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_PREDICTOR_COUNT,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_PARAMETER_LENGTH,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_SUMMARY_LENGTH
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {
   ENSEMBLE_RELIABILITY_PARAMETER_WORD_COUNT,
   getGPUClassBreaksParameterLength,
   getGPUColumnQuantilesParameterLength,
@@ -24,12 +43,25 @@ import {
   GPUGroupStatistics,
   GPUInequality,
   GPUKeyLookup,
+  GPUPermutationImportance,
+  GPUParetoRanking,
+  GPU_PARETO_RANKING_MAXIMUM_OBJECTIVE_COUNT,
+  GPU_PARETO_RANKING_MAXIMUM_ROW_COUNT,
+  GPU_PARETO_RANKING_MAXIMUM_WEIGHT_VECTOR_COUNT,
   GPUPointPatternIndices,
+  GPUProgressiveAggregation,
   GPURipley,
   GPURipleyDistanceFunctions,
   GPURipleyEnvelope,
   GPUScalarScale,
+  GPUSensitivityIndices,
   GPUSpatialCorrelogram,
+  GPUSpatialInteractionGLM,
+  GPU_SPATIAL_INTERACTION_GLM_MAXIMUM_COVARIATE_COUNT,
+  GPU_SPATIAL_INTERACTION_GLM_PARAMETER_COUNT,
+  GPUStreamingWindowAggregation,
+  GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH,
+  GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT,
   GPUTemporalReduction,
   GPUTimeWindowFilter,
   GPUVariogram,
@@ -66,6 +98,7 @@ import {
   GPU_TEMPORAL_REDUCTION_WORD_PARAMETER_LENGTH,
   GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH,
   GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH,
+  createLinearPermutationImportancePredictor,
   getGPUGroupStatisticsMaximumGroupCount,
   getGPUPairStatisticsMaximumRowCount,
   GPU_VARIOGRAM_PARAMETER_LENGTH,
@@ -2295,6 +2328,105 @@ const ENSEMBLE_RELIABILITY_CASES: readonly KernelAuditCase[] = [
 }));
 
 export const DATAFRAME_CASES: KernelAuditCase[] = [
+  ...(['gwr', 'mgwr'] as const).map(
+    (kind): KernelAuditCase => ({
+      exportName: 'GPULocalRegressionPrediction',
+      name: kind === 'gwr' ? 'maximum-adaptive-gwr' : 'maximum-predictor-mgwr',
+      build({graph, view}) {
+        const trainingRows = GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_TRAINING_ROW_COUNT;
+        const queryRows = GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_PAIR_COUNT / trainingRows;
+        const predictorCount = kind === 'gwr' ? 11 : 24;
+        graph.add(
+          new GPULocalRegressionPrediction({
+            positions: view('float32x2', trainingRows),
+            predictors: view('float32', trainingRows * predictorCount),
+            predictorCount,
+            queryPositions: view('float32x2', queryRows),
+            queryPredictors: view('float32', queryRows * predictorCount),
+            gaussianCutoff: 6,
+            model:
+              kind === 'gwr'
+                ? {
+                    kind,
+                    response: view('float32', trainingRows),
+                    mask: view('uint32', trainingRows),
+                    parameters: view(
+                      'float32',
+                      getGPUGeographicallyWeightedRegressionParameterLength(2)
+                    ),
+                    selectedBandwidth: view('float32', 2),
+                    maximumNeighborCount: 128
+                  }
+                : {
+                    kind,
+                    selectedBandwidths: view('float32', predictorCount + 1),
+                    partialResponses: view('float32', trainingRows * (predictorCount + 1)),
+                    codes: view('uint32', trainingRows)
+                  },
+            output: {
+              predictions: view('float32', queryRows),
+              validity: view('uint32', queryRows),
+              status: {approximation: view('uint32', 1), iterationLimitReached: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
+  ...(['slx', 'durbin', 'sdem'] as const).map(
+    (kind): KernelAuditCase => ({
+      exportName: 'GPUSpatialLaggedRegression',
+      name: `maximum-augmented-design-${kind}`,
+      build({graph, view, weights}) {
+        const rowCount = 64;
+        const predictorCount = 8;
+        const designColumnCount = kind === 'durbin' ? 14 : 15;
+        const laggedPredictorColumns = Array.from(
+          {length: designColumnCount - predictorCount},
+          (_, column) => column
+        );
+        graph.add(
+          new GPUSpatialLaggedRegression({
+            weights: weights(rowCount, rowCount - 1),
+            predictors: view('float32', rowCount * predictorCount),
+            response: view('float32', rowCount),
+            predictorCount,
+            laggedPredictorColumns,
+            model:
+              kind === 'slx'
+                ? {
+                    kind,
+                    mask: view('uint32', rowCount),
+                    output: {
+                      coefficients: view('float32', designColumnCount + 1),
+                      standardErrors: view('float32', designColumnCount + 1),
+                      tStatistics: view('float32', designColumnCount + 1),
+                      summary: view('float32', GPU_ORDINARY_LEAST_SQUARES_SUMMARY_LENGTH),
+                      status: {code: view('uint32', 1)}
+                    }
+                  }
+                : {
+                    kind,
+                    maximumPower: 64,
+                    traceMode: 'exact',
+                    output: {
+                      table: view(
+                        'float32',
+                        (designColumnCount + 2) * GPU_SPATIAL_MAXIMUM_LIKELIHOOD_TABLE_STRIDE
+                      ),
+                      summary: view('float32', GPU_SPATIAL_MAXIMUM_LIKELIHOOD_SUMMARY_LENGTH),
+                      status: {code: view('uint32', 1), converged: view('uint32', 1)}
+                    }
+                  },
+            output: {
+              laggedPredictors: view('float32', rowCount * predictorCount),
+              design: view('float32', rowCount * designColumnCount)
+            }
+          })
+        );
+      }
+    })
+  ),
   ...CALENDAR_BUCKETS_CASES,
   ...DATAFRAME_COLUMN_CASES,
   ...CLASS_BREAKS_CASES,
@@ -2302,8 +2434,378 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
   ...SCALAR_SCALE_CASES,
   ...COLUMN_PROFILE_CASES,
   ...COMPOSITE_CASES,
+  {
+    exportName: 'GPUSpatialPanelErrorRandomEffectsMaximumLikelihood',
+    name: 'maximum panel and search with time-clustered covariance and CSR loss words',
+    build: ({graph, view, weights}) => {
+      const entityCount = GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_ENTITY_COUNT;
+      const periodCount = GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_PERIOD_COUNT;
+      const predictorCount = GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_PREDICTOR_COUNT;
+      const rowCount = entityCount * periodCount;
+      const coefficientCount = predictorCount + 1;
+      graph.add(
+        new GPUSpatialPanelErrorRandomEffectsMaximumLikelihood({
+          periodCount,
+          predictorCount,
+          maximumIterations: GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_ITERATIONS,
+          predictors: view('float32', rowCount * predictorCount),
+          response: view('float32', rowCount),
+          weights: {
+            ...weights(entityCount, entityCount - 1),
+            status: {
+              complete: view('uint32', 1),
+              count: view('uint32', 1),
+              requiredCount: view('uint32', 1),
+              overflow: view('uint32', 1),
+              candidateOverflow: view('uint32', 1)
+            }
+          },
+          parameters: view('float32', GPU_PANEL_ERROR_RANDOM_EFFECTS_PARAMETER_LENGTH),
+          output: {
+            coefficients: view('float32', coefficientCount),
+            summary: view('float32', GPU_PANEL_ERROR_RANDOM_EFFECTS_SUMMARY_LENGTH),
+            residuals: view('float32', rowCount),
+            clusteredCovariance: {
+              axis: 'time',
+              matrix: view('float32', coefficientCount ** 2),
+              validity: view('uint32', 1)
+            },
+            status: {
+              code: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationCount: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1),
+              approximation: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUParetoRanking',
+    name: 'maximum rows, objectives and weights with mask and both peeling controls',
+    build: ({graph, view}) => {
+      const rowCount = GPU_PARETO_RANKING_MAXIMUM_ROW_COUNT;
+      const objectiveCount = GPU_PARETO_RANKING_MAXIMUM_OBJECTIVE_COUNT;
+      const weightVectorCount = GPU_PARETO_RANKING_MAXIMUM_WEIGHT_VECTOR_COUNT;
+      graph.add(
+        new GPUParetoRanking({
+          objectives: view('float32', rowCount * objectiveCount),
+          objectiveCount,
+          weightVectorCount,
+          maximumIterations: 2,
+          mask: view('uint32', rowCount),
+          parameters: view('float32', objectiveCount * (weightVectorCount + 1)),
+          output: {
+            rank: view('uint32', rowCount),
+            crowdingDistance: view('float32', rowCount),
+            dominanceCount: view('uint32', rowCount),
+            validity: view('uint32', rowCount),
+            bestRows: view('uint32', weightVectorCount),
+            bestFraction: view('float32', rowCount),
+            status: {
+              iterationCount: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1),
+              unresolvedCount: view('uint32', 1),
+              invalidCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
   ...INEQUALITY_CASES,
+  ...(['paired-support-label-exchange', 'pooled-row-permutation'] as const).map(
+    (model): KernelAuditCase => ({
+      exportName: 'GPUSegregationChange',
+      name: `three groups across two scales with ${model}`,
+      build: ({graph, view}) => {
+        const unitCount = 4;
+        const groupCount = 3;
+        const replicates = 2;
+        const valueCount = getGPUSegregationChangeValueCount('global', unitCount, groupCount, 2);
+        graph.add(
+          new GPUSegregationChange({
+            populations: [
+              view('float32', unitCount * groupCount),
+              view('float32', unitCount * groupCount),
+              view('float32', unitCount * groupCount),
+              view('float32', unitCount * groupCount)
+            ],
+            groupCount,
+            supportId: 'four-audit-units',
+            counterfactualMethod: 'supplied-audit-tables',
+            scales: [
+              null,
+              {
+                offsets: view('uint32', unitCount + 1),
+                neighbors: view('uint32', 5),
+                weights: view('float32', 5),
+                status: {candidateOverflow: view('uint32', 1)}
+              }
+            ],
+            parameters: view('float32', 2),
+            randomization: {model, replicates, seed: view('uint32', 1)},
+            output: {
+              indices: view('float32', 4 * valueCount),
+              validity: view('uint32', 4 * valueCount),
+              decomposition: view('float32x4', valueCount),
+              randomization: {
+                distribution: view('float32', replicates * valueCount),
+                pValue: view('float32', valueCount),
+                validCount: view('uint32', valueCount),
+                extremeCount: view('uint32', valueCount)
+              },
+              status: {complete: view('uint32', 1), approximation: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
+  ...[0, 5].map(
+    (resampleCount): KernelAuditCase => ({
+      exportName: 'GPUSensitivityIndices',
+      name: `multi-tile Sobol with ${resampleCount} bootstrap replicates`,
+      build: ({graph, view}) => {
+        const baseSampleCount = 71;
+        const parameterCount = 2;
+        const columnCount = 2;
+        const resultCount = parameterCount * columnCount;
+        graph.add(
+          new GPUSensitivityIndices({
+            method: 'sobol',
+            baseSampleCount,
+            parameterCount,
+            columnCount,
+            resampleCount,
+            modelOutputs: view('float32', baseSampleCount * (parameterCount + 2) * columnCount),
+            parameters: view('uint32', 2),
+            output: {
+              firstOrder: view('float32', resultCount),
+              totalOrder: view('float32', resultCount),
+              firstOrderConfidence: view('float32', resultCount),
+              totalOrderConfidence: view('float32', resultCount),
+              confidenceValidity: view('uint32', resultCount),
+              validity: view('uint32', resultCount),
+              status: {complete: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
+  {
+    exportName: 'GPUSensitivityIndices',
+    name: 'multi-tile Morris for two parameters and two response columns',
+    build: ({graph, view}) => {
+      const trajectoryCount = 71;
+      const parameterCount = 2;
+      const columnCount = 2;
+      const resultCount = parameterCount * columnCount;
+      graph.add(
+        new GPUSensitivityIndices({
+          method: 'morris',
+          trajectoryCount,
+          parameterCount,
+          columnCount,
+          modelOutputs: view('float32', trajectoryCount * (parameterCount + 1) * columnCount),
+          steps: view('sint32', trajectoryCount * parameterCount),
+          parameters: view('float32', 1),
+          output: {
+            mu: view('float32', resultCount),
+            muStar: view('float32', resultCount),
+            sigma: view('float32', resultCount),
+            validity: view('uint32', resultCount),
+            status: {complete: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
   ...GROUP_STATISTICS_CASES,
+  {
+    exportName: 'GPUStreamingWindowAggregation',
+    name: 'masked batches and persistent state with maximum per-group capacities',
+    build: ({graph, device, view}) => {
+      const groupCount = 256;
+      const batchRowCapacity = 256;
+      const residentRowCapacity = 256;
+      const parameterLength = GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH;
+      const batchLength = groupCount * batchRowCapacity;
+      const residentLength = groupCount * residentRowCapacity;
+      const importState = <Format extends 'uint32' | 'uint32x3'>(
+        name: string,
+        format: Format,
+        length: number
+      ) =>
+        importGraphBuffer(
+          graph,
+          name,
+          device.createBuffer({
+            byteLength: length * (format === 'uint32x3' ? 12 : 4),
+            usage: Buffer.STORAGE
+          }),
+          format,
+          length
+        );
+      graph.add(
+        new GPUStreamingWindowAggregation({
+          groupCount,
+          batchRowCapacity,
+          residentRowCapacity,
+          temporalContext: {
+            encoding: 'int64-words',
+            unit: 'second',
+            epoch: 'unix',
+            axis: {kind: 'irregular'}
+          },
+          timestamps: view('uint32x2', batchLength),
+          values: view('sint32', batchLength),
+          batchRowCounts: view('uint32', groupCount),
+          mask: view('uint32', batchLength),
+          parameters: view('uint32', parameterLength),
+          state: {
+            rows: importState('state-rows', 'uint32x3', residentLength),
+            summary: importState(
+              'state-summary',
+              'uint32',
+              groupCount * GPU_STREAMING_WINDOW_AGGREGATION_SUMMARY_WORD_COUNT
+            ),
+            window: importState('state-window', 'uint32', 5)
+          },
+          output: {
+            count: view('uint32', groupCount),
+            sum: view('uint32x3', groupCount),
+            sumOfSquares: view('uint32x3', groupCount),
+            minimum: view('sint32', groupCount),
+            maximum: view('sint32', groupCount),
+            validity: view('uint32', groupCount),
+            status: {
+              complete: view('uint32', 1),
+              candidateOverflow: view('uint32', 1),
+              validity: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  ...[
+    {
+      name: 'maximum population, group count and histogram cells on the global count route',
+      populationRowCount: 2 ** 24,
+      batchRowCount: 2 ** 24,
+      groupCount: 2 ** 20,
+      binCount: 4
+    },
+    {
+      name: 'maximum bins and histogram cells',
+      populationRowCount: 2 ** 24,
+      batchRowCount: 2 ** 24,
+      groupCount: 2 ** 14,
+      binCount: 256
+    },
+    {
+      name: 'local group and histogram count routes at 256 keys',
+      populationRowCount: 4096,
+      batchRowCount: 4096,
+      groupCount: 16,
+      binCount: 16
+    },
+    {
+      name: 'zero-row publication at maximum histogram cells',
+      populationRowCount: 2 ** 24,
+      batchRowCount: 0,
+      groupCount: 2 ** 14,
+      binCount: 256
+    }
+  ].map<KernelAuditCase>(({name, populationRowCount, batchRowCount, groupCount, binCount}) => ({
+    exportName: 'GPUProgressiveAggregation',
+    name,
+    build: ({graph, view, construct}) => {
+      const histogramCount = groupCount * binCount;
+      const batchKeys = view('uint32', Math.max(1, batchRowCount));
+      const batchValues = view('float32', Math.max(1, batchRowCount));
+      graph.add(
+        construct(GPUProgressiveAggregation, {
+          populationRowCount,
+          rowOrder: 'uniform-random',
+          rowOffset: view('uint32', 1),
+          groupCount,
+          binCount,
+          keys: batchRowCount
+            ? batchKeys
+            : graph.createDataView(batchKeys.buffer, {format: 'uint32', length: 0, byteOffset: 4}),
+          values: batchRowCount
+            ? batchValues
+            : graph.createDataView(batchValues.buffer, {
+                format: 'float32',
+                length: 0,
+                byteOffset: 4
+              }),
+          parameters: view('uint32', binCount + 2),
+          state: {
+            progress: view('uint32', 2),
+            count: view('uint32', groupCount),
+            fixedPointSum: view('uint32', groupCount * 8),
+            histogram: view('uint32', histogramCount)
+          },
+          output: {
+            rowCount: view('uint32', 1),
+            coverage: view('float32', 1),
+            count: view('float32', groupCount),
+            sum: view('float32', groupCount),
+            mean: view('float32', groupCount),
+            validity: view('uint32', groupCount),
+            countErrorBound: view('float32', groupCount),
+            sumErrorBound: view('float32', groupCount),
+            meanErrorBound: view('float32', groupCount),
+            histogram: view('float32', histogramCount),
+            histogramErrorBound: view('float32', histogramCount),
+            status: {
+              complete: view('uint32', 1),
+              approximation: view('uint32', 1),
+              invalidCount: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  })),
+  {
+    exportName: 'GPUPermutationImportance',
+    name: 'blocked radix permutations with a linear predictor and repeated MSE',
+    build: ({graph, view}) => {
+      const rowCount = 263;
+      const featureCount = 2;
+      graph.add(
+        new GPUPermutationImportance({
+          rowCount,
+          featureCount,
+          repeatCount: 2,
+          metric: 'mse',
+          features: view('float32', rowCount * featureCount),
+          targets: view('float32', rowCount),
+          blockIds: view('uint32', rowCount),
+          parameters: view('uint32', 2),
+          predictor: createLinearPermutationImportancePredictor({
+            coefficients: view('float32', featureCount),
+            intercept: view('float32', 1)
+          }),
+          output: {
+            baselineScore: view('float32', 1),
+            mean: view('float32', featureCount),
+            standardDeviation: view('float32', featureCount),
+            validity: view('uint32', featureCount),
+            status: {complete: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
   {
     exportName: 'GPUEnsembleFold',
     name: 'reset, masked fold and finalize with maximum bins, thresholds and percentiles',
@@ -2394,6 +2896,40 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
     }
   },
   ...ENSEMBLE_RELIABILITY_CASES,
+  {
+    exportName: 'GPUSpatialInteractionGLM',
+    name: 'eight covariates with offset and pair state across two Fisher reduction levels',
+    build: ({graph, view}) => {
+      const pairCount = 257;
+      const covariateCount = GPU_SPATIAL_INTERACTION_GLM_MAXIMUM_COVARIATE_COUNT;
+      const coefficientCount = covariateCount + 1;
+      graph.add(
+        new GPUSpatialInteractionGLM({
+          family: 'negative-binomial',
+          flows: view('float32', pairCount),
+          covariateCount,
+          covariates: view('float32', pairCount * covariateCount),
+          offset: view('float32', pairCount),
+          pairState: view('uint32', pairCount),
+          parameters: view('float32', GPU_SPATIAL_INTERACTION_GLM_PARAMETER_COUNT),
+          maximumIterations: 1,
+          output: {
+            predictions: view('float32', pairCount),
+            coefficients: view('float32', coefficientCount),
+            coefficientStandardErrors: view('float32', coefficientCount),
+            validity: view('uint32', 1),
+            status: {
+              validCount: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              iterationCount: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
   ...KEY_JOIN_CASES,
   ...withPairRowCount(VARIOGRAM_CASES, 0),
   ...withPairRowCount(CORRELOGRAM_CASES, 0),

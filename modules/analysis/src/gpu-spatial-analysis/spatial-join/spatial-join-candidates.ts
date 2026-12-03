@@ -22,8 +22,30 @@ import {getCandidateTruncationNodes, SPATIAL_JOIN_WGSL_HELPERS} from './spatial-
 import {NODE_OVERLAPS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {GEODESIC_WGSL} from '../geometry-measures/geodesic-wgsl';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
+import {TRAJECTORY_LOCATION_MEMBERSHIP_WGSL} from '../trajectory-staypoints/trajectory-location-membership';
 
 const OPERATION = 'GPUSpatialJoinCandidates';
+
+const PLANAR_SEARCH_BOX_WGSL = /* wgsl */ `
+${TRAJECTORY_LOCATION_MEMBERSHIP_WGSL}
+fn axisGapWithin(high: f32, low: f32, margin: f32) -> bool {
+  if (high <= low) { return true; }
+  if ((bitcast<u32>(margin) & 0x7fffffffu) == 0u) { return false; }
+  let roundedGap = high - low;
+  if (roundedGap != margin && max(roundedGap, margin) >= 1.175494351e-38) {
+    return roundedGap < margin;
+  }
+  return withinRadius(vec2f(high, 0.0), vec2f(low, 0.0), margin);
+}
+
+fn intersectsPlanarSearchBox(node: u32, boxMinimum: vec2f, boxMaximum: vec2f, margin: f32) -> bool {
+  let component = node * 2u;
+  let nodeLow = vec2f(nodeMinima[nodeMinimaOffset + component], nodeMinima[nodeMinimaOffset + component + 1u]);
+  let nodeHigh = vec2f(nodeMaxima[nodeMaximaOffset + component], nodeMaxima[nodeMaximaOffset + component + 1u]);
+  return all(nodeLow <= nodeHigh) &&
+    axisGapWithin(nodeLow.x, boxMaximum.x, margin) && axisGapWithin(boxMinimum.x, nodeHigh.x, margin) &&
+    axisGapWithin(nodeLow.y, boxMaximum.y, margin) && axisGapWithin(boxMinimum.y, nodeHigh.y, margin);
+}`;
 
 /** BVH facts the candidate probe needs. @internal */
 export type SpatialJoinCandidateTree = {
@@ -130,19 +152,18 @@ const INTERNAL_NODE_COUNT: u32 = ${tree.internalNodeCount}u;
 const RIGHT_COUNT: u32 = ${rightCount}u;
 const CANDIDATE_CAPACITY: u32 = ${candidateCapacity}u;
 ${marginWGSL}
-${NODE_OVERLAPS_WGSL}
 ${
   sphereRadius === undefined
-    ? ''
-    : `${GEODESIC_WGSL}
+    ? PLANAR_SEARCH_BOX_WGSL
+    : `${NODE_OVERLAPS_WGSL}
+${GEODESIC_WGSL}
 ${SCALED_QUOTIENT_WGSL}
 const SPHERE_RADIUS: f32 = ${formatSpatialJoinFloat(sphereRadius)};
 const WRAP_SHIFT: vec2f = vec2f(360.0, 0.0);`
 }`;
   const expansion =
     sphereRadius === undefined
-      ? `let queryMinimum = boxMinimum - vec2f(margin);
-    let queryMaximum = boxMaximum + vec2f(margin);`
+      ? ''
       : `var queryMinimum = boxMinimum;
     var queryMaximum = boxMaximum;
     var wrapDown = false;
@@ -169,7 +190,7 @@ const WRAP_SHIFT: vec2f = vec2f(360.0, 0.0);`
     }`;
   const overlaps =
     sphereRadius === undefined
-      ? 'nodeOverlaps(node, queryMinimum, queryMaximum)'
+      ? 'intersectsPlanarSearchBox(node, boxMinimum, boxMaximum, margin)'
       : `(nodeOverlaps(node, queryMinimum, queryMaximum) ||
         (wrapDown && nodeOverlaps(node, queryMinimum - WRAP_SHIFT, queryMaximum - WRAP_SHIFT)) ||
         (wrapUp && nodeOverlaps(node, queryMinimum + WRAP_SHIFT, queryMaximum + WRAP_SHIFT)))`;

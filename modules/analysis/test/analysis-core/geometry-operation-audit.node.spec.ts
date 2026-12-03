@@ -10,9 +10,9 @@ import {GPUPolygonTriangulation} from '../../src/analysis-core/polygon-triangula
 import {GPUConstrainedDelaunayTriangulationOperation} from '../../src/gpu-spatial-analysis/polygon-triangulation/gpu-constrained-delaunay-triangulation-operation';
 import {CPUConstrainedDelaunayTriangulationOperation} from '../../src/gpu-spatial-analysis/polygon-triangulation/cpu-constrained-delaunay-triangulation-operation';
 import {GPUConstrainedDelaunayTriangulation} from '../../src/gpu-spatial-analysis/polygon-triangulation/gpu-constrained-delaunay-triangulation';
-import {GPUDelaunayTessellationOperation} from '../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation-operation';
-import {CPUDelaunayTessellationOperation} from '../../src/gpu-spatial-analysis/delaunay-tessellation/cpu-delaunay-tessellation-operation';
-import {GPUDelaunayTessellation} from '../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {GPUDelaunayTessellationOperation} from '../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation-operation';
+import {CPUDelaunayTessellationOperation} from '../../src/analysis-core/delaunay-tessellation/cpu-delaunay-tessellation-operation';
+import {GPUDelaunayTessellation} from '../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {GPUMinimumBoundsOperation} from '../../src/gpu-spatial-analysis/minimum-bounds/gpu-minimum-bounds-operation';
 import {CPUMinimumBoundsOperation} from '../../src/gpu-spatial-analysis/minimum-bounds/cpu-minimum-bounds-operation';
 import {GPUMinimumBounds} from '../../src/gpu-spatial-analysis/minimum-bounds/gpu-minimum-bounds';

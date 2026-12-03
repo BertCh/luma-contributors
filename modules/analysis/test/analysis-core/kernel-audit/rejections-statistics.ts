@@ -9,6 +9,37 @@ const CORE_STORAGE_BINDING_BYTE_LIMIT = 134217728;
 
 /** Expected declaration refusals of the statistics cases. */
 export const STATISTICS_REJECTIONS: readonly KernelAuditRejection[] = [
+  {
+    exportName: 'GPUKrigingVarianceReduction',
+    name: 'observation count above the maximum',
+    kind: 'dispatch',
+    limit: 32,
+    rejects:
+      /^Error: kriging-variance-reduction observationPositions\.length must be an integer in \[0, 32\]$/
+  },
+  {
+    exportName: 'GPUKrigingVarianceReduction',
+    name: 'candidate count above the maximum',
+    kind: 'dispatch',
+    limit: 128,
+    rejects:
+      /^Error: kriging-variance-reduction candidatePositions\.length must be an integer in \[1, 128\]$/
+  },
+  {
+    exportName: 'GPUKrigingVarianceReduction',
+    name: 'target count above the maximum',
+    kind: 'dispatch',
+    limit: 256,
+    rejects:
+      /^Error: kriging-variance-reduction targetPositions\.length must be an integer in \[1, 256\]$/
+  },
+  {
+    exportName: 'GPUKrigingVarianceReduction',
+    name: 'pick budget above the maximum',
+    kind: 'dispatch',
+    limit: 32,
+    rejects: /^Error: kriging-variance-reduction maximumIterations must be an integer in \[0, 32\]$/
+  },
   ...[false, true].flatMap(includeGramTraces => [
     {
       exportName: 'GPUSpatialWeightsTraces',

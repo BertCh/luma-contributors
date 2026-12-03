@@ -45,6 +45,10 @@ This synthetic Poisson fit uses adaptive bandwidthMode with six neighbors and a 
 
 Additive multiscale backfitting alternates coefficient updates with explicitly selected bandwidths and bounded convergence checks.
 
+This lens uses fixed distance bandwidths. An MGWR fit that selects bandwidths with AICc can also
+request [bandwidth confidence intervals](./statistical-expansion.md#bandwidth-confidence-intervals),
+one pair of bounds per design column with interval validity alongside the fit and search statuses.
+
 {/* lens:GPUMultiscaleGeographicallyWeightedRegression */}
 
 ::lens{scenario=gpu-spatial-analysis.multiscale-geographically-weighted-regression rung=result caption="Inspect GPU output rows for the explicit synthetic example."}

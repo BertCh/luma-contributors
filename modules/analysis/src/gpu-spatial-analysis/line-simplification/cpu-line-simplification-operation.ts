@@ -12,6 +12,11 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import {
+  resolveGPUTemporalContext,
+  type GPUTemporalContext
+} from '../../analysis-core/contracts/temporal-context';
+import {
+  getTypedArrayName,
   validateCapacity,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -31,6 +36,7 @@ import {
   GPULineSimplificationOperation,
   type LineSimplificationOperationProps
 } from './gpu-line-simplification-operation';
+import {joinTimeWords} from '../../dataframe-analysis/time-window-filter/time-words';
 
 /** Packed line rows; importance is required in selection-only mode. */
 export type CPULineSimplificationInput = {
@@ -38,13 +44,15 @@ export type CPULineSimplificationInput = {
   storage?: 'compact' | 'resident-capacity';
   positions: Float32Array;
   lineOffsets: Uint32Array;
-  timestamps?: Float32Array;
+  /** Float32 times or two uint32 words (low, high) per Int64 time. */
+  timestamps?: Float32Array | Uint32Array;
   parameters?: Float32Array;
   importance?: Float32Array;
 };
 /** Settings for the pure computation; an explicit iteration budget limits unfinished work. */
 export type CPULineSimplificationOptions = {
   spatialContext?: GPUSpatialContext;
+  temporalContext?: GPUTemporalContext;
   method?: 'douglas-peucker' | 'visvalingam';
   metric?: 'segment' | 'time-ratio';
   computeImportance?: boolean;
@@ -122,7 +130,7 @@ function resolveOptions(id: string, options: CPULineSimplificationOptions): numb
 }
 
 function computeDistance(
-  input: CPULineSimplificationInput,
+  input: {positions: Float32Array; timestamps: Float32Array | undefined},
   options: CPULineSimplificationOptions,
   radius: number | undefined,
   row: number,
@@ -190,6 +198,30 @@ function computeDistance(
   );
 }
 
+function getTrackRelativeTimestamps(
+  words: Uint32Array,
+  lineOffsets: Uint32Array,
+  rowCount: number
+): Float32Array {
+  const timestamps = new Float32Array(rowCount);
+  for (let line = 0; line + 1 < lineOffsets.length; line++) {
+    const first = Math.min(lineOffsets[line], rowCount);
+    const end = Math.min(lineOffsets[line + 1], rowCount);
+    if (first === end) continue;
+    const origin = joinTimeWords(words[2 * first], words[2 * first + 1]);
+    for (let row = first; row < end; row++) {
+      const difference = joinTimeWords(words[2 * row], words[2 * row + 1]) - origin;
+      const magnitude = difference < 0n ? -difference : difference;
+      // Subtract with BigInt, then round each word before summing, as in the GPU converter.
+      const high = Math.fround(Number(magnitude >> 32n));
+      const low = Math.fround(Number(magnitude & 0xffffffffn));
+      const ticks = high * 2 ** 32 + low;
+      timestamps[row] = difference < 0n ? -ticks : ticks;
+    }
+  }
+  return timestamps;
+}
+
 /**
  * Computes a complete Douglas-Peucker split tree or sequential Visvalingam-Whyatt effective
  * areas, then selects rows using the packed tolerance. Intermediates stay in float64, including
@@ -202,6 +234,8 @@ function computeDistance(
  *   effective-area floor propagated to surviving neighbors, rather than a parallel approximation.
  * - Distances/areas use float64 (ordinary division and square root), not the GPU's defined f32
  *   floor operations. Near ties and tolerance boundaries can therefore select different rows.
+ *   Word times are rebased per line with exact Int64 subtraction and converted to float32 before
+ *   calculating time ratios, as on the GPU.
  * - At the explicit limit, unresolved Visvalingam rows have infinite importance; unresolved
  *   Douglas-Peucker rows retain the parent split bound. converged is 0.
  *   iterationCount is the logical split-round count for
@@ -220,19 +254,47 @@ export function computeLineSimplificationOnCPU(
   input: CPULineSimplificationInput,
   options: CPULineSimplificationOptions = {}
 ): CPULineSimplificationResult {
-  const radius = resolveOptions('computeLineSimplificationOnCPU', options);
+  const id = 'computeLineSimplificationOnCPU';
+  const radius = resolveOptions(id, options);
   const rowCount = input.positions.length / 2;
   if (!Number.isInteger(rowCount)) throw new Error('positions must contain float32x2 rows');
   if (!input.positions.every(Number.isFinite)) throw new Error('positions must be finite');
-  validateLineOffsets('computeLineSimplificationOnCPU', input, rowCount);
-  if (input.timestamps && input.timestamps.length !== rowCount)
-    throw new Error('timestamps length must equal positions row count');
-  if (
-    options.metric === 'time-ratio' &&
-    options.computeImportance !== false &&
-    (!input.timestamps || !input.timestamps.every(Number.isFinite))
-  )
-    throw new Error('timestamps must contain one finite value per position');
+  validateLineOffsets(id, input, rowCount);
+  const {timestamps} = input;
+  const timestampArrayName = getTypedArrayName(timestamps);
+  const wordTimes = timestampArrayName === 'Uint32Array';
+  if (timestamps !== undefined) {
+    validateRequirement(
+      id,
+      wordTimes || timestampArrayName === 'Float32Array',
+      'timestamps must be a Float32Array or Uint32Array'
+    );
+    validateRequirement(
+      id,
+      timestamps.length === rowCount * (wordTimes ? 2 : 1),
+      wordTimes
+        ? `timestamps length must be ${2 * rowCount} words, two per position`
+        : 'timestamps length must equal positions row count'
+    );
+  }
+  let relativeTimestamps: Float32Array | undefined;
+  if (options.metric === 'time-ratio' && options.computeImportance !== false) {
+    validateRequirement(
+      id,
+      timestamps !== undefined && (wordTimes || timestamps.every(Number.isFinite)),
+      'timestamps must contain one finite value per position'
+    );
+    if (options.temporalContext) {
+      resolveGPUTemporalContext(`${id} temporalContext`, options.temporalContext, {
+        encodings: [wordTimes ? 'int64-words' : 'float32-relative'],
+        axisKinds: ['irregular']
+      });
+    }
+    relativeTimestamps = wordTimes
+      ? getTrackRelativeTimestamps(timestamps as Uint32Array, input.lineOffsets, rowCount)
+      : (timestamps as Float32Array);
+  }
+  const distanceInput = {positions: input.positions, timestamps: relativeTimestamps};
   if (
     options.computeImportance === false &&
     (!input.importance || input.importance.length !== rowCount)
@@ -316,7 +378,7 @@ export function computeLineSimplificationOnCPU(
           let bestRow = -1;
           for (let row = interval.first + 1; row < interval.last; row++) {
             const distance = computeDistance(
-              input,
+              distanceInput,
               options,
               radius,
               row,
@@ -423,6 +485,17 @@ export class CPULineSimplificationOperation extends GPUCPUOperation {
         props.timestamps !== undefined,
       'metric time-ratio requires timestamps'
     );
+    const temporalContext =
+      props.metric === 'time-ratio' && props.computeImportance !== false
+        ? props.temporalContext
+        : undefined;
+    if (temporalContext) {
+      resolveGPUTemporalContext(`${id} temporalContext`, temporalContext, {
+        axisKinds: ['irregular'],
+        encodings: ['float32-relative', 'int64-words']
+      });
+    }
+    const computationOptions = {...props, temporalContext: undefined};
     validateRequirement(
       id,
       props.output?.ids !== undefined ||
@@ -450,6 +523,22 @@ export class CPULineSimplificationOperation extends GPUCPUOperation {
       execute({inputs}) {
         const positions = getCPUOperationFloat32Rows(id, inputs, 'positions', 'float32x2');
         const lineOffsets = getCPUOperationUint32Rows(id, inputs, 'lineOffsets');
+        const timeInput = inputs['timestamps'];
+        const wordTimes = typeof timeInput === 'object' && timeInput.format === 'uint32x2';
+        const timestamps =
+          props.timestamps === undefined
+            ? undefined
+            : wordTimes
+              ? getCPUOperationUint32Rows(id, inputs, 'timestamps', 'uint32x2')
+              : getCPUOperationFloat32Rows(id, inputs, 'timestamps');
+        if (temporalContext) {
+          const encoding = wordTimes ? 'int64-words' : 'float32-relative';
+          validateRequirement(
+            id,
+            temporalContext.encoding === encoding,
+            `temporalContext.encoding must be ${encoding}; received ${temporalContext.encoding}`
+          );
+        }
         if (positions.length !== props.rowCount * 2)
           throw new Error(`${id} positions length must equal rowCount`);
         if (lineOffsets.length !== props.lineCount + 1)
@@ -459,10 +548,7 @@ export class CPULineSimplificationOperation extends GPUCPUOperation {
             positions,
             lineOffsets,
             storage,
-            timestamps:
-              props.timestamps !== undefined
-                ? getCPUOperationFloat32Rows(id, inputs, 'timestamps')
-                : undefined,
+            timestamps,
             parameters:
               props.parameters !== undefined
                 ? getCPUOperationFloat32Rows(id, inputs, 'parameters')
@@ -472,7 +558,7 @@ export class CPULineSimplificationOperation extends GPUCPUOperation {
                 ? getCPUOperationFloat32Rows(id, inputs, 'importance')
                 : undefined
           },
-          props
+          computationOptions
         );
         return Object.fromEntries(
           Object.entries(operation.outputs).map(([port, output]) => [

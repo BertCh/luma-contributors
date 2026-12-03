@@ -44,7 +44,7 @@ import {
   type GPUSnapRoundedSegmentPort
 } from '../geometry-topology/gpu-snap-rounded-noding';
 
-import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
+import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 import {GPUSegmentRingAssembly} from '../../analysis-core/ring-assembly/index';
 import {
   resolveGPUSpatialContext,

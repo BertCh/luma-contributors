@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {
+  validateCapacity,
+  validateRequirement,
+  validateViewLength
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+
 /** A planar track on the CPU, in binary64. */
 export type BrownianBridgeTrack = {
   /** Fix x coordinates. */
@@ -42,8 +48,36 @@ export type WindowedBrownianMotionVarianceEstimate = {
   segmentStatus: BrownianMotionVarianceEstimate['status'][];
 };
 
+/** Settings for the sliding-window BIC fit. */
+export type DynamicBrownianMotionVarianceOptions = BrownianMotionVarianceOptions & {
+  /** Odd number of fixes per full window, in [7, 127]. Defaults to 31. */
+  windowSize?: number;
+  /**
+   * Odd minimum fix count on either side of a split, counting the shared breakpoint on both sides.
+   * In [3, floor((windowSize - 1) / 2)]. Defaults to the largest admissible odd margin up to 11.
+   */
+  margin?: number;
+};
+
+/** Brownian motion variance after sliding-window change-point selection. */
+export type DynamicBrownianMotionVarianceEstimate = {
+  /** One variance per segment, in length squared per time unit. NaN where validity is zero. */
+  motionVariances: Float64Array;
+  /** One flag per segment. One requires full available window coverage and all fits usable. */
+  validity: Uint32Array;
+  /** One zero-based fix row per full window, or 0xffffffff when no split was selected. */
+  windowChangePointRows: Uint32Array;
+  status: {
+    /** Number of full windows without a determinate BIC decision. */
+    invalidCount: number;
+  };
+};
+
 const GRID_POINT_COUNT = 160;
 const REFINEMENT_COUNT = 80;
+// The CPU fit considers O(windowSize) candidate splits, each with a likelihood over the window.
+const MAXIMUM_DYNAMIC_WINDOW_SIZE = 127;
+const MISSING_CHANGE_POINT_ROW = 0xffffffff;
 
 function getError(locationError: number | ArrayLike<number> | undefined, index: number): number {
   if (locationError === undefined) {
@@ -53,7 +87,7 @@ function getError(locationError: number | ArrayLike<number> | undefined, index: 
 }
 
 /**
- * Log-likelihood terms of a leave-one-out Brownian bridge variance estimator in the manner of
+ * Log-likelihood terms of the historical leave-one-out estimator in the manner of
  * Horne, Garton, Krone and Lewis (Ecology 88, 2007): every second fix `i` (1, 3, 5, ...) is
  * predicted from the fixes `i - 1` and `i + 1`. With `T = t[i+1] - t[i-1]` and
  * `alpha = (t[i] - t[i-1]) / T` the prediction is the point at fraction `alpha` of the chord, and
@@ -62,8 +96,8 @@ function getError(locationError: number | ArrayLike<number> | undefined, index: 
  *
  * The last term, `delta[i]^2`, is the location error of the predicted fix itself: the residual is
  * between two observed positions, and the observed fix `i` carries its own error. The bridge
- * variance as usually written for Horne et al. and the R packages `BBMM` and `move` (not run or
- * read here) stops at the first three terms, which describe the true position. With a location
+ * variance in Horne et al. and Kranstauber et al. stops at the first three terms, which
+ * describe the true position. The dynamic fit selects this endpoint-error likelihood. With a location
  * error above 0 this estimator therefore returns a smaller motion variance than those packages
  * would for the same input; with a location error of 0 the two forms are the same.
  */
@@ -71,7 +105,8 @@ function getVarianceTerms(
   track: BrownianBridgeTrack,
   locationError: number | ArrayLike<number> | undefined,
   first: number,
-  last: number
+  last: number,
+  includePredictedFixError = true
 ) {
   const terms: {weight: number; errorVariance: number; squaredResidual: number}[] = [];
   for (let index = first + 1; index + 1 <= last; index += 2) {
@@ -81,11 +116,13 @@ function getVarianceTerms(
     const expectedY = track.y[index - 1] + alpha * (track.y[index + 1] - track.y[index - 1]);
     const errorBefore = getError(locationError, index - 1);
     const errorAfter = getError(locationError, index + 1);
-    const errorHere = getError(locationError, index);
+    const endpointErrorVariance =
+      (1 - alpha) ** 2 * errorBefore ** 2 + alpha ** 2 * errorAfter ** 2;
     terms.push({
       weight: span * alpha * (1 - alpha),
-      errorVariance:
-        (1 - alpha) ** 2 * errorBefore ** 2 + alpha ** 2 * errorAfter ** 2 + errorHere ** 2,
+      errorVariance: includePredictedFixError
+        ? endpointErrorVariance + getError(locationError, index) ** 2
+        : endpointErrorVariance,
       squaredResidual: (track.x[index] - expectedX) ** 2 + (track.y[index] - expectedY) ** 2
     });
   }
@@ -269,9 +306,8 @@ function maximizeLikelihood(
  * location error of 20 on every fix this form returned 15.6 and the three-term form 28.5 (review
  * of 2026-11-10, a binary64 script).
  *
- * This is a CPU, binary64 helper: the optimizer is a log-spaced scan followed by golden-section
- * refinement. The R packages `move` and `BBMM` (licences not verified) were not consulted or run,
- * so no parity with their estimates or optimizers is claimed.
+ * This is a CPU, binary64 helper. The optimizer uses a log-spaced scan followed by golden-section
+ * refinement.
  *
  * @returns The variance, or NaN when there are fewer than three fixes, unusable terms (including
  * non-finite coordinates, times or location errors), or no finite likelihood candidate.
@@ -304,9 +340,7 @@ export function estimateBrownianMotionVarianceWithStatus(
  * window of `windowSize` fixes centred on it. Windows are shifted to stay inside the track, and a
  * track shorter than the window uses the whole track.
  *
- * The behavioural change point analysis of the dynamic Brownian bridge (a BIC comparison of split
- * windows) is not implemented, so the variance changes smoothly with the window instead of
- * jumping at detected behavioural changes.
+ * Use {@link estimateDynamicBrownianMotionVariance} to compare split windows with BIC.
  *
  * @returns One value per segment (`times.length - 1`), NaN where a window has fewer than three fixes.
  */
@@ -349,4 +383,138 @@ function computeWindowedMotionVariances(
     segmentStatus?.push(estimate.status);
   }
   return variances;
+}
+
+/**
+ * Fits a single variance or a pair of variances per full sliding window, following the break
+ * search of Kranstauber et al. (2012), DOI 10.1111/j.1365-2656.2012.01955.x. Each candidate
+ * partitions the same independent leave-one-out residuals at a shared endpoint. The split wins
+ * only when twice its log-likelihood gain exceeds log(window fix count), the BIC penalty for one
+ * extra variance used by `move`. Equal scores keep the earlier split. The location-error
+ * contribution to each likelihood is from the bridge endpoints (equations 1–2).
+ *
+ * Only segments between a window's two margin boundaries get its estimate. Their arithmetic
+ * mean is published when the segment has the maximum coverage possible on the track, and every
+ * covering window has a usable fit. Tracks shorter than the window have no estimates. A window
+ * loses its coverage and increments `status.invalidCount` if a pooled or admissible split fit
+ * has an unbounded likelihood or a nonfinite fit or score. Where the optimizer forms its
+ * initial estimate, the sum of squared residuals divided individually by twice their bridge
+ * weights must be at most `Number.MAX_VALUE`, even when the mean would fit in binary64.
+ */
+export function estimateDynamicBrownianMotionVariance(
+  track: BrownianBridgeTrack,
+  options: DynamicBrownianMotionVarianceOptions = {}
+): DynamicBrownianMotionVarianceEstimate {
+  const id = 'dynamic-brownian-motion-variance';
+  const windowSize = options.windowSize ?? 31;
+  validateCapacity(id, 'windowSize', windowSize, 7, MAXIMUM_DYNAMIC_WINDOW_SIZE);
+  validateRequirement(id, windowSize % 2 === 1, 'windowSize must be odd');
+  const maximumMargin = (windowSize - 1) / 2;
+  const defaultMarginLimit = Math.min(11, maximumMargin);
+  const margin = options.margin ?? defaultMarginLimit - ((defaultMarginLimit + 1) % 2);
+  validateCapacity(id, 'margin', margin, 3, maximumMargin);
+  validateRequirement(id, margin % 2 === 1, 'margin must be odd');
+  const {locationError} = options;
+  const fixCount = track.times.length;
+  validateViewLength(id, 'track.x', track.x, fixCount);
+  validateViewLength(id, 'track.y', track.y, fixCount);
+  if (locationError !== undefined && typeof locationError !== 'number') {
+    validateViewLength(id, 'locationError', locationError, fixCount);
+  }
+
+  const segmentCount = Math.max(0, fixCount - 1);
+  const motionVariances = new Float64Array(segmentCount);
+  const validity = new Uint32Array(segmentCount);
+  const coverage = new Uint32Array(segmentCount);
+  const windowCount = Math.max(0, fixCount - windowSize + 1);
+  const windowChangePointRows = new Uint32Array(windowCount).fill(MISSING_CHANGE_POINT_ROW);
+  const maximumCoverage = Math.min(windowCount, windowSize - 2 * margin + 1);
+  let invalidCount = 0;
+
+  for (let first = 0; first < windowCount; first++) {
+    const last = first + windowSize - 1;
+    const fit = fitDynamicVarianceWindow(track, locationError, first, last, margin);
+    if (!fit) {
+      invalidCount++;
+      continue;
+    }
+    const {changePoint, beforeVariance, afterVariance} = fit;
+    windowChangePointRows[first] = changePoint;
+    for (let segment = first + margin - 1; segment <= last - margin; segment++) {
+      const estimate = segment < changePoint ? beforeVariance : afterVariance;
+      coverage[segment]++;
+      // Compute the mean directly so a sum of finite variances cannot overflow.
+      motionVariances[segment] += (estimate - motionVariances[segment]) / coverage[segment];
+    }
+  }
+  for (let segment = 0; segment < segmentCount; segment++) {
+    if (maximumCoverage > 0 && coverage[segment] === maximumCoverage) validity[segment] = 1;
+    else motionVariances[segment] = NaN;
+  }
+  return {motionVariances, validity, windowChangePointRows, status: {invalidCount}};
+}
+
+function fitDynamicVarianceWindow(
+  track: BrownianBridgeTrack,
+  locationError: BrownianMotionVarianceOptions['locationError'],
+  first: number,
+  last: number,
+  margin: number
+) {
+  // Check every fix and edge: the likelihood uses adjacent triples, and their total time spans
+  // may still be positive even when one adjacent step is not strictly increasing.
+  for (let row = first; row <= last; row++) {
+    const time = track.times[row];
+    const error = getError(locationError, row);
+    if (
+      !Number.isFinite(track.x[row]) ||
+      !Number.isFinite(track.y[row]) ||
+      !Number.isFinite(time) ||
+      (row > first && !(time > track.times[row - 1])) ||
+      !Number.isFinite(error) ||
+      error < 0
+    ) {
+      return undefined;
+    }
+  }
+  const terms = getVarianceTerms(track, locationError, first, last, false);
+  const pooledVariance = maximizeLikelihood(terms).motionVariance;
+  if (
+    !Number.isFinite(pooledVariance) ||
+    (pooledVariance === 0 && terms.some(term => term.errorVariance === 0))
+  ) {
+    return undefined;
+  }
+  const fit = {
+    changePoint: MISSING_CHANGE_POINT_ROW,
+    beforeVariance: pooledVariance,
+    afterVariance: pooledVariance
+  };
+  let bestGain = Math.log(last - first + 1) / 2;
+  // Zero-based even offsets are bridge endpoints, so both sides use the pooled residual parity.
+  for (let offset = margin - 1; offset <= last - first - margin + 1; offset += 2) {
+    const before = terms.slice(0, offset / 2);
+    const after = terms.slice(offset / 2);
+    const beforeVariance = maximizeLikelihood(before).motionVariance;
+    const afterVariance = maximizeLikelihood(after).motionVariance;
+    if (
+      !Number.isFinite(beforeVariance) ||
+      !Number.isFinite(afterVariance) ||
+      (beforeVariance === 0 && before.some(term => term.errorVariance === 0)) ||
+      (afterVariance === 0 && after.some(term => term.errorVariance === 0))
+    ) {
+      return undefined;
+    }
+    const gain =
+      getLogLikelihoodDifference(before, pooledVariance, beforeVariance) +
+      getLogLikelihoodDifference(after, pooledVariance, afterVariance);
+    if (!Number.isFinite(gain)) return undefined;
+    if (gain > bestGain) {
+      bestGain = gain;
+      fit.changePoint = first + offset;
+      fit.beforeVariance = beforeVariance;
+      fit.afterVariance = afterVariance;
+    }
+  }
+  return fit;
 }

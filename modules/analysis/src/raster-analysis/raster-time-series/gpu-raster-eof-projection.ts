@@ -24,6 +24,7 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {FIXED_POINT_WGSL} from '../../analysis-core/kernels/fixed-point-accumulator';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getRasterTemporalCenteringBody,
   RASTER_TEMPORAL_CENTERING_WGSL
@@ -31,8 +32,16 @@ import {
 import {RASTER_FINITE_WGSL, rasterBinding} from '../remote-sensing/raster-kernel-utils';
 import {
   GPU_RASTER_SNAPSHOT_COVARIANCE_PARAMETER_LENGTH,
+  MAXIMUM_RASTER_SNAPSHOT_COVARIANCE_VALUE_MAGNITUDE,
   MAXIMUM_SNAPSHOT_COVARIANCE_SLICE_COUNT
 } from './gpu-raster-snapshot-covariance';
+import {createGPURasterDateWeightNode} from './raster-date-weights';
+import {
+  captureGPURasterIrregularDateAxis,
+  resolveGPURasterIrregularDateAxis,
+  validateGPURasterDateAxisGraph,
+  type GPURasterIrregularDateAxis
+} from './raster-irregular-date-axis';
 
 /** Modes per cell of the output EOF maps. */
 export const MAXIMUM_EOF_PROJECTION_MODE_COUNT = 32;
@@ -45,6 +54,8 @@ export type GPURasterEOFProjectionProps<
   cellCount: number;
   sliceCount: number;
   modeCount: number;
+  /** Supply the same acquisition dates as in the covariance used to derive temporalModes. */
+  dateAxis?: GPURasterIrregularDateAxis;
   /** The same field given to `GPURasterSnapshotCovariance`, cell-major. */
   values: Rows;
   mask?: RasterTimeSeriesField<'uint32', Rows>;
@@ -75,6 +86,8 @@ export type GPURasterEOFProjectionProps<
  * `u[cell, mode] = sqrt(weight) * sum_t((x[cell, t] - mean[cell]) * v[t, mode]) / s[mode]`. Its
  * inputs come from `getGPURasterSnapshotEOFDecomposition`, the CPU eigen step after readback.
  * Temporal centering shares covariance's exact-subtraction anchor choice and local 96-bit sum.
+ * With `dateAxis`, both the weighted mean and the square-root weighting of temporal columns
+ * match the covariance. Use the same date values and order when uploading the modes.
  * A spatial EOF has the sign of its temporal mode, so the sign convention is fixed on the CPU.
  *
  * The GPU projection accepts at most 256 slices and 32 modes per cell, with modeCount <= sliceCount.
@@ -82,8 +95,8 @@ export type GPURasterEOFProjectionProps<
  * Cell-major fields accept packed views or matching vector chunks of complete cell records.
  * Shared date, model and parameter tables remain packed.
  *
- * Per-frame: `parameters`, `temporalModes`, `singularValues` (buffers the caller updates).
- * Compile-time: `cellCount`, `sliceCount`, `modeCount`, `componentSpace`, optional views.
+ * Per-frame: view contents. Compile-time: `cellCount`, `sliceCount`, `modeCount`,
+ * `componentSpace`, date context and optional views.
  */
 export class GPURasterEOFProjection<
   Rows extends GraphDataView<'float32'> | GraphVectorView<'float32'> = GraphDataView<'float32'>
@@ -95,8 +108,33 @@ export class GPURasterEOFProjection<
   readonly componentSpace: 'weighted' | 'value';
 
   constructor(readonly props: GPURasterEOFProjectionProps<Rows>) {
-    const id = props.id ?? 'raster-eof-projection';
+    const captured = captureConstructionFields(props, [
+      'id',
+      'cellCount',
+      'sliceCount',
+      'modeCount',
+      'dateAxis',
+      'values',
+      'mask',
+      'weights',
+      'parameters',
+      'temporalModes',
+      'singularValues',
+      'componentSpace',
+      'output'
+    ]);
+    const id = captured.id ?? 'raster-eof-projection';
     this.id = id;
+    const dateAxis =
+      captured.dateAxis === undefined
+        ? undefined
+        : captureGPURasterIrregularDateAxis(id, captured.dateAxis);
+    props = Object.freeze({
+      ...captured,
+      dateAxis,
+      output: captured.output && captureConstructionFields(captured.output, ['eofs', 'status'])
+    });
+    this.props = props;
     validateGraphPorts(id, props, {
       values: {required: true, viewType: 'either', formats: ['float32']},
       mask: {required: false, viewType: 'either', formats: ['uint32']},
@@ -107,13 +145,11 @@ export class GPURasterEOFProjection<
       'output.eofs': {required: true, viewType: 'either', formats: ['float32']},
       'output.status': {required: true, viewType: 'either', formats: ['uint32']}
     });
-    // Capture constructor options/maps while preserving graph resource identities.
-    props = {...props, output: {...props.output}};
-    this.props = props;
     this.componentSpace = props.componentSpace ?? 'weighted';
     const {cellCount, sliceCount, modeCount} = props;
     validateCapacity(id, 'cellCount', cellCount);
     validateCapacity(id, 'sliceCount', sliceCount, 2, MAXIMUM_SNAPSHOT_COVARIANCE_SLICE_COUNT);
+    if (dateAxis) resolveGPURasterIrregularDateAxis(id, dateAxis, sliceCount);
     validateCapacity(id, 'modeCount', modeCount, 1, MAXIMUM_EOF_PROJECTION_MODE_COUNT);
     validateRequirement(id, modeCount <= sliceCount, 'modeCount must be at most sliceCount');
     validateRequirement(
@@ -165,20 +201,38 @@ export class GPURasterEOFProjection<
       'output.eofs': props.modeCount,
       'output.status': 1
     });
-    this.estimatedCommandNodeCount = this.chunkProps.length * 1;
+    this.estimatedCommandNodeCount = this.chunkProps.length + Number(Boolean(dateAxis));
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
-    validateRasterTimeSeriesViews(id, this.getInputs(), this.getOutputs());
+    const outputs = this.getOutputs();
+    if (dateAxis) {
+      const dateInputs = [dateAxis.acquisitionTimes, props.temporalModes];
+      const projectionInputs = this.getProjectionInputs();
+      validateRasterTimeSeriesViews(id, [...projectionInputs, ...dateInputs], outputs, [
+        {inputs: dateInputs, outputs: []},
+        {inputs: projectionInputs, outputs}
+      ]);
+    } else {
+      validateRasterTimeSeriesViews(id, this.getInputs(), outputs);
+    }
   }
 
-  private getInputs(): RasterTimeSeriesScalarView[] {
-    const {values, mask, weights, parameters, temporalModes, singularValues} = this.props;
+  private getProjectionInputs(): RasterTimeSeriesScalarView[] {
+    const {values, mask, weights, parameters, singularValues} = this.props;
     return [
       values,
       parameters,
-      temporalModes,
       singularValues,
       ...(mask ? [mask] : []),
       ...(weights ? [weights] : [])
+    ];
+  }
+
+  private getInputs(): RasterTimeSeriesScalarView[] {
+    const {temporalModes, dateAxis} = this.props;
+    return [
+      ...this.getProjectionInputs(),
+      temporalModes,
+      ...(dateAxis ? [dateAxis.acquisitionTimes] : [])
     ];
   }
 
@@ -190,23 +244,44 @@ export class GPURasterEOFProjection<
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     validateRasterTimeSeriesBindings(graph, this.id, [...this.getInputs(), ...this.getOutputs()]);
-    return this.chunkProps.flatMap((props, chunkIndex) =>
-      this.getChunkCommandNodes(graph, {
-        ...props,
-        id: `${this.id}-chunk-${chunkIndex}`
-      } as unknown as GPURasterEOFProjectionProps)
+    const {dateAxis, sliceCount, modeCount, temporalModes} = this.props;
+    if (dateAxis) validateGPURasterDateAxisGraph(this.id, graph, dateAxis);
+    const dates = dateAxis
+      ? createGPURasterDateWeightNode(
+          graph,
+          this.id,
+          'GPURasterEOFProjection',
+          sliceCount,
+          dateAxis,
+          {
+            values: temporalModes,
+            count: modeCount
+          }
+        )
+      : undefined;
+    const chunkNodes = this.chunkProps.flatMap((props, chunkIndex) =>
+      this.getChunkCommandNodes(
+        graph,
+        {...props, id: `${this.id}-chunk-${chunkIndex}`} as unknown as GPURasterEOFProjectionProps,
+        dates?.temporalWeights
+      )
     );
+    return dates ? [dates.node, ...chunkNodes] : chunkNodes;
   }
 
   private getChunkCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>,
-    props: GPURasterEOFProjectionProps
+    props: GPURasterEOFProjectionProps,
+    temporalWeights?: GraphDataView<'float32'>
   ): readonly GPUCommandNode<Parameters>[] {
     const {componentSpace} = this;
     const id = props.id!;
     const {sliceCount: slices, modeCount: modes, values, mask, weights, parameters, output} = props;
     const scaleExpression =
       componentSpace === 'weighted' && weights ? 'sqrt(weights[weightsOffset + index])' : '1.0';
+    const modeValue = temporalWeights
+      ? `temporalWeights[temporalWeightsOffset + ${slices}u + mode * ${slices}u + slice]`
+      : `temporalModes[temporalModesOffset + mode * ${slices}u + slice]`;
     return [
       createRasterTimeSeriesKernelNode<Parameters>(graph, {
         id,
@@ -216,7 +291,9 @@ export class GPURasterEOFProjection<
         bindings: [
           rasterBinding('values', values),
           rasterBinding('parameters', parameters),
-          rasterBinding('temporalModes', props.temporalModes),
+          temporalWeights
+            ? rasterBinding('temporalWeights', temporalWeights)
+            : rasterBinding('temporalModes', props.temporalModes),
           rasterBinding('singularValues', props.singularValues),
           ...(mask ? [rasterBinding('mask', mask)] : []),
           ...(weights ? [rasterBinding('weights', weights)] : []),
@@ -228,14 +305,15 @@ ${FIXED_POINT_WGSL}
 ${RASTER_TEMPORAL_CENTERING_WGSL}`,
         body: `let limit = parameters[parametersOffset + 1u];
 let weight = ${weights ? 'weights[weightsOffset + index]' : '1.0'};
-var kept = weight > 0.0 && weight <= 1.0;
-${getRasterTemporalCenteringBody(slices, 'index', Boolean(mask))}
+var kept = finite(limit) && limit >= 0.0 && limit <= ${MAXIMUM_RASTER_SNAPSHOT_COVARIANCE_VALUE_MAGNITUDE}.0 &&
+  weight > 0.0 && weight <= 1.0;
+${getRasterTemporalCenteringBody(slices, 'index', Boolean(mask), Boolean(temporalWeights))}
 for (var mode = 0u; mode < ${modes}u; mode++) {
   let singular = singularValues[singularValuesOffset + mode];
   var projected = missing();
   if (kept && singular > 0.0) {
     var sum = 0.0;
-    for (var slice = 0u; slice < ${slices}u; slice++) { sum += getRasterTemporalCenteredValue(values[valuesOffset + index * ${slices}u + slice], anchor, meanOffset, meanUnitExponent) * temporalModes[temporalModesOffset + mode * ${slices}u + slice]; }
+    for (var slice = 0u; slice < ${slices}u; slice++) { sum += getRasterTemporalCenteredValue(values[valuesOffset + index * ${slices}u + slice], anchor, meanOffset, meanUnitExponent) * ${modeValue}; }
     projected = (${scaleExpression}) * sum / singular;
   }
   eofs[eofsOffset + index * ${modes}u + mode] = projected;

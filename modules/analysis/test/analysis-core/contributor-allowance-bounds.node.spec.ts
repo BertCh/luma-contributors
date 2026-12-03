@@ -13,7 +13,7 @@ import {
   getDelaunayParallelStepCount,
   getDelaunayStepCount,
   getDelaunayScratchTriangleCapacity
-} from '../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+} from '../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 
 type Allowance = {description: string; reason: string};
 const baseline = JSON.parse(readFileSync('scripts/contributor-contract-baseline.json', 'utf8'))[
@@ -36,27 +36,22 @@ it('invalidates the actual allowances on host-cap changes, including powers and 
     (_match, path: string) => `from '${pathToFileURL(resolve('scripts', path)).href}'`
   );
   const checks: (string | number | boolean)[][] = [
-    ...[
-      'temporal-reduction/temporal-reduction-sorted-range.ts',
-      'time-window-filter/time-window-sorted-nodes.ts'
-    ].flatMap(file => [
-      [
-        'dataframe-analysis/' + file,
-        'kernel',
-        'SORTED_TIME_RANGE_MAXIMUM_SEARCH_STEPS',
-        'dataframe-analysis/temporal-reduction/sorted-range-bounds.ts',
-        32,
-        31
-      ],
-      [
-        'dataframe-analysis/' + file,
-        'kernel',
-        'SORTED_TIME_RANGE_MAXIMUM_ROW_COUNT',
-        'dataframe-analysis/temporal-reduction/sorted-range-bounds.ts',
-        '0xffffffff',
-        '0x7fffffff'
-      ]
-    ]),
+    [
+      'dataframe-analysis/temporal-reduction/temporal-reduction-sorted-range.ts',
+      'kernel',
+      'SORTED_TIME_RANGE_MAXIMUM_SEARCH_STEPS',
+      'dataframe-analysis/temporal-reduction/sorted-range-bounds.ts',
+      32,
+      31
+    ],
+    [
+      'dataframe-analysis/temporal-reduction/temporal-reduction-sorted-range.ts',
+      'kernel',
+      'SORTED_TIME_RANGE_MAXIMUM_ROW_COUNT',
+      'dataframe-analysis/temporal-reduction/sorted-range-bounds.ts',
+      '0xffffffff',
+      '0x7fffffff'
+    ],
     ...['gpu-jacquez-test.ts', 'gpu-knox-test.ts', 'space-time-stopping.ts'].map(file => [
       'gpu-spatial-analysis/space-time-tests/' + file,
       file === 'space-time-stopping.ts' ? 'batch-' : 'summary',
@@ -68,36 +63,33 @@ it('invalidates the actual allowances on host-cap changes, including powers and 
     [
       'dataframe-analysis/column-classification/exact-natural-breaks-nodes.ts',
       'backtrack',
-      'MAXIMUM_CLASS_COUNT',
-      'dataframe-analysis/column-classification/gpu-class-breaks.ts',
+      'CLASS_BREAKS_MAXIMUM_CLASS_COUNT',
+      'dataframe-analysis/column-classification/natural-breaks-limits.ts',
       64,
       65
     ],
     [
       'dataframe-analysis/column-classification/monotone-natural-breaks-nodes.ts',
       'backtrack',
-      'MAXIMUM_CLASS_COUNT',
-      'dataframe-analysis/column-classification/gpu-class-breaks.ts',
+      'CLASS_BREAKS_MAXIMUM_CLASS_COUNT',
+      'dataframe-analysis/column-classification/natural-breaks-limits.ts',
       64,
       65
     ],
-    ...[
-      'prefix',
-      'backtrack',
-      'kernel ["\\u0000"]',
-      'bulk-switch',
-      'bulk-backtrack',
-      'bulk-assemble',
-      'advance',
-      'finalize'
-    ].map(label => [
-      'dataframe-analysis/column-classification/natural-breaks-nodes.ts',
-      label,
-      label === 'prefix' ? 'MAXIMUM_NATURAL_BREAKS_BIN_COUNT' : 'MAXIMUM_CLASS_COUNT',
-      'dataframe-analysis/column-classification/gpu-class-breaks.ts',
-      label === 'prefix' ? 2048 : 64,
-      label === 'prefix' ? 2049 : 65
-    ]),
+    ...['prefix', 'kernel ["\\u0000"]', 'bulk-switch', 'bulk-assemble', 'advance', 'finalize'].map(
+      label => [
+        'dataframe-analysis/column-classification/natural-breaks-nodes.ts',
+        label,
+        label === 'prefix'
+          ? 'MAXIMUM_NATURAL_BREAKS_BIN_COUNT'
+          : 'CLASS_BREAKS_MAXIMUM_CLASS_COUNT',
+        label === 'prefix'
+          ? 'dataframe-analysis/column-classification/gpu-class-breaks.ts'
+          : 'dataframe-analysis/column-classification/natural-breaks-limits.ts',
+        label === 'prefix' ? 2048 : 64,
+        label === 'prefix' ? 2049 : 65
+      ]
+    ),
     [
       'gpu-spatial-analysis/spatial-validation/gpu-area-of-applicability.ts',
       'mean-distance',
@@ -353,14 +345,14 @@ it('pins the stopping, jump-flood and continuation route formulas (B6, S2)', () 
   expect(getDelaunayParallelStepCount(2048, 1000000)).toBe(getDelaunayStepCount(2048));
 });
 
-it.each([
-  ['dataframe-analysis/temporal-reduction/temporal-reduction-sorted-range.ts', true],
-  ['dataframe-analysis/time-window-filter/time-window-sorted-nodes.ts', false]
-])('cites supplied sorted-search bounds at %s (review B2)', (file, hasWordDivision) => {
-  const reason = getAllowance(file, 'kernel').reason;
+it('cites supplied sorted-search bounds for temporal reduction (review B2)', () => {
+  const reason = getAllowance(
+    'dataframe-analysis/temporal-reduction/temporal-reduction-sorted-range.ts',
+    'kernel'
+  ).reason;
   expect(reason).toContain('SORTED_TIME_RANGE_MAXIMUM_SEARCH_STEPS = 32');
   expect(reason).toContain('SORTED_TIME_RANGE_MAXIMUM_ROW_COUNT = 4294967295');
-  if (hasWordDivision) expect(reason).toMatch(/64.*division|division.*64/);
+  expect(reason).toMatch(/64.*division|division.*64/);
   expect(reason).not.toContain('No named host bound');
 });
 

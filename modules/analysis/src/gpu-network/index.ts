@@ -11,9 +11,65 @@ export * from './adjacency-matrix/index';
 export * from './alternative-routes/index';
 export * from './edge-bundling/index';
 export * from './flow-aggregation/index';
+export {
+  GPUNetworkTraversalAdapter,
+  GPU_NETWORK_TRAVERSAL_ADAPTER_MAXIMUM_DENSE_NODE_COUNT
+} from './graph-traversal-adapter/index';
+export type {
+  GPUNetworkTraversalAdapterOutput,
+  GPUNetworkTraversalAdapterProps
+} from './graph-traversal-adapter/index';
+export {
+  GPUGraphSignalFilter,
+  getGPUGraphSignalFilterParameterValues,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_EDGE_COUNT,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_FILTER_COUNT,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_ITERATIONS,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_POLYNOMIAL_DEGREE,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_ROW_LENGTH,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_SCALE,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_SIGNAL_MAGNITUDE,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_VERTEX_COUNT,
+  GPU_GRAPH_SIGNAL_FILTER_MAXIMUM_WEIGHT,
+  GPU_GRAPH_SIGNAL_FILTER_MINIMUM_SCALE,
+  GPU_GRAPH_SIGNAL_FILTER_MINIMUM_WEIGHT
+} from './graph-signal-filter/index';
+export type {
+  GPUGraphSignalFilterBand,
+  GPUGraphSignalFilterBandParameters,
+  GPUGraphSignalFilterKind,
+  GPUGraphSignalFilterOutput,
+  GPUGraphSignalFilterProps,
+  GPUGraphSignalFilterStatus,
+  GPUGraphSignalFilterTopology
+} from './graph-signal-filter/index';
+export {
+  GPUGraphCoarsening,
+  GPU_GRAPH_COARSENING_DEFAULT_MATCHING_ITERATIONS,
+  GPU_GRAPH_COARSENING_MAXIMUM_EDGE_CAPACITY,
+  GPU_GRAPH_COARSENING_MAXIMUM_INPUT_WEIGHT,
+  GPU_GRAPH_COARSENING_MAXIMUM_ITERATIONS,
+  GPU_GRAPH_COARSENING_MAXIMUM_MATCHING_ITERATIONS,
+  GPU_GRAPH_COARSENING_MAXIMUM_NODE_COUNT,
+  GPU_GRAPH_COARSENING_MAXIMUM_ROW_SLOT_COUNT,
+  GPU_GRAPH_COARSENING_MINIMUM_POSITIVE_INPUT_WEIGHT
+} from './graph-coarsening/index';
+export type {
+  GPUGraphCoarseningLevel,
+  GPUGraphCoarseningOutput,
+  GPUGraphCoarseningProps,
+  GPUGraphCoarseningStatus
+} from './graph-coarsening/index';
 export * from './map-matching/index';
 export * from './network-accessibility/index';
 export * from './network-analysis/index';
+export {GPUNetworkNearestPOIs, GPUStreetStatistics} from './network-capabilities/index';
+export type {
+  GPUNetworkNearestPOIsOutput,
+  GPUNetworkNearestPOIsProps,
+  GPUStreetStatisticsOutput,
+  GPUStreetStatisticsProps
+} from './network-capabilities/index';
 export * from './network-centrality/index';
 export * from './network-coarsening/index';
 export * from './network-cost-table/index';
@@ -32,3 +88,20 @@ export * from './recipes/index';
 export * from './network-point-process/index';
 export * from './k-shortest-paths/index';
 export * from './visibility-graph/index';
+export {
+  getGPUTensorFieldStreetTracingParameterValues,
+  getGPUTensorStreetBasisValues,
+  GPU_TENSOR_STREET_BASIS_STRIDE,
+  GPU_TENSOR_STREET_MAXIMUM_BASIS_COUNT,
+  GPU_TENSOR_STREET_TRACING_PARAMETER_LENGTH,
+  GPUTensorFieldStreetTracing
+} from './tensor-street-tracing/index';
+export type {
+  GPUTensorFieldStreetTracingOutput,
+  GPUTensorFieldStreetTracingProps,
+  GPUTensorFieldStreetTracingSettings,
+  GPUTensorFieldStreetTracingStatus,
+  GPUTensorStreetBasis,
+  GPUTensorStreetNetworkOutput
+} from './tensor-street-tracing/index';
+export * from './road-extraction/index';

@@ -13,7 +13,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getRegressionTileLayout, getRowTileSumNodes} from './regression-row-tiles';
 import {validateRegressionAllocations} from './spatial-likelihood-allocations';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 /** CSR row IDs are uint32; a binary search halves its interval on every iteration. */
 export const MAXIMUM_DIAGNOSTICS_CSR_SEARCH_ITERATIONS = 32;

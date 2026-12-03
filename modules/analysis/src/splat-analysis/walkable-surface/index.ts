@@ -1,0 +1,26 @@
+// luma.gl
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+
+export {GPUSplatWalkableSurface} from './gpu-splat-walkable-surface';
+export type {
+  GPUSplatWalkableSurfaceCapsules,
+  GPUSplatWalkableSurfaceCollisionOutput,
+  GPUSplatWalkableSurfaceCollisionStatus,
+  GPUSplatWalkableSurfaceOutput,
+  GPUSplatWalkableSurfaceProps,
+  GPUSplatWalkableSurfaceStatus
+} from './gpu-splat-walkable-surface';
+export {
+  getGPUSplatWalkableSurfaceLatticeParameterValues,
+  getGPUSplatWalkableSurfaceParameterValues,
+  GPU_SPLAT_WALKABLE_SURFACE_LATTICE_PARAMETER_LENGTH,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_CAPSULES,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_COLLISION_PAIRS,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_LAYERS,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_REACH_CELLS,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_SCENE_ROWS,
+  GPU_SPLAT_WALKABLE_SURFACE_MAXIMUM_VOXELS,
+  GPU_SPLAT_WALKABLE_SURFACE_PARAMETER_LENGTH
+} from './splat-walkable-surface-parameters';
+export type {GPUSplatWalkableSurfaceSettings} from './splat-walkable-surface-parameters';

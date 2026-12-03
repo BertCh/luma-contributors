@@ -3,10 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUClassBreaks} from './gpu-class-breaks';
+import {NATURAL_BREAKS_MAXIMUM_DIVIDE_AND_CONQUER_ROWS} from './natural-breaks-limits';
 import type {GPUClassBreaksMethod} from './class-breaks-parameters';
 import {
   getClassBreaksProvenance,
+  type NaturalBreaksExactStorage,
   validateClassBreaksInput,
   validateClassBreaksInputAssertions,
   validateClassBreaksGraphOptions
@@ -32,7 +35,7 @@ export type ClassBreaksOperationProps = {
   /** Coarse graph-bin default 2048. The 2048 ceiling is GPU-only; CPU computes exact partitions. */
   naturalBreaksBinCount?: number;
   naturalBreaksMode?: 'approximate' | 'exact' | 'monotone';
-  naturalBreaksExactStorage?: 'auto' | 'materialized' | 'recompute';
+  naturalBreaksExactStorage?: NaturalBreaksExactStorage;
   output: {breaks: string; classCount: string; classCounts?: string};
 };
 
@@ -47,14 +50,28 @@ export class GPUClassBreaksOperation extends GPUContributorOperation {
   readonly provenance: ReturnType<typeof getClassBreaksProvenance>;
   constructor(inputProps: ClassBreaksOperationProps) {
     const props = snapshotClassBreaksOperationProps(inputProps);
-    validateClassBreaksInputAssertions(props.id ?? 'class-breaks', props);
-    const methods = validateClassBreaksGraphOptions(props.id ?? 'class-breaks', props);
+    const id = props.id ?? 'class-breaks';
+    validateClassBreaksInputAssertions(id, props);
+    const methods = validateClassBreaksGraphOptions(id, props);
+    if (
+      props.rowCount !== undefined &&
+      props.naturalBreaksExactStorage === 'divide-and-conquer' &&
+      methods.includes('natural-breaks')
+    ) {
+      validateCapacity(
+        id,
+        'rowCount',
+        props.rowCount,
+        1,
+        NATURAL_BREAKS_MAXIMUM_DIVIDE_AND_CONQUER_ROWS
+      );
+    }
     super({
-      id: props.id ?? 'class-breaks',
+      id,
       ...getClassBreaksOperationPorts(props),
       createContributor: getView => {
         const values = getView('values', ['uint32', 'sint32', 'float32'] as const);
-        validateClassBreaksInput(props.id ?? 'class-breaks', props, values);
+        validateClassBreaksInput(id, props, values);
         return new GPUClassBreaks({
           ...props,
           values,

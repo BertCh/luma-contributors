@@ -12,7 +12,7 @@ import {
 
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 
-import {KEY_PAIR_INVALID} from '../spatial-weights/key-pair-grouping';
+import {KEY_PAIR_INVALID} from '../../analysis-core/kernels/key-pair-grouping';
 import {GPUSegmentIntersection} from '../segment-intersection/index';
 
 import {NODE_OVERLAPS_WGSL} from '../../analysis-core/kernels/wgsl-common';

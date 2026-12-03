@@ -13,21 +13,29 @@ import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
-import {GPURankMarkovOperation, type RankMarkovOperationProps} from './gpu-rank-markov-operation';
+import {
+  captureRankMarkovOperationProps,
+  GPURankMarkovOperation,
+  type RankMarkovOperationProps
+} from './gpu-rank-markov-operation';
 import {computeTransitionDiagnosticsOnCPU} from './cpu-transition-diagnostics-operation';
+import {getRankMarkovStateCount, validateRankMarkovOptions} from './rank-markov-routes';
 
 /** Largest population whose dense square transition matrix fits a uint32 element count. */
 export const CPU_RANK_MARKOV_MAXIMUM_ROW_COUNT = 65535;
+/** Average ties use 2 * rowCount - 1 dense states within the same uint32 layout. */
+const CPU_RANK_MARKOV_AVERAGE_MAXIMUM_ROWS = Math.floor(
+  (CPU_RANK_MARKOV_MAXIMUM_ROW_COUNT + 1) / 2
+);
 
 /** Rank vectors and the total opportunities counted by ignored must fit uint32. */
 export const CPU_RANK_MARKOV_MAXIMUM_VALUE_COUNT = 0xffffffff;
 
 /** Options of computeRankMarkovOnCPU. GPU-only population and period caps are dropped. */
-export type CPURankMarkovOptions = {
-  periodCount: number;
-  mode?: 'full-rank' | 'geographic-rank';
-  tieOrder?: 'giddy' | 'row-id';
-};
+export type CPURankMarkovOptions = Pick<
+  RankMarkovOperationProps,
+  'periodCount' | 'mode' | 'tieOrder' | 'missingPanel'
+>;
 
 /** Every supported output, in the contributor's layouts. */
 export type CPURankMarkovResult = {
@@ -42,9 +50,21 @@ export type CPURankMarkovResult = {
   converged: Uint32Array;
 };
 
-function validateOptions(id: string, rowCount: number, options: CPURankMarkovOptions): void {
+function validateRankMarkovLimits(
+  id: string,
+  rowCount: number,
+  options: CPURankMarkovOptions
+): void {
   // The dense output and exact transition counters must fit their uint32 layouts.
-  validateCapacity(id, 'rowCount', rowCount, 1, CPU_RANK_MARKOV_MAXIMUM_ROW_COUNT);
+  validateCapacity(
+    id,
+    'rowCount',
+    rowCount,
+    1,
+    options.tieOrder === 'average'
+      ? CPU_RANK_MARKOV_AVERAGE_MAXIMUM_ROWS
+      : CPU_RANK_MARKOV_MAXIMUM_ROW_COUNT
+  );
   validateCapacity(id, 'periodCount', options.periodCount, 2);
   validateMaximumCount(
     id,
@@ -57,27 +77,43 @@ function validateOptions(id: string, rowCount: number, options: CPURankMarkovOpt
     rowCount * (options.periodCount - 1) <= CPU_RANK_MARKOV_MAXIMUM_VALUE_COUNT,
     'rowCount * (periodCount - 1) must not exceed uint32'
   );
-  validateRequirement(
-    id,
-    options.mode === undefined || ['full-rank', 'geographic-rank'].includes(options.mode),
-    'mode must be full-rank or geographic-rank'
-  );
-  validateRequirement(
-    id,
-    options.tieOrder === undefined || ['giddy', 'row-id'].includes(options.tieOrder),
-    'tieOrder must be giddy or row-id'
-  );
+}
+
+/** The caller has already checked the endpoints, so every gap terminates at a finite value. */
+function interpolateRankMarkovRow(
+  panel: Float32Array,
+  row: number,
+  rowCount: number,
+  periodCount: number
+): void {
+  let left = 0;
+  for (let right = 1; right < periodCount; right++) {
+    const second = panel[right * rowCount + row];
+    if (!Number.isFinite(second)) continue;
+    const first = panel[left * rowCount + row];
+    for (let period = left + 1; period < right; period++) {
+      // Form the weighted sum before rounding either fractional weight. Float64 has ample range
+      // for the product of a finite float32 endpoint and a period distance.
+      const numerator = (right - period) * first + (period - left) * second;
+      panel[period * rowCount + row] = numerator / (right - left);
+    }
+    left = right;
+  }
 }
 
 /**
- * Complete-case ordinal-rank Markov transitions, including all unconditional diagnostics.
+ * Rank Markov transitions with the selected tie and missing-panel policies and unconditional diagnostics.
  *
  * What differs from the GPU contributor:
- * - Arithmetic uses float64 and rounds once at the outputs; use 2e-6 relative tolerance for floats.
- * - The GPU pairwise/diagnostic 64-state and 65,536-period caps are dropped. The CPU retains
- *   its 65,535-row dense-square bound. Dense output sizes and total
+ * - Mobility and diagnostics use float64 arithmetic before rounding the outputs. Use 2e-6
+ *   relative tolerance for float outputs from the same ranked panel.
+ * - The GPU pairwise 64-row, diagnostic 64-state and 65,536-period caps are dropped. The CPU retains
+ *   its 65,535-state dense-square bound. Dense output sizes and total
  *   transition opportunities must fit uint32.
- * - Sorting replaces pairwise ranking. Tie order and missing ranks are unchanged.
+ * - Sorting replaces pairwise ranking. The tie and missing-data rules are the same. Interpolated
+ *   values round to float32 before ranking on both paths; values near ties may order differently
+ *   because the CPU evaluates interpolation in float64. CPU ranking preserves subnormal float32
+ *   observations, which a GPU may flush to zero.
  * - Diagnostics call the public float64 computeTransitionDiagnosticsOnCPU, including its
  *   rescaled GTH stationary solver. Empty chains keep converged=1 and NaN steady states.
  *
@@ -85,18 +121,37 @@ function validateOptions(id: string, rowCount: number, options: CPURankMarkovOpt
  */
 export function computeRankMarkovOnCPU(
   values: Float32Array,
-  options: CPURankMarkovOptions,
+  inputOptions: CPURankMarkovOptions,
   mask?: Uint32Array
 ): CPURankMarkovResult {
+  const options = captureConstructionFields(inputOptions, [
+    'periodCount',
+    'mode',
+    'tieOrder',
+    'missingPanel'
+  ]);
   const rowCount = values.length / options.periodCount;
   if (!Number.isInteger(rowCount) || rowCount < 1)
     throw new Error('values must be a nonempty balanced panel');
   if (mask && mask.length !== rowCount)
     throw new Error('mask length must equal the location count');
-  validateOptions('rank-markov', rowCount, options);
+  validateRankMarkovOptions('rank-markov', options);
+  validateRankMarkovLimits('rank-markov', rowCount, options);
+  const averageTies = options.tieOrder === 'average';
+  const rankScale = averageTies ? 2 : 1;
+  const stateCount = getRankMarkovStateCount(rowCount, options.tieOrder);
+  const interpolate = options.missingPanel === 'interpolate';
+  const panel = interpolate ? new Float32Array(values) : values;
   const included: number[] = [];
   for (let row = 0; row < rowCount; row++) {
     if (mask !== undefined && mask[row] === 0) continue;
+    if (interpolate) {
+      if (!Number.isFinite(panel[row]) || !Number.isFinite(panel[panel.length - rowCount + row]))
+        continue;
+      interpolateRankMarkovRow(panel, row, rowCount, options.periodCount);
+      included.push(row);
+      continue;
+    }
     let complete = true;
     for (let period = 0; period < options.periodCount; period++) {
       if (!Number.isFinite(values[period * rowCount + row])) {
@@ -108,52 +163,68 @@ export function computeRankMarkovOnCPU(
   }
   const result: CPURankMarkovResult = {
     ranks: new Uint32Array(values.length).fill(0xffffffff),
-    counts: new Uint32Array(rowCount ** 2),
-    probabilities: new Float32Array(rowCount ** 2),
-    rowTotals: new Uint32Array(rowCount),
+    counts: new Uint32Array(stateCount ** 2),
+    probabilities: new Float32Array(stateCount ** 2),
+    rowTotals: new Uint32Array(stateCount),
     ignored: Uint32Array.of((rowCount - included.length) * (options.periodCount - 1)),
     mobility: new Float32Array(options.periodCount - 1).fill(NaN),
-    steadyStates: new Float32Array(rowCount).fill(NaN),
+    steadyStates: new Float32Array(stateCount).fill(NaN),
     stateSparsity: new Uint32Array(2),
     converged: Uint32Array.of(1)
   };
-  const occupants = new Uint32Array(values.length).fill(0xffffffff);
+  const occupants =
+    options.mode === 'geographic-rank'
+      ? new Uint32Array(values.length).fill(0xffffffff)
+      : undefined;
   for (let period = 0; period < options.periodCount; period++) {
     const base = period * rowCount;
     const order = [...included].sort(
       (first, second) =>
-        values[base + second] - values[base + first] ||
+        panel[base + second] - panel[base + first] ||
         (options.tieOrder === 'row-id' ? first - second : second - first)
     );
-    order.forEach((row, rank) => {
-      result.ranks[base + row] = rank;
-      occupants[base + rank] = row;
-    });
+    if (averageTies) {
+      let first = 0;
+      while (first < order.length) {
+        const value = panel[base + order[first]];
+        let end = first + 1;
+        while (end < order.length && panel[base + order[end]] === value) end++;
+        for (let rank = first; rank < end; rank++) {
+          result.ranks[base + order[rank]] = first + end - 1;
+        }
+        first = end;
+      }
+    } else {
+      order.forEach((row, rank) => {
+        result.ranks[base + row] = rank;
+        if (occupants) occupants[base + rank] = row;
+      });
+    }
   }
-  const classes = options.mode === 'geographic-rank' ? occupants : result.ranks;
+  const classes = occupants ?? result.ranks;
   for (let period = 0; period + 1 < options.periodCount; period++) {
     let displacement = 0;
     for (let row = 0; row < rowCount; row++) {
       const source = classes[period * rowCount + row];
       const target = classes[(period + 1) * rowCount + row];
-      if (source < rowCount && target < rowCount) result.counts[source * rowCount + target]++;
+      if (source < stateCount && target < stateCount) result.counts[source * stateCount + target]++;
     }
     for (const row of included)
       displacement += Math.abs(
         result.ranks[period * rowCount + row] - result.ranks[(period + 1) * rowCount + row]
       );
-    if (included.length > 1) result.mobility[period] = displacement / included.length;
+    if (included.length > 1) result.mobility[period] = displacement / (included.length * rankScale);
   }
-  for (let source = 0; source < rowCount; source++) {
+  for (let source = 0; source < stateCount; source++) {
     let total = 0;
-    for (let target = 0; target < rowCount; target++)
-      total += result.counts[source * rowCount + target];
+    for (let target = 0; target < stateCount; target++)
+      total += result.counts[source * stateCount + target];
     result.rowTotals[source] = total;
-    for (let target = 0; target < rowCount; target++)
-      result.probabilities[source * rowCount + target] =
-        total === 0 ? 0 : result.counts[source * rowCount + target] / total;
+    for (let target = 0; target < stateCount; target++)
+      result.probabilities[source * stateCount + target] =
+        total === 0 ? 0 : result.counts[source * stateCount + target] / total;
   }
-  const diagnostics = computeTransitionDiagnosticsOnCPU(result.counts, {classCount: rowCount});
+  const diagnostics = computeTransitionDiagnosticsOnCPU(result.counts, {classCount: stateCount});
   result.steadyStates = diagnostics.steadyStates;
   result.stateSparsity = diagnostics.stateSparsity;
   result.converged = diagnostics.converged;
@@ -162,27 +233,11 @@ export function computeRankMarkovOnCPU(
 
 /** CPU twin, retaining uint32 layout limits and dropping GPU-only size caps. */
 export class CPURankMarkovOperation extends GPUCPUOperation {
-  constructor(props: RankMarkovOperationProps) {
-    // Read every output field once by name (own or inherited, enumerable or not); a spread copy
-    // would drop an inherited or non-enumerable `status`. The caller's status object itself is
-    // passed through, so the GPU operation validates its destinations once.
-    props = {
-      ...props,
-      output: captureConstructionFields(props.output, [
-        'ranks',
-        'counts',
-        'probabilities',
-        'rowTotals',
-        'ignored',
-        'mobility',
-        'steadyStates',
-        'stateSparsity',
-        'status'
-      ])
-    };
+  constructor(inputProps: RankMarkovOperationProps) {
+    const props = captureRankMarkovOperationProps(inputProps);
     const operation = new GPURankMarkovOperation(props);
     const {id} = operation;
-    validateOptions(id, props.rowCount, props);
+    validateRankMarkovLimits(id, props.rowCount, props);
     validateRequirement(
       id,
       props.output.status === undefined || props.output.steadyStates !== undefined,

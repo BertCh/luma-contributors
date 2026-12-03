@@ -181,7 +181,7 @@ parameters.write(getGPUColumnQuantilesParameterValues({
     summary:
       'Choropleth class breaks on the GPU every frame: equal interval, quantile, natural breaks and more.',
     explanation:
-      'Classifies a column for a map without reading data back. The method, class count and custom edges are per-frame parameters, so switching never recompiles.',
+      'Classifies a column for a map without reading data back. Switch among compiled methods per frame. Approximate natural breaks returns zero classes for nonconstant ranges containing only zero and subnormal values.',
     dataTypes: {input: ['table'], output: ['table']},
     useCases: ['classify'],
     domains: ['cartography', 'spatial-statistics'],
@@ -203,7 +203,7 @@ parameters.write(getGPUColumnQuantilesParameterValues({
         name: 'maximumClassCount',
         type: 'number',
         required: true,
-        description: 'Compile-time class capacity (1 to 64).'
+        description: 'Class capacity is 128 for tiled exact natural breaks alone and 64 otherwise.'
       },
       {
         name: 'methods',
@@ -216,6 +216,12 @@ parameters.write(getGPUColumnQuantilesParameterValues({
         type: "'exact' | 'monotone' | 'approximate'",
         default: "'approximate'",
         description: 'Natural breaks: approximate, monotone or exact.'
+      },
+      {
+        name: 'naturalBreaksExactStorage',
+        type: "'auto' | 'materialized' | 'recompute' | 'divide-and-conquer'",
+        default: "'auto'",
+        description: 'Selects interval storage for exact natural breaks.'
       }
     ],
     outputs: [
@@ -577,7 +583,7 @@ device.submit();`,
     summary:
       'Builds one index per row from several indicators with scaling, weights, directions and PCA.',
     explanation:
-      'Best for vulnerability, deprivation or suitability indices. Scale each indicator (min-max, z-score, rank), flip those where higher is worse, then combine them by weighted sum, geometric mean or principal component.',
+      'Builds vulnerability, deprivation or suitability indices. Scale indicators, flip higher-is-worse directions and combine them by weighted sum, geometric mean or principal component. Nonzero weights need a float32 magnitude of at least 2^-100.',
     dataTypes: {input: ['table'], output: ['table']},
     useCases: ['summarize', 'measure'],
     domains: ['demographics', 'urban'],
@@ -651,6 +657,352 @@ parameters.write(getGPUCompositeScoreParameterValues({
     maturity: 'stable'
   },
   {
+    id: 'pareto-ranking',
+    symbol: 'GPUParetoRanking',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Pareto Ranking',
+    summary: 'Ranks candidates into Pareto fronts and counts wins across objective weight vectors.',
+    explanation:
+      'Compare candidate sites when improving one objective can worsen another. A bounded front budget can leave eligible rows unranked. Tiny crowding distances can report NaN when float32 intermediates underflow.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['measure', 'summarize'],
+    domains: ['urban', 'ecology'],
+    params: [
+      {
+        name: 'objectives',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed row-major objective values for 1–1024 candidates.'
+      },
+      {
+        name: 'objectiveCount',
+        type: 'number',
+        required: true,
+        description: 'Number of objectives, 1–16.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Nonzero includes the row if its objectives are all finite.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed directions and nonnegative weights, writable on replay.'
+      },
+      {
+        name: 'weightVectorCount',
+        type: 'number',
+        required: true,
+        description: 'Number of weight vectors, 1–64.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: 'min(rowCount, 64)',
+        description: 'Maximum number of fronts to peel, 0–1024.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'rank',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero-based front rank, or 0xffffffff for excluded or unresolved rows.'
+      },
+      {
+        name: 'crowdingDistance',
+        type: "GraphDataView<'float32'>",
+        description: 'Within-front crowding, with infinity at front boundaries.'
+      },
+      {
+        name: 'dominanceCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of eligible candidates that originally dominated this row.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Eligibility flag per row, including rows left unresolved.'
+      },
+      {
+        name: 'bestRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Winning row per weight vector, with ties by lowest row index.'
+      },
+      {
+        name: 'bestFraction',
+        type: "GraphDataView<'float32'>",
+        description: 'Fraction of all weight vectors won by each row.'
+      },
+      {
+        name: 'status',
+        type: 'GPUParetoRankingStatus',
+        description: 'Five scalar views for completed fronts, convergence and row counts.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUParetoRanking, getGPUParetoRankingParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
+
+// objectives: a packed float32 view of cost and benefit for each candidate
+// output: caller-owned views for rank, crowding, winners and status
+const values = getGPUParetoRankingParameterValues({
+  directions: ['minimize', 'maximize'], weights: [[1, 0], [0, 1], [1, 1]]
+});
+const parameters = new GPUParameterBuffer(device, {
+  id: 'pareto-parameters', format: 'float32', length: values.length, values
+});
+graph.add(new GPUParetoRanking({
+  objectives, objectiveCount: 2, weightVectorCount: 3, maximumIterations: 8,
+  parameters: parameters.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'points',
+      seed: 9120,
+      caption: 'Illustrative candidates colored by front, with halos for weighted wins.'
+    },
+    related: ['composite-score', 'variable-standardization'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'segregation-change',
+    symbol: 'GPUSegregationChange',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Segregation Change and Permutation Inference',
+    summary: 'Attributes changes in segregation indices to composition and spatial redistribution.',
+    explanation:
+      'Supply four aligned population tables to compare global or local indices across the two replacement orders. Optional paired label exchanges or pooled row permutations test the observed change under different exchangeability assumptions. Undefined endpoints or draws withhold the affected p-value.',
+    dataTypes: {input: ['table', 'spatial-weights'], output: ['table']},
+    useCases: ['measure', 'detect-change'],
+    domains: ['urban', 'demographics', 'spatial-statistics'],
+    params: [
+      {
+        name: 'populations',
+        type: "readonly [GraphDataView<'float32'>, GraphDataView<'float32'>, GraphDataView<'float32'>, GraphDataView<'float32'>]",
+        required: true,
+        description: 'Baseline, composition-only, spatial-only and final count tables.'
+      },
+      {
+        name: 'groupCount',
+        type: 'number',
+        required: true,
+        description: 'Number of group columns in each table, from 2 to 16.'
+      },
+      {
+        name: 'supportId',
+        type: 'string',
+        required: true,
+        description: 'Identifies the shared unit support.'
+      },
+      {
+        name: 'counterfactualMethod',
+        type: 'string',
+        required: true,
+        description: 'Identifies the construction of the two counterfactuals.'
+      },
+      {
+        name: 'scope',
+        type: 'GPUSegregationChangeScope',
+        default: "'global'",
+        description: 'Selects the global table or one local table.'
+      },
+      {
+        name: 'scales',
+        type: 'readonly (GPUSpatialWeights | null)[]',
+        default: '[null]',
+        description: 'Optional CSR scales on the same support. Null means aspatial.'
+      },
+      {
+        name: 'selfWeight',
+        type: 'number',
+        default: '1',
+        description: 'Weight of each unit in its own spatial environment.'
+      },
+      {
+        name: 'randomization',
+        type: 'GPUSegregationChangeRandomization',
+        description: 'Optional paired or pooled null with up to 128 draws.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'indices',
+        type: "GraphDataView<'float32'>",
+        description: 'Selected segregation values for each scenario and scale.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One per defined scenario value.'
+      },
+      {
+        name: 'decomposition',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Observed change, composition effect, spatial effect and residual.'
+      },
+      {
+        name: 'randomization',
+        type: 'GPUSegregationChangeRandomizationOutput',
+        description: 'Optional null draws, two-sided Monte Carlo p-values and tail counts.'
+      },
+      {
+        name: 'status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'One if all requested decomposition and inference values are finite.'
+      },
+      {
+        name: 'status.approximation',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when Monte Carlo inference is requested.'
+      }
+    ],
+    example: `import {
+  GPUSegregationChange, getGPUSegregationChangeValueCount
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+const valueCount = getGPUSegregationChangeValueCount('global', unitCount, 2);
+// Import four aligned population views, indices and validity of length 4 * valueCount,
+// decomposition of length valueCount, and one uint32 complete word on graph.
+graph.add(new GPUSegregationChange({
+  populations: [baseline, compositionOnly, spatialOnly, finalPopulation],
+  groupCount: 2,
+  supportId: 'tracts-2020',
+  counterfactualMethod: 'supplied-tables',
+  output: {indices, validity, decomposition, status: {complete}}
+}));`,
+    preview: {
+      kind: 'histogram',
+      seed: 7,
+      caption: 'Shapley contributions to dissimilarity and eight illustrative null draws.'
+    },
+    related: ['segregation-indices', 'segregation-decomposition-recipe'],
+    reference: 'api/gpu-spatial-analysis/landscape-ecology',
+    maturity: 'experimental'
+  },
+  {
+    id: 'sensitivity-indices',
+    symbol: 'GPUSensitivityIndices',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Global Sensitivity Indices',
+    summary: 'Estimates Sobol indices and Morris elementary effects for model responses.',
+    explanation:
+      'Use independently sampled inputs to find which parameters influence a scalar response or each raster cell. Sobol estimates include optional bootstrap intervals, and Morris screens for large or variable effects. Constant response columns and extreme float32 moments can invalidate Sobol estimates.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model', 'summarize'],
+    domains: ['spatial-statistics', 'data-engineering'],
+    params: [
+      {
+        name: 'method',
+        type: "'sobol' | 'morris'",
+        required: true,
+        description: 'Selects variance-based indices or one-at-a-time effects.'
+      },
+      {
+        name: 'modelOutputs',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed sample-major model responses in design row order.'
+      },
+      {
+        name: 'parameterCount',
+        type: 'number',
+        required: true,
+        description: 'Number of uncertain parameters, from 1 to 64.'
+      },
+      {
+        name: 'columnCount',
+        type: 'number',
+        required: true,
+        description: 'Response columns per sample, one for a scalar model.'
+      },
+      {
+        name: 'baseSampleCount',
+        type: 'number',
+        description: 'Sobol only. Number of base rows in the Saltelli design.'
+      },
+      {
+        name: 'resampleCount',
+        type: 'number',
+        description: 'Sobol only. Zero for point estimates or 2–256 for bootstrap intervals.'
+      },
+      {
+        name: 'trajectoryCount',
+        type: 'number',
+        description: 'Morris only. Number of trajectories in the design.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'> | GraphDataView<'float32'>",
+        required: true,
+        description: 'Two uint32 seed words for Sobol or one float32 normalized step for Morris.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'firstOrder / totalOrder',
+        type: "GraphDataView<'float32'>",
+        description: 'Sobol indices for each parameter and response column.'
+      },
+      {
+        name: 'firstOrderConfidence / totalOrderConfidence',
+        type: "GraphDataView<'float32'>",
+        description: 'Sobol 95% bootstrap half-widths. NaN if disabled or unusable.'
+      },
+      {
+        name: 'confidenceValidity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when the Sobol confidence half-widths are usable.'
+      },
+      {
+        name: 'mu / muStar / sigma',
+        type: "GraphDataView<'float32'>",
+        description: 'Morris signed mean, mean absolute effect and sample standard deviation.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One flag per parameter and response column for usable estimates.'
+      },
+      {
+        name: 'status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when every requested statistic is usable.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  createGPUSensitivitySaltelliDesign, getGPUSensitivitySobolParameterValues, GPUSensitivityIndices
+} from '@luma-contributors/analysis/dataframe-analysis';
+
+const seed = [189, 77] as const;
+const design = createGPUSensitivitySaltelliDesign({
+  bounds: [[0, 1], [0, 1]], baseSampleCount: 512, seed
+});
+// Evaluate each design row in order and import the float32 responses as modelOutputs.
+// Import caller-owned Sobol result views as output.
+const parameters = new GPUParameterBuffer(device, {
+  id: 'bootstrap-seed', format: 'uint32', length: 2,
+  values: getGPUSensitivitySobolParameterValues(seed)
+});
+graph.add(new GPUSensitivityIndices({
+  method: 'sobol', baseSampleCount: design.baseSampleCount,
+  parameterCount: design.parameterCount, columnCount: 1, resampleCount: 32,
+  modelOutputs, parameters: parameters.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'histogram',
+      seed: 189,
+      caption: 'Ishigami total-order Sobol indices and 95% bootstrap half-widths.'
+    },
+    related: ['pareto-ranking', 'ensemble-reliability', 'weighted-overlay'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'inequality',
     symbol: 'GPUInequality',
     kind: 'class',
@@ -659,7 +1011,7 @@ parameters.write(getGPUCompositeScoreParameterValues({
     summary:
       'Per-zone Gini, Theil, Atkinson, Hoover and Palma indices and the Lorenz curve from a value column.',
     explanation:
-      'Compares how unevenly income or access is distributed inside each zone. Optional population weights turn rows into shares.',
+      'Compares how unevenly income or access is distributed within each zone, with optional population weights. The Palma ratio uses top and bottom population shares in (0, 1] that stay positive after float32 packing.',
     dataTypes: {input: ['table'], output: ['table']},
     useCases: ['measure', 'summarize'],
     domains: ['demographics', 'urban'],
@@ -790,6 +1142,254 @@ graph.add(new GPUGroupStatistics({
     maturity: 'stable'
   },
   {
+    id: 'progressive-aggregation',
+    symbol: 'GPUProgressiveAggregation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Progressive aggregation',
+    summary: 'Refines grouped counts, sums, means and histograms as sampled row batches arrive.',
+    explanation:
+      'Send consecutive batches of one uniform random permutation with dense keys and bounded values to refine full-population estimates. Error bounds apply jointly to totals and to means of observed groups. Any invalid row invalidates the stream, and a complete census has zero sampling error.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['summarize'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'keys',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Dense group key per row in this batch.'
+      },
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Finite value in the declared range per row.'
+      },
+      {
+        name: 'populationRowCount',
+        type: 'number',
+        required: true,
+        description: 'Total rows in the permutation, at most 16,777,216.'
+      },
+      {
+        name: 'groupCount',
+        type: 'number',
+        required: true,
+        description: 'Number of dense keys, at most 1,048,576.'
+      },
+      {
+        name: 'binCount',
+        type: 'number',
+        required: true,
+        description: 'Up to 256 bins per group and 4,194,304 group-by-bin cells.'
+      },
+      {
+        name: 'rowOffset',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One mutable word for the start of this batch in the permutation.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Immutable packed confidence and bin edges for values within ±2^64.'
+      },
+      {
+        name: 'state',
+        type: 'GPUProgressiveAggregationState',
+        required: true,
+        description: 'Caller-owned counters and exact sums, initially zero.'
+      }
+    ],
+    moreRequired: ['rowOrder'],
+    outputs: [
+      {
+        name: 'count / sum / mean',
+        type: "GraphDataView<'float32'>",
+        description: 'Full-population estimates per group. Unseen means are NaN.'
+      },
+      {
+        name: 'countErrorBound / sumErrorBound / meanErrorBound',
+        type: "GraphDataView<'float32'>",
+        description: 'Absolute radii for count, sum and available means.'
+      },
+      {
+        name: 'histogram / histogramErrorBound',
+        type: "GraphDataView<'float32'>",
+        description: 'Estimated bin counts and absolute radii in group-major order.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for each group with an available mean.'
+      },
+      {
+        name: 'rowCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Accepted rows counted so far.'
+      },
+      {
+        name: 'coverage',
+        type: "GraphDataView<'float32'>",
+        description: 'Fraction of the declared population counted.'
+      },
+      {
+        name: 'status',
+        type: 'GPUProgressiveAggregationStatus',
+        description: 'One-word complete, approximation and invalidCount views.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUProgressiveAggregation, getGPUProgressiveAggregationBatchParameterValues, getGPUProgressiveAggregationParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
+
+// keys and values are consecutive rows of a uniform random permutation.
+// state is zeroed for the first batch. All views belong to graph.
+const binCount = 8;
+const settings = getGPUProgressiveAggregationParameterValues({
+  valueRange: [-4, 4], confidence: 0.95, binCount
+});
+const offsets = getGPUProgressiveAggregationBatchParameterValues(
+  startRow, keys.length, populationRowCount
+);
+const parameters = new GPUParameterBuffer(device, {
+  id: 'progressive-settings', format: 'uint32', length: settings.length, values: settings
+});
+const rowOffset = new GPUParameterBuffer(device, {
+  id: 'progressive-row-offset', format: 'uint32', length: 1, values: offsets
+});
+graph.add(new GPUProgressiveAggregation({
+  keys, values, populationRowCount, groupCount, binCount, state, output,
+  rowOrder: 'uniform-random', parameters: parameters.importToGraph(graph),
+  rowOffset: rowOffset.importToGraph(graph)
+}));`,
+    preview: {
+      kind: 'histogram',
+      seed: 9128,
+      caption: 'Synthetic groups with estimated bin counts, 95% bounds and a census line.'
+    },
+    related: ['group-statistics', 'column-profile', 'ensemble-fold'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'permutation-importance',
+    symbol: 'GPUPermutationImportance',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Permutation Feature Importance',
+    summary: 'Measures how shuffling each feature changes a fitted model’s prediction loss.',
+    explanation:
+      'Shuffle each feature across all rows or within supplied spatial blocks, then re-score the same fitted model. Positive importance means higher loss after shuffling. Extreme float32 losses can be marked invalid near underflow or overflow.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['measure', 'model'],
+    domains: ['data-engineering', 'spatial-statistics'],
+    params: [
+      {
+        name: 'features',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed column-major features, one value per row and feature.'
+      },
+      {
+        name: 'targets',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One observed value or integer class index per row.'
+      },
+      {
+        name: 'predictor',
+        type: 'GPUPermutationImportancePredictor',
+        required: true,
+        description: 'Fitted graph predictor. Linear and forest adapters are available.'
+      },
+      {
+        name: 'blockIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Shuffle within these blocks. Rows with ID 0xffffffff stay fixed.'
+      },
+      {
+        name: 'repeatCount',
+        type: 'number',
+        required: true,
+        description: 'Permutations per feature, from 1 to 64.'
+      },
+      {
+        name: 'metric',
+        type: 'GPUPermutationImportanceMetric',
+        required: true,
+        description: 'Use mse, mae or accuracy, which reports the classification error rate.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Packed two-word seed, writable on replay.'
+      },
+      {
+        name: 'featureCount',
+        type: 'number',
+        required: true,
+        description: 'Input columns, from 1 to 256.'
+      }
+    ],
+    moreRequired: ['rowCount'],
+    outputs: [
+      {
+        name: 'baselineScore',
+        type: "GraphDataView<'float32'>",
+        description: 'One loss on unpermuted features.'
+      },
+      {
+        name: 'mean',
+        type: "GraphDataView<'float32'>",
+        description: 'Mean increase in loss for each feature.'
+      },
+      {
+        name: 'standardDeviation',
+        type: "GraphDataView<'float32'>",
+        description: 'Population standard deviation of the per-repeat loss increases.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One per feature, 1 when its baseline and all repeats were usable.'
+      },
+      {
+        name: 'status',
+        type: 'GPUPermutationImportanceOutput status',
+        description: 'One uint32 complete flag for the baseline and all features.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUPermutationImportance,
+  createLinearPermutationImportancePredictor,
+  getGPUPermutationImportanceParameterValues
+} from '@luma-contributors/analysis/dataframe-analysis';
+
+// features, targets, coefficients, intercept, blockIds and output are graph views.
+const predictor = createLinearPermutationImportancePredictor({coefficients, intercept});
+const seed = new GPUParameterBuffer(device, {
+  id: 'importance-seed', format: 'uint32', length: 2,
+  values: getGPUPermutationImportanceParameterValues([17, 29])
+});
+graph.add(new GPUPermutationImportance({
+  features, targets, predictor, blockIds, output,
+  rowCount: 512, featureCount: 3, repeatCount: 8, metric: 'mse',
+  parameters: seed.importToGraph(graph)
+}));`,
+    preview: {
+      kind: 'histogram',
+      seed: 9111,
+      caption: 'Illustrative linear model. Within-block shuffling preserves the Block feature.'
+    },
+    related: ['composite-score', 'variable-standardization'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'counter-random-stream',
     symbol: 'GPUCounterRandomStream',
     kind: 'class',
@@ -861,6 +1461,749 @@ graph.add(new GPUCounterRandomStream({
 }));`,
     preview: {kind: 'regression', caption: 'Each point pairs a uniform and a normal draw.'},
     related: ['ensemble-fold', 'ensemble-scores'],
+    reference: 'api/analysis-core/fitting-kernels',
+    maturity: 'experimental'
+  },
+  {
+    id: 'adaptive-time-step',
+    symbol: 'GPUAdaptiveTimeStep',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Adaptive Time Step',
+    summary: 'Advances a scalar field on a periodic line with adaptive timestep control.',
+    explanation:
+      'Use this for periodic scalar advection at a constant signed rate. A rejected trial restores the field and any retry uses half the duration. First-order upwind advection smooths sharp fronts.',
+    interpretation: {
+      summary:
+        'The field contains the last accepted state. Nonzero duration slots show the accepted steps.',
+      cautions: [
+        {text: 'The absolute tolerance applies to one trial’s embedded local error.'},
+        {
+          text: 'At nonzero rate, a half-Courant number below the smallest normal float32 stops the run and clears validity.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['simulate'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'initialValues',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed scalar values for 1 to 1,048,576 cells on a uniform periodic line.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Four float32 controls packed by getGPUAdaptiveTimeStepParameterValues.'
+      },
+      {
+        name: 'maximumSteps',
+        type: 'number',
+        required: true,
+        description: 'Requested accepted steps and duration slots, from 1 to 256.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        required: true,
+        description: 'Scheduled trial slots, from 0 to 256. Rejected trials use slots too.'
+      },
+      {
+        name: 'maximumRetries',
+        type: 'number',
+        default: '8',
+        description: 'Retries after a step’s first failed error test, from 0 to 8.'
+      },
+      {
+        name: 'output',
+        type: 'GPUAdaptiveTimeStepOutput',
+        required: true,
+        description: 'Distinct buffers for the field, duration history and each status word.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        description: 'Last accepted field, or the original field before any acceptance.'
+      },
+      {
+        name: 'acceptedTimeSteps',
+        type: "GraphDataView<'float32'>",
+        description: 'Accepted durations in seconds, with unused slots zeroed.'
+      },
+      {
+        name: 'status',
+        type: 'GPUAdaptiveTimeStepStatus',
+        description: 'Accepted and rejected counts, convergence, limit flags and validity.'
+      }
+    ],
+    example: `import {GPUAdaptiveTimeStep, GPUParameterBuffer,
+  GPU_ADAPTIVE_TIME_STEP_PARAMETER_LENGTH,
+  getGPUAdaptiveTimeStepParameterValues} from '@luma-contributors/analysis/analysis-core';
+
+const controls = new GPUParameterBuffer(device, {
+  id: 'advection-controls', format: 'float32', length: GPU_ADAPTIVE_TIME_STEP_PARAMETER_LENGTH,
+  values: getGPUAdaptiveTimeStepParameterValues({
+    cellCrossingRate: 8, maximumTimeStep: 0.1, errorTolerance: 0.045
+  })
+});
+// initialValues and output contain distinct caller-owned graph views.
+graph.add(new GPUAdaptiveTimeStep({
+  initialValues, parameters: controls.importToGraph(graph),
+  maximumSteps: 16, maximumIterations: 40, output
+}));`,
+    preview: {
+      kind: 'time-series',
+      caption: 'Periodic pulse before and after advection, with accepted durations below.'
+    },
+    related: ['raster-tracer-transport', 'terrain-surface-runoff'],
+    reference: 'api/analysis-core/fitting-kernels',
+    maturity: 'experimental'
+  },
+  {
+    id: 'active-set',
+    symbol: 'GPUActiveSet',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Active-set compaction',
+    summary: 'Turns selected rows into a stable, bounded list for GPU dispatch.',
+    explanation:
+      'Use a packed mask to select cells or particles. Read the retained count before consuming the ascending IDs and check overflow for a dropped suffix. An optional indirect record sizes dispatch from the retained count.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['index'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Up to 1,048,576 rows. Any nonzero word selects the source row.'
+      },
+      {
+        name: 'output',
+        type: 'GPUActiveSetOutput',
+        required: true,
+        description: 'Set compact capacity with output.ids.length, from 0 to 1,048,576.'
+      },
+      {
+        name: 'workgroupSize',
+        type: 'number',
+        default: '64',
+        description: 'Indirect consumer size, a device-supported power of two from 2 to 256.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'ids',
+        type: "GraphDataView<'uint32'>",
+        description: 'Read only the first status.count ascending source indices.'
+      },
+      {
+        name: 'status.count',
+        type: "GraphDataView<'uint32'>",
+        description: 'Retained row count.'
+      },
+      {
+        name: 'status.requiredCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional total selected before clamping.'
+      },
+      {
+        name: 'status.overflow',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when the ID capacity drops selected rows.'
+      }
+    ],
+    example: `import {GPUActiveSet} from '@luma-contributors/analysis/analysis-core';
+
+const activeSet = new GPUActiveSet({
+  mask,
+  workgroupSize: 64,
+  output: {ids, status: {count, requiredCount, overflow}}
+});
+graph.add(activeSet);
+
+const dispatch = activeSet.getDispatch(graph);
+graph.add(dispatch.updateNode);
+// Use dispatch.condition on a consumer with 64 lanes per workgroup.
+// Declare its condition.buffer as indirect and guard index < count.`,
+    preview: {kind: 'raster', caption: 'Colors identify workgroups consuming retained mask rows.'},
+    related: ['active-set-propagation'],
+    reference: 'api/analysis-core/active-sets',
+    maturity: 'experimental'
+  },
+  {
+    id: 'active-set-propagation',
+    symbol: 'GPUActiveSetPropagation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Active-set grid propagation',
+    summary:
+      'Records when each eligible grid cell activates and how many cell visits each route uses.',
+    explanation:
+      'Two distinct orthogonal neighbors must activate before a cell joins the next frontier. Choose sparse, adaptive or whole-grid dispatch to compare logical cell visits at identical arrivals. The grid uses index adjacency and the budget can leave a pending frontier.',
+    dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'terrain', 'table']},
+    useCases: ['simulate'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'grid',
+        type: '{width: number; height: number}',
+        required: true,
+        description: 'Shape of the row-major grid, with 1 to 1,048,576 cells.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One word per cell. Nonzero makes the cell eligible.'
+      },
+      {
+        name: 'seedMask',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One word per cell. Nonzero seeds an eligible cell at round zero.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        required: true,
+        description: 'Construction-time budget of 0 to 1,024 frontier expansions.'
+      },
+      {
+        name: 'dispatchMode',
+        type: 'GPUActiveSetPropagationDispatchMode',
+        default: 'active-set',
+        description: 'Adaptive uses whole-grid dispatch at two-thirds frontier occupancy.'
+      },
+      {
+        name: 'output',
+        type: 'GPUActiveSetPropagationOutput',
+        required: true,
+        description: 'Arrival grid, optional round counts and six one-word status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'arrivalIterations',
+        type: "GraphDataView<'uint32'>",
+        description: 'Seed 0, one-based arrival round, or 0xffffffff if blocked or unreached.'
+      },
+      {
+        name: 'activeCounts',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional frontier size per budgeted round, zero after exhaustion.'
+      },
+      {
+        name: 'status.iterationCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of nonempty frontiers expanded.'
+      },
+      {
+        name: 'status.converged',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when the final frontier is empty.'
+      },
+      {
+        name: 'status.iterationLimitReached',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when the budget leaves a pending frontier.'
+      },
+      {
+        name: 'status.activeCellCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Distinct frontier cells expanded.'
+      },
+      {
+        name: 'status.processedCellCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Logical cell invocations before padding, excluding setup and control.'
+      },
+      {
+        name: 'status.wholeGridIterationCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of rounds dispatched across the whole grid.'
+      }
+    ],
+    example: `import {GPUActiveSetPropagation} from '@luma-contributors/analysis/analysis-core';
+
+graph.add(new GPUActiveSetPropagation({
+  grid: {width: 39, height: 25},
+  mask,
+  seedMask,
+  maximumIterations: 12,
+  dispatchMode: 'adaptive',
+  output: {
+    arrivalIterations,
+    activeCounts,
+    status: {iterationCount, converged, iterationLimitReached,
+      activeCellCount, processedCellCount, wholeGridIterationCount}
+  }
+}));`,
+    preview: {kind: 'raster', caption: 'Arrival rounds from two orthogonal seed edges.'},
+    related: ['active-set'],
+    reference: 'api/analysis-core/active-sets',
+    maturity: 'experimental'
+  },
+  {
+    id: 'scenario-ensemble',
+    symbol: 'GPUScenarioEnsemble',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Scenario Ensemble',
+    summary: 'Runs counterfactual model scenarios and summarizes their scalar results per cell.',
+    explanation:
+      'Supply a GPU model and aligned scenario states, then reuse one compiled forward program across batches. Read per-scenario values and fold summaries such as means, strict exceedance rates and histogram percentiles.',
+    dataTypes: {input: ['table', 'raster'], output: ['table', 'raster']},
+    useCases: ['simulate', 'summarize'],
+    domains: ['data-engineering', 'hydrology'],
+    params: [
+      {
+        name: 'scenarioCount',
+        type: 'number',
+        required: true,
+        description: 'Live scenarios, bounded by the graph command budget and fold.'
+      },
+      {
+        name: 'cellCount',
+        type: 'number',
+        required: true,
+        description: 'Aligned scalar cells in each scenario.'
+      },
+      {
+        name: 'scenariosPerBatch',
+        type: 'number',
+        default: '1',
+        description: 'Fixed number of packed scenario lanes per forward batch.'
+      },
+      {
+        name: 'batches',
+        type: 'readonly GPUScenarioEnsembleBatch[]',
+        required: true,
+        description: 'Caller-owned parameter and initial-state buffers for each batch.'
+      },
+      {
+        name: 'seed',
+        type: 'Buffer',
+        required: true,
+        description: 'Shared uint32 seed for replayable counter-based sampling.'
+      },
+      {
+        name: 'addModelNodes',
+        type: 'GPUScenarioEnsembleModel',
+        required: true,
+        description: 'Caller adapter that returns commands and writes every live cell.'
+      },
+      {
+        name: 'maximumModelCommandNodes',
+        type: 'number',
+        required: true,
+        description: 'Upper bound on adapter commands scheduled per batch.'
+      },
+      {
+        name: 'fold',
+        type: 'GPUScenarioEnsembleFold',
+        required: true,
+        description: 'Packed settings, optional percentile queries and fixed-size scratch.'
+      }
+    ],
+    moreRequired: ['device', 'parameterCount'],
+    outputs: [
+      {
+        name: 'values',
+        type: 'readonly Buffer[]',
+        description: 'One float32 buffer per batch, laid out by scenario lane then cell.'
+      },
+      {
+        name: 'validity',
+        type: 'readonly Buffer[]',
+        description: 'Optional uint32 masks with the values layout. Nonzero keeps the cell.'
+      },
+      {
+        name: 'summary',
+        type: 'GPUScenarioEnsembleSummary',
+        description: 'Per-cell moments, optional threshold and percentile maps, and fold status.'
+      }
+    ],
+    example: `import {GPUScenarioEnsemble} from '@luma-contributors/analysis/analysis-core';
+import type {GPUScenarioEnsembleProps} from '@luma-contributors/analysis/analysis-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+// Prepare packed buffers and an adapter that writes each live lane and cell.
+function addScenarios(graph: GPUCommandGraph, props: GPUScenarioEnsembleProps) {
+  const ensemble = new GPUScenarioEnsemble(props);
+  graph.add(ensemble);
+  return ensemble;
+}
+// Update seed, parameters or fold queries between submissions of the compiled graph.`,
+    preview: {
+      kind: 'raster',
+      seed: 8041,
+      caption: 'Percentile and exceedance maps from 11 synthetic flood scenarios.'
+    },
+    related: ['ensemble-fold', 'counter-random-stream', 'ensemble-reliability'],
+    reference: 'api/analysis-core/fitting-kernels',
+    maturity: 'experimental'
+  },
+  {
+    id: 'certified-decision',
+    symbol: 'GPUCertifiedDecision',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Certified float32 decisions',
+    summary:
+      'Certifies orientation, incircle and threshold signs and flags uncertain rows for CPU recheck.',
+    explanation:
+      'Use it to filter a batch of planar predicates or bounded comparisons. Inexact coordinate encodings, out-of-range values and ambiguous signs go to CPU recheck. Threshold bounds must include upstream and conversion error.',
+    interpretation: {
+      summary:
+        'Two colors mark certified signs. A third marks overlapping bounds queued for CPU recheck.',
+      cautions: [
+        {text: 'Read the live ID prefix. Overflow means some uncertain rows lack retained IDs.'}
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['classify', 'relate'],
+    domains: ['data-engineering', 'cartography'],
+    params: [
+      {
+        name: 'kind',
+        type: 'GPUCertifiedDecisionKind',
+        required: true,
+        description: 'Orientation, incircle or threshold.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        default: 'native planar',
+        description: 'Native or projected planar context for geometry.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Packed words, including threshold and estimateError in threshold mode.'
+      },
+      {
+        name: 'output',
+        type: 'GPUCertifiedDecisionOutput',
+        required: true,
+        description: 'Caller-owned decisions, fallback IDs and status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'decisions',
+        type: "GraphDataView<'sint32'>",
+        description: 'One code per source row. Signed certificates are −1 and +1, uncertainty is 2.'
+      },
+      {
+        name: 'uncertain.ids',
+        type: "GraphDataView<'uint32'>",
+        description: 'Retained uncertain source row indices in ascending order.'
+      },
+      {
+        name: 'uncertain.status.count',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of retained uncertain row IDs.'
+      },
+      {
+        name: 'uncertain.status.requiredCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Total uncertain row count before truncation.'
+      },
+      {
+        name: 'uncertain.status.overflow',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when capacity omitted an uncertain row ID.'
+      },
+      {
+        name: 'status.unresolvedCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Total rows requiring CPU recheck, including omitted IDs.'
+      },
+      {
+        name: 'status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when every source row already has a certified sign.'
+      }
+    ],
+    example: `import {GPUCertifiedDecision, GPUParameterBuffer,
+  getGPUCertifiedDecisionParameterValues} from '@luma-contributors/analysis/analysis-core';
+
+const words = getGPUCertifiedDecisionParameterValues(
+  'threshold', Float32Array.of(2, 1, 0.25, 0.125));
+const parameters = new GPUParameterBuffer(device, {
+  id: 'certified-threshold-parameters', format: 'uint32', length: words.length, values: words
+});
+// output supplies caller-owned graph views.
+graph.add(new GPUCertifiedDecision({
+  kind: 'threshold', parameters: parameters.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'classification',
+      caption: 'Synthetic estimates and the band queued for CPU recheck.'
+    },
+    reference: 'api/analysis-core/certified-decision',
+    maturity: 'experimental'
+  },
+  {
+    id: 'multilevel-monte-carlo',
+    symbol: 'GPUMultilevelMonteCarlo',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Multilevel Monte Carlo',
+    summary:
+      'Estimates the mean payoff of the finest model from coupled simulations at several fidelities.',
+    explanation:
+      'Use a cheaper model and coupled corrections to estimate a fine-model mean. Pilot variances and model costs set the production budgets for a sampling MSE target. With an exact coarse mean, two models can use a control variate.',
+    dataTypes: {input: [], output: ['table']},
+    useCases: ['simulate', 'summarize'],
+    domains: ['data-engineering', 'spatial-statistics'],
+    interpretation: {
+      summary:
+        'Compare the production sampling MSE with the target and check validity before using the mean.',
+      cautions: [
+        {text: 'Pilot noise and path caps affect the achieved sampling MSE.'},
+        {text: 'Sampling MSE describes uncertainty about the supplied finest-model mean.'},
+        {text: 'A control variate requires the exact coarse expectation.'},
+        {text: 'Extreme payoffs can overflow float32 moments. Subnormal corrections can be lost.'}
+      ]
+    },
+    params: [
+      {
+        name: 'method',
+        type: 'GPUMultilevelMonteCarloMethod',
+        default: "'multilevel'",
+        description: 'Coupled adjacent differences or a two-fidelity control variate.'
+      },
+      {
+        name: 'levelCount',
+        type: 'number',
+        required: true,
+        description: '1–8 levels, or 2 for a control variate.'
+      },
+      {
+        name: 'pilotSampleCount',
+        type: 'number',
+        required: true,
+        description: '2–262,144 pilot paths per term. Control fitting needs at least 4.'
+      },
+      {
+        name: 'maximumSampleCount',
+        type: 'number',
+        required: true,
+        description: '2–262,144 fresh production paths as a cap per term.'
+      },
+      {
+        name: 'modelWGSL',
+        type: 'string',
+        required: true,
+        description: 'Trusted WGSL evaluating one bounded scalar payoff per path and level.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Packed seed, scenario offset, targetMSE, coarse mean and model costs.'
+      },
+      {
+        name: 'modelParameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional read-only model scalars for the WGSL function.'
+      },
+      {
+        name: 'output',
+        type: 'GPUMultilevelMonteCarloOutput',
+        required: true,
+        description: 'Caller-owned term, summary and status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'estimate',
+        type: "GraphDataView<'float32'>",
+        description: 'One estimate of the finest-model mean.'
+      },
+      {
+        name: 'estimatedMSE',
+        type: "GraphDataView<'float32'>",
+        description: 'Production sampling MSE, in squared payoff units.'
+      },
+      {name: 'mean', type: "GraphDataView<'float32'>", description: 'Production mean per term.'},
+      {
+        name: 'variance / pilotVariance',
+        type: "GraphDataView<'float32'>",
+        description: 'Production and pilot sample variances per term, each with divisor N - 1.'
+      },
+      {
+        name: 'sampleCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Attempted production paths per term.'
+      },
+      {
+        name: 'estimatedCost',
+        type: "GraphDataView<'float32'>",
+        description: 'Modeled cost of pilot and production evaluations.'
+      },
+      {
+        name: 'controlCoefficient',
+        type: "GraphDataView<'float32'>",
+        description: 'Fitted control coefficient, or zero in multilevel mode.'
+      },
+      {
+        name: 'validity / status',
+        type: "GraphDataView<'uint32'> / GPUMultilevelMonteCarloOutput['status']",
+        description: 'Usability, invalid path count and approximation flag.'
+      }
+    ],
+    example: `import {GPUMultilevelMonteCarlo, GPUParameterBuffer,
+  getGPUMultilevelMonteCarloParameterValues} from '@luma-contributors/analysis/analysis-core';
+
+const modelWGSL = \`
+fn evaluateMonteCarloModel(level: u32, key: MultilevelMonteCarloKey) -> f32 {
+  let draw = counterRandomUniform(multilevelMonteCarloRandomKey(key, 0u, 0u));
+  return f32(level) + (1.0 + 0.25 * f32(level)) * draw;
+}\`;
+const settings = new GPUParameterBuffer(device, {
+  id: 'monte-carlo-settings', format: 'uint32', length: 6,
+  values: getGPUMultilevelMonteCarloParameterValues({seed: 42, targetMSE: 0.002, costs: [1, 8]})
+});
+// output contains caller-owned term and summary views on graph.
+graph.add(new GPUMultilevelMonteCarlo({
+  levelCount: 2, pilotSampleCount: 131, maximumSampleCount: 2048,
+  modelWGSL, parameters: settings.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'histogram',
+      seed: 1202,
+      caption: 'Production path budgets for three synthetic fidelity terms.'
+    },
+    related: ['counter-random-stream', 'ensemble-fold', 'ensemble-scores'],
+    reference: 'api/analysis-core/fitting-kernels',
+    maturity: 'experimental'
+  },
+  {
+    id: 'inverse-problem-testing',
+    symbol: 'FiniteDifferenceGradientCheck',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/testing/inverse-problem',
+    title: 'Inverse-problem gradient check',
+    summary: 'Checks a supplied gradient against a sweep of central differences.',
+    explanation:
+      'Compare a CPU or GPU gradient with differences of the same scalar objective. The step sweep reports Taylor order and flags asymmetry or loss of readback resolution. TwinExperiment and AdjointDotProductCheck cover parameter recovery and adjoint identities.',
+    interpretation: {
+      summary:
+        'Use the error curve to see where the supplied gradient agrees with finite differences.',
+      cautions: [
+        {
+          text: 'Entirely flat readbacks require an explicit constant-objective assumption. A stencil is unusable if weighting erases both one-sided contributions by underflow.'
+        }
+      ]
+    },
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'objective',
+        type: '(parameters: Float64Array) => number | PromiseLike<number>',
+        required: true,
+        description: 'Returns one objective value at the supplied parameter vector.'
+      },
+      {
+        name: 'gradient',
+        type: 'InverseProblemVectorOperator',
+        required: true,
+        description: 'Returns a gradient of the same objective at the supplied vector.'
+      },
+      {
+        name: 'parameters',
+        type: 'ArrayLike<number>',
+        required: true,
+        description: 'Parameter vector at which to compare gradients, up to 64 values.'
+      },
+      {
+        name: 'absoluteTolerance',
+        type: 'number',
+        required: true,
+        description: 'Absolute allowance in the per-coordinate comparison.'
+      },
+      {
+        name: 'relativeTolerance',
+        type: 'number',
+        required: true,
+        description: 'Additional allowance proportional to the gradient scale.'
+      },
+      {
+        name: 'minimumStepSize',
+        type: 'number',
+        default: '1e-5',
+        description: 'Finest base step before coordinate scaling.'
+      },
+      {
+        name: 'maximumStepSize',
+        type: 'number',
+        default: '0.1',
+        description: 'Coarsest base step before coordinate scaling.'
+      },
+      {
+        name: 'stepSizeCount',
+        type: 'number',
+        default: '9',
+        description: 'Number of log-spaced steps, from 2 to 32.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'gradient',
+        type: 'Float64Array',
+        description: 'Supplied gradient copied by the check.'
+      },
+      {
+        name: 'steps',
+        type: 'readonly FiniteDifferenceGradientCheckStep[]',
+        description: 'Relative errors, Taylor remainders, observed orders and validity per step.'
+      },
+      {
+        name: 'bestRelativeError',
+        type: 'number | null',
+        description: 'Smallest relative error across usable steps.'
+      },
+      {
+        name: 'bestStepSize',
+        type: 'number | null',
+        description: 'Finest step among those with the smallest relative error.'
+      },
+      {
+        name: 'status',
+        type: 'FiniteDifferenceGradientCheckResult["status"]',
+        description: 'Completeness, validity, asymmetry, noise and pass flags.'
+      }
+    ],
+    example: `import {FiniteDifferenceGradientCheck} from '@luma-contributors/analysis/testing/inverse-problem';
+
+const report = await new FiniteDifferenceGradientCheck({
+  parameters: [1.25, -0.5],
+  objective: ([first, second]) =>
+    ((2 * first - second + 1.25) ** 2 + (-first + 3 * second - 2.5) ** 2) / 2,
+  gradient: ([first, second]) => [
+    5 * first - 5 * second + 5,
+    -5 * first + 10 * second - 8.75
+  ],
+  absoluteTolerance: 1e-10,
+  relativeTolerance: 1e-10,
+  minimumStepSize: 0.03125,
+  maximumStepSize: 0.5
+}).run();`,
+    preview: {
+      kind: 'regression',
+      caption: 'Log step size versus log Taylor remainder for a GPU gradient.'
+    },
     reference: 'api/analysis-core/fitting-kernels',
     maturity: 'experimental'
   },
@@ -1110,6 +2453,119 @@ graph.add(new GPUEnsembleReliability({
     maturity: 'experimental'
   },
   {
+    id: 'spatial-interaction-glm',
+    symbol: 'GPUSpatialInteractionGLM',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Spatial interaction count regression',
+    summary:
+      'Fits Poisson or fixed-dispersion negative binomial models to origin–destination counts.',
+    explanation:
+      'Estimate expected flows from up to eight covariates in a full-rank design of independent cells. A converged fit reports model-based coefficient standard errors conditional on the supplied dispersion. Use the gravity model for exact marginal balancing.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['transport', 'spatial-statistics'],
+    params: [
+      {
+        name: 'flows',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One nonnegative integral count per explicit flow cell.'
+      },
+      {
+        name: 'covariateCount',
+        type: 'number',
+        required: true,
+        description: 'One to eight design columns, excluding the intercept.'
+      },
+      {
+        name: 'covariates',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Design in cell order, with each observed value in [-1024, 1024].'
+      },
+      {
+        name: 'family',
+        type: 'SpatialInteractionGLMFamily',
+        default: "'poisson'",
+        description: 'Poisson or negative binomial with fixed NB2 dispersion.'
+      },
+      {
+        name: 'offset',
+        type: "GraphDataView<'float32'>",
+        description: 'Known log-mean contribution per cell, such as log exposure.'
+      },
+      {
+        name: 'pairState',
+        type: "GraphDataView<'uint32'>",
+        default: 'All observed',
+        description: '0 structural zero, 1 observed, 2 missing.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Two packed values for tolerance and dispersion.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '64',
+        description: 'Fisher-scoring budget from 0 to 128 rounds.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'predictions',
+        type: "GraphDataView<'float32'>",
+        description: 'Expected count per flow cell.'
+      },
+      {
+        name: 'coefficients',
+        type: "GraphDataView<'float32'>",
+        description: 'Intercept followed by slopes in design column order.'
+      },
+      {
+        name: 'coefficientStandardErrors',
+        type: "GraphDataView<'float32'>",
+        description: 'Model-based standard errors, available after convergence.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a usable fit, including an iterate at the budget limit.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSpatialInteractionGLMStatus',
+        description: 'Cell admission counts, iteration count, convergence and budget status.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSpatialInteractionGLM, getGPUSpatialInteractionGLMParameterValues
+} from '@luma-contributors/analysis/dataframe-analysis';
+
+const family = 'negative-binomial';
+const settings = getGPUSpatialInteractionGLMParameterValues(family, {dispersion: 0.5});
+const parameters = new GPUParameterBuffer(device, {
+  id: 'flow-model-settings', format: 'float32', length: settings.length, values: settings
+});
+// flows, covariates and output are packed views on graph.
+graph.add(new GPUSpatialInteractionGLM({
+  family, flows, covariateCount: 2, covariates,
+  parameters: parameters.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'regression',
+      seed: 529,
+      caption: 'Observed counts and fitted means for four synthetic flow cells.'
+    },
+    related: ['spatial-interaction'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'key-join',
     symbol: 'GPUKeyLookup',
     kind: 'class',
@@ -1269,7 +2725,7 @@ parameters.write(getGPUCalendarBucketsParameterValues(-300, 0));`,
     summary:
       'Filters timestamped rows or intervals against a per-frame window and publishes compact ids and fade weights.',
     explanation:
-      'Scrubs a timeline over events or trails. The window is a parameter write; exact Int64 time words and sorted-range mode give O(log n) frames.',
+      'Scrubs a timeline over events or trails. Endpoints must pack exactly in the chosen time encoding, and positive fades must pack to at least 2^-126. Sorted instants support logarithmic boundary lookup.',
     dataTypes: {input: ['time-series', 'trajectories'], output: ['table']},
     useCases: ['summarize', 'find-patterns'],
     domains: ['urban', 'data-engineering'],
@@ -1352,6 +2808,121 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     lensScenario: 'gpu-dataframe.time-window-filter',
     reference: 'api/gpu-dataframe-analysis',
     maturity: 'stable'
+  },
+  {
+    id: 'streaming-window',
+    symbol: 'GPUStreamingWindowAggregation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Streaming Window Aggregation',
+    summary:
+      'Maintains exact grouped counts, sums and extrema as rows enter and leave a time window.',
+    explanation:
+      'Submit batches of signed 32-bit observations with Int64 times to an inclusive window. The window moves forward between resets, with bounded row storage per group. Future rows or exhausted capacity leave the last committed results in place.',
+    dataTypes: {input: ['time-series', 'table'], output: ['table']},
+    useCases: ['summarize'],
+    domains: ['data-engineering', 'urban'],
+    params: [
+      {
+        name: 'timestamps',
+        type: "GraphDataView<'uint32x2'>",
+        required: true,
+        description: 'Group-major Int64 timestamps, low word first.'
+      },
+      {
+        name: 'values',
+        type: "GraphDataView<'sint32'>",
+        required: true,
+        description: 'Signed 32-bit observations aligned with timestamps.'
+      },
+      {
+        name: 'batchRowCounts',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Active batch prefix lengths, one per group.'
+      },
+      {
+        name: 'batchRowCapacity',
+        type: 'number',
+        required: true,
+        description: 'Batch stride for each group, from 1 to 256 rows.'
+      },
+      {
+        name: 'residentRowCapacity',
+        type: 'number',
+        required: true,
+        description: 'Maximum retained rows per group, from 1 to 256.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Packed inclusive start, end and reset flag, writable on replay.'
+      },
+      {
+        name: 'state',
+        type: 'GPUStreamingWindowAggregationState',
+        required: true,
+        description: 'Caller-owned persistent rows, summaries and last committed window.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'A zero word skips its observation.'
+      }
+    ],
+    moreRequired: ['groupCount', 'temporalContext'],
+    outputs: [
+      {name: 'count', type: "GraphDataView<'uint32'>", description: 'Retained rows per group.'},
+      {
+        name: 'sum',
+        type: "GraphDataView<'uint32x3'>",
+        description: 'Exact signed 96-bit sum per group, low word first.'
+      },
+      {
+        name: 'sumOfSquares',
+        type: "GraphDataView<'uint32x3'>",
+        description: 'Exact unsigned 96-bit sum of squares per group, low word first.'
+      },
+      {name: 'minimum', type: "GraphDataView<'sint32'>", description: 'Smallest retained value.'},
+      {name: 'maximum', type: "GraphDataView<'sint32'>", description: 'Largest retained value.'},
+      {name: 'validity', type: "GraphDataView<'uint32'>", description: 'One for a nonempty group.'},
+      {
+        name: 'status',
+        type: 'GPUStreamingWindowAggregationStatus',
+        description: 'Scalar complete, candidateOverflow and input validity flags.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUStreamingWindowAggregation,
+  GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH,
+  getGPUStreamingWindowAggregationParameterValues
+} from '@luma-contributors/analysis/dataframe-analysis';
+
+// Batch, state and output views belong to graph. Clear state.window word 4 first.
+const window = new GPUParameterBuffer(device, {
+  id: 'window', format: 'uint32', length: GPU_STREAMING_WINDOW_AGGREGATION_PARAMETER_LENGTH
+});
+graph.add(new GPUStreamingWindowAggregation({
+  groupCount: 8, batchRowCapacity: 12, residentRowCapacity: 24,
+  temporalContext: {encoding: 'int64-words', unit: 'second', epoch: 'unix', axis: {kind: 'irregular'}},
+  timestamps, values, batchRowCounts, state, output,
+  parameters: window.importToGraph(graph)
+}));
+const compiled = await graph.compileAsync();
+window.write(getGPUStreamingWindowAggregationParameterValues({start: 0n, end: 3600n, reset: true}));
+const encoder = device.createCommandEncoder();
+compiled.encode(encoder, {parameters: undefined});
+device.submit(encoder.finish());`,
+    preview: {
+      kind: 'time-series',
+      seed: 9116,
+      caption: 'Two batches of synthetic sensor readings with counts by group.'
+    },
+    related: ['time-window-filter', 'temporal-reduction', 'group-statistics'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
   },
   {
     id: 'temporal-reduction',
@@ -2299,7 +3870,7 @@ parameters.write(getGPUSpatialCorrelogramParameterValues({
     summary:
       'Exact 3D radius neighborhoods with nearest-k capacity, optional grid acceleration and observable truncation.',
     explanation:
-      'The first step of normals, shape features and outlier filtering. Each row keeps its nearest 1 to 64 neighbors within the radius, and counts reports the full support so truncation is visible.',
+      'Find the full radius population and retain up to 64 nearest neighbors per query, or 256 with cooperative-wide. Indexed wide search requires finite float32 grid-relative offsets. Existing shape and filtering consumers accept up to 64 slots per query.',
     dataTypes: {input: ['point-cloud'], output: ['table']},
     useCases: ['index', 'relate'],
     domains: ['three-d'],
@@ -2324,14 +3895,13 @@ parameters.write(getGPUSpatialCorrelogramParameterValues({
       {
         name: 'capacity',
         type: 'number',
-        required: true,
-        description: 'Nearest 1 to 64 other points retained per row.'
+        description: 'Retains up to 64 rows, or 256 in cooperative-wide. Inferred from slots.'
       },
       {
         name: 'strategy',
-        type: "'serial' | 'cooperative'",
+        type: "'serial' | 'cooperative' | 'cooperative-wide'",
         default: "'serial'",
-        description: "'serial' or 'cooperative' (dense candidate sets)."
+        description: 'Execution strategy and retained-neighbor limit.'
       },
       {
         name: 'output',
@@ -2359,7 +3929,7 @@ parameters.write(getGPUSpatialCorrelogramParameterValues({
       {
         name: 'status',
         type: "GraphDataView<'uint32'>",
-        description: 'Optional: 1 invalid query, 2 truncated.'
+        description: 'Optional bits: 1 invalid query, 2 truncated, 4 unsupported radius.'
       }
     ],
     example: `import {GPUPointCloudNeighborhoods} from '@luma-contributors/analysis/pointcloud-analysis';
@@ -2475,6 +4045,102 @@ graph.add(new GPUPointCloudFeatures({
     maturity: 'stable'
   },
   {
+    id: 'pointcloud-normal-orientation',
+    symbol: 'GPUPointCloudNormalOrientation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'Point Cloud Normal Orientation',
+    summary:
+      'Orients fitted point normals consistently along a spanning forest of supplied neighbors.',
+    explanation:
+      'Use after fitting normals to propagate signs along low-angle links. Each tree keeps the input sign of its smallest point row. Disconnected groups orient independently unless supplied edges join them.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['measure'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'normals',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed fitted axes in source point row order.'
+      },
+      {
+        name: 'neighbors',
+        type: "GPUPointCloudNormalOrientationProps['neighbors']",
+        required: true,
+        description: 'Fixed-stride neighbor lists in source order, with capacity 1–64.'
+      },
+      {
+        name: 'euclideanTreeEdges',
+        type: "GraphDataView<'uint32x2'>",
+        description: 'Caller-supplied Euclidean tree edges between tangent-plane centers.'
+      },
+      {
+        name: 'featureStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional fit status for each input normal.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: 'ceil(log2(max(1, pointCount)))',
+        description: 'Merge budget from 0 to 30 rounds.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'normals',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Oriented vectors with their original magnitudes.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for each usable normal, including in a partial forest.'
+      },
+      {
+        name: 'componentRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Smallest source row of each current tree, or 0xffffffff if invalid.'
+      },
+      {
+        name: 'status',
+        type: 'GPUPointCloudNormalOrientationStatus',
+        description: 'Convergence, iteration budget, truncation and input-loss diagnostics.'
+      }
+    ],
+    example: `import {GPUPointCloudNormalOrientation} from '@luma-contributors/analysis/pointcloud-analysis';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
+
+// graph owns the packed normals, indices and counts in source point order.
+const pointCount = normals.length;
+const word = (name: string) => createTransientView(graph, name, 'uint32', 1);
+graph.add(new GPUPointCloudNormalOrientation({
+  normals,
+  neighbors: {indices, counts, capacity: 8},
+  output: {
+    normals: createTransientView(graph, 'oriented', 'float32x3', pointCount),
+    validity: createTransientView(graph, 'validity', 'uint32', pointCount),
+    componentRows: createTransientView(graph, 'component-rows', 'uint32', pointCount),
+    status: {
+      complete: word('complete'),
+      converged: word('converged'),
+      iterationCount: word('iteration-count'),
+      iterationLimitReached: word('iteration-limit-reached'),
+      candidateOverflow: word('candidate-overflow'),
+      inputIncomplete: word('input-incomplete')
+    }
+  }
+}));`,
+    preview: {
+      kind: 'point-cloud',
+      caption: 'Oriented normals on a synthetic surface, with one color per tree.'
+    },
+    related: ['pointcloud-features', 'pointcloud-neighborhoods'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'pointcloud-statistical-filter',
     symbol: 'GPUPointCloudStatisticalFilter',
     kind: 'class',
@@ -2483,7 +4149,7 @@ graph.add(new GPUPointCloudFeatures({
     summary:
       'Flags points whose mean neighbor distance exceeds the cloud mean by k standard deviations.',
     explanation:
-      'Drops noise points before surfacing or registration. It consumes neighborhood distances and writes a row-preserving inlier mask, with no compaction.',
+      'Drops noise before surfacing or registration and keeps the original row order. Partitions can share one cutoff and support certificate pooled from disjoint owned rows. Rounding can change classifications near the resident cutoff.',
     dataTypes: {input: ['point-cloud'], output: ['point-cloud']},
     useCases: ['transform', 'find-patterns'],
     domains: ['three-d', 'remote-sensing'],
@@ -2501,10 +4167,14 @@ graph.add(new GPUPointCloudFeatures({
         description: 'Neighbor counts from GPUPointCloudNeighborhoods.'
       },
       {
+        name: 'partitionedThreshold',
+        type: 'GPUPointCloudStatisticalFilterPartitionedThreshold',
+        description: 'Shared float32 cutoff and uint32 completeness certificate.'
+      },
+      {
         name: 'capacity',
         type: 'number',
-        required: true,
-        description: 'Neighbor capacity of the input.'
+        description: 'Retained slots per query, 1–64. Inferred for nonempty queries.'
       },
       {
         name: 'standardDeviations',
@@ -2529,6 +4199,11 @@ graph.add(new GPUPointCloudFeatures({
         name: 'meanDistances',
         type: "GraphDataView<'float32'>",
         description: 'Mean neighbor distance per point.'
+      },
+      {
+        name: 'thresholdComplete',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional one-row flag for usable cutoff and complete support.'
       }
     ],
     example: `import {GPUPointCloudNeighborhoods, GPUPointCloudStatisticalFilter} from '@luma-contributors/analysis/pointcloud-analysis';
@@ -2551,6 +4226,102 @@ graph.add(new GPUPointCloudStatisticalFilter({
     maturity: 'stable'
   },
   {
+    id: 'pointcloud-voxel-centroids',
+    symbol: 'GPUPointCloudVoxelCentroids',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'Point Cloud Voxel Centroids',
+    summary: 'Computes the mean XYZ, point population and minimum source row in each voxel.',
+    explanation:
+      'Reduce packed Cartesian returns on a dense, half-open voxel grid. The voxel edge is limited to 2^127 divided by the next power of two at or above the largest grid dimension. Float32 rounding, subnormal flushing and device storage limits apply.',
+    interpretation: {
+      summary:
+        'A positive count identifies an occupied voxel. Check status.complete before using the grid.',
+      cautions: [{text: 'Use identical grids when reducing disjoint parts for a voxel merge.'}]
+    },
+    dataTypes: {input: ['point-cloud'], output: ['point-cloud', 'table']},
+    useCases: ['summarize', 'transform'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed local XYZ coordinates in common linear units.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional source-row mask. Nonzero rows are eligible.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Four float32 words containing origin X/Y/Z and voxelSize.'
+      },
+      {
+        name: 'gridSize',
+        type: 'readonly [number, number, number]',
+        required: true,
+        description: 'Dense X, Y and Z voxel dimensions. X varies fastest.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointCloudVoxelCentroidsOutput',
+        required: true,
+        description: 'Caller-owned dense outputs and one completeness word.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'counts',
+        type: "GraphDataView<'uint32'>",
+        description: 'Exact count of eligible points per voxel. Zero marks an empty voxel.'
+      },
+      {
+        name: 'centroids',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Arithmetic mean XYZ per voxel. Empty voxels hold [0, 0, 0].'
+      },
+      {
+        name: 'representatives',
+        type: "GraphDataView<'uint32'>",
+        description: 'Minimum original source row, or 0xffffffff for an empty voxel.'
+      },
+      {
+        name: 'status',
+        type: "{complete: GraphDataView<'uint32'>}",
+        description: 'One complete word. Invalid parameters clear it and empty the grid.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  getGPUPointCloudVoxelCentroidsParameterValues,
+  GPUPointCloudVoxelCentroids,
+  GPU_POINT_CLOUD_VOXEL_CENTROIDS_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/pointcloud-analysis';
+
+const gridParameters = new GPUParameterBuffer(device, {
+  id: 'voxel-grid', format: 'float32', length: GPU_POINT_CLOUD_VOXEL_CENTROIDS_PARAMETER_LENGTH
+});
+gridParameters.write(getGPUPointCloudVoxelCentroidsParameterValues({voxelSize: 2}));
+// counts, centroids and representatives have 4096 rows. complete has one.
+graph.add(new GPUPointCloudVoxelCentroids({
+  positions, gridSize: [32, 32, 4],
+  parameters: gridParameters.importToGraph(graph),
+  output: {counts, centroids, representatives, status: {complete}}
+}));`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9134,
+      caption: 'GPU voxel centroids in plan view, colored by point population.'
+    },
+    related: ['pointcloud-voxel-merge', 'pointcloud-rasterize'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'pointcloud-voxel-merge',
     symbol: 'GPUPointCloudVoxelMerge',
     kind: 'class',
@@ -2559,7 +4330,7 @@ graph.add(new GPUPointCloudStatisticalFilter({
     summary:
       'Merges per-tile voxel counts, centroids and representatives with associative sufficient statistics.',
     explanation:
-      'Combines tiled voxel downsampling into one global result. The caller certifies disjoint owned rows; halo copies are never inferred or deduplicated.',
+      'Combine reductions of disjoint owned rows on an identical voxel grid. Exclude halo replicas before reducing each part. A supplied part completeness word other than one flags every output voxel.',
     dataTypes: {input: ['point-cloud'], output: ['point-cloud']},
     useCases: ['summarize', 'transform'],
     domains: ['three-d'],
@@ -2572,9 +4343,9 @@ graph.add(new GPUPointCloudStatisticalFilter({
       },
       {
         name: 'parts',
-        type: 'readonly {counts, centroids, representatives, sourceRowOffset, attribute?}[]',
+        type: "GPUPointCloudVoxelMergeProps['parts']",
         required: true,
-        description: 'Per-partition counts, centroids and representatives.'
+        description: 'Disjoint part reductions with optional attribute and status.complete.'
       },
       {
         name: 'output',
@@ -2602,7 +4373,7 @@ graph.add(new GPUPointCloudStatisticalFilter({
       {
         name: 'status',
         type: "GraphDataView<'uint32'>",
-        description: 'Per-voxel bits: 1 count overflow, 2 representative row overflow.'
+        description: 'Bits: 1 count overflow, 2 representative overflow, 4 incomplete input.'
       }
     ],
     example: `import {GPUPointCloudVoxelMerge} from '@luma-contributors/analysis/pointcloud-analysis';
@@ -2618,7 +4389,11 @@ graph.add(new GPUPointCloudVoxelMerge({
       seed: 9128,
       caption: 'Tile-wise voxel centroids merged into one grid.'
     },
-    related: ['pointcloud-statistical-filter', 'pointcloud-neighborhoods'],
+    related: [
+      'pointcloud-voxel-centroids',
+      'pointcloud-statistical-filter',
+      'pointcloud-neighborhoods'
+    ],
     reference: 'api/pointcloud-analysis',
     maturity: 'stable'
   },
@@ -2769,6 +4544,210 @@ graph.add(new GPUPointCloudHeight({
     related: ['pointcloud-surfaces', 'pointcloud-ground'],
     reference: 'api/pointcloud-analysis',
     maturity: 'stable'
+  },
+  {
+    id: 'pointcloud-ground-height',
+    symbol: 'GPUPointCloudGroundHeight',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'Height Over Scattered Ground',
+    summary:
+      'Measures signed point heights above scattered ground, with optional geoid correction.',
+    explanation:
+      'Use nearest-site sampling or piecewise-linear Delaunay interpolation in a common planar frame. Delaunay queries need a certified containing triangle. A caller-supplied geoid grid can reconcile the datums wherever all required bilinear taps are valid.',
+    dataTypes: {input: ['point-cloud', 'terrain'], output: ['point-cloud']},
+    useCases: ['measure', 'transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed query XYZ in the same planar frame as groundPositions.'
+      },
+      {
+        name: 'groundPositions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed ground XYZ. Up to 1,048,576 nearest or 2,048 Delaunay rows.'
+      },
+      {
+        name: 'method',
+        type: "'nearest' | 'delaunay'",
+        required: true,
+        description: 'Nearest ground site or barycentric height inside the Delaunay hull.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Nonzero ground rows qualify when all XYZ components are finite.'
+      },
+      {
+        name: 'maximumNodeVisits',
+        type: 'number',
+        default: 'min(tree node count, 4096)',
+        description: 'Traversal budget per query. Exhaustion leaves the query invalid.'
+      },
+      {
+        name: 'geoid',
+        type: 'GPUPointCloudGeoid',
+        description: 'Optional undulation grid, sampling coordinates and datum conversion.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Native planar coordinate frame shared by ground and query positions.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointCloudGroundHeightOutput',
+        required: true,
+        description: 'Caller-owned packed result views with one row per query.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'heights',
+        type: "GraphDataView<'float32'>",
+        description: 'Signed height, or zero for an invalid query.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a usable height, zero otherwise.'
+      },
+      {
+        name: 'pointStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Per-query code for support, arithmetic limits or search exhaustion.'
+      }
+    ],
+    example: `import {GPUPointCloudGroundHeight} from '@luma-contributors/analysis/pointcloud-analysis';
+
+// All input and output views belong to graph.
+graph.add(new GPUPointCloudGroundHeight({
+  positions,
+  groundPositions,
+  method: 'delaunay',
+  output: {heights, validity, pointStatus}
+}));`,
+    preview: {
+      kind: 'terrain',
+      seed: 9131,
+      caption: 'Signed heights over scattered ground with an illustrative geoid grid.'
+    },
+    related: ['pointcloud-height', 'pointcloud-ground', 'delaunay-tessellation'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'stable'
+  },
+  {
+    id: 'pointcloud-rasterize',
+    symbol: 'GPUPointCloudRasterize',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'Point Cloud Rasterization',
+    summary: 'Turns a point cloud into count, extrema, mean, standard deviation and IDW rasters.',
+    explanation:
+      'Map elevations or another point attribute onto an affine grid. In radius mode, all bands use points strictly inside each cell’s search circle, including exterior points within reach. Bin mode uses half-open pixels and returns the first admitted value for IDW.',
+    dataTypes: {input: ['point-cloud', 'table'], output: ['raster', 'terrain']},
+    useCases: ['summarize', 'interpolate'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed planar XY and Z. Z supplies the statistic by default.'
+      },
+      {
+        name: 'grid',
+        type: 'GPUPointCloudRasterizeGrid',
+        required: true,
+        description: 'Output dimensions and affine, with area or point pixels.'
+      },
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        description: 'Aligned point attribute to rasterize in place of Z.'
+      },
+      {
+        name: 'mode',
+        type: "'radius' | 'bin'",
+        default: "'radius'",
+        description: 'Circular support around each centre, or its half-open pixel bin.'
+      },
+      {
+        name: 'radius',
+        type: 'number',
+        default: 'longer pixel diagonal',
+        description: 'Strict radius in planar units, reaching at most 16 cells per axis.'
+      },
+      {
+        name: 'power',
+        type: 'number',
+        default: '1',
+        description: 'Positive normal float32 IDW exponent through 8.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Replay radius, power, empty value and XY origin from seven words.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPointCloudRasterizeOutput',
+        required: true,
+        description: 'Disjoint raster destination views and optional completeness word.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'pointCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Exact number of admitted points per cell.'
+      },
+      {name: 'minimum', type: "GraphDataView<'float32'>", description: 'Smallest value per cell.'},
+      {name: 'maximum', type: "GraphDataView<'float32'>", description: 'Largest value per cell.'},
+      {name: 'mean', type: "GraphDataView<'float32'>", description: 'Arithmetic mean per cell.'},
+      {
+        name: 'standardDeviation',
+        type: "GraphDataView<'float32'>",
+        description: 'Population standard deviation with divisor pointCount.'
+      },
+      {
+        name: 'idw',
+        type: "GraphDataView<'float32'>",
+        description: 'Inverse-distance-weighted value. An exact centre hit takes precedence.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One where a cell has support, zero where it is empty.'
+      },
+      {
+        name: 'status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional word certifying usable settings and complete accumulation.'
+      }
+    ],
+    example: `import {GPUPointCloudRasterize} from '@luma-contributors/analysis/pointcloud-analysis';
+
+// positions and the output fields below are caller-owned views on graph.
+graph.add(new GPUPointCloudRasterize({
+  positions,
+  grid: {width: 64, height: 48, affine: [1, 0, -32, 0, -1, 24], pixelInterpretation: 'area'},
+  radius: 2.75,
+  power: 2,
+  output: {pointCount, minimum, maximum, mean, standardDeviation, idw, validity}
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 9138,
+      caption: 'Nearby synthetic point elevations form an inverse-distance-weighted raster.'
+    },
+    related: ['pointcloud-surfaces', 'pointcloud-height', 'point-density'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'experimental'
   },
   {
     id: 'pointcloud-ground',
@@ -2953,9 +4932,9 @@ graph.add(new GPUPointCloudSMRF({
     importPath: '@luma-contributors/analysis/pointcloud-analysis',
     title: 'Point Cloud ICP',
     summary:
-      'Bounded GPU iterative closest point with distance rejection, point-to-plane and robust weighting.',
+      'Aligns two point clouds with rigid ICP, with options for partial overlap and coarse initialization.',
     explanation:
-      'Registers one scan onto another. Each iteration matches nearest points within maximumDistance and solves a rigid transform by Horn least squares; history reports inliers and RMSE per step.',
+      'Matches nearest points within `maximumDistance` and refines a rigid pose with point-to-point or point-to-plane ICP. For partial overlap, fit a fixed fraction of source rows with unweighted point-to-point ICP, or use Huber or Tukey weights on the ordinary route. The optional sampled pose search can miss overlap or select an ambiguous pose.',
     dataTypes: {input: ['point-cloud'], output: ['table']},
     useCases: ['detect-change', 'transform'],
     domains: ['three-d', 'remote-sensing'],
@@ -2982,17 +4961,18 @@ graph.add(new GPUPointCloudSMRF({
         name: 'metric',
         type: "'point-to-point' | 'point-to-plane'",
         default: "'point-to-point'",
-        description: "'point-to-point' or 'point-to-plane'."
+        description: 'Point-to-plane ICP requires a targetNormals view.'
       },
       {
-        name: 'targetNormals',
-        type: "GraphDataView<'float32x3'>",
-        description: 'Normals of target, for point-to-plane.'
+        name: 'overlapRatio',
+        type: 'number',
+        description: 'Fixed source fraction in (0, 1] for unweighted point-to-point ICP.'
       },
       {
-        name: 'robust',
-        type: "{ method: 'huber' | 'tukey'; scale: number; }",
-        description: 'Huber or Tukey reweighting and its scale.'
+        name: 'globalAlignment',
+        type: 'boolean',
+        default: 'false',
+        description: 'Try bounded PCA and four-point poses before local ICP.'
       },
       {name: 'maximumIterations', type: 'number', description: 'Iteration budget.'},
       {
@@ -3021,7 +5001,12 @@ graph.add(new GPUPointCloudSMRF({
       {
         name: 'status',
         type: "GraphDataView<'uint32'>",
-        description: '0 converged, 1 budget exhausted, 2 few matches.'
+        description: 'Codes 0–4 for convergence, budget, support, degeneracy or eigensolve.'
+      },
+      {
+        name: 'globalAlignment',
+        type: "{ status: { approximation: GraphDataView<'uint32'>; }; }",
+        description: 'One uint32 approximation row. 1 if the search is enabled, including fallback.'
       }
     ],
     example: `import {GPUPointCloudICP} from '@luma-contributors/analysis/pointcloud-analysis';
@@ -3185,6 +5170,67 @@ const local = makePointCloudLocalPositions(absolute, origin);
     maturity: 'stable'
   },
   {
+    id: 'representation-descriptor',
+    symbol: 'validateGPURepresentationDescriptor',
+    kind: 'function',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Representation Layout Validation',
+    summary:
+      'Checks declared formats, strides, empty values and coordinate metadata at a converter boundary.',
+    explanation:
+      'Declare which bytes and coordinates a caller-owned representation uses. ' +
+      'Supply graph views to check their formats, strides and row widths before running a converter.',
+    interpretation: {
+      summary:
+        'A successful call certifies the metadata checks for that declaration and optional view map.',
+      cautions: [{text: 'Check live values, completeness and compatibility in the converter.'}]
+    },
+    dataTypes: {input: [], output: []},
+    useCases: ['transform'],
+    domains: ['data-engineering', 'three-d'],
+    params: [
+      {name: 'id', type: 'string', required: true, description: 'Contributor ID used in errors.'},
+      {
+        name: 'descriptor',
+        type: 'GPURepresentationDescriptor',
+        required: true,
+        description: 'Representation kind, coordinate frame, optional grid and fields.'
+      },
+      {
+        name: 'views',
+        type: "Readonly<Record<string, Pick<GraphDataView, 'format' | 'byteStride' | 'rowByteLength'>>>",
+        description: 'Optional layout metadata from caller-owned graph views, keyed by field.'
+      }
+    ],
+    moreRequired: ['descriptor.kind', 'descriptor.frame', 'descriptor.fields'],
+    outputs: [
+      {
+        name: 'return',
+        type: 'void',
+        description: 'Returns on success and throws on invalid metadata.'
+      }
+    ],
+    example: `import {validateGPURepresentationDescriptor} from '@luma-contributors/analysis/analysis-core';
+
+validateGPURepresentationDescriptor('sample-centres', {
+  kind: 'point-cloud',
+  frame: {id: 'sample-scene', axes: ['x', 'y', 'z'], units: ['native', 'native', 'native']},
+  fields: {
+    positions: {format: 'float32x3', byteStride: 12, rowDomain: 'points', unit: 'native',
+      empty: {kind: 'validity', field: 'validity', invalidValue: NaN}},
+    validity: {format: 'uint32', byteStride: 4, rowDomain: 'points', unit: 'flag',
+      empty: {kind: 'none'}}
+  }
+});`,
+    preview: {
+      kind: 'point-cloud',
+      caption: 'Synthetic splat centres and GPU point slots after a layout check.'
+    },
+    related: ['splat-to-point-cloud', 'pointcloud-local-positions', 'representation-error'],
+    reference: 'api/analysis-catalog',
+    maturity: 'stable'
+  },
+  {
     id: 'lidar-noise',
     symbol: 'GPULidarNoiseModel',
     kind: 'class',
@@ -3310,9 +5356,9 @@ graph.add(new GPULidarNoiseModel({
     importPath: '@luma-contributors/analysis/geospatial-analysis',
     title: 'Datum Grid Transform',
     summary:
-      'Bilinear horizontal and vertical datum shifts from caller-decoded grids, forward or inverse.',
+      'Bilinear horizontal and vertical datum shifts, with optional velocity corrections and tile paging.',
     explanation:
-      'Moves positions between datums or vertical references, as NADCON or geoid grids define. The first grid covering a point wins, nodata fails the row, and inverse runs a bounded iteration.',
+      'The first grid covering a point wins. With a velocity plane, the correction evolves at a constant rate from its reference epoch. A missing first-priority tile marks the row for retry with a new working set.',
     dataTypes: {input: ['points'], output: ['points']},
     useCases: ['transform'],
     domains: ['cartography', 'three-d'],
@@ -3350,10 +5396,9 @@ graph.add(new GPULidarNoiseModel({
       {name: 'direction', type: "'forward' | 'inverse'", description: "'forward' or 'inverse'."},
       {name: 'maximumIterations', type: 'number', description: 'Inverse iteration bound.'},
       {
-        name: 'tolerance',
-        type: 'number',
-        default: '5e-9',
-        description: 'Inverse residual tolerance in degrees.'
+        name: 'epochParameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Two target-epoch words in decimal years, required with velocity grids.'
       }
     ],
     outputs: [
@@ -3366,7 +5411,7 @@ graph.add(new GPULidarNoiseModel({
       {
         name: 'status',
         type: "GraphDataView<'uint32'>",
-        description: 'success, invalid, noCoverage, nodata or inverseExhausted.'
+        description: 'Row status bits. Code 16 marks a missing first-priority tile.'
       }
     ],
     example: `import {GPUDatumGridTransform} from '@luma-contributors/analysis/geospatial-analysis';
@@ -3888,6 +5933,75 @@ graph.add(new GPUSnapshotTap({
     related: ['snapshot-arena', 'computation-recorder', 'computation-captures'],
     reference: 'api/computation-record',
     maturity: 'stable'
+  },
+  {
+    id: 'gpu-crossfilter-mask',
+    symbol: 'GPUCrossfilterMaskBackend',
+    kind: 'class',
+    importPath: '@luma-contributors/lenses/computation-views',
+    title: 'GPU crossfilter mask',
+    summary: 'Resolve linked range selections into a GPU-resident mask.',
+    explanation:
+      'Combine range or all-row clauses for a linked view, with optional directed transfers into the destination key space. Ranges use packed scalar columns and explicit key lists produce an unknown result. Consume the caller-owned mask in queue order without a readback.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['relate'],
+    domains: ['data-engineering'],
+    params: [
+      {
+        name: 'keySpaces',
+        type: 'Readonly<Record<KeySpaceId, number>>',
+        required: true,
+        description: 'Fixed row counts for the bound key spaces.'
+      },
+      {
+        name: 'views',
+        type: 'readonly GPUSelectionViewBinding[]',
+        required: true,
+        description: 'Dedicated graphs, scalar clauses, transfers and persistent outputs.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'mask',
+        type: "Extract<GPUSelectionMaskResolutionResult, {status: 'ok'}>['mask']",
+        description: 'On success, mask.buffer contains one flag per destination key.'
+      },
+      {
+        name: 'status',
+        type: "'ok' | 'empty' | 'unknown'",
+        description: 'Whether the request resolved, had no applicable clauses or could not run.'
+      }
+    ],
+    example: `import {
+  GPUCrossfilterMaskBackend, LadderCoordinator
+} from '@luma-contributors/lenses/computation-views';
+
+// graph is a dedicated WebGPU graph; values and output are imported packed views.
+const maskBackend = new GPUCrossfilterMaskBackend({
+  keySpaces: {rows: output.length},
+  views: [{
+    selectionId: 'filter', viewId: 'plot', keySpace: 'rows', graph, output,
+    clauses: [{source: 'brush', keySpace: 'rows', field: 'value', input: values}]
+  }]
+});
+const coordinator = new LadderCoordinator({maskBackend});
+coordinator.registerKeySpace('rows', output.length);
+coordinator.addClause('filter', {
+  source: 'brush', keySpace: 'rows', label: 'Value brush',
+  predicate: {kind: 'range', field: 'value', range: [10, 25]}
+});
+const result = coordinator.resolveMask('filter', 'rows', {
+  viewId: 'plot', keyCount: output.length
+});
+if (result.status === 'ok') drawMask(result.mask.buffer);`,
+    preview: {
+      kind: 'points',
+      seed: 9161,
+      caption: 'Bright points meet both range clauses in the GPU selection.'
+    },
+    related: ['transfer-mask', 'key-join'],
+    reference: 'api/computation-views',
+    maturity: 'experimental'
   },
   {
     id: 'transfer-mask',

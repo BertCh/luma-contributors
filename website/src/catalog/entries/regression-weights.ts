@@ -1922,6 +1922,100 @@ graph.add(new GPUNeuralKernelSet({
     maturity: 'stable'
   },
   {
+    id: 'spatial-lagged-regression',
+    symbol: 'GPUSpatialLaggedRegression',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Spatially lagged regression',
+    summary: 'Fit SLX, spatial Durbin or spatial Durbin error models with lagged predictors.',
+    explanation:
+      'Estimate how neighboring predictor values relate to the response. Supply validated square CSR weights, which are used as provided, and choose which predictor columns to lag. The combined design allows 15 columns for SLX and SDEM or 14 for Durbin, before the intercept.',
+    dataTypes: {input: ['table', 'spatial-weights'], output: ['table']},
+    useCases: ['model'],
+    domains: ['spatial-statistics'],
+    params: [
+      param(
+        'weights',
+        'GPUSpatialWeights | GPUChunkedSpatialWeights',
+        'Validated square CSR weights.',
+        {
+          required: true
+        }
+      ),
+      param(
+        'predictors',
+        "GraphDataView<'float32'>",
+        'Packed row-major predictors, no intercept.',
+        {
+          required: true
+        }
+      ),
+      param('predictorCount', 'number', 'Number of original predictor columns.', {required: true}),
+      param('response', "GraphDataView<'float32'>", 'One response per observation.', {
+        required: true
+      }),
+      param(
+        'laggedPredictorColumns',
+        'readonly number[] | undefined',
+        'Unique zero-based columns in coefficient order.',
+        {
+          default: 'all predictor columns'
+        }
+      ),
+      param(
+        'model',
+        'GPUSpatialLaggedRegressionModel',
+        'SLX, Durbin or SDEM fit settings and fit output views.',
+        {
+          required: true
+        }
+      ),
+      param(
+        'output',
+        'GPUSpatialLaggedRegressionOutput',
+        'Caller-owned lag and design output views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      output(
+        'laggedPredictors',
+        "GraphDataView<'float32'>",
+        'Weighted neighbors of each original predictor.'
+      ),
+      output(
+        'design',
+        "GraphDataView<'float32'>",
+        'Original predictors followed by the selected lagged predictors.'
+      )
+    ],
+    example: [
+      "import {GPUSpatialLaggedRegression} from '@luma-contributors/analysis/gpu-spatial-analysis';",
+      '',
+      '// graph, weights and data views are supplied by the caller.',
+      'graph.add(new GPUSpatialLaggedRegression({',
+      '  weights, predictors, predictorCount: 2, response,',
+      '  laggedPredictorColumns: [0],',
+      "  model: {kind: 'slx', output: {coefficients, standardErrors, tStatistics, summary, status: {code}}},",
+      '  output: {laggedPredictors, design}',
+      '}));'
+    ].join('\n'),
+    preview: {
+      kind: 'regression',
+      seed: 284,
+      caption: 'Estimated coefficients from a synthetic weighted path.'
+    },
+    related: [
+      'ordinary-least-squares',
+      'spatial-lag-maximum-likelihood',
+      'spatial-error-maximum-likelihood'
+    ],
+    reference: 'api/gpu-spatial-analysis/operators-regression',
+    maturity: 'stable'
+  },
+  {
     id: 'spatial-error-gm',
     symbol: 'GPUSpatialErrorGM',
     kind: 'class',
@@ -2276,7 +2370,7 @@ graph.add(new GPUNeuralKernelSet({
     title: 'Multiscale GWR',
     summary: 'Local regression where each variable gets its own bandwidth.',
     explanation:
-      'Some effects are regional, some local; one bandwidth cannot serve both. Backfitting estimates a distance bandwidth per variable, intercept included. Optional inference with a known noise variance.',
+      'Backfitting uses a separate distance bandwidth for each variable, including the intercept. With AICc selection, optional confidence intervals describe the finite candidates evaluated in the last sweep. Coefficient inference is conditional on bandwidth history.',
     dataTypes: {input: ['points', 'table'], output: ['points', 'table']},
     useCases: ['model', 'find-patterns'],
     domains: ['spatial-statistics', 'urban'],
@@ -2296,7 +2390,11 @@ graph.add(new GPUNeuralKernelSet({
         'Candidate bandwidths per variable.'
       ),
       param('maximumIterations', 'number | undefined', 'Backfitting iteration cap.'),
-      param('kernel', "'gaussian' | 'bisquare' | undefined", 'Distance kernel.')
+      param(
+        'bandwidthConfidenceInterval',
+        'GPUMGWRBandwidthConfidenceInterval | undefined',
+        'With AICc, writes distance bounds and validity for each design column.'
+      )
     ],
     outputs: [
       output('coefficients', "GraphDataView<'float32'>", 'Local coefficients per row.'),
@@ -2311,6 +2409,16 @@ graph.add(new GPUNeuralKernelSet({
         type: 'GraphDataView<"float32"> | undefined',
         description: 'Standard errors conditional on other terms.'
       },
+      output(
+        'bandwidthConfidenceInterval.output.bounds',
+        "GraphDataView<'float32x2'>",
+        'Optional lower and upper distance bounds, intercept first.'
+      ),
+      output(
+        'bandwidthConfidenceInterval.output.validity',
+        "GraphDataView<'uint32'>",
+        'Optional flag per design column. 1 means the interval is usable.'
+      ),
       {
         name: 'status',
         type: '{count, overflow}',
@@ -2338,6 +2446,99 @@ graph.add(new GPUNeuralKernelSet({
     lensScenario: 'gpu-spatial-analysis.multiscale-geographically-weighted-regression',
     reference: 'api/gpu-spatial-analysis/expansion-lenses',
     maturity: 'stable'
+  },
+  {
+    id: 'local-regression-prediction',
+    symbol: 'GPULocalRegressionPrediction',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Local regression prediction',
+    summary: 'Predict a GWR or MGWR response at new locations using the fitted bandwidths.',
+    explanation:
+      'Use separate training and query predictor matrices to estimate responses at unobserved locations. GWR solves at each new location and MGWR combines smoothers from the last component updates. The dense GPU route is limited to 4,096 training rows, 65,536 query rows and 8,388,608 pairs.',
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['spatial-statistics'],
+    params: [
+      param('positions', "GraphDataView<'float32x2'>", 'Original training positions.', {
+        required: true
+      }),
+      param('predictors', "GraphDataView<'float32'>", 'Original row-major training predictors.', {
+        required: true
+      }),
+      param(
+        'predictorCount',
+        'number',
+        'Predictor columns. GWR allows 1–11 and MGWR allows 1–24.',
+        {required: true}
+      ),
+      param(
+        'queryPositions',
+        "GraphDataView<'float32x2'>",
+        'Positions to predict, in the same coordinate system.',
+        {required: true}
+      ),
+      param(
+        'queryPredictors',
+        "GraphDataView<'float32'>",
+        'Row-major predictors at new locations.',
+        {required: true}
+      ),
+      param(
+        'model',
+        'GPULocalRegressionPredictionModel',
+        'Fitted GWR inputs or MGWR component data.',
+        {required: true}
+      ),
+      param(
+        'spatialContext',
+        'GPUSpatialContext | undefined',
+        'Match the fit’s planar or great-circle context.',
+        {default: 'planar Euclidean'}
+      ),
+      param(
+        'output',
+        'GPULocalRegressionPredictionOutput',
+        'Caller-owned prediction, validity and optional status views.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      output(
+        'predictions',
+        "GraphDataView<'float32'>",
+        'Predicted response per query. Invalid predictions are NaN.'
+      ),
+      output(
+        'validity',
+        "GraphDataView<'uint32'>",
+        'One when the query has a finite solved prediction.'
+      ),
+      output(
+        'status',
+        "GPULocalRegressionPredictionOutput['status']",
+        'Optional Gaussian truncation and MGWR backfit limit flags.'
+      )
+    ],
+    example: [
+      "import {GPULocalRegressionPrediction} from '@luma-contributors/analysis/gpu-spatial-analysis';",
+      '',
+      '// Add the GWR fit to graph first. It writes selectedBandwidth.',
+      'graph.add(new GPULocalRegressionPrediction({',
+      '  positions, predictors, predictorCount: 2,',
+      '  queryPositions, queryPredictors,',
+      "  model: {kind: 'gwr', response, parameters, selectedBandwidth},",
+      '  output: {predictions, validity}',
+      '}));'
+    ].join('\n'),
+    preview: {
+      kind: 'regression',
+      seed: 285,
+      caption: 'GWR predictions on a new grid from synthetic observations.'
+    },
+    related: ['geographically-weighted-regression', 'multiscale-gwr'],
+    reference: 'api/gpu-spatial-analysis/operators-regression',
+    maturity: 'partial'
   },
   {
     id: 'gwr-nonstationarity-test',
@@ -2585,6 +2786,130 @@ graph.add(new GPUNeuralKernelSet({
     maturity: 'stable'
   },
   {
+    id: 'spatial-panel-error-random-effects-ml',
+    symbol: 'GPUSpatialPanelErrorRandomEffectsMaximumLikelihood',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Spatial panel error with random effects',
+    summary: 'Fits a balanced spatial-error panel with random unit intercepts.',
+    explanation:
+      'Fit repeated observations with spatially correlated errors and independent unit random intercepts. The 17 × 17 likelihood grid refines each round and can miss a mode. CR0 covariance uses entity or time clusters and can depend on entity order.',
+    dataTypes: {input: ['table', 'spatial-weights', 'time-series'], output: ['table']},
+    useCases: ['model'],
+    domains: ['spatial-statistics', 'urban'],
+    params: [
+      param('weights', 'GPUSpatialWeights', 'Complete, time-invariant CSR over 2 to 16 entities.', {
+        required: true
+      }),
+      param('periodCount', 'number', 'Periods in the balanced panel, 2 to 16.', {required: true}),
+      param(
+        'predictors',
+        "GraphDataView<'float32'>",
+        'Period-major rows, contiguous predictor values.',
+        {
+          required: true
+        }
+      ),
+      param('predictorCount', 'number', 'Columns excluding the implicit intercept, 1 to 7.', {
+        required: true
+      }),
+      param(
+        'response',
+        "GraphDataView<'float32'>",
+        'One value per observation, in the same row order.',
+        {
+          required: true
+        }
+      ),
+      param(
+        'parameters',
+        "GraphDataView<'float32'>",
+        'Scaled lambda bound, variance ratio bound and grid tolerance.',
+        {
+          required: true
+        }
+      ),
+      param('maximumIterations', 'number | undefined', 'Likelihood grid evaluations, 1 to 8.', {
+        default: '5'
+      }),
+      param(
+        'output',
+        'GPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOutput',
+        'Caller-owned views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      output('coefficients', "GraphDataView<'float32'>", 'Intercept followed by predictor slopes.'),
+      output(
+        'summary',
+        "GraphDataView<'float32'>",
+        'Six slots for parameter estimates, likelihood and boundary flags.'
+      ),
+      output(
+        'residuals',
+        "GraphDataView<'float32'>",
+        'Optional marginal residual per observation.'
+      ),
+      output(
+        'clusteredCovariance.matrix',
+        "GraphDataView<'float32'>",
+        'Optional row-major CR0 coefficient covariance.'
+      ),
+      output(
+        'clusteredCovariance.validity',
+        "GraphDataView<'uint32'>",
+        'One when covariance is usable.'
+      ),
+      STATUS_OUTPUT,
+      output(
+        'status.converged / status.iterationCount',
+        "GraphDataView<'uint32'>",
+        'Grid resolution certificate and number of rounds attempted.'
+      ),
+      output(
+        'status.iterationLimitReached / status.approximation',
+        "GraphDataView<'uint32'>",
+        'Usable budget exit and discrete-search evidence.'
+      )
+    ],
+    example: [
+      "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUSpatialPanelErrorRandomEffectsMaximumLikelihood} from '@luma-contributors/analysis/gpu-spatial-analysis';",
+      '',
+      "const graph = new GPUCommandGraph(device, {id: 'panel-error'});",
+      '// inputs and output(id, format, length) are caller-owned storage views.',
+      '// Pack parameters with getGPUSpatialPanelErrorRandomEffectsParameterValues.',
+      'graph.add(new GPUSpatialPanelErrorRandomEffectsMaximumLikelihood({',
+      '  weights, periodCount: 3, predictorCount: 2, predictors, response, parameters,',
+      '  output: {',
+      "    coefficients: output('coefficients', 'float32', 3),",
+      "    summary: output('summary', 'float32', 6),",
+      '    status: {',
+      "      code: output('code', 'uint32', 1),",
+      "      converged: output('converged', 'uint32', 1),",
+      "      iterationCount: output('iteration-count', 'uint32', 1),",
+      "      iterationLimitReached: output('iteration-limit', 'uint32', 1),",
+      "      approximation: output('approximation', 'uint32', 1)",
+      '    }',
+      '  }',
+      '}));',
+      'const encoder = device.createCommandEncoder();',
+      '(await graph.compileAsync()).encode(encoder, {parameters: undefined});',
+      'device.submit(encoder.finish());'
+    ].join('\n'),
+    preview: {
+      kind: 'time-series',
+      seed: 250,
+      caption: 'Synthetic panel responses and time-clustered coefficient covariance.'
+    },
+    related: ['spatial-panel-error-ml', 'spatial-panel-lag-ml', 'spatial-panel-regression'],
+    reference: 'api/gpu-spatial-analysis/operators-regression',
+    maturity: 'partial'
+  },
+  {
     id: 'spatial-panel-error-ml',
     symbol: 'GPUSpatialPanelErrorMaximumLikelihood',
     kind: 'class',
@@ -2645,5 +2970,119 @@ graph.add(new GPUNeuralKernelSet({
     lensScenario: 'gpu-spatial-analysis.spatial-panel-error-maximum-likelihood',
     reference: 'api/gpu-spatial-analysis/coverage-statistics',
     maturity: 'stable'
+  },
+  {
+    id: 'spatial-synthetic-control',
+    symbol: 'GPUSpatialSyntheticControl',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Spatial synthetic control',
+    summary:
+      'Estimates intervention effects from regional panels with in-space placebos or a spatial spillover model.',
+    explanation:
+      'Build a counterfactual from donor outcomes and rank its error against placebos. With a common treatment date and spatial weights, difference-in-differences separates direct and spillover effects. Read the fit status, assumptions and uncertainty with the estimate.',
+    dataTypes: {
+      input: ['time-series', 'table', 'spatial-weights'],
+      output: ['time-series', 'table']
+    },
+    useCases: ['model', 'detect-change'],
+    domains: ['spatial-statistics'],
+    params: [
+      param(
+        'method',
+        "'synthetic-control' | 'difference-in-differences'",
+        'Chooses donor fitting or spillover regression.',
+        {default: "'synthetic-control'"}
+      ),
+      param(
+        'unitCount',
+        'number',
+        'GPU: 3–24 units for donor fitting or 4–256 for spillover fitting.',
+        {required: true}
+      ),
+      param('periodCount', 'number', '2–128 ordinal periods on GPU.', {required: true}),
+      param(
+        'preTreatmentPeriodCount',
+        'number',
+        'Number of periods before the common intervention.',
+        {required: true}
+      ),
+      param('treatedUnitRow', 'number', 'Zero-based treated unit row for synthetic control.'),
+      param('maximumIterations', 'number', 'Projected updates per synthetic fit, 0–256 on GPU.', {
+        default: '128'
+      }),
+      param('outcomes', "GraphDataView<'float32'>", 'Complete, packed unit-major outcome panel.', {
+        required: true
+      }),
+      param(
+        'parameters',
+        "GraphDataView<'float32'>",
+        'One tolerance value from the method-specific packer.',
+        {required: true}
+      )
+    ],
+    outputs: [
+      output(
+        'weights',
+        "GraphDataView<'float32'>",
+        'Donor weight per unit with zero at the treated row.'
+      ),
+      output(
+        'counterfactual / effects',
+        "GraphDataView<'float32'>",
+        'Synthetic path and observed-minus-synthetic gap by period.'
+      ),
+      output('fitErrors', "GraphDataView<'float32x2'>", 'Pre and post RMSPE per assignment.'),
+      output(
+        'placeboStatistics / pValue',
+        "GraphDataView<'float32'>",
+        'Bounded scores and the inclusive p-value if all fits resolve.'
+      ),
+      output('exposure', "GraphDataView<'float32'>", 'Spillover exposure per unit.'),
+      output(
+        'coefficients / standardErrors',
+        "GraphDataView<'float32'>",
+        'Spillover DiD baseline, direct and spillover terms with CR1 errors.'
+      ),
+      output(
+        'validity / clusterCount',
+        "GraphDataView<'uint32'>",
+        'Fit validity in either mode and occupied cluster count for DiD.'
+      ),
+      output(
+        'status',
+        'GPUSpatialSyntheticControlOutput["status"] | GPUSpatialDifferenceInDifferencesOutput["status"]',
+        'Completion and method-specific diagnostics.'
+      )
+    ],
+    example: makeExample(
+      ['GPUSpatialSyntheticControl'],
+      [
+        'graph.add(new GPUSpatialSyntheticControl({',
+        '  unitCount: 3, periodCount: 4, preTreatmentPeriodCount: 2, treatedUnitRow: 1,',
+        "  outcomes: graph.importGPUData('outcomes', outcomeData),",
+        "  parameters: graph.importGPUData('parameters', parameterData),",
+        '  output: {',
+        "    weights: output('weights', 'float32', 3),",
+        "    counterfactual: output('counterfactual', 'float32', 4),",
+        "    effects: output('effects', 'float32', 4),",
+        "    fitErrors: output('fit-errors', 'float32x2', 3), placeboStatistics: output('placebos', 'float32', 3),",
+        "    pValue: output('p-value', 'float32', 1), validity: output('validity', 'uint32', 3),",
+        '    status: {',
+        "      complete: output('complete', 'uint32', 1), converged: output('converged', 'uint32', 1),",
+        "      iterationCount: output('iterations', 'uint32', 1), iterationLimitReached: output('iteration-limit', 'uint32', 1),",
+        "      unresolvedCount: output('unresolved', 'uint32', 1)",
+        '    }',
+        '  }',
+        '}));'
+      ]
+    ),
+    preview: {
+      kind: 'time-series',
+      caption: 'Observed and synthetic outcomes around an illustrative intervention.'
+    },
+    related: ['spatial-panel-regression', 'spatial-panel-error-ml', 'spatial-lag'],
+    reference: 'api/gpu-spatial-analysis/coverage-statistics',
+    maturity: 'experimental'
   }
 ];

@@ -7,7 +7,7 @@ import {transpileModule, ScriptTarget, ModuleKind} from 'typescript';
 import {entries} from '../../../../../website/src/catalog/entries/geometry-construction-overlay';
 import {getGPUSpatialAnalysisOperator} from '../../../src/gpu-spatial-analysis/ontology/spatial-analysis-operators';
 import {GPUGroupConcaveHull} from '../../../src/gpu-spatial-analysis/concave-hull/gpu-concave-hull';
-import {getDelaunayMaximumTriangleCount} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {getDelaunayMaximumTriangleCount} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 it('R7 publishes groupCount convergence rows and executes the packed catalog example with two groups', () => {

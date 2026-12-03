@@ -155,7 +155,8 @@ maps. ESM maps embed their original source text. CommonJS maps compose the trans
 the compiler map so they point to the same original source. The packed consumer checks that both
 root entry-point maps are present and embed the original source text. Package metadata, READMEs
 and applicable licence files accompany the compiled output. Both archive gates reject paths under
-`src/` and `dist/testing/`, plus the internal `dist/.build-record.json`.
+`src/` and the internal `dist/.build-record.json`. Within `dist/testing/`, the
+archive gates allow the compiled `inverse-problem` public subpath.
 
 The packed checker verifies the shipped licence texts and checks the shipped notice inventory
 against the package's build sources. TypeScript files must carry an SPDX header. The inventory

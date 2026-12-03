@@ -7,7 +7,7 @@ import {
   validateTrajectoryWritableDispatches,
   validateTrajectoryOutputRanges
 } from '../trajectory-analysis/trajectory-binding-validation';
-import {validateGeometryRetainedViews} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryRetainedViews} from '../../analysis-core/graph-support/geometry-storage-validation';
 import {
   createTransientView,
   type GPUCommandGraph,

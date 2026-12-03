@@ -14,3 +14,16 @@ export type {
   GPUConstrainedSingleLinkageRegionsProps,
   GPUConstrainedSingleLinkageRegionsSettings
 } from './gpu-constrained-single-linkage-regions';
+export {
+  getGPURedcapSSDParameterValues,
+  GPURedcapSSDRegions,
+  GPU_REDCAP_SSD_MAXIMUM_ROWS,
+  GPU_REDCAP_SSD_PARAMETER_LENGTH
+} from './ssd-regions/index';
+export type {
+  GPURedcapSSDConstraint,
+  GPURedcapSSDLinkage,
+  GPURedcapSSDRegionsOutput,
+  GPURedcapSSDRegionsProps,
+  GPURedcapSSDSettings
+} from './ssd-regions/index';

@@ -8,11 +8,16 @@ import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateCapacity,
+  validateRequirement
+} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getSymmetricEigenOnCPU} from '../../analysis-core/kernels/symmetric-eigen';
 import {
   getGPUCoregionalizationFitParameterValues,
   COREGIONALIZATION_MODEL_FAMILIES,
+  CPU_COREGIONALIZATION_EXTENDED_MAXIMUM_SHAPE_COUNT,
+  isCoregionalizationTotalSillValid,
   type CoregionalizationStructure,
   validateCoregionalizationFitOptions,
   type CoregionalizationFitOptions
@@ -47,7 +52,8 @@ export type CPUCoregionalizationFitResult = {
  *
  * What differs from the GPU contributor:
  * - Float64 sufficient statistics, eigendecompositions and coefficients; one rounding at output.
- * - GPU-only bin and sweep caps are dropped; variable/structure bounds keep the kriging layout.
+ * - CPU extended fits support 32 variables and 64 structures and bound lag-shape scratch separately.
+ * - The GPU sweep cap does not apply on CPU.
  * - Convergence iteration counts and eigenvector signs/bases can differ at float32 rounding
  *   thresholds or repeated eigenvalues. Compare B and L L^T, not individual factor entries.
  * - Finite float64 intermediate arithmetic can fit bins the GPU rejects on float32 overflow.
@@ -65,6 +71,15 @@ export function computeCoregionalizationFitOnCPU(
   const {variableCount, structureCount} = options;
   const maximumIterations = options.maximumIterations ?? 128;
   const {distances, semivariances, pairCounts, parameters} = input;
+  if (options.layout === 'extended') {
+    validateCapacity(
+      id,
+      'distances.length',
+      distances.length,
+      0,
+      Math.floor(CPU_COREGIONALIZATION_EXTENDED_MAXIMUM_SHAPE_COUNT / structureCount)
+    );
+  }
   const triangleCount = (variableCount * (variableCount + 1)) / 2;
   const squareCount = variableCount ** 2;
   const coefficientCount = structureCount * squareCount;
@@ -125,7 +140,7 @@ export function computeCoregionalizationFitOnCPU(
       ![nugget, sill, range].every(Number.isFinite) ||
       nugget < 0 ||
       sill < 0 ||
-      nugget + sill <= 0 ||
+      !isCoregionalizationTotalSillValid(nugget, sill) ||
       range <= 0
     )
       return result;
@@ -264,7 +279,12 @@ export function fitLinearModelOfCoregionalization(
       ...input,
       parameters: getGPUCoregionalizationFitParameterValues(options.structures, options.tolerance)
     },
-    {...options, structureCount: options.structures.length}
+    {
+      layout: 'standard',
+      variableCount: options.variableCount,
+      structureCount: options.structures.length,
+      maximumIterations: options.maximumIterations
+    }
   );
   const squareCount = options.variableCount ** 2;
   return {
@@ -282,7 +302,7 @@ export function fitLinearModelOfCoregionalization(
 
 /**
  * Preferred float64 CPU twin for the bounded LMC fit. Same ports as the GPU operation.
- * GPU-only bin and iteration limits are dropped. Compile-time: shape/budget; per-frame: inputs.
+ * CPU-specific limits apply. Compile-time: shape/budget; per-frame: inputs.
  */
 export class CPUCoregionalizationFitOperation extends GPUCPUOperation {
   constructor(props: CoregionalizationFitOperationProps) {

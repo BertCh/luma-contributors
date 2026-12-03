@@ -102,3 +102,99 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterNeuralField
   - `referenceGrid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
 {/* /parameters */}
+
+## `GPURasterNeuralTileCodec`
+
+Fit a coordinate network per tile of one planar raster band, quantize the models to int8, and
+reconstruct the field from overlapping tiles. Import `GPURasterNeuralTileCodec` from
+`@luma-contributors/analysis/raster-analysis` and add the encoder or decoder with
+`graph.add(producer)`. Both modes take the original `grid`, `model`, `tileSize`, `haloSize`,
+`denseControls`, and Fourier `frequencies` when applicable. The grid affine allows rotation and
+shear and determines cell placement for area and point rasters.
+
+### Encode a slice
+
+Call `getGPURasterNeuralTileCodecLayout(grid, model, tileSize, haloSize)` to size the caller-owned
+model and validity views. Supply a packed float32 buffer band with optional validity, raw
+NoData sentinel, scale and offset. Use `initializeGPURasterNeuralField` for `initialWeights`,
+`denseControls`, `minibatchParameters` and the optional Fourier basis. Pack `adamParameters` with `getGPUAdamStepParameterValues` and
+`errorParameters` with `getGPURepresentationErrorReportParameterValues`. The optimizer starts
+with fresh moments in each clipped halo. Omit `warmStart` to use the initializer for every tile.
+Set `{kind: 'neighbor'}` to initialize from the tile on the left, or the tile above at the start
+of a row. Use `{kind: 'previous', models}` to use the corresponding model from a previous slice
+with the same grid, tile sizes, topology, dense controls and Fourier basis. Empty, failed and
+malformed predecessors fall back to the complete supplied initializer. Neighbor weights retain
+their learned pattern relative to the new tile's origin.
+
+Each tile in `output.encoded.models` has a float32 magnitude header and signed int8 parameters
+in dense-network order, packed four per uint32 word beginning at the low byte. The magnitude
+maps signed codes from −127 to 127. The code −128 is reserved and unused bytes are zero.
+Subnormal parameters encode as zero. A zero or entirely subnormal model uses a zero header and
+zero codes. Header `0x7fc00000` denotes an empty training halo and `0x7f800000` denotes a failed
+fit. `output.encoded.validity` packs one bit per source cell in row order, low bit first, with
+zero tail bits.
+
+`output.reconstruction` decodes the quantized models on the original grid. `output.error.tiles`
+reports maximum absolute error, RMSE, PSNR, bias, tolerance exceedance and NoData agreement
+for row-major core tiles. `output.error.global` summarizes the whole raster weighted by paired
+cells. `layout.ratio` divides the original float32 sample bytes by the combined byte size of the
+model words, validity words, dense controls and Fourier basis for one slice. This accounts
+for packed padding and tile headers. Grid metadata and container framing are outside the byte count. For an 8 × 8
+constant field with one direct Fourier tile and one basis vector `(0, 0)`, 36 encoded bytes
+represent 256 float32 sample bytes, about 7.11×. Error depends on the fitted model and the
+samples. Source-grid error does not certify other resolutions or times.
+
+### Decode a slice or interpolate in time
+
+Pass the encoded slice as `encoded` and reuse the encoding configuration. `resolution` defaults
+to the source dimensions. A resize changes cell spacing on the same outer footprint and
+preserves the CRS and pixel interpretation. Use `codec.outputGrid` for the output affine.
+Identity resolution preserves overview metadata, and a genuine resize drops `level` and
+`levelZeroOrigin`. Halo predictions are feathered in both axes. The containing source cell's
+validity determines which output cells are eligible. An unusable positive-weight tile
+contribution clears completeness and can leave a partial reconstruction. Invalid output cells
+have NaN values and zero validity.
+
+For temporal decode, pass the earlier slice as `encoded`, the later slice as `temporal.upper`,
+and one declared epoch and tick unit with `temporal.temporalContext.encoding` set to
+`'float32-relative'`. Pack `[lowerTime, upperTime, time]` with
+`getGPURasterNeuralTileCodecTimeParameterValues`. A finite positive normal float32 interval
+must bracket the query. At an endpoint, only that slice determines completeness and validity.
+At interior times, both samples must be valid and their reconstructed values are interpolated
+linearly. Invalid time parameters write NaN, zero validity and zero completeness.
+
+### Status and limits
+
+Use distinct one-row uint32 status views. Both modes set `approximation` to one. Encode
+sets `complete` when the fits, validity-preserving reconstruction and error report are complete.
+Decode sets it when every required contribution is usable. During encode, `iterationCount` is
+the maximum number of updates across tiles. `converged` requires at least one nonempty fit
+and convergence of all nonempty fits. `iterationLimitReached` marks any usable fit that
+exhausted its budget. `invalidCount` counts unusable nonempty fits. All-NoData input produces
+empty models without a fit failure.
+
+Tile sides support 2–64 cells, halo sizes support 1 through half the tile side, and there may
+be up to 64 tiles. Models support up to two hidden layers of at most 32 channels and up to
+16 Fourier frequencies. `batchSize` accepts 1–4096 and is clipped to each training window.
+`maximumIterations` accepts 1–128. Each fit is limited to five billion planned
+multiply-accumulates and 512 MiB of logical scratch. The graph has a 32,768 declared-node
+limit. Inspect `codec.estimatedCommandNodeCount` before adding the producer. Decode supports
+up to 4,096 cells per axis, 1,048,576 cells overall and 262,144 cells per tile evaluation
+window, subject to device limits. Grid, topology, mode, view layouts, fit budgets, warm-start selection and
+resolution are fixed at construction. The bound data, optimizer, error and time buffers may
+change on replay.
+
+{/* lens:GPURasterNeuralTileCodec */}
+
+{/* parameters: GPURasterNeuralTileCodec generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterNeuralTileCodec` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterNeuralTileCodec`.
+
+- Packer: `getGPURasterNeuralTileCodecTimeParameterValues(lowerTime, upperTime, time)`, writes the `float32` parameter view.
+  - `lowerTime` (`number`)
+  - `upperTime` (`number`)
+  - `time` (`number`)
+
+{/* /parameters */}

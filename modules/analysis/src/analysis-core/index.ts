@@ -361,6 +361,29 @@ export type {
 } from './dense-network/index';
 
 export {
+  CPUEnsembleCMAESBatchOperation,
+  GPUEnsembleCMAES,
+  GPUEnsembleCMAESBatch,
+  GPUEnsembleCMAESBatchOperation,
+  computeEnsembleCMAESBatchOnCPU,
+  computeEnsembleCMAESOnCPU
+} from './cma-es/index';
+export type {
+  CPUEnsembleCMAESBatchModel,
+  CPUEnsembleCMAESModel,
+  CPUEnsembleCMAESModelContext,
+  EnsembleCMAESBatchOperationProps,
+  GPUEnsembleCMAESBatchBuffers,
+  GPUEnsembleCMAESBatchProps,
+  GPUEnsembleCMAESModel,
+  GPUEnsembleCMAESModelContext,
+  GPUEnsembleCMAESOptions,
+  GPUEnsembleCMAESOutput,
+  GPUEnsembleCMAESProps,
+  GPUEnsembleCMAESStatus
+} from './cma-es/index';
+
+export {
   GPUNeuralActivation,
   GPUNeuralConvolution,
   GPUNeuralDeformableConvolution,
@@ -417,6 +440,117 @@ export type {
   GPUCounterRandomStreamProps
 } from './counter-random-stream/index';
 
+export {
+  GPUDirtyRegionInvalidation,
+  GPU_DIRTY_REGION_TILE_SIZE,
+  getGPUDirtyRegionInvalidationParameterValues
+} from './dirty-region/index';
+export type {
+  GPUDirtyRasterBinding,
+  GPUDirtyRasterStage,
+  GPUDirtyRegionInvalidationOutput,
+  GPUDirtyRegionInvalidationProps,
+  GPUDirtyRegionStageOutput
+} from './dirty-region/index';
+
+export {
+  getGPUMultilevelMonteCarloParameterValues,
+  GPUMultilevelMonteCarlo,
+  MAXIMUM_MULTILEVEL_MONTE_CARLO_LEVEL_COUNT,
+  MAXIMUM_MULTILEVEL_MONTE_CARLO_SAMPLE_COUNT
+} from './multilevel-monte-carlo/index';
+export type {
+  GPUMultilevelMonteCarloMethod,
+  GPUMultilevelMonteCarloOutput,
+  GPUMultilevelMonteCarloParameterOptions,
+  GPUMultilevelMonteCarloProps
+} from './multilevel-monte-carlo/index';
+
+export {
+  GPUEnsembleKalmanFilter,
+  getGPUEnsembleKalmanFilterParameterValues,
+  MAXIMUM_ENSEMBLE_KALMAN_CELL_COUNT,
+  MAXIMUM_ENSEMBLE_KALMAN_ITERATIONS,
+  MAXIMUM_ENSEMBLE_KALMAN_MEMBER_COUNT,
+  MAXIMUM_ENSEMBLE_KALMAN_OBSERVATION_COUNT
+} from './ensemble-kalman/index';
+export type {
+  GPUEnsembleKalmanFilterMethod,
+  GPUEnsembleKalmanFilterObservations,
+  GPUEnsembleKalmanFilterOutput,
+  GPUEnsembleKalmanFilterParameters,
+  GPUEnsembleKalmanFilterProps,
+  GPUEnsembleKalmanFilterStatus
+} from './ensemble-kalman/index';
+
+export {
+  getGPUAdaptiveTimeStepParameterValues,
+  GPU_ADAPTIVE_TIME_STEP_MAXIMUM_CELL_COUNT,
+  GPU_ADAPTIVE_TIME_STEP_MAXIMUM_ITERATION_COUNT,
+  GPU_ADAPTIVE_TIME_STEP_MAXIMUM_RETRY_COUNT,
+  GPU_ADAPTIVE_TIME_STEP_MAXIMUM_STEP_COUNT,
+  GPU_ADAPTIVE_TIME_STEP_PARAMETER_LENGTH,
+  GPUAdaptiveTimeStep
+} from './adaptive-time-step/index';
+export type {
+  GPUAdaptiveTimeStepOutput,
+  GPUAdaptiveTimeStepProps,
+  GPUAdaptiveTimeStepSettings,
+  GPUAdaptiveTimeStepStatus
+} from './adaptive-time-step/index';
+
+export {
+  createGPUActiveSetIterations,
+  GPUActiveSet,
+  GPUActiveSetPropagation,
+  MAXIMUM_ACTIVE_SET_PROPAGATION_ITERATIONS,
+  MAXIMUM_ACTIVE_SET_ROW_COUNT,
+  UNREACHED_ACTIVE_SET_ITERATION
+} from './active-set/index';
+export type {
+  GPUActiveSetDispatch,
+  GPUActiveSetDispatchMode,
+  GPUActiveSetIterationOutput,
+  GPUActiveSetIterationsProps,
+  GPUActiveSetIterationStatus,
+  GPUActiveSetOutput,
+  GPUActiveSetPropagationDispatchMode,
+  GPUActiveSetPropagationOutput,
+  GPUActiveSetPropagationProps,
+  GPUActiveSetPropagationStatus,
+  GPUActiveSetProps
+} from './active-set/index';
+
+export {GPUScenarioEnsemble, SCENARIO_ENSEMBLE_RANDOM_WGSL} from './scenario-ensemble/index';
+export type {
+  GPUScenarioEnsembleBatch,
+  GPUScenarioEnsembleFold,
+  GPUScenarioEnsembleLayout,
+  GPUScenarioEnsembleModel,
+  GPUScenarioEnsembleModelContext,
+  GPUScenarioEnsembleOutput,
+  GPUScenarioEnsembleProps,
+  GPUScenarioEnsembleSummary
+} from './scenario-ensemble/index';
+export {
+  CERTIFIED_DECISION_UNCERTAIN,
+  CERTIFIED_DECISION_WGSL,
+  getCertifiedIncircleDecisionOnCPU,
+  getCertifiedOrientationDecisionOnCPU,
+  getCertifiedThresholdDecisionOnCPU,
+  getGPUCertifiedDecisionParameterValues,
+  GPUCertifiedDecision,
+  MAXIMUM_CERTIFIED_DECISION_ROW_COUNT,
+  recheckCertifiedDecisionsOnCPU
+} from './certified-decision/index';
+export type {
+  CertifiedDecision,
+  CertifiedDecisionRecheckResult,
+  GPUCertifiedDecisionKind,
+  GPUCertifiedDecisionOutput,
+  GPUCertifiedDecisionProps
+} from './certified-decision/index';
+
 export {resolveGPURasterContext} from './contracts/raster-grid';
 export type {
   RasterGridAffine,
@@ -424,6 +558,14 @@ export type {
   GPUResolvedRasterContext,
   GPURasterCellSizeMode
 } from './contracts/raster-grid';
+export {validateGPURepresentationDescriptor} from './representation-contract/index';
+export type {
+  GPURepresentationDescriptor,
+  GPURepresentationEmpty,
+  GPURepresentationField,
+  GPURepresentationFrame,
+  GPURepresentationVolumeGrid
+} from './representation-contract/index';
 export {
   ANALYSIS_DEFAULT_BUFFER_SIZE,
   ANALYSIS_DEFAULT_COMPUTE_INVOCATIONS_PER_WORKGROUP,

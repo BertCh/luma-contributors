@@ -106,6 +106,51 @@ NaN in every floating output, `0xffffffff` winners and zero validity. This separ
 or numerically unrepresentable results from explicit missing category area. Input and output
 buffers must be distinct; input updates are read on every execution of the same compiled graph.
 
+## Sparse and string zone IDs
+
+Pass `zoneDictionary` as a packed `uint32` view with `Buffer.STORAGE` usage and exactly
+`zoneCount` strictly increasing source IDs in `[0, 4294967294]`. The value `0xffffffff` is
+reserved for missing IDs. Put source IDs in `coverage.zoneIds` and order `coverage.zoneValidity`
+by dictionary row. Output row `i` belongs to `zoneDictionary[i]`. Class output row
+`i * categoryCapacity + category` uses the same zone order. Omit `zoneDictionary` to consume
+the dense IDs from `GPURasterFractionalCoverage` directly.
+
+Dictionary mode requires caller-owned `uint32` views for `output.sourceZoneIds` and
+`output.denseZoneRows`, each with at least `zoneCount` rows, and a one-row `uint32` view for
+`output.status.invalidCount`. A valid dictionary produces the source IDs and zero-based row
+indices in the first `zoneCount` mapping rows. The contributor leaves the suffix of each view
+untouched. Tuple and dictionary contents can change across submissions with the same views and
+capacities.
+
+With a valid dictionary, `invalidCount` counts active tuples whose IDs are absent or missing.
+With a malformed dictionary, it counts dictionary entries equal to `0xffffffff` or less than
+or equal to their predecessor, counting each offending entry once. In that case `sourceZoneIds`
+echoes the supplied IDs and the `denseZoneRows` prefix contains `0xffffffff`. Either error
+invalidates all statistics for that submission, with NaN floats, `0xffffffff` winners and zero
+validity. The inactive tuple suffix is ignored.
+
+Each supplied `coverage.status` view is a single `uint32` row. When supplied,
+`coverage.status.complete` must contain `1` for the statistics to be valid. The contributor
+checks it on every submission in both dense and dictionary modes.
+
+For string IDs, supply one label per tuple and a caller dictionary with a distinct integer in
+`[0, 4294967294]` for each label. `encodeRasterFractionalZoneIds` sorts the numeric assignments
+and encodes unknown labels as `0xffffffff`.
+
+```typescript
+import {encodeRasterFractionalZoneIds} from '@luma-contributors/analysis/raster-analysis';
+
+const labelIds = new Map([
+  ['north', 4000000000],
+  ['west', 7]
+]);
+const {zoneIds, zoneDictionary} = encodeRasterFractionalZoneIds(['north', 'west'], labelIds);
+```
+
+Upload `zoneIds` as `coverage.zoneIds` and `zoneDictionary` as the dictionary input. For this
+example the output rows are west, then north. Retain `labelIds` to resolve the returned IDs
+to labels.
+
 ## Bounds and units
 
 | Route | Logical groups `zoneCount * (categoryCapacity + 1)` | Coverage tuple capacity | Sort tile size |
@@ -119,8 +164,11 @@ caller-owned output bindings and dense group scratch must each fit the device. I
 category columns have `zoneCount * categoryCapacity` float32 rows, and segment offsets need
 `4 * (groups + 1)` bytes. Each backing buffer must also fit `maxBufferSize`.
 
-The command estimate is `8 + 256 * ceil(tupleCapacity / tupleTileSize) <= 32768`, hence at most
-127 tiles per declaration. These are hard logical and allocation bounds, not throughput claims.
+The command estimate for dense IDs is `8 + 256 * ceil(tupleCapacity / tupleTileSize) <= 32768`,
+which allows up to 127 tiles. With `zoneDictionary`, the estimate is
+`11 + 260 * ceil(tupleCapacity / tupleTileSize) <= 32768`, which allows up to 125 tiles.
+The dictionary path adds two `uint32` scratch words per tile slot and six scalar words.
+These are hard logical and allocation bounds.
 Use the side-effect-free planner before graph declaration, with the same props and device limits:
 
 ```typescript

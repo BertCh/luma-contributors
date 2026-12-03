@@ -14,6 +14,7 @@ import type {GPUCrossfilter} from '@luma.gl/graph/gpu-crossfilter';
 import type {GPUCrossfilterMask} from '@luma.gl/graph/gpu-crossfilter';
 import type {KeySpaceId, SelectionClause} from '../types';
 import type {GPUSelectionBackend, GPUSelectionMaskHandle} from './gpu-selection-backend';
+import {getSelectionTransferBindings} from './mask-resolution/selection-transfer-bindings';
 
 /** Source-to-dimension mapping for one row domain; writes must complete before the hook returns. */
 export type GPUCrossfilterSelectionKeySpace = {
@@ -55,7 +56,7 @@ export type GPUCrossfilterSelectionBackendProps = {
  * allowing downstream graph consumers without readback. Relation sources must bind that exact
  * logical view. Relations execute in declaration order; declare upstream transfers first.
  * Changes upload only flags/control data. readCounts() performs one packed readback for all
- * spaces; no per-frame mask readback occurs. LadderCoordinator currently needs GPU routing.
+ * spaces; no per-frame mask readback occurs. Use GPUCrossfilterMaskBackend for coordinator clauses.
  */
 export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
   readonly kind = 'gpu';
@@ -284,17 +285,10 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
           `Relation ${relationId} needs persistent output matching its target key space`
         );
       const {nodes, recordAnnotations} = relation.transfer.prepareCommandNodes(graph);
-      const target = nodes[0]?.resources?.[0];
-      if (!target || !('buffer' in target) || target.buffer !== relation.output)
+      const {source, target} = getSelectionTransferBindings(`Relation ${relationId}`, nodes);
+      if (target !== relation.output)
         throw new Error(`Relation ${relationId} output differs from its transfer target`);
-      // GPUTransferMask's scatter reads sourceMask first, followed by the relation buffers.
-      const source = nodes[1]?.resources?.[0];
-      return {
-        relationId,
-        nodes,
-        source: source && 'buffer' in source ? source.buffer : undefined,
-        recordAnnotations
-      };
+      return {relationId, nodes, source, recordAnnotations};
     });
     const transferIds = new Set<string>();
     const endPreflight = new Error();

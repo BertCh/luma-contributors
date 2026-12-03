@@ -27,6 +27,9 @@ import {DOCUMENTED_PAGE_HEADINGS} from './documented-page-headings';
 
 const SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../src');
 const DOCS_ROOT = resolve(SOURCE_ROOT, '../../../docs/api');
+const INVERSE_PROBLEM_ENTRY = 'testing/inverse-problem';
+const DOCUMENTED_EXPORT =
+  /GPU[A-Z]\w+|add\w+Recipe|AdjointDotProductCheck|FiniteDifferenceGradientCheck|TwinExperiment/;
 
 /** Shared layers that every analysis entry may import. They import no analysis entry. */
 const SHARED_LAYERS = ['analysis-core'] as const;
@@ -209,14 +212,14 @@ function getContributorDocIssues(
 }
 
 function getMissingHeadings(markdown: string, requiredHeadings: readonly string[]): string[] {
-  const documented = getDocumentedNames(markdown);
+  const documented = getDocumentedNames(markdown, /[A-Za-z]\w*/);
   return requiredHeadings.filter(name => !documented.has(name));
 }
 
-function getDocumentedNames(markdown: string): Set<string> {
+function getDocumentedNames(markdown: string, exportPattern = DOCUMENTED_EXPORT): Set<string> {
   const documented = new Set<string>();
   for (const heading of markdown.match(/^#{2,4} .*$/gm) ?? []) {
-    for (const match of heading.matchAll(/`((?:GPU[A-Z]\w+)|(?:add\w+Recipe))`/g)) {
+    for (const match of heading.matchAll(new RegExp(`\`(${exportPattern.source})\``, 'g'))) {
       documented.add(match[1]);
     }
   }
@@ -237,9 +240,10 @@ function getCatalogEntriesByContributor(markdown: string): Map<string, Set<strin
       continue;
     }
     if (!inCatalog) continue;
-    const row = /^\|\s*`([a-z-]+)`\s*\|([^|]+)\|/.exec(line);
+    const row = /^\|\s*`([a-z-]+(?:\/[a-z-]+)*)`\s*\|([^|]+)\|/.exec(line);
     if (!row) continue;
-    for (const name of row[2].match(/\b(GPU[A-Z]\w+|add\w+Recipe)\b/g) ?? []) {
+    for (const name of row[2].match(new RegExp(`\\b(?:${DOCUMENTED_EXPORT.source})\\b`, 'g')) ??
+      []) {
       const namedEntries = entries.get(name) ?? new Set<string>();
       namedEntries.add(row[1]);
       entries.set(name, namedEntries);
@@ -268,7 +272,7 @@ function getPageUnreachableNames(
   exportsByEntry: ReadonlyMap<string, ReadonlySet<string>>
 ): string[] {
   const documentedEntries = new Set<string>(entry ? [entry] : []);
-  for (const match of markdown.matchAll(/@luma-contributors\/analysis\/([a-z-]+)/g)) {
+  for (const match of markdown.matchAll(/@luma-contributors\/analysis\/([a-z-]+(?:\/[a-z-]+)*)/g)) {
     documentedEntries.add(match[1]);
   }
   const entryExports = new Set(
@@ -616,7 +620,10 @@ it.each([
 });
 
 function getEntryExports(): EntryExportSnapshot {
-  const files: string[] = [join(SOURCE_ROOT, 'index.ts')];
+  const files: string[] = [
+    join(SOURCE_ROOT, 'index.ts'),
+    join(SOURCE_ROOT, INVERSE_PROBLEM_ENTRY, 'index.ts')
+  ];
   for (const entry of [...ENTRY_ORDER, ...SHARED_LAYERS, ...UPSTREAM_ENTRIES]) {
     files.push(join(SOURCE_ROOT, entry, 'index.ts'));
     for (const index of getSubdirectoryIndexes(entry)) {
@@ -874,7 +881,7 @@ describe('analysis entry barrels', () => {
           entry
         ).toBeGreaterThan(0);
       const exportsByEntry = new Map(
-        ['analysis-core', 'computation-record', ...ENTRY_ORDER].map(name => [
+        ['analysis-core', 'computation-record', INVERSE_PROBLEM_ENTRY, ...ENTRY_ORDER].map(name => [
           name,
           exportsByFile.get(`runtime:${join(name, 'index.ts')}`) ?? new Set<string>()
         ])

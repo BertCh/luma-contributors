@@ -17,7 +17,7 @@ import {
   GPUDelaunayTessellation,
   getDelaunayMaximumTriangleCount,
   validateDelaunayScratch
-} from '../delaunay-tessellation/gpu-delaunay-tessellation';
+} from '../../analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import type {GPUConcaveHullProps} from '../concave-hull/gpu-concave-hull';
 import {
   validateSinglePackedView,

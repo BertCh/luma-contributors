@@ -123,7 +123,7 @@ import {
 } from './regression-row-tiles';
 import {SPATIAL_SERIES_TAIL_MINIMUM_POWER, getSpatialSeriesTailWGSL} from './spatial-series-tail';
 import {getCholeskyWGSL} from './spatial-regression-solve';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {
   GPU_SPATIAL_WEIGHTS_TRACES_DEFAULT_PROBE_COUNT,
   GPU_SPATIAL_WEIGHTS_TRACES_EXACT_MAXIMUM_ROWS,

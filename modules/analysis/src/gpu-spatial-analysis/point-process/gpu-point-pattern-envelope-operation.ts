@@ -7,7 +7,9 @@ import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contri
 import {GPUPointPatternEnvelope} from './gpu-point-pattern-envelope';
 import {
   snapshotEnvelopeConstruction,
-  resolveEnvelopeStatistic
+  resolveEnvelopeStatistic,
+  validateEnvelopeRankTieBreaker,
+  validateEnvelopeSignificanceLevel
 } from './point-pattern-envelope-construction';
 
 /** Shared graph-value properties. All properties are compile-time. */
@@ -21,6 +23,8 @@ export type PointPatternEnvelopeOperationProps = {
   simulationCount?: number;
   rank?: number;
   statistic?: 'maximum-deviation' | 'integrated-squared-deviation' | 'extreme-rank';
+  /** Optional lexicographic refinement of the extreme-rank test. */
+  rankTieBreaker?: 'extreme-rank-length';
   significanceLevel?: number;
   nullModel: string;
   fittedParameters: 'none' | 'fixed-external' | 'refit-each-replicate';
@@ -42,6 +46,8 @@ export class GPUPointPatternEnvelopeOperation extends GPUContributorOperation {
       statistic: resolveEnvelopeStatistic(props.id ?? 'point-pattern-envelope', props.statistic)
     });
     const id = props.id ?? 'point-pattern-envelope';
+    validateEnvelopeRankTieBreaker(id, props.statistic, props.rankTieBreaker);
+    validateEnvelopeSignificanceLevel(id, props.statistic, props.significanceLevel);
     validateRequirement(
       id,
       props.statistic === 'extreme-rank' || props.reference !== undefined,

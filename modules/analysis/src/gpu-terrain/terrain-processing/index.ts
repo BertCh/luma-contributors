@@ -20,7 +20,16 @@ export type {
 export {GPUTerrainCatchmentSummary} from './gpu-terrain-catchment-summary';
 export type {GPUTerrainCatchmentSummaryProps} from './gpu-terrain-catchment-summary';
 export {GPUTerrainDEMCoregistration} from './gpu-terrain-dem-coregistration';
-export type {GPUTerrainDEMCoregistrationProps} from './gpu-terrain-dem-coregistration';
+export type {
+  GPUTerrainDEMCoregistrationOutput,
+  GPUTerrainDEMCoregistrationProps
+} from './gpu-terrain-dem-coregistration';
+export {getGPUTerrainDEMRegistrationParameterValues} from './dem-registration/index';
+export type {
+  GPUTerrainDEMRegistrationModel,
+  GPUTerrainDEMRegistrationOptions,
+  GPUTerrainDEMRegistrationStatus
+} from './dem-registration/index';
 export {
   GPUTerrainTiledFlow,
   TERRAIN_TILED_MAXIMUM_CELL_COUNT,

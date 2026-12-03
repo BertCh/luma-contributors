@@ -3,7 +3,17 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  GPU_ADAM_STEP_MAXIMUM_ITERATIONS,
+  GPU_ADAM_STEP_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/analysis-core';
+
+import {
   GPUSplatCoverage,
+  GPUSplatTrainingStep,
+  GPU_SPLAT_TRAINING_MAXIMUM_IMAGE_AXIS_PIXELS,
+  GPU_SPLAT_TRAINING_MAXIMUM_SPLATS,
+  GPU_SPLAT_TRAINING_MAXIMUM_TILE_SPLATS,
+  GPU_SPLAT_TRAINING_WEIGHT_LENGTH,
   getSplatTileLayout,
   GPU_SPLAT_CAMERA_PARAMETER_LENGTH,
   GPU_SPLAT_COVERAGE_PARAMETER_LENGTH,
@@ -13,6 +23,56 @@ import {
   GPU_SPLAT_MAXIMUM_TILE_SPLATS
 } from '@luma-contributors/analysis/splat-analysis';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+
+function buildTraining(
+  {graph, construct, view}: KernelAuditContext,
+  {
+    width = GPU_SPLAT_TRAINING_MAXIMUM_IMAGE_AXIS_PIXELS,
+    height = GPU_SPLAT_TRAINING_MAXIMUM_IMAGE_AXIS_PIXELS,
+    splatCount = GPU_SPLAT_TRAINING_MAXIMUM_SPLATS,
+    maximumTileSplats = GPU_SPLAT_TRAINING_MAXIMUM_TILE_SPLATS,
+    maximumIterations = GPU_ADAM_STEP_MAXIMUM_ITERATIONS
+  } = {}
+): void {
+  const pixelCount = width * height;
+  const weightCount = splatCount * GPU_SPLAT_TRAINING_WEIGHT_LENGTH;
+  graph.add(
+    construct(GPUSplatTrainingStep, {
+      search: 'exhaustive',
+      width,
+      height,
+      depths: view('float32', splatCount),
+      targetColors: view('float32x3', pixelCount),
+      maximumTileSplats,
+      maximumIterations,
+      optimizerParameters: view('float32', GPU_ADAM_STEP_PARAMETER_LENGTH),
+      output: {
+        renderedColors: view('float32x3', pixelCount),
+        loss: view('float32', 1),
+        gradients: view('float32', weightCount),
+        optimizerGradients: view('float32', weightCount),
+        status: {
+          complete: view('uint32', 1),
+          invalidCount: view('uint32', 1),
+          candidateOverflow: view('uint32', 1),
+          approximation: view('uint32', 1)
+        },
+        optimizer: {
+          weights: view('float32', weightCount),
+          firstMoment: view('float32', weightCount),
+          secondMoment: view('float32', weightCount),
+          lossHistory: view('float32', maximumIterations + 1),
+          status: {
+            iterationCount: view('uint32', 1),
+            converged: view('uint32', 1),
+            iterationLimitReached: view('uint32', 1),
+            invalidCount: view('uint32', 1)
+          }
+        }
+      }
+    })
+  );
+}
 
 function buildCoverage(
   context: KernelAuditContext,
@@ -118,5 +178,39 @@ export const SPLAT_COMPOSITE_CASES: KernelAuditCase[] = [
     exportName: 'GPUSplatCoverage',
     name: 'frame row count metadata one above uint32',
     build: context => buildCoverage(context, {onePixel: true, frameRowCount: 0x100000000})
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'maximum image, splats, tile candidates and Adam history',
+    build: context => buildTraining(context)
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'width one above 256',
+    build: context =>
+      buildTraining(context, {width: GPU_SPLAT_TRAINING_MAXIMUM_IMAGE_AXIS_PIXELS + 1})
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'height one above 256',
+    build: context =>
+      buildTraining(context, {height: GPU_SPLAT_TRAINING_MAXIMUM_IMAGE_AXIS_PIXELS + 1})
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'splat count one above 256',
+    build: context => buildTraining(context, {splatCount: GPU_SPLAT_TRAINING_MAXIMUM_SPLATS + 1})
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'tile candidate cap one above 64',
+    build: context =>
+      buildTraining(context, {maximumTileSplats: GPU_SPLAT_TRAINING_MAXIMUM_TILE_SPLATS + 1})
+  },
+  {
+    exportName: 'GPUSplatTrainingStep',
+    name: 'maximumIterations one above 10000',
+    build: context =>
+      buildTraining(context, {maximumIterations: GPU_ADAM_STEP_MAXIMUM_ITERATIONS + 1})
   }
 ];

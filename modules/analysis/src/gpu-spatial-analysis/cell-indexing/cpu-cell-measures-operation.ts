@@ -20,7 +20,7 @@ import {
   getCoveringDot,
   normalizeCoveringVector,
   type CPUCoveringVector
-} from '../cell-topology/cpu-s2-covering-geometry';
+} from '../../geospatial-analysis/s2-adaptive/cpu-s2-covering-geometry';
 import {getFaceBasisVectors} from './h3-index-extended-wgsl';
 import {getRectangularCellMeasures} from './rectangular-cell-measures';
 import {GPU_CELL_MEASURES_H3_MAXIMUM_EDGE_COUNT} from './gpu-cell-measures';

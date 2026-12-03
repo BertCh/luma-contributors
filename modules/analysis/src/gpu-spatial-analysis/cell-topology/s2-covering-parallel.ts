@@ -13,7 +13,7 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {validateCellDispatchBindings} from '../cell-indexing/cell-dispatch-validation';
+import {validateCellDispatchBindings} from '../../analysis-core/graph-support/cell-dispatch-validation';
 import {
   GPU_S2_POLYGON_COVERING_DEFAULT_VISITED_CELLS,
   type GPUS2PolygonCoveringProps

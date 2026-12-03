@@ -169,9 +169,8 @@ function getCorrelationWGSL(modelCode: number): {statements: string; expression:
   switch (modelCode) {
     case 0:
       return {
-        statements: '',
-        expression:
-          'select(1.0 - 1.5 * scaled + 0.5 * scaled * scaled * scaled, 0.0, scaled >= 1.0)'
+        statements: 'let gap = max(0.0, 1.0 - scaled);',
+        expression: 'gap * gap * (1.0 + 0.5 * min(scaled, 1.0))'
       };
     case 1:
       return {statements: '', expression: 'exp(-3.0 * scaled)'};

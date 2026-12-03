@@ -13,8 +13,11 @@ import {
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateGPUStorageBindingByteLength,
+  validateGraphViewsBelongToGraph,
   validateMaximumCount,
-  validateRequirement
+  validateRequirement,
+  validateSinglePackedView,
+  validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createFillNode,
@@ -75,10 +78,64 @@ export function getTesseraNanoViewMaps(props: GPUTesseraNanoEncoderProps): {
   };
 }
 
+/** Scratch views required by the Tessera graph. An empty pixel batch needs no workspace. */
+export function getTesseraNanoWorkspace(
+  props: Pick<
+    GPUTesseraNanoEncoderProps,
+    'pixelCount' | 'sentinel2' | 'sentinel1Ascending' | 'sentinel1Descending'
+  >
+) {
+  const {pixelCount, sentinel2, sentinel1Ascending, sentinel1Descending} = props;
+  const opticalCount = sentinel2?.observationCount ?? 0;
+  const ascendingCount = sentinel1Ascending?.observationCount ?? 0;
+  const descendingCount = sentinel1Descending?.observationCount ?? 0;
+  const opticalCapacity = getTesseraNanoSequenceCapacity(opticalCount);
+  const radarCapacity = getTesseraNanoSequenceCapacity(ascendingCount + descendingCount);
+  const maximumRows = pixelCount * Math.max(opticalCapacity, radarCapacity);
+  const scratch = {
+    opticalCounts: {name: 'optical-counts', format: 'uint32', length: pixelCount},
+    radarCounts: {name: 'radar-counts', format: 'uint32', length: pixelCount},
+    invalidObservations: {name: 'invalid-observations', format: 'uint32', length: pixelCount * 2},
+    invalid: {name: 'invalid', format: 'uint32', length: pixelCount},
+    bands: {
+      name: 'bands',
+      format: 'float32',
+      length: pixelCount * Math.max(10 * opticalCapacity, 2 * radarCapacity)
+    },
+    days: {name: 'days', format: 'float32', length: maximumRows},
+    hidden: {name: 'hidden', format: 'float32', length: maximumRows * width},
+    next: {name: 'next', format: 'float32', length: maximumRows * width},
+    expanded: {
+      name: 'expanded',
+      format: 'float32',
+      length: maximumRows * Math.max(3 * width, feedForwardWidth)
+    },
+    attention: {name: 'attention-values', format: 'float32', length: maximumRows * width},
+    poolLogits: {name: 'pool-logits', format: 'float32', length: maximumRows},
+    fused: {name: 'fused', format: 'float32', length: pixelCount * fusionInputWidth},
+    fusionHidden: {
+      name: 'fusion-hidden',
+      format: 'float32',
+      length: pixelCount * fusionHiddenWidth
+    },
+    projected: {
+      name: 'projected',
+      format: 'float32',
+      length: pixelCount * TESSERA_NANO_EMBEDDING_DIMENSIONS
+    }
+  } as const;
+  return {opticalCount, ascendingCount, descendingCount, opticalCapacity, radarCapacity, scratch};
+}
+
 export function buildTesseraNanoNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUTesseraNanoEncoderProps
+  props: GPUTesseraNanoEncoderProps,
+  allocateScratch?: <Format extends 'float32' | 'uint32'>(
+    name: string,
+    format: Format,
+    length: number
+  ) => GraphDataView<Format>
 ): readonly GPUCommandNode<Parameters>[] {
   const {
     pixelCount,
@@ -113,51 +170,41 @@ export function buildTesseraNanoNodes<Parameters>(
     ];
   }
 
-  const opticalCount = sentinel2?.observationCount ?? 0;
-  const ascendingCount = sentinel1Ascending?.observationCount ?? 0;
-  const descendingCount = sentinel1Descending?.observationCount ?? 0;
-  const opticalCapacity = getTesseraNanoSequenceCapacity(opticalCount);
-  const radarCapacity = getTesseraNanoSequenceCapacity(ascendingCount + descendingCount);
-  const maximumRows = pixelCount * Math.max(opticalCapacity, radarCapacity);
-  const bandElements = pixelCount * Math.max(10 * opticalCapacity, 2 * radarCapacity);
-  const scratchLengths = {
-    invalidObservations: pixelCount * 2,
-    bands: bandElements,
-    days: maximumRows,
-    hidden: maximumRows * width,
-    next: maximumRows * width,
-    expanded: maximumRows * Math.max(3 * width, feedForwardWidth),
-    attention: maximumRows * width,
-    poolLogits: maximumRows,
-    fused: pixelCount * fusionInputWidth,
-    fusionHidden: pixelCount * fusionHiddenWidth,
-    projected: pixelCount * TESSERA_NANO_EMBEDDING_DIMENSIONS
-  };
-  preflightTesseraNanoDevice(graph, id, props, scratchLengths);
+  const {opticalCount, ascendingCount, descendingCount, opticalCapacity, radarCapacity, scratch} =
+    getTesseraNanoWorkspace(props);
+  preflightTesseraNanoDevice(graph, id, props, Object.values(scratch));
 
-  const scratch = <Format extends 'float32' | 'uint32'>(
-    name: string,
-    format: Format,
-    length: number
-  ) => createTransientView(graph, `${id}-${name}`, format, length);
-  const opticalCounts = scratch('optical-counts', 'uint32', pixelCount);
-  const radarCounts = scratch('radar-counts', 'uint32', pixelCount);
-  const invalidObservations = scratch(
-    'invalid-observations',
-    'uint32',
-    scratchLengths.invalidObservations
-  );
-  const invalid = scratch('invalid', 'uint32', pixelCount);
-  const bands = scratch('bands', 'float32', scratchLengths.bands);
-  const days = scratch('days', 'float32', scratchLengths.days);
-  const hidden = scratch('hidden', 'float32', scratchLengths.hidden);
-  const next = scratch('next', 'float32', scratchLengths.next);
-  const expanded = scratch('expanded', 'float32', scratchLengths.expanded);
-  const attention = scratch('attention-values', 'float32', scratchLengths.attention);
-  const poolLogits = scratch('pool-logits', 'float32', scratchLengths.poolLogits);
-  const fused = scratch('fused', 'float32', scratchLengths.fused);
-  const fusionHidden = scratch('fusion-hidden', 'float32', scratchLengths.fusionHidden);
-  const projected = scratch('projected', 'float32', scratchLengths.projected);
+  const allocate = <Format extends 'float32' | 'uint32'>({
+    name,
+    format,
+    length
+  }: {
+    name: string;
+    format: Format;
+    length: number;
+  }): GraphDataView<Format> => {
+    if (!allocateScratch) return createTransientView(graph, `${id}-${name}`, format, length);
+    const view = allocateScratch(name, format, length);
+    const path = `scratch.${name}`;
+    validateSinglePackedView(view, [format], `${id} ${path}`, id);
+    validateViewLength(id, path, view, length);
+    validateGraphViewsBelongToGraph(id, graph, [view]);
+    return view;
+  };
+  const opticalCounts = allocate(scratch.opticalCounts);
+  const radarCounts = allocate(scratch.radarCounts);
+  const invalidObservations = allocate(scratch.invalidObservations);
+  const invalid = allocate(scratch.invalid);
+  const bands = allocate(scratch.bands);
+  const days = allocate(scratch.days);
+  const hidden = allocate(scratch.hidden);
+  const next = allocate(scratch.next);
+  const expanded = allocate(scratch.expanded);
+  const attention = allocate(scratch.attention);
+  const poolLogits = allocate(scratch.poolLogits);
+  const fused = allocate(scratch.fused);
+  const fusionHidden = allocate(scratch.fusionHidden);
+  const projected = allocate(scratch.projected);
   const tensorOffset = (name: string) => weightLayout.tensors[name].offset;
   const weightBinding = rasterBinding('weights', weights);
 
@@ -379,7 +426,7 @@ function preflightTesseraNanoDevice<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
   props: GPUTesseraNanoEncoderProps,
-  scratchLengths: Readonly<Record<string, number>>
+  scratch: readonly {name: string; length: number}[]
 ) {
   const {device} = graph;
   const {limits} = device;
@@ -434,7 +481,7 @@ function preflightTesseraNanoDevice<Parameters>(
         'maxBufferSize'
       );
   }
-  for (const [name, length] of Object.entries(scratchLengths)) {
+  for (const {name, length} of scratch) {
     validateGPUStorageBindingByteLength(
       device,
       id,

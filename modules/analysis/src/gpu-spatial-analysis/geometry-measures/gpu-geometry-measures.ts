@@ -64,7 +64,7 @@ import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph
 import {
   getGeometrySortScratchByteLengths,
   validateGeometryScratchByteLengths
-} from '../geometry-edit/geometry-storage-validation';
+} from '../../analysis-core/graph-support/geometry-storage-validation';
 
 const OPERATION = 'GPUGeometryMeasures';
 

@@ -27,12 +27,16 @@ export type GPUCommandGraphTimedSubmission = {
   destroy(): void;
 };
 
+/** A failed submission can leave one still-live query set to retry on its next timed submission. */
+const QUERY_SETS_PENDING_DESTRUCTION = new WeakMap<Device, QuerySet>();
+
 /**
  * Encodes and submits a compiled graph once for a computation record. When `timestamps` is not
  * false and the device has `timestamp-query`, the command encoder profiles every compute and render
  * pass through the public `timeProfilingQuerySet` option, and `readTimings` returns the published
  * `GPUCommandGraphTimingReport`, ready for `createGPUComputationMetrics`. Otherwise it encodes
  * exactly as a plain `compiled.encode` and `readTimings` resolves to `undefined`.
+ * A timed submission retries a live query set left by a failed submission before allocating one.
  */
 export function submitGPUCommandGraphWithTimings<Parameters>(
   device: Device,
@@ -40,35 +44,61 @@ export function submitGPUCommandGraphWithTimings<Parameters>(
   encodeOptions: GPUCommandGraphEncodeOptions<Parameters>,
   options: {timestamps?: boolean} = {}
 ): GPUCommandGraphTimedSubmission {
-  let querySet: QuerySet | undefined =
-    options.timestamps !== false && device.features.has('timestamp-query')
-      ? device.createQuerySet({
-          type: 'timestamp',
-          // Each timed pass writes a begin and an end timestamp.
-          count: Math.max(2, 2 * compiled.stats.nodeOrder.length)
-        })
-      : undefined;
+  let querySet: QuerySet | undefined;
+  if (options.timestamps !== false && device.features.has('timestamp-query')) {
+    const pendingQuerySet = QUERY_SETS_PENDING_DESTRUCTION.get(device);
+    if (pendingQuerySet) {
+      try {
+        pendingQuerySet.destroy();
+      } catch (error) {
+        if (pendingQuerySet.destroyed) QUERY_SETS_PENDING_DESTRUCTION.delete(device);
+        throw error;
+      }
+      QUERY_SETS_PENDING_DESTRUCTION.delete(device);
+    }
+    querySet = device.createQuerySet({
+      type: 'timestamp',
+      // Each timed pass writes a begin and an end timestamp.
+      count: Math.max(2, 2 * compiled.stats.nodeOrder.length)
+    });
+  }
   const destroy = () => {
     querySet?.destroy();
     querySet = undefined;
   };
-  let commandEncoder: ReturnType<Device['createCommandEncoder']>;
-  try {
-    commandEncoder = device.createCommandEncoder(querySet ? {timeProfilingQuerySet: querySet} : {});
-  } catch (error) {
-    // The query set is already allocated; nothing else owns it yet.
-    destroy();
-    throw error;
-  }
   let encoding: GPUCommandGraphEncoding;
+  const encoderCleanupErrors: unknown[] = [];
   try {
-    encoding = compiled.encode(commandEncoder, encodeOptions);
-    device.submit(commandEncoder.finish());
-  } catch (error) {
-    destroy();
-    throw error;
-  } finally {
+    const commandEncoder = device.createCommandEncoder(
+      querySet ? {timeProfilingQuerySet: querySet} : {}
+    );
+    try {
+      encoding = compiled.encode(commandEncoder, encodeOptions);
+      device.submit(commandEncoder.finish());
+    } catch (error) {
+      try {
+        commandEncoder.destroy();
+      } catch (cleanupError) {
+        encoderCleanupErrors.push(cleanupError);
+      }
+      throw error;
+    }
     commandEncoder.destroy();
+  } catch (error) {
+    const failures = [error, ...encoderCleanupErrors];
+    // Until the submission is returned, no caller owns the query set.
+    try {
+      destroy();
+    } catch (cleanupError) {
+      if (querySet && !querySet.destroyed) QUERY_SETS_PENDING_DESTRUCTION.set(device, querySet);
+      failures.push(cleanupError);
+    }
+    if (failures.length > 1) {
+      throw new AggregateError(failures, 'Timed graph submission and resource cleanup failed', {
+        cause: error
+      });
+    }
+    throw error;
   }
   const timestamped = querySet !== undefined && encoding.canReadGPUTimings;
   return {

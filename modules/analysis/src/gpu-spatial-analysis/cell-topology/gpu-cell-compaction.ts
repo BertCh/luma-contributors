@@ -33,7 +33,7 @@ import {CELL_KEY_WGSL, getCellKeyLayout, type CellKeyLayout} from '../cell-aggre
 import {getS2CompactionTableNodes} from './s2-cell-compaction-table';
 import {CELL_LEVEL_PARAMETER_WORD_COUNT} from '../cell-aggregation/cell-level-kernel';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {validateCellDispatchOutputs} from '../cell-indexing/cell-dispatch-validation';
+import {validateCellDispatchOutputs} from '../../analysis-core/graph-support/cell-dispatch-validation';
 import {
   validateCellIndexResolution,
   type GPUCellTopologyFamily

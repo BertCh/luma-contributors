@@ -17,6 +17,7 @@
       "@luma-contributors/analysis/geospatial-analysis": ["./modules/analysis/src/geospatial-analysis/index.ts"],
       "@luma-contributors/analysis/analysis-core": ["./modules/analysis/src/analysis-core/index.ts"],
       "@luma-contributors/analysis/testing": ["./modules/analysis/src/testing/index.ts"],
+      "@luma-contributors/analysis/testing/inverse-problem": ["./modules/analysis/src/testing/inverse-problem/index.ts"],
       "@luma-contributors/analysis/test/*": ["./modules/analysis/test/*"],
       "@luma-contributors/kepler": ["./modules/kepler/src/index.ts"],
       "@luma-contributors/kepler/*": ["./modules/kepler/src/*"],

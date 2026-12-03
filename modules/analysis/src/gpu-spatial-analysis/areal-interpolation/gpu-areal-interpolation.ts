@@ -48,7 +48,7 @@ import {validateRasterGrid} from '../../raster-analysis/raster-band-utils';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import type {GPUOverflowStatusPort, GPUStatusScalar} from '../../analysis-core/contracts/status';
 import {getZoneAnchorNodes} from './zone-anchor-nodes';
-import {getKeyGroupNodes, KEY_PAIR_INVALID} from '../spatial-weights/key-pair-grouping';
+import {getKeyGroupNodes, KEY_PAIR_INVALID} from '../../analysis-core/kernels/key-pair-grouping';
 import {getBoundedKeyPairSortNodes} from './bounded-key-pair-sort';
 import {
   type GPUSpatialWeights,

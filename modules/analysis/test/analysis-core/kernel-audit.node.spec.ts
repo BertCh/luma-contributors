@@ -371,7 +371,8 @@ describe('kernel audit coverage', () => {
     expect(contributors.get('GPUSplatFrame')).toBe('splat-analysis');
     const coreHelpers: Record<string, string> = {
       GPUParameterBuffer: 'owns parameter storage; does not produce command nodes',
-      GPUContributorOperation: 'operation lowering adapter; not a command-node contributor'
+      GPUContributorOperation: 'operation lowering adapter; not a command-node contributor',
+      GPUEnsembleCMAESBatchOperation: 'named graph adapter for the audited GPUEnsembleCMAESBatch'
     };
     const unclassified = Object.entries(ANALYSIS_BARRELS['analysis-core'])
       .filter(([name, value]) => /^GPU[A-Z]/.test(name) && typeof value === 'function')
@@ -387,12 +388,21 @@ describe('kernel audit coverage', () => {
         .map(([name]) => name)
         .sort()
     ).toEqual([
+      'GPUActiveSet',
+      'GPUActiveSetPropagation',
       'GPUAdamStep',
+      'GPUAdaptiveTimeStep',
+      'GPUCertifiedDecision',
       'GPUCounterRandomStream',
       'GPUDenseNetwork',
+      'GPUDirtyRegionInvalidation',
+      'GPUEnsembleCMAES',
+      'GPUEnsembleCMAESBatch',
+      'GPUEnsembleKalmanFilter',
       'GPUFittingCoordinateEncoder',
       'GPUFittingGradientSums',
       'GPUFittingMinibatchOrder',
+      'GPUMultilevelMonteCarlo',
       'GPUNeuralActivation',
       'GPUNeuralConvolution',
       'GPUNeuralDeformableConvolution',
@@ -401,7 +411,8 @@ describe('kernel audit coverage', () => {
       'GPUNeuralKernelSet',
       'GPUNeuralMatMul',
       'GPUNeuralResidualLayerNorm',
-      'GPUNeuralRotaryEmbedding'
+      'GPUNeuralRotaryEmbedding',
+      'GPUScenarioEnsemble'
     ]);
   });
 

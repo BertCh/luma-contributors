@@ -36,6 +36,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createPointCloudGridIndex,
+  POINT_CLOUD_FINITE_POSITION_TEST,
   validatePointCloudSearchGrid,
   validatePointCloudGridIndexBindings
 } from './pointcloud-grid-index';
@@ -68,6 +69,9 @@ export {
 
 // Radius and its float32 square, six support bounds and a support-bounds-enabled flag.
 export const GPU_POINT_CLOUD_NEIGHBORHOODS_PARAMETER_LENGTH = 9;
+
+/** Opt-in ceiling that bounds private lists and leaves at least four cooperative lanes. */
+export const GPU_POINT_CLOUD_MAXIMUM_WIDE_NEIGHBOR_CAPACITY = 256;
 
 export type GPUPointCloudNeighborhoodsSettings = {
   /** Inclusive Euclidean search radius in local point-cloud units, with a finite nonzero float32 square. */
@@ -138,10 +142,10 @@ export type GPUPointCloudNeighborhoodsProps = {
   };
   /** Inclusive Euclidean 3D search radius. */
   radius: number;
-  /** Retain the nearest 1–64 other points; exact norm ties prefer smaller original IDs. Omitted infers exact output slots per query; zero queries require an explicit capacity. */
+  /** Retain 1–64 nearest other points, or 1–256 with `cooperative-wide`. Exact norm ties prefer smaller source rows. Omitted infers exact slots per query; zero queries require an explicit capacity. */
   capacity?: number;
-  /** Cooperative workgroups target dense candidate sets; serial remains the default. */
-  strategy?: 'serial' | 'cooperative';
+  /** Cooperative workgroups target dense candidate sets. `cooperative-wide` opts into larger lists. Serial remains the default. */
+  strategy?: 'serial' | 'cooperative' | 'cooperative-wide';
   /**
    * Exact 3D grid acceleration, rebuilt each encoding. Points outside the half-open grid do not
    * participate. Required above `GPU_POINT_CLOUD_MAXIMUM_UNINDEXED_WORK` query-candidate pairs: without a grid
@@ -235,7 +239,8 @@ type GPUPointCloudNeighborhoodsSnapshot = Readonly<
 /**
  * Exact 3D neighborhoods with observable truncation. Per-frame: parameters (radius/supportBounds)
  * and input/gridParameters contents. Compile-time: grid dimensions, capacity, strategy and view shapes.
- * Capacity is 1–64 retained slots per query (GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY), across serial and cooperative routes.
+ * Capacity is 1–64 retained slots on the serial and cooperative routes. The opt-in
+ * `cooperative-wide` route retains up to GPU_POINT_CLOUD_MAXIMUM_WIDE_NEIGHBOR_CAPACITY slots.
  * With a `grid` the search visits only the
  * cells the radius can reach; without one every query scans every point, which the constructor
  * allows only up to `GPU_POINT_CLOUD_MAXIMUM_UNINDEXED_WORK` queries times points.
@@ -285,9 +290,18 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
       'output must be given'
     );
     const queryCount = props.queryRows?.length ?? props.positions.length;
+    const wide = props.strategy === 'cooperative-wide';
+    const maximumCapacity = wide
+      ? GPU_POINT_CLOUD_MAXIMUM_WIDE_NEIGHBOR_CAPACITY
+      : GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY;
     const capacity =
       props.capacity ??
-      inferPointCloudNeighborCapacity(this.id, queryCount, props.output.indices.length);
+      inferPointCloudNeighborCapacity(
+        this.id,
+        queryCount,
+        props.output.indices.length,
+        maximumCapacity
+      );
     this.props = Object.freeze({...props, capacity});
     validatePointCloudGridParameters(this.id, props.gridParameters);
     validateRequirement(
@@ -299,10 +313,19 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
       this.id,
       props.strategy === undefined ||
         props.strategy === 'serial' ||
-        props.strategy === 'cooperative',
-      "strategy must be 'serial' or 'cooperative'"
+        props.strategy === 'cooperative' ||
+        wide,
+      "strategy must be 'serial', 'cooperative' or 'cooperative-wide'"
     );
-    validateCapacity(this.id, 'capacity', capacity, 1, GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY);
+    validateCapacity(this.id, 'capacity', capacity, 1, maximumCapacity);
+    if (wide)
+      validateCapacity(
+        this.id,
+        'query count x capacity',
+        queryCount * capacity,
+        0,
+        GRAPH_CHUNK_MAXIMUM_ROW_COUNT
+      );
     validatePointCloudNeighborhoodsSettings(this.id, props);
     for (const [name, view, format] of [
       ['positions', props.positions, 'float32x3'],
@@ -480,12 +503,13 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
           counts.length * (2 * capacity + 1)
         )
       : undefined;
-    const cooperative = this.props.strategy === 'cooperative';
+    const cooperative =
+      this.props.strategy === 'cooperative' || this.props.strategy === 'cooperative-wide';
     // At most 8 KiB for sorted pairs plus one count per lane, independent of input length.
     const workgroupSize = Math.min(128, 2 ** Math.floor(Math.log2(1024 / capacity)));
     let gridInputs: Record<string, GraphDataView<'uint32'>> = {};
     let querySetup = '';
-    let validQuery = 'all((bitcast<vec3u>(position) & vec3u(0x7f800000u)) != vec3u(0x7f800000u))';
+    let validQuery = POINT_CLOUD_FINITE_POSITION_TEST;
     let startCandidates = cooperative
       ? `for (var candidateRound = 0u; candidateRound < ${Math.ceil(positions.length / workgroupSize)}u; candidateRound++) {
     let candidate = candidateRound * ${workgroupSize}u + localInvocationIndex;
@@ -500,7 +524,8 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
         grid,
         false,
         'north',
-        gridParameters
+        gridParameters,
+        this.props.strategy === 'cooperative-wide'
       );
       nodes.push(...built.nodes);
       gridInputs = {sortedIndices: built.sortedIndices, cellOffsets: built.offsets};

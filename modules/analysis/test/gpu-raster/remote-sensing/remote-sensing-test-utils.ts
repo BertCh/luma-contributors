@@ -58,9 +58,10 @@ export function createRemoteSensingHarness(device: Device) {
     mask,
     output,
     async run(contributor: GPUCommandNodeProducer, readFloatsAsWords = false) {
-      graph.add(contributor);
-      const compiled = graph.compile();
+      let compiled: ReturnType<typeof graph.compile> | undefined;
       try {
+        graph.add(contributor);
+        compiled = graph.compile();
         submitGraph(device, compiled, undefined);
         const result: Record<string, number[]> = {};
         for (const [name, entry] of outputs)
@@ -69,8 +70,11 @@ export function createRemoteSensingHarness(device: Device) {
             : readFloat32(entry.buffer, entry.length));
         return result;
       } finally {
-        compiled.destroy();
-        buffers.forEach(buffer => buffer.destroy());
+        try {
+          compiled?.destroy();
+        } finally {
+          buffers.forEach(buffer => buffer.destroy());
+        }
       }
     }
   };

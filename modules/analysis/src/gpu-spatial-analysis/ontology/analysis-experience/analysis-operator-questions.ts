@@ -77,7 +77,7 @@ const NAME_RULES: readonly NameRule[] = [
     questions: ['what-is-at-each-place']
   },
   {
-    pattern: /Raster(NDWI|NBR|EVI|SAVI|SpectralUnmixing|Texture)/,
+    pattern: /Raster(NDWI|NBR|EVI|SAVI|SpectralUnmixing|SpectralISRA|SpectralNMF|Texture)/,
     questions: ['what-is-at-each-place'],
     stageExempt: true
   },
@@ -119,7 +119,7 @@ const NAME_RULES: readonly NameRule[] = [
   // Interpolation, prediction and variograms.
   {
     pattern:
-      /Kriging|LocalRBF|NaturalNeighbor|InverseDistanceWeighting|ConditionalGaussianSimulation|EnsembleScores|PredictiveScores|Vecchia|ConformalPrediction|AreaOfApplicability|Variogram|NestedInterpolation|InterpolationDiagnostics|CoregionalizationFit/,
+      /Kriging|LocalRBF|GlobalRBF|NaturalNeighbor|InverseDistanceWeighting|ConditionalGaussianSimulation|EnsembleScores|PredictiveScores|Vecchia|ConformalPrediction|AreaOfApplicability|Variogram|NestedInterpolation|InterpolationDiagnostics|CoregionalizationFit/,
     questions: ['value-where-unmeasured']
   },
   // Density and point patterns.

@@ -7,6 +7,7 @@ import {
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {snapshotTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
 import type {GPULineSimplificationProps} from './gpu-line-simplification';
 import type {LineSimplificationOperationProps} from './gpu-line-simplification-operation';
 
@@ -121,6 +122,7 @@ export function snapshotLineSimplificationProps(props: GPULineSimplificationProp
     'lineOffsets',
     'spatialContext',
     'timestamps',
+    'temporalContext',
     'method',
     'metric',
     'neighborhoodRadius',
@@ -135,6 +137,7 @@ export function snapshotLineSimplificationProps(props: GPULineSimplificationProp
     ...captured,
     spatialContext:
       captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
+    temporalContext: snapshotTrajectoryTemporalContext(captured.temporalContext),
     output: snapshotOutput(
       captured.id ?? 'line-simplification',
       captured.output,
@@ -150,6 +153,7 @@ export function snapshotLineSimplificationOperationProps(props: LineSimplificati
     'lineOffsets',
     'spatialContext',
     'timestamps',
+    'temporalContext',
     'method',
     'metric',
     'neighborhoodRadius',
@@ -185,6 +189,7 @@ export function snapshotLineSimplificationOperationProps(props: LineSimplificati
     ...captured,
     spatialContext:
       captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
+    temporalContext: snapshotTrajectoryTemporalContext(captured.temporalContext),
     output
   });
 }

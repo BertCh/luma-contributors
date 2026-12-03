@@ -67,6 +67,7 @@ const CODED_STATUS_RECORDS: Readonly<Record<string, string>> = {
   GPURestrictedRegimeRegression: 'one status code word',
   GPUS2CellHierarchy: 'status code per cell row',
   GPUS2CellMeasures: 'status code per cell row',
+  GPUScalableRadiationFlowModel: 'invalidInput is one status flag per origin',
   GPUSeeminglyUnrelatedRegression: 'status code words (per equation and FGLS)',
   GPUSpaceTimeRelativeRisk: 'caseInvalidCount and controlInvalidCount, not catalog kinds',
   GPUSpatialBalancedSample: 'packed [selectedCount, status] per stratum',

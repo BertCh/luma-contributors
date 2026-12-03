@@ -12,6 +12,7 @@ import * as terrain from '../../../src/gpu-terrain/index';
 import * as pointCloudAnalysis from '../../../src/pointcloud-analysis/index';
 import * as splatAnalysis from '../../../src/splat-analysis/index';
 import * as rasterAnalysis from '../../../src/raster-analysis/index';
+import * as inverseProblem from '../../../src/testing/inverse-problem/index';
 import {createPublicDeclarationInventory} from '../../../../../scripts/public-declaration-inventory.mjs';
 import type {KernelAuditCase} from './kernel-audit-context';
 
@@ -27,7 +28,8 @@ export const ANALYSIS_BARRELS: Readonly<Record<string, Record<string, unknown>>>
   'splat-analysis': splatAnalysis,
   'gpu-terrain': terrain,
   'gpu-spatial-analysis': spatialAnalysis,
-  'gpu-network': network
+  'gpu-network': network,
+  'testing/inverse-problem': inverseProblem
 };
 
 /** Inventory key of an export whose name more than one entry exports as a distinct function. */

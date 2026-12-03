@@ -10,9 +10,18 @@ import {
   GPU_SPACE_TIME_HAWKES_MAXIMUM_PARENTS,
   GPU_SPACE_TIME_HAWKES_PARAMETER_LENGTH,
   GPUSinkhornDivergence,
-  GPUSpaceTimeHawkes
+  GPUSpaceTimeHawkes,
+  GPUTransportMorph,
+  GPU_TRANSPORT_MORPH_MAXIMUM_PAIR_COUNT,
+  GPU_TRANSPORT_MORPH_MAXIMUM_POINT_COUNT,
+  GPU_TRANSPORT_MORPH_PARAMETER_LENGTH,
+  GPU_TRANSPORT_MORPH_RASTER_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
+import {
+  makeGPURasterBand,
+  makeGPURasterMetadata
+} from '../../../src/raster-analysis/raster-grid/index';
+import {makeMorphOutput} from '../../gpu-spatial-analysis/transport-morph/transport-morph-test-views';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
 /** Largest event count: counts are exact float32 integers up to 2^24, and the event table is 16 bytes per row. */
@@ -76,6 +85,13 @@ function addSinkhorn(
               divergence: view('float32', 1),
               components: view('float32', 3),
               marginalError: view('float32', 1),
+              crossPlan: {
+                sourceLogMass: view('float32', cells),
+                targetLogMass: view('float32', cells),
+                sourcePotential: view('float32', cells),
+                targetPotential: view('float32', cells),
+                epsilon: view('float32', 1)
+              },
               status: {
                 converged: view('uint32', 1),
                 iterationLimitReached: view('uint32', 1),
@@ -88,6 +104,71 @@ function addSinkhorn(
   );
 }
 
+function addPointMorph(
+  {graph, view, construct}: KernelAuditContext,
+  kind: 'quantile' | 'dense'
+): void {
+  const rows =
+    kind === 'quantile'
+      ? GPU_TRANSPORT_MORPH_MAXIMUM_POINT_COUNT
+      : Math.sqrt(GPU_TRANSPORT_MORPH_MAXIMUM_PAIR_COUNT);
+  const capacity = kind === 'quantile' ? rows * 2 - 1 : rows * rows;
+  graph.add(
+    construct(GPUTransportMorph, {
+      input: {
+        kind: 'points',
+        source: {positions: view('float32x2', rows), mass: view('float32', rows)},
+        target: {positions: view('float32x2', rows), mass: view('float32', rows)},
+        plan:
+          kind === 'quantile'
+            ? {kind}
+            : {
+                kind,
+                values: view('float32', capacity),
+                complete: view('uint32', 1),
+                approximation: view('uint32', 1)
+              }
+      },
+      parameters: view('float32', GPU_TRANSPORT_MORPH_PARAMETER_LENGTH),
+      output: makeMorphOutput((name, format, length) => view(format, length, name), capacity, rows)
+    })
+  );
+}
+
+function addRasterMorph({graph, view, construct}: KernelAuditContext): void {
+  const grid = makeGPURasterMetadata({width: 32, height: 32});
+  const cells = grid.width * grid.height;
+  graph.add(
+    construct(GPUTransportMorph, {
+      input: {
+        kind: 'sinkhorn-grid',
+        grid,
+        source: makeGPURasterBand(view('float32', cells), grid, {
+          validity: view('uint32', cells),
+          noDataValue: -9999
+        }),
+        target: makeGPURasterBand(view('float32', cells), grid, {
+          validity: view('uint32', cells),
+          noDataValue: -9999
+        }),
+        sourcePotential: view('float32', cells),
+        targetPotential: view('float32', cells),
+        epsilon: view('float32', 1),
+        sinkhornParameters: view('float32', GPU_SINKHORN_DIVERGENCE_PARAMETER_LENGTH),
+        transportRadius: 31,
+        converged: view('uint32', 1),
+        invalidCount: view('uint32', 1)
+      },
+      parameters: view('float32', GPU_TRANSPORT_MORPH_RASTER_PARAMETER_LENGTH),
+      output: makeMorphOutput(
+        (name, format, length) => view(format, length, name),
+        cells * cells,
+        cells,
+        true
+      )
+    })
+  );
+}
 /** Audit cases of the space-time Hawkes EM (STM-08) and the Sinkhorn divergence (STM-09). */
 export const STM08_STM09_HAWKES_AND_SINKHORN_AUDIT_CASES: KernelAuditCase[] = [
   {
@@ -146,5 +227,20 @@ export const STM08_STM09_HAWKES_AND_SINKHORN_AUDIT_CASES: KernelAuditCase[] = [
         height: 4,
         maximumIterations: 1
       })
+  },
+  {
+    exportName: 'GPUTransportMorph',
+    name: 'quantile at both point support limits with full atom capacity',
+    build: context => addPointMorph(context, 'quantile')
+  },
+  {
+    exportName: 'GPUTransportMorph',
+    name: 'dense point plan at the Cartesian pair limit with every port',
+    build: context => addPointMorph(context, 'dense')
+  },
+  {
+    exportName: 'GPUTransportMorph',
+    name: 'Sinkhorn grid at the Cartesian pair limit with masks and upstream status',
+    build: addRasterMorph
   }
 ];

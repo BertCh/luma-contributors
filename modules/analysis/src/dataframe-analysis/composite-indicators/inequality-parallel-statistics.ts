@@ -48,6 +48,7 @@ export function createInequalityParallelStatisticsNodes<Parameters>(
     counts: GraphDataView<'uint32'>;
     lorenz: GraphDataView<'float32'>;
     knotCount: number;
+    withPalma: boolean;
   }
 ): GPUCommandNode<Parameters>[] {
   const {
@@ -61,7 +62,8 @@ export function createInequalityParallelStatisticsNodes<Parameters>(
     stats,
     counts,
     lorenz,
-    knotCount
+    knotCount,
+    withPalma
   } = props;
   const prefix = createInequalityLorenzPrefixNodes(graph, {
     id: `${id}-lorenz-prefix`,
@@ -71,12 +73,24 @@ export function createInequalityParallelStatisticsNodes<Parameters>(
     weights,
     zoneCount
   });
+  const suffix = withPalma
+    ? createInequalityLorenzPrefixNodes(graph, {
+        id: `${id}-lorenz-suffix`,
+        sortedZones,
+        sortedRows,
+        values,
+        weights,
+        zoneCount,
+        reverse: true
+      })
+    : undefined;
   const offsets = createTransientView(graph, `${id}-zone-offsets`, 'uint32', zoneCount + 1);
   const terms = createTransientView(graph, `${id}-row-terms`, 'float32', values.length);
   const totals = createTransientView(graph, `${id}-term-totals`, 'float32', zoneCount);
   const declarations = `const STATS_STRIDE: u32 = ${INEQUALITY_STATS_STRIDE}u;\n${INEQUALITY_HELPERS_WGSL}`;
   const nodes: GPUCommandNode<Parameters>[] = [
     ...prefix.nodes,
+    ...(suffix?.nodes ?? []),
     ...getSortedSegmentOffsetNodes(graph, {
       id,
       operation: 'GPUInequality',
@@ -254,11 +268,17 @@ export function createInequalityParallelStatisticsNodes<Parameters>(
       operation: 'GPUInequality',
       variant: 'lorenz-cuts',
       invocationCount: zoneCount * knotCount,
-      parameterValues: [knotCount],
+      parameterValues: [knotCount, sortedRows.length],
       bindings: [
         read('zoneOffsets', offsets, 'u32'),
         read('prefixWeights', prefix.weights, 'f32'),
         read('prefixIncomes', prefix.incomes, 'f32'),
+        ...(suffix
+          ? [
+              read('suffixWeights', suffix.weights, 'f32'),
+              read('suffixIncomes', suffix.incomes, 'f32')
+            ]
+          : []),
         read('params', parameters, 'f32'),
         write('stats', stats, 'f32'),
         write('lorenz', lorenz, 'f32')
@@ -278,14 +298,52 @@ fn readLorenzCut(zone: u32, cut: f32) -> f32 {
   let nextPopulation = prefixWeights[prefixWeightsOffset + position]; let nextIncome = prefixIncomes[prefixIncomesOffset + position];
   let fraction = select(1.0, clamp(getScaledQuotient(threshold - previousPopulation, nextPopulation - previousPopulation, 1.0, 0), 0.0, 1.0), nextPopulation > previousPopulation);
   return getScaledQuotient(previousIncome + fraction * (nextIncome - previousIncome), income, 1.0, 0);
+}
+${
+  suffix
+    ? `
+fn readUpperIncomeShare(zone: u32, cut: f32) -> f32 {
+  let rowCount = getChunkParameter(${GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET + 1}u);
+  let begin = rowCount - zoneOffsets[zoneOffsetsOffset + zone + 1u];
+  let end = rowCount - zoneOffsets[zoneOffsetsOffset + zone];
+  let population = stats[statsOffset + zone * STATS_STRIDE + 7u];
+  let income = stats[statsOffset + zone * STATS_STRIDE + 8u];
+  if (begin == end || !(income > 0.0)) { return getNaN(); }
+  if (cut <= 0.0) { return 0.0; }
+  if (cut >= 1.0) { return 1.0; }
+  var low = begin;
+  var high = end;
+  while (low < high) {
+    let middle = low + (high - low) / 2u;
+    let populationShare = getScaledQuotient(suffixWeights[suffixWeightsOffset + middle], population, 1.0, 0);
+    if (populationShare < cut) { low = middle + 1u; } else { high = middle; }
+  }
+  let position = min(low, end - 1u);
+  var previousPopulationShare = 0.0;
+  var previousIncomeShare = 0.0;
+  if (position > begin) {
+    previousPopulationShare = getScaledQuotient(suffixWeights[suffixWeightsOffset + position - 1u], population, 1.0, 0);
+    previousIncomeShare = getScaledQuotient(suffixIncomes[suffixIncomesOffset + position - 1u], income, 1.0, 0);
+  }
+  let nextPopulationShare = getScaledQuotient(suffixWeights[suffixWeightsOffset + position], population, 1.0, 0);
+  let nextIncomeShare = getScaledQuotient(suffixIncomes[suffixIncomesOffset + position], income, 1.0, 0);
+  return interpolateLorenz(cut, previousPopulationShare, nextPopulationShare, previousIncomeShare, nextIncomeShare);
+}`
+    : ''
 }`,
       body: `let knotCount = getChunkParameter(${GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET}u);
   let zone = index / knotCount; let knot = index % knotCount;
   lorenz[lorenzOffset + index] = readLorenzCut(zone, f32(knot) / f32(knotCount - 1u));
-  if (knot == 0u) {
+  ${
+    suffix
+      ? `if (knot == 0u) {
     let bottom = readLorenzCut(zone, params[paramsOffset + 2u]);
-    let top = readLorenzCut(zone, 1.0 - params[paramsOffset + 1u]);
-    stats[statsOffset + zone * STATS_STRIDE + 6u] = select(getNaN(), getScaledQuotient(1.0 - top, bottom, 1.0, 0), bottom > 0.0);
+    if (bottom > 0.0) {
+      let top = readUpperIncomeShare(zone, params[paramsOffset + 1u]);
+      stats[statsOffset + zone * STATS_STRIDE + 6u] = getScaledQuotient(top, bottom, 1.0, 0);
+    }
+  }`
+      : ''
   }`
     })
   );

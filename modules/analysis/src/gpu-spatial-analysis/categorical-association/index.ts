@@ -15,3 +15,19 @@ export type {
   GPULocalCategoryDependenceOutput,
   GPULocalCategoryDependenceProps
 } from './gpu-local-category-dependence';
+export {
+  getGPUCategoricalInferenceParameterValues,
+  GPUColocationQuotientInference,
+  GPULocalCategoryConfiguration,
+  GPU_CATEGORICAL_INFERENCE_MAXIMUM_CATEGORIES,
+  GPU_CATEGORICAL_INFERENCE_MAXIMUM_PERMUTATIONS,
+  GPU_CATEGORICAL_INFERENCE_PARAMETER_LENGTH,
+  GPU_COLOCATION_INFERENCE_MAXIMUM_ROWS,
+  GPU_LOCAL_CONFIGURATION_MAXIMUM_ROWS
+} from './inference/index';
+export type {
+  GPUColocationQuotientInferenceOutput,
+  GPUColocationQuotientInferenceProps,
+  GPULocalCategoryConfigurationOutput,
+  GPULocalCategoryConfigurationProps
+} from './inference/index';

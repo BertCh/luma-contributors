@@ -2,9 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Device} from '@luma.gl/core';
+import {Buffer, type Device} from '@luma.gl/core';
 import type {GPUAnalysisRoute} from '../analysis-core/contracts/analysis-execution-planning';
-import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import type {
+  GPUCompletenessStatusPort,
+  GPUInvalidStatusPort
+} from '../analysis-core/contracts/status';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../analysis-core/kernels/construction-snapshot';
 import {validateRasterStorageBindings} from './raster-grid/raster-storage-preflight';
 import {
   createTransientView,
@@ -21,13 +28,19 @@ import {
   validateCommandNodeBudget,
   GPU_MAXIMUM_COMMAND_NODE_COUNT,
   validateSinglePackedView,
-  validateRequirement
+  validateRequirement,
+  validateViewLength
 } from '../analysis-core/kernels/gpu-contributor-utils';
 import {
   createRasterFractionalTileNode,
   validateRasterFractionalBindingByteLength,
   validateRasterFractionalWritableViews
 } from './fractional-coverage/raster-fractional-tile-kernel';
+import {
+  createFractionalCategoricalZoneDictionary,
+  FRACTIONAL_ZONE_DICTIONARY_NODE_COUNT,
+  FRACTIONAL_ZONE_SEARCH_NODE_COUNT
+} from './fractional-categorical-statistics/fractional-categorical-zone-nodes';
 import {getSortedSegmentSumNodes} from '../analysis-core/kernels/sorted-segment-sums';
 import {
   createWGSLKernelNode,
@@ -107,13 +120,19 @@ export type GPURasterFractionalCategoricalStatisticsProps = {
   /** Dense, uncalibrated category IDs. Masked/nodata cells contribute only to missing area. */
   input: GPURasterBand<'uint32'>;
   zoneCount: number;
+  /** Packed sorted unique uint32 source IDs, exactly zoneCount entries. Reserves 0xffffffff. */
+  zoneDictionary?: GraphDataView<'uint32'>;
   /** Category IDs are [0, categoryCapacity). Valid IDs outside this range fail the result. */
   categoryCapacity: number;
   /** Compile-time sort tile size, 1..1048576. Normalisation occurs after all tile support is merged. */
   tupleTileSize?: number;
   /** Compile-time default 'tiled'. 'exact' retains a single full sort and the original tuple/group caps. */
   mode?: 'tiled' | 'exact';
-  coverage: GPURasterFractionalCoverageProps['output'];
+  /**
+   * Tuple IDs are dense by default. With zoneDictionary they are source IDs, and zoneValidity is
+   * in dictionary order. A supplied coverage certificate must be 1 for the statistics to be valid.
+   */
+  coverage: GPURasterFractionalCoverageProps['output'] & {status: GPUCompletenessStatusPort};
   /**
    * The per-frame georeference view given to `GPURasterFractionalCoverage` (layout of
    * `getGPURasterFractionalCoverageParameterValues`). The cell area is read from it on every
@@ -152,6 +171,12 @@ export type GPURasterFractionalCategoricalStatisticsProps = {
     minority: GraphDataView<'uint32'>;
     /** One for complete coverage with positive valid support; zero otherwise. */
     validity: GraphDataView<'uint32'>;
+    /** Required with zoneDictionary. Source ID for each output row, in dictionary order. */
+    sourceZoneIds?: GraphDataView<'uint32'>;
+    /** Required with zoneDictionary. Zero-based rows, or 0xffffffff when the dictionary is malformed. */
+    denseZoneRows?: GraphDataView<'uint32'>;
+    /** Required with zoneDictionary. Counts malformed dictionary entries, otherwise unmapped active tuples. */
+    status?: Required<Pick<GPUInvalidStatusPort, 'invalidCount'>>;
   };
 };
 
@@ -170,6 +195,10 @@ export type GPURasterFractionalCategoricalStatisticsProps = {
  * 8 + 256 * tiles <= 32,768, hence at most 127 tiles per declaration.
  * The extra group holds missing support. Active tuples must be unique (zone, cell) pairs, as emitted
  * by GPURasterFractionalCoverage; disjoint tile cores may be concatenated with remapped cell IDs.
+ * With zoneDictionary, the GPU validates strict unsigned ordering on every submission and remaps
+ * active source IDs before grouping. Tuple or dictionary lookup failure invalidates all statistics.
+ * Dictionary mode budgets 11 + 260 * tiles, hence at most 125 tiles. The remap uses two extra
+ * uint32 scratch words per tuple in a tile. Dictionary shape is compile-time and contents per-frame.
  *
  * Empty/fully masked complete zones retain zero class support and explicit missing area, with NaN
  * proportions and invalid winners. Overflow, inconsistent tuple counts, malformed active tuples or
@@ -195,6 +224,7 @@ export class GPURasterFractionalCategoricalStatistics implements GPUCommandNodeP
         'input.storage.values': ['uint32'],
         'input.validity': ['uint32'],
         parameters: ['float32'],
+        zoneDictionary: ['uint32'],
         'coverage.zoneIds': ['uint32'],
         'coverage.cellIds': ['uint32'],
         'coverage.fractions': ['float32'],
@@ -203,6 +233,7 @@ export class GPURasterFractionalCategoricalStatistics implements GPUCommandNodeP
         'coverage.status.requiredCount': ['uint32'],
         'coverage.status.overflow': ['uint32'],
         'coverage.status.candidateOverflow': ['uint32'],
+        'coverage.status.complete': ['uint32'],
         'output.coverageSums': ['float32'],
         'output.classAreas': ['float32'],
         'output.proportions': ['float32'],
@@ -211,15 +242,41 @@ export class GPURasterFractionalCategoricalStatistics implements GPUCommandNodeP
         'output.missingArea': ['float32'],
         'output.majority': ['uint32'],
         'output.minority': ['uint32'],
-        'output.validity': ['uint32']
+        'output.validity': ['uint32'],
+        'output.sourceZoneIds': ['uint32'],
+        'output.denseZoneRows': ['uint32'],
+        'output.status.invalidCount': ['uint32']
       },
       [
         'input.validity',
         'parameters',
+        'zoneDictionary',
         'coverage.status.candidateOverflow',
+        'coverage.status.complete',
+        ...(props.zoneDictionary
+          ? []
+          : ['output.sourceZoneIds', 'output.denseZoneRows', 'output.status.invalidCount']),
         ...(props.input.storage.kind === 'texture' ? ['input.storage.values'] : [])
       ]
     );
+    const {grid, input, coverage, output, categoryCapacity, zoneCount, zoneDictionary} = props;
+    if (zoneDictionary) {
+      validateViewLength(this.id, 'zoneDictionary', zoneDictionary, zoneCount);
+      validateRequirement(
+        this.id,
+        (zoneDictionary.buffer.usage & Buffer.STORAGE) !== 0,
+        'zoneDictionary buffer usage must include Buffer.STORAGE'
+      );
+      requireRasterLength(output.sourceZoneIds, zoneCount, this.id, 'output.sourceZoneIds');
+      requireRasterLength(output.denseZoneRows, zoneCount, this.id, 'output.denseZoneRows');
+      validateViewLength(this.id, 'output.status.invalidCount', output.status!.invalidCount, 1);
+    } else {
+      validateRequirement(
+        this.id,
+        !output.sourceZoneIds && !output.denseZoneRows && !output.status,
+        'zoneDictionary is required with output.sourceZoneIds, output.denseZoneRows or output.status'
+      );
+    }
     validateRasterTextureBand(this.id, props.input, props.grid);
     const selection = getCategoricalShapePlan(props);
     for (const constraint of selection.constraints) {
@@ -232,17 +289,22 @@ export class GPURasterFractionalCategoricalStatistics implements GPUCommandNodeP
     this.tupleTileSize = selection.tupleTileSize;
     this.estimatedCommandNodeCount = selection.estimatedCommandNodeCount;
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
-    const {grid, input, coverage, output, categoryCapacity, zoneCount} = props;
     const cellCount = validateRasterExpansionViews(
       this.id,
       grid,
-      [...getRasterBandViews(input), ...getGraphOutputViews(coverage), props.parameters],
+      [
+        ...getRasterBandViews(input),
+        ...getGraphOutputViews(coverage),
+        props.parameters,
+        zoneDictionary
+      ],
       getGraphOutputViews(output)
     );
     validateRasterFractionalWritableViews(this.id, props.output, [
       ...getRasterBandViews(props.input),
       ...getGraphOutputViews(props.coverage),
-      props.parameters
+      props.parameters,
+      zoneDictionary
     ]);
     if (props.parameters) {
       validateRasterParameters(this.id, props.parameters, GEOREFERENCE_DETERMINANT_SLOT + 1);
@@ -311,7 +373,7 @@ export class GPURasterFractionalCategoricalStatistics implements GPUCommandNodeP
     requireRasterLength(coverage.fractions, coverage.zoneIds.length, this.id, 'coverage.fractions');
     requireRasterLength(coverage.zoneValidity, zoneCount, this.id, 'coverage.zoneValidity');
     for (const [name, view] of Object.entries(coverage.status)) {
-      requireRasterLength(view, 1, this.id, `coverage.status.${name}`);
+      if (view) validateViewLength(this.id, `coverage.status.${name}`, view, 1);
     }
     for (const name of ['coverageSums', 'classAreas', 'proportions'] as const) {
       requireRasterLength(output[name], zoneCount * categoryCapacity, this.id, `output.${name}`);
@@ -348,24 +410,24 @@ export class GPURasterFractionalCategoricalStatistics implements GPUCommandNodeP
     props = snapshotCategoricalProps(props);
     validateRasterCellSizeMode(props.id ?? 'fractional-categorical-statistics', props.cellSizeMode);
     const plan = getCategoricalShapePlan(props);
+    if (!plan.feasible) return plan;
     const constraints = [...plan.constraints];
     // Construction is the shared side-effect-free port/option/alias validator. A plan must not
     // certify an input that the constructor rejects; no graph resources are declared here.
-    if (plan.feasible) {
-      try {
-        new GPURasterFractionalCategoricalStatistics(props);
-      } catch (error) {
-        constraints.push(
-          categoricalConstraint(
-            error instanceof Error ? error.message : String(error),
-            0,
-            1,
-            1,
-            'output',
-            plan.route
-          )
-        );
-      }
+    try {
+      new GPURasterFractionalCategoricalStatistics(props);
+    } catch (error) {
+      constraints.push(
+        categoricalConstraint(
+          error instanceof Error ? error.message : String(error),
+          0,
+          1,
+          1,
+          'output',
+          plan.route
+        )
+      );
+      return {...plan, feasible: false, constraints};
     }
     for (const [name, count] of getCategoricalBindingCounts(props))
       constraints.push(
@@ -406,6 +468,7 @@ export class GPURasterFractionalCategoricalStatistics implements GPUCommandNodeP
       ...getRasterBandViews(props.input),
       ...getGraphOutputViews(props.coverage),
       props.parameters,
+      props.zoneDictionary,
       ...getGraphOutputViews(props.output)
     ];
     const allocations: [string, number, number][] = views
@@ -452,6 +515,7 @@ export class GPURasterFractionalCategoricalStatistics implements GPUCommandNodeP
         ...getRasterBandViews(input),
         ...getGraphOutputViews(coverage),
         props.parameters,
+        props.zoneDictionary,
         ...getGraphOutputViews(output)
       ],
       {'canonical band planes': props.grid.width * props.grid.height * 4}
@@ -462,6 +526,7 @@ export class GPURasterFractionalCategoricalStatistics implements GPUCommandNodeP
       ...getRasterBandViews(input),
       ...getGraphOutputViews(coverage),
       props.parameters,
+      props.zoneDictionary,
       ...getGraphOutputViews(output)
     ]) {
       if (view)
@@ -486,6 +551,7 @@ export class GPURasterFractionalCategoricalStatistics implements GPUCommandNodeP
       ...getRasterBandViews(input),
       ...getGraphOutputViews(coverage),
       props.parameters,
+      props.zoneDictionary,
       ...getGraphOutputViews(output)
     ]);
     const executionPlan = GPURasterFractionalCategoricalStatistics.getExecutionPlan(
@@ -625,21 +691,47 @@ if (!missing && category >= ${categoryCapacity}u) { categories[categoriesOffset 
                 }
               ]
             : []),
+          ...(coverage.status.complete
+            ? [
+                {
+                  name: 'complete',
+                  view: coverage.status.complete,
+                  type: 'u32',
+                  access: 'read'
+                } as const
+              ]
+            : []),
           {name: 'failure', view: failure, type: 'u32', access: 'read_write'}
         ],
-        body: `failure[failureOffset] = u32(!(${getRasterEffectiveAxisAlignmentWGSL(grid, cellSizeMode, props.parameters ? 'georeference' : undefined)}) || overflow[overflowOffset] != 0u ${coverage.status.candidateOverflow ? '|| candidateOverflow[candidateOverflowOffset] != 0u' : ''} || count[countOffset] > ${tupleCapacity}u || required[requiredOffset] != count[countOffset]);
+        body: `failure[failureOffset] = u32(!(${getRasterEffectiveAxisAlignmentWGSL(grid, cellSizeMode, props.parameters ? 'georeference' : undefined)}) || overflow[overflowOffset] != 0u ${coverage.status.candidateOverflow ? '|| candidateOverflow[candidateOverflowOffset] != 0u' : ''}${coverage.status.complete ? ' || complete[completeOffset] != 1u' : ''} || count[countOffset] > ${tupleCapacity}u || required[requiredOffset] != count[countOffset]);
 failure[failureOffset+1u]=0u;failure[failureOffset+2u]=min(count[countOffset],${tupleCapacity}u);`
       })
     ];
+    const dictionary = props.zoneDictionary
+      ? createFractionalCategoricalZoneDictionary(graph, {
+          id,
+          zoneDictionary: props.zoneDictionary,
+          sourceZoneIds: output.sourceZoneIds!,
+          denseZoneRows: output.denseZoneRows!,
+          invalidCount: output.status!.invalidCount,
+          zoneIds: coverage.zoneIds,
+          failure,
+          tupleTileSize: this.tupleTileSize
+        })
+      : undefined;
+    if (dictionary) nodes.push(...dictionary.nodes);
     for (let tile = 0; tile < Math.ceil(tupleCapacity / this.tupleTileSize); tile++) {
       const tileId = `${id}-tile-${tile}`;
-      const tileLength = Math.min(this.tupleTileSize, tupleCapacity - tile * this.tupleTileSize);
+      const tupleStart = tile * this.tupleTileSize;
+      const tileLength = Math.min(this.tupleTileSize, tupleCapacity - tupleStart);
+      const mappedZones = dictionary?.getTile(tileId, tileLength);
       const tileKeys = graph.createDataView(keys.buffer, {format: 'uint32', length: tileLength});
       const tileContributions = graph.createDataView(contributions.buffer, {
         format: 'float32',
         length: tileLength
       });
       nodes.push(
+        ...(mappedZones?.nodes ?? []),
         // The published sort consumes fixed scratch, whose inactive suffix sorts after all groups.
         createFillNode(graph, {
           id: `${tileId}-clear-keys`,
@@ -666,7 +758,12 @@ failure[failureOffset+1u]=0u;failure[failureOffset+2u]=min(count[countOffset],${
           bindings: [
             ...georeferenceBindings,
             {name: 'categories', view: categories, type: 'u32', access: 'read'},
-            {name: 'zones', view: coverage.zoneIds, type: 'u32', access: 'read'},
+            {
+              name: 'zones',
+              view: mappedZones?.rows ?? coverage.zoneIds,
+              type: 'u32',
+              access: 'read'
+            },
             {name: 'cells', view: coverage.cellIds, type: 'u32', access: 'read'},
             {name: 'fractions', view: coverage.fractions, type: 'f32', access: 'read'},
             {name: 'keys', view: tileKeys, type: 'u32', access: 'read_write'},
@@ -677,7 +774,7 @@ failure[failureOffset+1u]=0u;failure[failureOffset+2u]=min(count[countOffset],${
 contributions[contributionsOffset + index] = 0.0;
 let tuple=atomicLoad(&failure[failureOffset+1u])+index;
 if (tuple >= atomicLoad(&failure[failureOffset+2u])) { return; }
-let zone = zones[zonesOffset + tuple];
+let zone = zones[zonesOffset + ${mappedZones ? 'index' : 'tuple'}];
 let cell = cells[cellsOffset + tuple];
 let fraction = fractions[fractionsOffset + tuple];
 if (zone >= ${zoneCount}u || cell >= ${cellCount}u || !(fraction >= 0.0 && fraction <= 1.0)) {
@@ -814,8 +911,13 @@ function getCategoricalShapePlan(props: GPURasterFractionalCategoricalStatistics
   const tupleTileSize =
     route === 'exact' ? tuples : (props.tupleTileSize ?? Math.min(DEFAULT_TUPLE_TILE_SIZE, tuples));
   const tiles = Math.ceil(tuples / Math.max(tupleTileSize, 1));
+  const dictionaryNodes = props.zoneDictionary
+    ? FRACTIONAL_ZONE_DICTIONARY_NODE_COUNT + tiles * FRACTIONAL_ZONE_SEARCH_NODE_COUNT
+    : 0;
   const estimatedCommandNodeCount =
-    CATEGORICAL_COMMAND_NODE_ALLOWANCE + tiles * TUPLE_TILE_COMMAND_NODE_ALLOWANCE;
+    CATEGORICAL_COMMAND_NODE_ALLOWANCE +
+    tiles * TUPLE_TILE_COMMAND_NODE_ALLOWANCE +
+    dictionaryNodes;
   const constraints = [
     categoricalConstraint(
       'categoryCapacity',
@@ -858,7 +960,9 @@ function getCategoricalShapePlan(props: GPURasterFractionalCategoricalStatistics
       route
     ),
     categoricalConstraint(
-      'command node count (8 + 256 * tiles)',
+      props.zoneDictionary
+        ? 'command node count (11 + 260 * tiles)'
+        : 'command node count (8 + 256 * tiles)',
       estimatedCommandNodeCount,
       0,
       GPU_MAXIMUM_COMMAND_NODE_COUNT,
@@ -937,7 +1041,14 @@ function getCategoricalScratchByteLengths(
     ],
     ['segment offsets', (groups + 1) * 4],
     ['group sums', groups * 4],
-    ['zone summary', props.zoneCount * 16]
+    ['zone summary', props.zoneCount * 16],
+    ...(props.zoneDictionary
+      ? ([
+          ['zone search rows', tupleTileSize * 4],
+          ['zone search queries', tupleTileSize * 4],
+          ['zone search segment', 16]
+        ] as const)
+      : [])
   ];
 }
 
@@ -950,6 +1061,7 @@ function snapshotCategoricalProps(
     'grid',
     'input',
     'zoneCount',
+    'zoneDictionary',
     'categoryCapacity',
     'tupleTileSize',
     'mode',
@@ -965,6 +1077,20 @@ function snapshotCategoricalProps(
     'zoneValidity',
     'status'
   ]);
+  const output = captureConstructionFields(captured.output, [
+    'coverageSums',
+    'classAreas',
+    'proportions',
+    'coveredArea',
+    'validArea',
+    'missingArea',
+    'majority',
+    'minority',
+    'validity',
+    'sourceZoneIds',
+    'denseZoneRows',
+    'status'
+  ]);
   return {
     ...captured,
     grid: snapshotRasterGrid(captured.grid),
@@ -975,20 +1101,20 @@ function snapshotCategoricalProps(
         'count',
         'requiredCount',
         'overflow',
-        'candidateOverflow'
+        'candidateOverflow',
+        'complete'
       ])
     },
-    output: captureConstructionFields(captured.output, [
-      'coverageSums',
-      'classAreas',
-      'proportions',
-      'coveredArea',
-      'validArea',
-      'missingArea',
-      'majority',
-      'minority',
-      'validity'
-    ])
+    output: output.status
+      ? Object.freeze({
+          ...output,
+          status: captureWritableStatusFields(
+            captured.id ?? 'fractional-categorical-statistics',
+            output.status,
+            ['invalidCount']
+          )
+        })
+      : output
   };
 }
 
@@ -1006,11 +1132,21 @@ function getCategoricalBindingCounts(
       'reset-status',
       4 +
         Number(Boolean(props.coverage.status.candidateOverflow)) +
+        Number(Boolean(props.coverage.status.complete)) +
         ((props.cellSizeMode ?? 'uniform') !== 'uniform' ? georeferenceCount : 0)
     ],
     ['prepare-tuples', 7 + georeferenceCount],
     ['summarize', 7 + georeferenceCount],
     ['publish-classes', 5 + georeferenceCount],
-    ['publish-areas', 4 + georeferenceCount]
+    ['publish-areas', 4 + georeferenceCount],
+    ...(props.zoneDictionary
+      ? ([
+          ['dictionary-validate', 2],
+          ['dictionary-publish', 6],
+          ['zone-search-segment', 4],
+          ['zone-search', 5],
+          ['dictionary-map', 6]
+        ] as const)
+      : [])
   ];
 }

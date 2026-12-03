@@ -7,7 +7,7 @@ import {expect, it, vi} from 'vitest';
 import {
   GPUDelaunayTessellation,
   type GPUDelaunayTessellationProps
-} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 function createProps(graph: GPUCommandGraph, pointCount = 8): GPUDelaunayTessellationProps {

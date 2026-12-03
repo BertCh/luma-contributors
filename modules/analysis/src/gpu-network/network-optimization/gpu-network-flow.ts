@@ -37,6 +37,7 @@ import {
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
+  validateCommandNodeBudget,
   validateSinglePackedView,
   validateRequirement,
   validateGPUStorageBindingByteLength
@@ -47,12 +48,24 @@ import {
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUStatusScalar} from '../../analysis-core/contracts/status';
 import {
+  createNetworkFlowPathIterationCountNode,
   createNetworkFlowPathNodes,
   getNetworkFlowPathViews,
   snapshotNetworkFlowPaths,
   validateNetworkFlowPaths,
   type GPUNetworkFlowPathOutput
 } from './network-flow-paths';
+import {
+  estimateNetworkFlowPathDecompositionNodes,
+  resolveNetworkFlowPathDecomposition,
+  snapshotNetworkFlowPathDecomposition,
+  type GPUNetworkFlowPathDecompositionOptions,
+  type NetworkFlowPathDecompositionSchedule
+} from './network-flow-path-decomposition-parameters';
+import {
+  createParallelNetworkFlowPathNodes,
+  validateNetworkFlowPathDecompositionBindings
+} from './network-flow-path-decomposition';
 
 import {
   NETWORK_FLOW_REFERENCE_MAXIMUM_NODE_COUNT as MAXIMUM_NODE_COUNT,
@@ -95,9 +108,8 @@ export type GPUNetworkFlowOutput = {
   summary: GraphDataView<'uint32'>;
   /** Optional exact unsigned integer objective [low32,high32]. Summary cost remains f32. */
   exactCost?: GraphDataView<'uint32x2'>;
-  /** Optional reference-tier decomposition of final source-to-sink flow. Requires nodeCount <=
-   * 128 and edgeCount <= 1024, including super arcs, with either solver. BFS uses input-edge-row
-   * order for ties. Paths include super arcs from prepareGPUNetworkFlowDemands. */
+  /** Optional decomposition of final source-to-sink flow, including expanded super arcs.
+   * See pathDecomposition for parallel decomposition and its limits. */
   paths?: GPUNetworkFlowPathOutput;
   /** invalidCount is 1 for a rejected problem; iterationCount counts feasible batches (one path for successive-shortest-path/reference routes).
    * Convergence includes a fully solved infeasible finite request; inspect summary.unserved.
@@ -149,6 +161,9 @@ export type GPUNetworkFlowProps = {
    * before committing a feasible batch. There is a final relabel and source-side cut search.
    * maximumAugmentations is used only by reference and successive-shortest-path solvers. */
   maximumRelabels?: number;
+  /** Requires output.paths. Opts into parallel decomposition independently of the flow solver.
+   * Omit to retain the reference decomposer and its FIFO tie order and limits. */
+  pathDecomposition?: GPUNetworkFlowPathDecompositionOptions;
   output: GPUNetworkFlowOutput;
 };
 
@@ -262,12 +277,15 @@ export function validateNetworkFlowReferenceOptions(
  * contents set valid=0. Costs and total capacities remain integral; objective arithmetic is exact
  * in exactCost; summary.cost uses the shared uint64-to-f32 conversion (within two f32 spacings).
  * Per-edge flows can differ among equal-cost optima between routes.
- * Optional path decomposition is a reference pass capped at 128 expanded vertices and 1024
- * expanded edges for either solver. It emits final-flow paths using FIFO BFS and input-edge-row
- * ties, with solver completeness propagated and capacity loss reported separately.
- * Compile-time: node/edge counts, topology, solver, optional cost/exact-cost/status/path views
- * and path capacity,
- * mode, maximumCostPhases, maximumAugmentations, maximumRelabels and maximumRelaxationRounds.
+ * Optional path decomposition uses reference FIFO BFS by default (128 expanded vertices, 1024
+ * expanded edges and 1024 output paths). With pathDecomposition, GPU frontier BFS selects the
+ * lowest original incoming edge row per destination at the first reached depth. It can admit
+ * larger graphs and output capacities, subject to solver, dense output, binding and command
+ * limits. Every committed extraction subtracts its bottleneck from a private flow residual.
+ * Both routes propagate solver completeness and report output capacity loss separately.
+ * Compile-time: node/edge counts, topology, solver, optional cost/exact-cost/status/path views,
+ * path capacity, pathDecomposition, mode, maximumCostPhases, maximumAugmentations,
+ * maximumRelabels and maximumRelaxationRounds.
  * Per-frame: edge, capacity, cost and parameter contents. Every encoding rewrites the outputs.
  */
 export class GPUNetworkFlow implements GPUCommandNodeProducer {
@@ -275,6 +293,7 @@ export class GPUNetworkFlow implements GPUCommandNodeProducer {
   readonly props: NetworkFlowSnapshot;
   readonly solver: 'reference' | 'parallel';
   readonly estimatedCommandNodeCount: number;
+  private readonly pathSchedule: NetworkFlowPathDecompositionSchedule | undefined;
   constructor(originalProps: GPUNetworkFlowProps) {
     const props = snapshotNetworkFlowProps(originalProps);
     this.props = props;
@@ -288,18 +307,31 @@ export class GPUNetworkFlow implements GPUCommandNodeProducer {
       0,
       MAXIMUM_AUGMENTATIONS
     );
+    this.pathSchedule = resolveNetworkFlowPathDecomposition(
+      id,
+      props.nodeCount,
+      props.edges.length,
+      props.output.paths?.volumes.length,
+      props.pathDecomposition
+    );
     this.estimatedCommandNodeCount =
       (this.solver === 'parallel'
         ? estimateParallelNetworkFlowNodes(props)
         : 1 +
           Number(Boolean(props.topology)) +
           Number(getNetworkOptimizationStatusViews(props.output.status).length > 0)) +
-      (props.output.paths ? 2 : 0);
+      (this.pathSchedule
+        ? estimateNetworkFlowPathDecompositionNodes(this.pathSchedule)
+        : props.output.paths
+          ? 2
+          : 0) +
+      Number(props.output.paths?.status.iterationCount !== undefined);
     if (this.solver === 'parallel') {
       validateParallelNetworkFlow(id, props, this.estimatedCommandNodeCount);
     } else {
       validateCapacity(id, 'nodeCount', props.nodeCount, 2, MAXIMUM_NODE_COUNT);
       validateCapacity(id, 'edges rows', props.edges.length, 0, MAXIMUM_EDGE_COUNT);
+      if (this.pathSchedule) validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
       if (props.topology) {
         const shape = validateGPUNetworkTopology(id, props.topology);
         validateRequirement(
@@ -358,7 +390,13 @@ export class GPUNetworkFlow implements GPUCommandNodeProducer {
         'output.exactCost must hold one row'
       );
     }
-    validateNetworkFlowPaths(id, props.nodeCount, props.edges.length, props.output.paths);
+    validateNetworkFlowPaths(
+      id,
+      props.nodeCount,
+      props.edges.length,
+      props.output.paths,
+      this.pathSchedule
+    );
     validateNetworkOptimizationStatus(
       id,
       [
@@ -414,6 +452,15 @@ export class GPUNetworkFlow implements GPUCommandNodeProducer {
         ].map((view, index) => [`view ${index}`, view])
       )
     );
+    if (this.pathSchedule && this.pathSchedule.maximumIterations > 0) {
+      validateNetworkFlowPathDecompositionBindings(
+        graph,
+        id,
+        props.nodeCount,
+        props.edges.length,
+        this.pathSchedule
+      );
+    }
     const nodes =
       this.solver === 'parallel'
         ? getParallelNetworkFlowNodes(graph, id, props)
@@ -619,18 +666,31 @@ ${props.output.exactCost ? 'exactCost[exactCostOffset] = 0u; exactCost[exactCost
       )
     );
     if (props.output.paths) {
+      const paths = props.output.paths;
       nodes.push(
-        ...createNetworkFlowPathNodes(
-          graph,
-          id,
-          props.nodeCount,
-          props.edges,
-          props.output.flow,
-          props.parameters,
-          props.output.summary,
-          props.output.paths
-        )
+        ...(this.pathSchedule
+          ? createParallelNetworkFlowPathNodes(graph, id, props, paths, this.pathSchedule)
+          : createNetworkFlowPathNodes(
+              graph,
+              id,
+              props.nodeCount,
+              props.edges,
+              props.output.flow,
+              props.parameters,
+              props.output.summary,
+              paths
+            ))
       );
+      if (paths.status.iterationCount) {
+        nodes.push(
+          createNetworkFlowPathIterationCountNode(
+            graph,
+            id,
+            paths.status.requiredCount,
+            paths.status.iterationCount
+          )
+        );
+      }
     }
     return nodes;
   }
@@ -662,6 +722,7 @@ function snapshotNetworkFlowProps(props: GPUNetworkFlowProps) {
     'maximumAugmentations',
     'maximumRelaxationRounds',
     'maximumRelabels',
+    'pathDecomposition',
     'output'
   ]);
   const output = captureConstructionFields(snapshot.output, [
@@ -675,6 +736,10 @@ function snapshotNetworkFlowProps(props: GPUNetworkFlowProps) {
   const status: Readonly<Record<string, GPUStatusScalar | undefined>> | undefined = output.status;
   return Object.freeze({
     ...snapshot,
+    pathDecomposition: snapshotNetworkFlowPathDecomposition(
+      snapshot.id ?? 'network-flow',
+      snapshot.pathDecomposition
+    ),
     topology:
       snapshot.topology &&
       captureConstructionFields(snapshot.topology, [

@@ -25,6 +25,7 @@ import {validateRegressionOutputDispatches} from '../spatial-regression/regressi
 import {validateGraphOutputsDisjointFromInputs} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createSpatialValidationDesignNodes,
+  getSpatialDesignInputs,
   snapshotSpatialCrossValidationProps,
   type GPUSpatialValidationDesign,
   validateSpatialValidationDesign
@@ -44,7 +45,7 @@ export type GPUSpatialCrossValidationProps = {
   spatialContext?: GPUSpatialContext;
   /** Planar positions in the same units as bufferDistance. */
   positions: GraphDataView<'float32x2'>;
-  /** Explicit block IDs. All members of a block receive the same fold. */
+  /** Explicit block IDs. Usable members share a fold. Balanced blocks treat 0xffffffff as missing. */
   blocks: GraphDataView<'uint32'>;
   mask?: GraphDataView<'uint32'>;
   /** Optional explicit fold design; omitted deals the blocks to folds in a seeded random order. */
@@ -73,8 +74,8 @@ export type GPUSpatialCrossValidationProps = {
 
 /**
  * Seeded spatial block holdouts with exact all-pairs planar buffer exclusion. Every valid row
- * appears in exactly one test fold. Invalid rows appear in neither set. This bounded baseline
- * costs O(folds * rows²); it makes no claim to blockCV's balancing or polygon generation.
+ * appears in exactly one test fold of a feasible design. Invalid rows appear in neither set.
+ * Buffered masks cost O(folds * rows²).
  *
  * Block folds (no `design`). Every block that holds a usable row (finite position, nonzero
  * `mask`) draws one Philox word keyed by `(seed, block id)`. The blocks are ranked by that word,
@@ -97,7 +98,16 @@ export type GPUSpatialCrossValidationProps = {
  * They accept at most 256 rows (64 for NNDM, 256
  * prediction locations). Environmental gives up to 8 features, 16 clusters and 1,024 Lloyd
  * iterations. kNNDM accepts up to 64 candidates and generates partitions with up to 16 folds.
- * Its `maximumFoldFraction` must be in (1 / foldCount, 1). NNDM accepts `maximumDistance`
+ * With `candidateMethod: 'hierarchical'`, Ward agglomeration samples logarithmically spaced cuts
+ * and interleaves undersized overclusters along the first principal axis. The kNNDM objective
+ * compares folds before buffer exclusion. Check the published training masks and empty-set flags
+ * for buffer effects. This route caps sample rows at 64 and reports design status 1 for
+ * nonzero scoring distances below 2^-63, where the float32 squared norm can underflow.
+ * With `mode: 'balanced-blocks'`, up to 16 folds and 16 response strata are supported at up
+ * to 256 rows. A greedy integer histogram objective assigns whole supplied blocks. Missing
+ * responses and missing block IDs are excluded. Fewer usable blocks than folds yields design
+ * status 2 and no folds. The legacy seeded design accepts arbitrary uint32 block labels.
+ * kNNDM's `maximumFoldFraction` must be in (1 / foldCount, 1). NNDM accepts `maximumDistance`
  * in [0, 1e18] native planar units and `minimumTrainingFraction` in (0, 1).
  * Buffered masks run one invocation per (fold, row) but scan every row,
  * so rows go up to 65,536 and folds to 64 with O(folds * rows²) work. Planar positions only;
@@ -111,6 +121,8 @@ export type GPUSpatialCrossValidationProps = {
  * query of each test row, marking only the rows within bufferDistance, for O(rows * neighbors).
  * Fit preprocessing, feature selection and bandwidth/variogram selection separately using each
  * training mask. This producer never fits a model or silently reuses a whole-sample fit.
+ * The new design modes capture their shape and options at construction. Contents of the
+ * positions, blocks, responses, mask and prediction-location views remain per-frame inputs.
  */
 export class GPUSpatialCrossValidation implements GPUCommandNodeProducer {
   readonly id: string;
@@ -160,7 +172,9 @@ export class GPUSpatialCrossValidation implements GPUCommandNodeProducer {
     );
     validateGraphOutputsDisjointFromInputs(this.id, Object.values(props.output), [
       props.positions,
-      ...(!props.design || props.design.mode === 'groups' ? [props.blocks] : []),
+      ...(!props.design || props.design.mode === 'groups' || props.design.mode === 'balanced-blocks'
+        ? [props.blocks]
+        : []),
       ...(props.mask ? [props.mask] : [])
     ]);
   }
@@ -172,10 +186,21 @@ export class GPUSpatialCrossValidation implements GPUCommandNodeProducer {
     const rows = props.positions.length;
     validateGraphViewsBelongToGraph(id, graph, [
       props.positions,
-      !props.design || props.design.mode === 'groups' ? props.blocks : undefined,
+      !props.design || props.design.mode === 'groups' || props.design.mode === 'balanced-blocks'
+        ? props.blocks
+        : undefined,
       props.mask,
       ...Object.values(props.output)
     ]);
+    if (
+      props.design?.mode === 'balanced-blocks' ||
+      (props.design?.mode === 'knndm' && props.design.candidateMethod === 'hierarchical')
+    ) {
+      validateGraphViewsBelongToGraph(id, graph, [
+        ...getSpatialDesignInputs(props.design),
+        props.design.diagnostics
+      ]);
+    }
     const design = props.design ? createSpatialValidationDesignNodes(graph, props, id) : undefined;
     // Block folds. Pass one gives every usable row the random key of its block and marks the
     // first usable row of each block; pass two ranks a block among the marked rows and deals the

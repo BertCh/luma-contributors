@@ -8,6 +8,85 @@ import type {CatalogEntry} from '../schema';
 
 export const entries: CatalogEntry[] = [
   {
+    id: 'network-traversal-adapter',
+    symbol: 'GPUNetworkTraversalAdapter',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Network traversal adapter',
+    summary: 'Adapts a directed adjacency matrix or caller CSR for network traversals.',
+    explanation:
+      'Share one graph between reachability and neighborhood searches. Supply complete packed CSR without producer status, or convert a dense matrix with quadratic storage and work. Dense output keeps a slot for every cell, including absent edges.',
+    dataTypes: {input: ['network'], output: ['network']},
+    useCases: ['route'],
+    domains: ['transport'],
+    params: [
+      {
+        name: 'kind',
+        type: "'csr' | 'dense'",
+        required: true,
+        description: 'Borrow or fill packed CSR, or convert dense adjacency.'
+      },
+      {
+        name: 'topology',
+        type: 'GPUNetworkAdjacency & {status?: never}',
+        description: 'Complete CSR with caller-validated offsets, required in CSR mode.'
+      },
+      {
+        name: 'nodeCount',
+        type: 'number',
+        description: 'Dense matrix dimension, at most 65,535 and subject to binding limits.'
+      },
+      {
+        name: 'adjacency',
+        type: "GraphDataView<'uint32' | 'float32'>",
+        description: 'Dense row-major view of unit-edge presence or float32 costs.'
+      },
+      {
+        name: 'output',
+        type: "GPUNetworkTraversalAdapterOutput | Pick<GPUNetworkTraversalAdapterOutput, 'weights'>",
+        description: 'Dense output views, or the weight view for unweighted CSR.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'offsets',
+        type: "GraphDataView<'uint32'>",
+        description: 'CSR row offsets, borrowed or written by the dense conversion.'
+      },
+      {
+        name: 'neighbors',
+        type: "GraphDataView<'uint32'>",
+        description: 'Destination per slot, with 0xffffffff for an absent dense edge.'
+      },
+      {
+        name: 'weights',
+        type: "GraphDataView<'float32'>",
+        description: 'Per-slot costs, with Infinity for an absent dense edge.'
+      }
+    ],
+    example: `import {
+  GPUNetworkNeighborhood, GPUNetworkReachability, GPUNetworkTraversalAdapter
+} from '@luma-contributors/analysis/gpu-network';
+
+// The application owns all the input and output views on graph.
+const topology = new GPUNetworkTraversalAdapter({
+  kind: 'dense',
+  nodeCount,
+  adjacency,
+  output: {offsets, neighbors, weights}
+});
+graph.add(topology);
+graph.add(new GPUNetworkReachability({topology, startNodes, output: {costs}}));
+graph.add(new GPUNetworkNeighborhood({topology, startNodes, hops, output: {hopDistances}}));`,
+    preview: {
+      kind: 'raster',
+      caption: 'Rows are sources, columns are destinations, and color shows edge cost.'
+    },
+    related: ['network-reachability', 'network-neighborhood', 'adjacency-matrix'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
+  },
+  {
     id: 'network-reachability',
     symbol: 'GPUNetworkReachability',
     kind: 'class',
@@ -223,6 +302,127 @@ graph.add(new GPUNetworkServiceAreas({
     lensScenario: 'gpu-network.network-service-areas',
     reference: 'api/gpu-network/operators',
     maturity: 'stable'
+  },
+  {
+    id: 'network-nearest-pois',
+    symbol: 'GPUNetworkNearestPOIs',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Nearest points of interest',
+    summary: 'Ranks distinct points of interest by directed travel cost from each query node.',
+    explanation:
+      'Multiple entrances can share a POI ID. Returns up to 16 distinct ranks from at most 64 POI rows, using the cheapest entrance per ID and breaking rank ties by unsigned ID. Device bindings and the 32,768-command budget bound query batches, and rankings are provisional until convergence.',
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['route'],
+    domains: ['transport', 'urban'],
+    params: [
+      {
+        name: 'topology',
+        type: 'GPUNetworkTopology',
+        required: true,
+        description: 'Directed CSR with nonnegative travel costs.'
+      },
+      {
+        name: 'queryNodes',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'One origin node per query row.'
+      },
+      {
+        name: 'poiNodes',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Destination nodes for 1–64 POI rows.'
+      },
+      {
+        name: 'poiIds',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Stable POI IDs, aligned with entrances.'
+      },
+      {
+        name: 'neighborCount',
+        type: 'number | undefined',
+        default: '1',
+        description: 'Rank slots per query, 1–16.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: '64',
+        description: 'Maximum traversal rounds per batch, 1–1024.'
+      },
+      {
+        name: 'activeIterations',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: 'One-word per-frame round budget, clamped to maximumIterations.'
+      },
+      {
+        name: 'output',
+        type: 'GPUNetworkNearestPOIsOutput',
+        required: true,
+        description: 'Caller-owned query-major rank columns and scalar status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'poiRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Input row of the winning entrance, or 0xffffffff.'
+      },
+      {
+        name: 'poiIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Application ID of each ranked POI, or 0xffffffff.'
+      },
+      {
+        name: 'costs',
+        type: "GraphDataView<'float32'>",
+        description: 'Directed travel cost, or infinity for an empty rank.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for each populated rank.'
+      },
+      {
+        name: 'status.converged',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when every query batch converged.'
+      },
+      {
+        name: 'status.iterationCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Sum of traversal rounds with work across batches.'
+      },
+      {
+        name: 'status.iterationLimitReached',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when any batch exhausted its budget before convergence.'
+      }
+    ],
+    example: `import {GPUNetworkNearestPOIs} from '@luma-contributors/analysis/gpu-network';
+
+// Rank columns have queryNodes.length * 3 rows. Status views have one row.
+graph.add(new GPUNetworkNearestPOIs({
+  topology,
+  queryNodes,
+  poiNodes,
+  poiIds: applicationIds,
+  neighborCount: 3,
+  output: {
+    poiRows: rankedRows, poiIds: rankedIds, costs, validity,
+    status: {converged, iterationCount, iterationLimitReached}
+  }
+}));`,
+    preview: {
+      kind: 'network',
+      caption: 'Colored dots mark the ranked POI entrances.',
+      seed: 4334
+    },
+    related: ['network-service-areas', 'network-reachability', 'network-cost-matrix'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
   },
   {
     id: 'network-isochrones',
@@ -767,6 +967,127 @@ graph.add(new GPUCatchmentAccessibility({
     maturity: 'stable'
   },
   {
+    id: 'accessibility-inverse',
+    symbol: 'GPUAccessibilityInverse',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Accessibility inverse',
+    summary: 'Estimates facility locations from sampled planar distances to the nearest facility.',
+    explanation:
+      'Fits up to 16 sites from caller-supplied starting locations using a smooth nearest-distance model and bounded Adam updates. Check the final RMSE, iteration status and local rank before interpreting a fit. Distance-field observations retain seed cell centers, and distinct location sets can explain the same samples.',
+    interpretation: {
+      summary: 'Fitted coordinates stay in the same order as the starting sites.',
+      cautions: [{text: 'A low RMSE can occur at several different solutions.'}]
+    },
+    dataTypes: {input: ['points', 'table'], output: ['points', 'table']},
+    useCases: ['model', 'route'],
+    domains: ['urban', 'transport'],
+    params: [
+      {
+        name: 'positions',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Planar coordinates for up to 16,384 observations.'
+      },
+      {
+        name: 'observedAccessibility',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'One nonnegative distance per sampled location.'
+      },
+      {
+        name: 'initialFacilities',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Starting locations for one to 16 facilities.'
+      },
+      {
+        name: 'mask',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: 'Nonzero keeps an observation.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed temperature, smoothing, learning rate and RMSE tolerance.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext | undefined',
+        description: 'Native planar Euclidean coordinate context.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '128',
+        description: 'Adam update budget between zero and 512.'
+      },
+      {
+        name: 'output',
+        type: 'GPUAccessibilityInverseOutput',
+        required: true,
+        description: 'Separate fitted-coordinate, loss, validity and status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'facilities',
+        type: "GraphDataView<'float32x2'>",
+        description: 'Fitted coordinates in starting facility order.'
+      },
+      {
+        name: 'gradients',
+        type: "GraphDataView<'float32x2'>",
+        description: 'Final loss gradient for each pair of coordinates.'
+      },
+      {
+        name: 'residual',
+        type: "GraphDataView<'float32'>",
+        description: 'Final RMSE in the coordinate unit.'
+      },
+      {
+        name: 'lossHistory',
+        type: "GraphDataView<'float32'>",
+        description: 'Half mean squared errors from the initial to the final iterate.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a valid final fit.'
+      },
+      {
+        name: 'status',
+        type: 'GPUAccessibilityInverseStatus',
+        description: 'Convergence, iteration budget, rejected rows and local rank diagnostics.'
+      }
+    ],
+    example: `import {
+  getGPUAccessibilityInverseParameterValues, GPUAccessibilityInverse
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+parameterBuffer.write(getGPUAccessibilityInverseParameterValues({
+  temperature: 5, distanceSmoothing: 0.1, learningRate: 0.2, lossTolerance: 0.1
+}));
+graph.add(new GPUAccessibilityInverse({
+  positions,
+  observedAccessibility,
+  initialFacilities,
+  parameters: parameterBuffer.importToGraph(graph),
+  maximumIterations: 64,
+  output: {facilities, gradients, residual, lossHistory, validity, status}
+}));
+// The caller provides disjoint output views and 65 loss history slots.`,
+    preview: {
+      kind: 'interpolation',
+      caption: 'Synthetic distances, starting sites, fitted sites and loss by Adam update.',
+      seed: 4319
+    },
+    related: ['straight-line-catchments-recipe', 'distance-field', 'location-allocation'],
+    reference: 'api/gpu-spatial-analysis/operators-accessibility',
+    maturity: 'experimental'
+  },
+  {
     id: 'huff-trade-areas',
     symbol: 'GPUHuffTradeAreas',
     kind: 'class',
@@ -958,6 +1279,139 @@ graph.add(new GPULocationAllocation({
     maturity: 'stable'
   },
   {
+    id: 'sparse-facility-location',
+    symbol: 'GPUSparseFacilityLocation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Sparse facility location',
+    summary:
+      'Selects a fixed number of facilities to serve weighted demand within a planar cutoff.',
+    explanation:
+      'Use small cutoffs when each site can reach only nearby demand. Maximum coverage maximizes served weight, while cutoff p-median then minimizes weighted distance on that served subset. Greedy starts and bounded swaps give a heuristic solution.',
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['route', 'model'],
+    domains: ['urban', 'transport'],
+    params: [
+      {
+        name: 'candidatePositions',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'Planar candidate facility positions.'
+      },
+      {
+        name: 'demandPositions',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'Planar demand positions in the same coordinate frame.'
+      },
+      {
+        name: 'demandWeights',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One finite weight in [0, 2^39] per demand row.'
+      },
+      {
+        name: 'gridSize',
+        type: 'readonly [number, number]',
+        required: true,
+        description: 'Grid shape limits, at most 1,048,576 cells.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed bounds with normal float32 spans and a live cutoff distance.'
+      },
+      {
+        name: 'objective',
+        type: 'GPUSparseFacilityLocationObjective',
+        required: true,
+        description: 'Maximum coverage or cutoff p-median.'
+      },
+      {
+        name: 'maximumFacilityCount',
+        type: 'number',
+        required: true,
+        description: 'Number of sites to open, up to 64 and at most the candidate count.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: '32',
+        description: 'Swap budget per start, from 0 to 1,000 within graph and device limits.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'coverage',
+        type: "GPUSparseFacilityLocationOutput['coverage']",
+        description: 'Candidate-major radius CSR with distances, weights and capacity status.'
+      },
+      {
+        name: 'selectedFacilities',
+        type: "GraphDataView<'uint32'>",
+        description: 'One open flag per candidate.'
+      },
+      {
+        name: 'assignments',
+        type: "GraphDataView<'uint32'>",
+        description: 'Nearest open candidate within cutoff, or 0xffffffff.'
+      },
+      {
+        name: 'assignedCosts',
+        type: "GraphDataView<'float32'>",
+        description: 'Euclidean distance to the assigned candidate, or +Infinity.'
+      },
+      {
+        name: 'objective',
+        type: "GraphDataView<'float32'>",
+        description: 'Covered weight or weighted distance on served demand, by objective.'
+      },
+      {
+        name: 'coveredWeight',
+        type: "GraphDataView<'float32'>",
+        description: 'Total demand weight assigned to open sites.'
+      },
+      {
+        name: 'status',
+        type: "GPUSparseFacilityLocationOutput['status']",
+        description: 'Usability, approximation, invalid rows and local search progress.'
+      }
+    ],
+    example: `import {
+  GPUSparseFacilityLocation,
+  getGPUSparseFacilityLocationParameterValues
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+parameterBuffer.write(getGPUSparseFacilityLocationParameterValues({
+  bounds: [0, 0, 16000, 12000],
+  cutoffDistance: 900
+}));
+
+graph.add(new GPUSparseFacilityLocation({
+  candidatePositions,
+  demandPositions,
+  demandWeights,
+  parameters,
+  gridSize: [32, 32],
+  objective: 'maximum-coverage',
+  maximumFacilityCount: 5,
+  maximumIterations: 8,
+  output: {coverage, selectedFacilities, assignments, assignedCosts, objective, coveredWeight, status}
+}));`,
+    preview: {
+      kind: 'point-clusters',
+      caption: 'Large dots mark open sites. Gray demand is unserved.'
+    },
+    related: [
+      'location-allocation',
+      'bounded-facility-allocation',
+      'network-facility-optimization'
+    ],
+    reference: 'api/gpu-spatial-analysis/operators-statistics',
+    maturity: 'experimental'
+  },
+  {
     id: 'bounded-facility-allocation',
     symbol: 'GPUBoundedFacilityAllocation',
     kind: 'class',
@@ -1055,6 +1509,124 @@ graph.add(new GPUBoundedFacilityAllocation({
     related: ['location-allocation', 'network-facility-optimization'],
     lensScenario: 'gpu-spatial-analysis.bounded-facility-allocation',
     reference: 'api/gpu-spatial-analysis/expansion-lenses',
+    maturity: 'stable'
+  },
+  {
+    id: 'robust-facility-choice',
+    symbol: 'GPURobustFacilityChoice',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Robust facility choice',
+    summary:
+      'Compares supplied facility plans by minimax regret, upper-tail cost CVaR and expected cost.',
+    explanation:
+      'Supply costs for up to 2,047 decisions across up to 256 equally probable scenarios. Minimax regret compares each plan with the best plan in each scenario, while CVaR averages the costly tail at `alpha` and expected cost averages all scenarios. Lower scores win, with ties going to the earliest input decision.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['urban', 'transport'],
+    params: [
+      {
+        name: 'decisionCount',
+        type: 'number',
+        required: true,
+        description: 'Number of supplied decisions, from 1 to 2,047.'
+      },
+      {
+        name: 'scenarioCount',
+        type: 'number',
+        required: true,
+        description: 'Number of equally probable scenarios, from 1 to 256.'
+      },
+      {
+        name: 'costs',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Decision-major costs. Zero or signed values of magnitude 2^-126 to 2^118.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'One packed confidence level alpha in [0, 1).'
+      },
+      {
+        name: 'costsComplete',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: 'Optional upstream certificate. A supplied value of one certifies the costs.'
+      },
+      {
+        name: 'output',
+        type: 'GPURobustFacilityChoiceOutput',
+        required: true,
+        description: 'Caller-owned packed views for scores, decisions and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'scenarioMinimum',
+        type: "GraphDataView<'float32'>",
+        description: 'Lowest cost among the supplied decisions per scenario.'
+      },
+      {
+        name: 'regrets',
+        type: "GraphDataView<'float32'>",
+        description: 'Cost minus the corresponding scenario minimum, in input order.'
+      },
+      {
+        name: 'maximumRegret',
+        type: "GraphDataView<'float32'>",
+        description: 'Largest regret per decision.'
+      },
+      {
+        name: 'conditionalValueAtRisk',
+        type: "GraphDataView<'float32'>",
+        description: 'Mean cost in the upper tail at alpha, per decision.'
+      },
+      {
+        name: 'expectedCost',
+        type: "GraphDataView<'float32'>",
+        description: 'Mean cost across all scenarios per decision.'
+      },
+      {
+        name: 'selectedDecisions',
+        type: "GraphDataView<'uint32'>",
+        description: 'Winner for each criterion in minimax regret, CVaR, expected cost order.'
+      },
+      {
+        name: 'status',
+        type: 'GPURobustFacilityChoiceStatus',
+        description: 'One-word complete and invalidCount views.'
+      }
+    ],
+    example: `import {
+  getGPURobustFacilityChoiceParameterValues,
+  GPURobustFacilityChoice
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+// alphaBuffer is a one-word float32 GPUParameterBuffer.
+alphaBuffer.write(getGPURobustFacilityChoiceParameterValues(0.625));
+graph.add(new GPURobustFacilityChoice({
+  decisionCount: 3,
+  scenarioCount: 4,
+  costs, // float32 GraphDataView of 12 costs in decision-major order
+  parameters: alphaBuffer.importToGraph(graph),
+  output: {
+    scenarioMinimum,
+    regrets,
+    maximumRegret,
+    conditionalValueAtRisk,
+    expectedCost,
+    selectedDecisions,
+    status: {complete, invalidCount}
+  }
+}));`,
+    preview: {
+      kind: 'histogram',
+      caption: 'Three plans across four synthetic scenarios. Stars mark the winners.',
+      seed: 4311
+    },
+    related: ['bounded-facility-allocation', 'location-allocation', 'facility-scenario'],
+    reference: 'api/gpu-spatial-analysis/operators-statistics',
     maturity: 'stable'
   },
   {
@@ -1264,6 +1836,126 @@ graph.add(new GPUNetworkFacilityOptimization({
     maturity: 'stable'
   },
   {
+    id: 'capacitated-p-median',
+    symbol: 'GPUCapacitatedPMedian',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Capacitated p-median',
+    summary:
+      'Splits demand across capacitated facilities and reports a lower bound and optimality gap.',
+    explanation:
+      'Use fixed sites for fractional transportation or let the search choose `selectCount` sites. The certificate covers the supplied integer-encoded costs and quantities. Joint search can stop with an open gap or without an allocation.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['route', 'model'],
+    domains: ['urban', 'transport'],
+    params: [
+      {
+        name: 'selectCount',
+        type: 'number',
+        required: true,
+        description: 'Number of sites to open.'
+      },
+      {
+        name: 'costs',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Demand-major unit costs. Use 0xffffffff for unreachable pairs.'
+      },
+      {
+        name: 'demand',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Demand in quantity quanta, one value per row.'
+      },
+      {
+        name: 'capacities',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Capacity in the same quantity quanta, one value per site.'
+      },
+      {
+        name: 'fixedFacilities',
+        type: 'GraphDataView<"uint32">',
+        description: 'Optional fixed site mask with exactly selectCount flags set.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '12',
+        description: 'Joint search rounds, from 1 to 32.'
+      },
+      {
+        name: 'transport',
+        type: '{maximumIterations?: number}',
+        default: '{maximumIterations: 64}',
+        description: 'Transportation augmentations per solve, from 0 to 256.'
+      },
+      {
+        name: 'unsplitAssignments',
+        type: 'GraphDataView<"uint32">',
+        description: 'Optional unsplit incumbent to verify and use as the initial plan.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'selectedFacilities',
+        type: "GraphDataView<'uint32'>",
+        description: 'One selection flag per site for the best feasible plan.'
+      },
+      {
+        name: 'allocation',
+        type: "GraphDataView<'uint32'>",
+        description: 'Assigned quantity by demand row and site.'
+      },
+      {
+        name: 'objective',
+        type: "GraphDataView<'uint32'>",
+        description: 'Total cost of the best feasible split plan.'
+      },
+      {name: 'lowerBound', type: "GraphDataView<'uint32'>", description: 'Certified lower bound.'},
+      {
+        name: 'optimalityGap',
+        type: "GraphDataView<'uint32'>",
+        description: 'Objective minus lower bound. Zero certifies the split optimum.'
+      },
+      {
+        name: 'unsplit',
+        type: "{objective: GraphDataView<'uint32'>; optimalityGap: GraphDataView<'uint32'>}",
+        description: 'Objective and gap for the supplied unsplit assignment, when feasible.'
+      },
+      {
+        name: 'status',
+        type: '{complete, invalidCount, iterationCount, converged, iterationLimitReached, approximation, inputIncomplete}',
+        description: 'Seven 1-row uint32 views for proof, progress and input diagnostics.'
+      }
+    ],
+    example: `import {GPUCapacitatedPMedian} from '@luma-contributors/analysis/gpu-network';
+
+// All inputs and outputs are caller-owned graph views.
+graph.add(new GPUCapacitatedPMedian({
+  selectCount: 2,
+  costs,
+  demand,
+  capacities,
+  fixedFacilities,
+  output: {
+    selectedFacilities, allocation, objective, lowerBound, optimalityGap,
+    status: {
+      complete, invalidCount, iterationCount, converged,
+      iterationLimitReached, approximation, inputIncomplete
+    }
+  }
+}));`,
+    preview: {
+      kind: 'network',
+      caption: 'Thicker links carry more demand to the open sites.',
+      seed: 4312
+    },
+    related: ['network-facility-optimization', 'bounded-facility-allocation'],
+    reference: 'api/gpu-network/network-movement-coverage',
+    maturity: 'experimental'
+  },
+  {
     id: 'facility-scenario',
     symbol: 'addFacilityScenarioRecipe',
     kind: 'recipe',
@@ -1464,7 +2156,7 @@ const recipe = addNetworkDisruptionRecipe(graph, {
     summary:
       'Snaps facilities and demand to the network, then bands demand by drive time to the nearest facility.',
     explanation:
-      'Best for catchments such as demand within 5, 10 and 15 minutes of a clinic. It snaps points, runs service areas, bands the times and can build isochrone polygons. Band counts and value sums are written on the GPU.',
+      'Use service areas to count demand and sum its values by time band, with optional isochrone polygons. Bind GPU status destinations only to the fields documented for each stage. Unsupported bindings fail before graph scheduling.',
     dataTypes: {input: ['points', 'network'], output: ['table', 'polygons']},
     useCases: ['route', 'summarize'],
     domains: ['urban', 'transport', 'demographics'],
@@ -2131,9 +2823,9 @@ graph.add(new GPUNetworkPointRouting({
     importPath: '@luma-contributors/analysis/gpu-network',
     title: 'Time-dependent routing',
     summary:
-      'FIFO earliest-arrival routing on time-varying travel times over prepared restriction states.',
+      'Earliest-arrival routing with time-varying costs, departure windows or transit timetables.',
     explanation:
-      'Best for rush-hour routing and schedules where edge cost depends on departure time. Costs are affine durations or piecewise arrival samples. Results are earliest arrival times per state.',
+      'Model rush-hour travel or an express that overtakes a local service. Scheduled routes wait for eligible legs using relative float32 times. The GPU reference handles up to 256 states and 4,096 transitions.',
     dataTypes: {input: ['network', 'time-series'], output: ['table']},
     useCases: ['route'],
     domains: ['transport'],
@@ -2148,61 +2840,87 @@ graph.add(new GPUNetworkPointRouting({
         name: 'transitions',
         type: 'GraphDataView<"uint32x2">',
         required: true,
-        description: 'State transitions as pairs.'
+        description: 'Directed pairs of state indices.'
       },
       {
         name: 'costModel',
         type: '"affine-duration" | "piecewise-arrival" | undefined',
-        description: "'affine-duration' or 'piecewise-arrival'."
+        description: 'FIFO cost model. Omit when supplying schedule.'
+      },
+      {
+        name: 'schedule',
+        type: 'NetworkTimeRoutingSchedule | undefined',
+        description: 'Departure windows or timetable legs, with a clock and optional sweep budget.'
       },
       {
         name: 'costs',
         type: 'GraphDataView<"float32x2">',
         required: true,
-        description: '[base duration, slope] per transition, or piecewise samples.'
+        description: 'FIFO costs, two opening/closing pairs per window, or one pair per leg.'
       },
       {
         name: 'endpoints',
         type: 'GraphDataView<"uint32">',
         required: true,
-        description: '[initial state, destination vertex] per query.'
+        description: 'Two rows giving initial state and physical destination vertex.'
       },
       {
         name: 'departure',
         type: 'GraphDataView<"float32">',
         required: true,
-        description: 'Departure time per query.'
+        description: 'One query departure on the cost clock.'
       },
-      {name: 'maximumRelaxations', type: 'number | undefined', description: 'Relaxation rounds.'},
       {
         name: 'output',
-        type: '{arrivals}',
+        type: 'GPUNetworkTimeRoutingOutput',
         required: true,
-        description: 'arrivals, predecessor transitions and summary.'
+        description: 'Destination views for arrivals, predecessors, summary and optional status.'
       }
     ],
     outputs: [
       {
         name: 'arrivals',
         type: "GraphDataView<'float32'>",
-        description: 'Earliest arrival time per state.'
+        description: 'Earliest arrival per state on the original clock.'
+      },
+      {
+        name: 'elapsedTimes',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional duration since query departure, including waiting.'
       },
       {
         name: 'predecessorTransitions',
         type: "GraphDataView<'uint32'>",
         description: 'Transition used to reach each state.'
       },
-      {name: 'summary', type: "GraphDataView<'uint32'>", description: 'Convergence summary words.'}
+      {
+        name: 'summary',
+        type: "GraphDataView<'uint32'>",
+        description: 'Valid, converged, destination state and arrival bits.'
+      },
+      {
+        name: 'status',
+        type: '(GPUInvalidStatusPort & GPUIterationStatusPort) | undefined',
+        description: 'Optional invalid count, iteration count, convergence and budget exit.'
+      }
     ],
     example: `import {GPUNetworkTimeRouting} from '@luma-contributors/analysis/gpu-network';
 
 graph.add(new GPUNetworkTimeRouting({
-  stateVertices: vertices.importToGraph(graph),
-  transitions: transitions.importToGraph(graph),
-  costModel: 'affine-duration',
-  costs: durations.importToGraph(graph),
-  endpoints: endpoints.importToGraph(graph),
-  departure: departureTimes.importToGraph(graph),
+  stateVertices,
+  transitions,
+  costs, // one float32x2 [departure, arrival] row per directed leg
+  endpoints,
+  departure,
+  schedule: {
+    kind: 'transit-timetable',
+    temporalContext: {
+      unit: 'second',
+      epoch: 0n,
+      encoding: 'float32-relative',
+      axis: {kind: 'irregular'}
+    }
+  },
   output: {arrivals, predecessorTransitions, summary}
 }));`,
     preview: {
@@ -2631,6 +3349,100 @@ graph.add(new GPUNetworkStatistics({
     maturity: 'stable'
   },
   {
+    id: 'street-statistics',
+    symbol: 'GPUStreetStatistics',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Street statistics',
+    summary:
+      'Summarizes grouped physical road segments by street with length, counts and circuity.',
+    explanation:
+      'Give each physical segment once, grouped by street, with both measurements in the same unit. Circuity divides total usable segment length by total usable endpoint distance and is undefined when that distance totals zero. Measurements must be zero or normal float32, segment lengths may reach 2^95, and circuity may reach 2^127.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['summarize', 'measure'],
+    domains: ['transport', 'urban'],
+    params: [
+      {
+        name: 'streetOffsets',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Segment partition offsets. Repeated offsets describe empty streets.'
+      },
+      {
+        name: 'segmentLengths',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Path length per physical segment.'
+      },
+      {
+        name: 'segmentEndpointDistances',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Straight-line endpoint distance per segment, at most its path length.'
+      },
+      {
+        name: 'output',
+        type: 'GPUStreetStatisticsOutput',
+        required: true,
+        description: 'Per-street output columns and a scalar completeness view.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'segmentCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of physical segments assigned to each street.'
+      },
+      {
+        name: 'validCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of segments with usable measurements.'
+      },
+      {
+        name: 'sum',
+        type: "GraphDataView<'float32'>",
+        description: 'Sum of usable path lengths per street.'
+      },
+      {
+        name: 'mean',
+        type: "GraphDataView<'float32'>",
+        description: 'Usable length sum divided by validCount.'
+      },
+      {
+        name: 'circuity',
+        type: "GraphDataView<'float32'>",
+        description: 'Ratio of usable path length sum to endpoint distance sum.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for each street with a usable mean.'
+      },
+      {
+        name: 'status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a valid partition, all segments accepted and ratios in range.'
+      }
+    ],
+    example: `import {GPUStreetStatistics} from '@luma-contributors/analysis/gpu-network';
+
+// Each output column has streetOffsets.length - 1 rows.
+graph.add(new GPUStreetStatistics({
+  streetOffsets,
+  segmentLengths,
+  segmentEndpointDistances,
+  output: {segmentCount, validCount, sum, mean, circuity, validity, status: {complete}}
+}));`,
+    preview: {
+      kind: 'histogram',
+      caption: 'Circuity by street from synthetic grouped segment measurements.',
+      seed: 4335
+    },
+    related: ['network-statistics', 'network-analytics-columns', 'network-subgraph-filter'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
+  },
+  {
     id: 'network-analytics-columns',
     symbol: 'GPUNetworkAnalyticsColumns',
     kind: 'class',
@@ -2981,6 +3793,188 @@ graph.add(new GPUNetworkCoarsening({
     lensScenario: 'gpu-network.network-coarsening',
     reference: 'api/gpu-network/operators',
     maturity: 'stable'
+  },
+  {
+    id: 'graph-signal-filter',
+    symbol: 'GPUGraphSignalFilter',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Graph signal filter',
+    summary:
+      'Smooths a vertex signal or measures band-pass and wavelet responses on a weighted graph.',
+    explanation:
+      'Use heat to smooth a signal along weighted connections, band-pass to isolate a frequency range, or wavelets to study detail at named scales. Sparse polynomial filtering works directly on the graph.',
+    interpretation: {
+      summary:
+        'Each named band returns a signed response aligned to the input vertex rows. The live run moves a unit pulse and colors the resulting band-pass response.',
+      cautions: [
+        {text: 'Float32 degree sums can lose contributions from weak edges.'},
+        {text: 'Approximation error depends on transfer function, scale and polynomial degree.'},
+        {text: 'Scales are caller-selected and the wavelet responses are forward-only.'}
+      ]
+    },
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['transform', 'find-patterns'],
+    domains: ['spatial-statistics', 'data-engineering'],
+    params: [
+      {
+        name: 'topology',
+        type: 'GPUGraphSignalFilterTopology',
+        required: true,
+        description: 'Sorted, symmetric weighted CSR with an optional completeness word.'
+      },
+      {
+        name: 'signal',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'One finite value per vertex.'
+      },
+      {
+        name: 'filters',
+        type: 'readonly GPUGraphSignalFilterBand[]',
+        required: true,
+        description: 'One to eight named heat, band-pass or wavelet filters in output order.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Live tolerance and per-band scale and longScale packed by the helper.'
+      },
+      {
+        name: 'polynomialDegree',
+        type: 'number | undefined',
+        default: '48',
+        description: 'Chebyshev approximation degree from 0 to 128.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: '16',
+        description: 'Power-iteration budget from 0 to 64 for the spectral bound.'
+      },
+      {
+        name: 'output',
+        type: 'GPUGraphSignalFilterOutput',
+        required: true,
+        description: 'Caller-owned response, validity, spectral bound and status views.'
+      }
+    ],
+    outputs: [
+      {name: 'filtered', type: "GraphDataView<'float32'>", description: 'Band-major responses.'},
+      {name: 'validity', type: "GraphDataView<'uint32'>", description: 'One means usable.'},
+      {
+        name: 'lambdaUpperBound',
+        type: "GraphDataView<'float32'>",
+        description: 'One padded spectral upper endpoint.'
+      },
+      {
+        name: 'status',
+        type: 'GPUGraphSignalFilterStatus',
+        description: 'Scalar completeness, validity, approximation and power-iteration status.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUGraphSignalFilter, getGPUGraphSignalFilterParameterValues}
+  from '@luma-contributors/analysis/gpu-network';
+
+const values = getGPUGraphSignalFilterParameterValues([
+  {kind: 'bandPass', scale: 0.25, longScale: 1.5}
+]);
+const parameters = new GPUParameterBuffer(device, {
+  id: 'graph-signal-parameters', format: 'float32', length: values.length, values
+});
+graph.add(new GPUGraphSignalFilter({
+  topology, signal,
+  filters: [{kind: 'bandPass', name: 'mid-band'}],
+  parameters: parameters.importToGraph(graph),
+  output
+}));`,
+    preview: {
+      kind: 'network',
+      caption: 'Band-pass response to a unit pulse on two grids joined by one edge.'
+    },
+    related: ['network-neighborhood', 'network-coarsening'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
+  },
+  {
+    id: 'graph-coarsening',
+    symbol: 'GPUGraphCoarsening',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Multilevel graph coarsening',
+    summary: 'Builds a hierarchy of smaller graphs while preserving directed reachability.',
+    explanation:
+      'Reciprocal heavy-edge matching merges neighboring nodes into successively smaller graphs. Crossing cost extrema and intra-group diameters bound shortest-path costs. Attempts are limited to 256 slots per source row and the iteration budgets, while fixed-point sums can round away small weights.',
+    dataTypes: {input: ['network'], output: ['network']},
+    useCases: ['summarize', 'transform'],
+    domains: ['data-engineering', 'transport'],
+    params: [
+      {
+        name: 'topology',
+        type: "Omit<GPUNetworkAdjacency, 'nodePositions'>",
+        required: true,
+        description: 'Directed CSR with up to 1,048,576 nodes and 1,048,576 edge slots.'
+      },
+      {
+        name: 'nodeWeights',
+        type: "GraphDataView<'float32'>",
+        description: 'One mass per original node. Defaults to one.'
+      },
+      {
+        name: 'targetNodeCount',
+        type: "number | GraphDataView<'uint32'>",
+        required: true,
+        description: 'Desired final node count as a number or live one-row view.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        required: true,
+        description: 'Maximum levels (0–32). Equals the output level capacity.'
+      },
+      {
+        name: 'maximumMatchingIterations',
+        type: 'number',
+        default: '16',
+        description: 'Maximum proposal rounds per level (1–32).'
+      },
+      {
+        name: 'output',
+        type: 'GPUGraphCoarseningOutput',
+        required: true,
+        description: 'Distinct output buffers sized to the original graph.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'levels',
+        type: 'readonly GPUGraphCoarseningLevel[]',
+        description: 'Per-level CSR, node maps and masses, crossing costs and diameter bounds.'
+      },
+      {
+        name: 'status',
+        type: 'GPUGraphCoarseningStatus',
+        description: 'Published level count, convergence, budget and validation diagnostics.'
+      }
+    ],
+    example: `import {GPUGraphCoarsening} from '@luma-contributors/analysis/gpu-network';
+
+graph.add(new GPUGraphCoarsening({
+  topology,
+  targetNodeCount: 2,
+  maximumIterations: output.levels.length,
+  output
+}));`,
+    preview: {
+      kind: 'network',
+      caption: 'Original nodes are colored by their group at the last published level.',
+      seed: 4336
+    },
+    related: ['network-coarsening', 'network-statistics'],
+    reference: 'api/gpu-network/operators',
+    maturity: 'experimental'
   },
   {
     id: 'network-louvain',
@@ -3432,9 +4426,9 @@ graph.add(new GPUFlowAggregation({
     importPath: '@luma-contributors/analysis/gpu-network',
     title: 'Network flow',
     summary:
-      'Min-cost max-flow by successive shortest augmenting paths with reverse arcs, plus the minimum cut.',
+      'Solves integral maximum or minimum-cost flow and can extract its source-to-sink paths.',
     explanation:
-      'Best for capacity questions: how much can move from A to B, and where is the bottleneck. Augmentation repeats until no path remains. The cut marks the saturated frontier.',
+      'Use edge flow and the residual cut to locate bottlenecks. Optional path decomposition separates the final flow into integral source-to-sink paths. The parallel option uses extraction and hop budgets and can publish a partial list.',
     dataTypes: {input: ['network'], output: ['network', 'table']},
     useCases: ['simulate', 'route'],
     domains: ['transport'],
@@ -3469,10 +4463,15 @@ graph.add(new GPUFlowAggregation({
         description: 'Augmenting path budget.'
       },
       {
+        name: 'pathDecomposition',
+        type: 'GPUNetworkFlowPathDecompositionOptions | undefined',
+        description: 'Opt into parallel path extraction with extraction and hop budgets.'
+      },
+      {
         name: 'output',
-        type: '{flow, cut}',
+        type: 'GPUNetworkFlowOutput',
         required: true,
-        description: 'flow, cut, summary and exact cost.'
+        description: 'Edge flow, cut, summary, optional exact cost and optional path output.'
       }
     ],
     outputs: [
@@ -3491,6 +4490,11 @@ graph.add(new GPUFlowAggregation({
         name: 'exactCost',
         type: "GraphDataView<'uint32x2'>",
         description: 'Exact total cost as two words (optional).'
+      },
+      {
+        name: 'paths',
+        type: 'GPUNetworkFlowPathOutput | undefined',
+        description: 'Optional edge rows, lengths, volumes and decomposition status.'
       }
     ],
     example: `import {GPUNetworkFlow} from '@luma-contributors/analysis/gpu-network';
@@ -3512,6 +4516,88 @@ graph.add(new GPUNetworkFlow({
     lensScenario: 'gpu-network.network-flow',
     reference: 'api/gpu-network/network-movement-coverage',
     maturity: 'partial'
+  },
+  {
+    id: 'network-circulation',
+    symbol: 'GPUNetworkCirculation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-network',
+    title: 'Network circulation',
+    summary: 'Finds the least-cost integer circulation with signed costs and edge lower bounds.',
+    explanation:
+      'Use it for bounded networks where each vertex must balance its inflow and outflow. The solver first balances the lower bounds, then cancels negative-cost residual cycles. The GPU reference solver supports up to 128 vertices, 1,024 edges and 256 iterations.',
+    dataTypes: {input: ['network', 'table'], output: ['table']},
+    useCases: ['simulate', 'model'],
+    domains: ['transport'],
+    params: [
+      {name: 'nodeCount', type: 'number', required: true, description: 'Number of vertices.'},
+      {
+        name: 'edges',
+        type: "GraphDataView<'uint32x2'>",
+        required: true,
+        description: 'Directed source and destination indices in original edge order.'
+      },
+      {
+        name: 'capacities',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Upper bound per edge. Total upper capacity is at most 16,777,215.'
+      },
+      {
+        name: 'costs',
+        type: "GraphDataView<'sint32'>",
+        required: true,
+        description: 'Signed unit cost per edge, from −32,767 to 32,767.'
+      },
+      {
+        name: 'lowerBounds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Inclusive minimum per edge. Omit for all zeros.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '64',
+        description: 'Shared budget for balancing paths and cycle cancellations, from 0 to 256.'
+      }
+    ],
+    outputs: [
+      {name: 'flow', type: "GraphDataView<'uint32'>", description: 'Amount per original edge.'},
+      {
+        name: 'exactCost',
+        type: "GraphDataView<'uint32x2'>",
+        description: 'Signed 64-bit objective in one row, low word first.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when the published flow obeys all bounds and conserves flow.'
+      },
+      {
+        name: 'status',
+        type: 'GPUNetworkCirculationStatus',
+        description: 'Read complete with validity to distinguish optimality from infeasibility.'
+      }
+    ],
+    example: `import {GPUNetworkCirculation} from '@luma-contributors/analysis/gpu-network';
+
+graph.add(new GPUNetworkCirculation({
+  nodeCount: 6,
+  edges,
+  capacities,
+  costs,
+  lowerBounds,
+  maximumIterations: 3,
+  output: {flow, exactCost, validity, status: {complete}}
+}));`,
+    preview: {
+      kind: 'flows',
+      caption: 'A bounded reroute and a separate negative-cost cycle.',
+      seed: 4339
+    },
+    related: ['network-flow'],
+    reference: 'api/gpu-network/network-movement-coverage',
+    maturity: 'experimental'
   },
   {
     id: 'network-rational-access',

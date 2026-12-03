@@ -4,6 +4,11 @@
 
 First standalone version, split on 2026-11-07 from the luma.gl `map-contributors` branch.
 
+- Refreshed the analysis export inventory for the NX additions, including the
+  `@luma-contributors/analysis/testing/inverse-problem` entry. The new spatial panel-error,
+  segregation-change and spatial regression operators use `/gpu-spatial-analysis`. Tensor-field
+  street tracing and the road-extraction cost matrix use `/gpu-network`.
+
 - Added `@luma-contributors/analysis/splat-analysis` for decoded 3D Gaussian scenes. It produces
   camera and survey rasters, point clouds and meshes, shape and neighbourhood measurements,
   simplified scenes, and ray-based visibility, LiDAR and solar products. See

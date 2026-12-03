@@ -3,11 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateParameterTarget} from '../raster-band-utils';
-import type {
-  GraphDataView,
-  GPUCommandGraph,
-  GPUCommandNode,
-  GPUCommandNodeProducer
+import {
+  createTransientView,
+  type GraphDataView,
+  type GPUCommandGraph,
+  type GPUCommandNode,
+  type GPUCommandNodeProducer
 } from '@luma.gl/graph/gpu-core';
 import {
   createRasterTimeSeriesNodes,
@@ -22,9 +23,27 @@ import {
 import {
   validateGraphPorts,
   validateCapacity,
+  validateCommandNodeBudget,
+  validateGPUStorageBindingByteLength,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {RASTER_FINITE_WGSL} from '../remote-sensing/raster-kernel-utils';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {splitTimeWords} from '../../dataframe-analysis/time-window-filter/time-words';
+import {
+  RASTER_FINITE_WGSL,
+  rasterBinding as packedRasterBinding
+} from '../remote-sensing/raster-kernel-utils';
+import {
+  MAXIMUM_RASTER_DATE_OFFSET,
+  MINIMUM_RASTER_DATE_OFFSET,
+  RASTER_DATE_AXIS_WORDS_WGSL,
+  captureGPURasterIrregularDateAxis,
+  getGPURasterDateAxisBinding,
+  getGPURasterDateBoundWGSL,
+  resolveGPURasterIrregularDateAxis,
+  type GPURasterIrregularDateAxis
+} from './raster-irregular-date-axis';
 
 /** Slices: lag loops run over the series inside one invocation. */
 export const MAXIMUM_LAGGED_CORRELATION_SLICE_COUNT = 256;
@@ -53,6 +72,34 @@ export function getGPURasterLaggedCorrelationParameterValues(
   return target;
 }
 
+/** Packs exact signed tick offsets as low/high uint32 rows for the lagTicks view. */
+export function getGPURasterLaggedCorrelationDateLagValues(
+  lags: readonly bigint[],
+  destination?: Uint32Array
+): Uint32Array {
+  const id = 'getGPURasterLaggedCorrelationDateLagValues';
+  validateCapacity(id, 'lags length', lags.length, 1, MAXIMUM_LAGGED_CORRELATION_LAG_COUNT);
+  const packed = destination ?? new Uint32Array(2 * lags.length);
+  validateRequirement(
+    id,
+    packed.length >= 2 * lags.length,
+    'destination must hold at least two uint32 words per lag'
+  );
+  const words = Array.from(lags, lag => {
+    validateRequirement(
+      id,
+      typeof lag === 'bigint' &&
+        lag >= MINIMUM_RASTER_DATE_OFFSET &&
+        lag <= MAXIMUM_RASTER_DATE_OFFSET,
+      'lags must be bigint tick offsets in the signed Int64 range'
+    );
+    const {low, high} = splitTimeWords(lag);
+    return [low, high];
+  });
+  packed.set(words.flat());
+  return packed;
+}
+
 /** Properties of {@link GPURasterLaggedCorrelation}. */
 export type GPURasterLaggedCorrelationProps<Rows extends RasterScalarView = GraphDataView> = {
   id?: string;
@@ -62,32 +109,41 @@ export type GPURasterLaggedCorrelationProps<Rows extends RasterScalarView = Grap
   values: RasterTimeSeriesView<'float32', Rows>;
   /** Per-observation QA; zero rejects the sample. */
   mask?: RasterTimeSeriesView<'uint32', Rows>;
-  /** The reference series, one value per slice, nonfinite where missing (for example Nino3.4). */
+  /** The reference series, one value per slice on the same axis, nonfinite where missing. */
   referenceIndex: GraphDataView<'float32'>;
   /** Float32, see {@link getGPURasterLaggedCorrelationParameterValues}. */
   parameters: GraphDataView<'float32'>;
-  /**
-   * Slice lags, in `(-sliceCount, sliceCount)`. At lag `L` the correlation pairs `index[t]` with
-   * `cell[t + L]`, so a positive lag means the index leads the cell. Slices are regular slots.
-   */
-  lags: readonly number[];
   output: {
-    /** `cell * lags.length + lagIndex`: Pearson correlation on the pairwise-complete samples; NaN unless status is 0. */
+    /** `cell * lagCount + lagIndex`: Pearson correlation on pairwise-complete samples; NaN unless status is 0. */
     correlations: RasterTimeSeriesView<'float32', Rows>;
     /** Same layout: 0 computed, 1 fewer than `minimumPairCount` pairs, 2 zero variance (every paired index or cell value equal). */
     status: RasterTimeSeriesView<'uint32', Rows>;
     /** Optional, same layout: valid pairs used. */
     pairCount?: RasterTimeSeriesView<'uint32', Rows>;
   };
-};
+} & (
+  | {
+      dateAxis?: undefined;
+      /** Integer slice lags in `(-sliceCount, sliceCount)`. Positive lags mean the index leads. */
+      lags: readonly number[];
+      lagTicks?: undefined;
+    }
+  | {
+      /** Strictly increasing dates shared by both series. */
+      dateAxis: GPURasterIrregularDateAxis;
+      lags?: undefined;
+      /** Exact signed Int64 offsets. Pairs must match the acquisition at reference time plus lag. */
+      lagTicks: GraphDataView<'uint32x2'>;
+    }
+);
 
 /**
  * Pearson correlation of each cell's series with a supplied index at a fixed set of slice lags,
  * for teleconnection maps. Each lag uses only pairs where both the index and the cell are valid
  * (pairwise-complete); means and variances are taken over those pairs, not the whole series.
  *
- * Per-frame: `parameters`, `referenceIndex`. Compile-time: `cellCount`, `sliceCount`, `lags`,
- * which optional views exist.
+ * Per-frame: view contents, including dated lag offsets. Compile-time: `cellCount`,
+ * `sliceCount`, regular `lags`, dated lag count, date context and optional views.
  *
  * Cell-major views accept matching chunks of complete cell records; shared tables stay packed.
  */
@@ -98,29 +154,89 @@ export class GPURasterLaggedCorrelation<Rows extends RasterScalarView = GraphDat
   readonly props: GPURasterLaggedCorrelationProps<Rows>;
   readonly chunkPlan: RasterTimeSeriesChunkPlan;
   readonly estimatedCommandNodeCount: number;
+  private readonly lagCount: number;
 
   constructor(props: GPURasterLaggedCorrelationProps<Rows> & {values: Rows}) {
-    validateGraphPorts(props.id ?? 'raster-lagged-correlation', props, {
+    const captured = captureConstructionFields(props, [
+      'id',
+      'cellCount',
+      'sliceCount',
+      'values',
+      'mask',
+      'referenceIndex',
+      'parameters',
+      'dateAxis',
+      'lags',
+      'lagTicks',
+      'output'
+    ]);
+    const id = captured.id ?? 'raster-lagged-correlation';
+    this.id = id;
+    const dateAxis =
+      captured.dateAxis === undefined
+        ? undefined
+        : captureGPURasterIrregularDateAxis(id, captured.dateAxis);
+    const snapshot = {
+      ...captured,
+      output:
+        captured.output &&
+        captureConstructionFields(captured.output, ['correlations', 'status', 'pairCount'])
+    };
+    const {lags, lagTicks} = captured;
+    if (dateAxis) {
+      validateRequirement(
+        id,
+        lagTicks !== undefined && lags === undefined,
+        'dateAxis requires lagTicks and excludes lags'
+      );
+      props = Object.freeze({...snapshot, dateAxis, lags: undefined, lagTicks});
+    } else {
+      validateRequirement(
+        id,
+        lagTicks === undefined && Array.isArray(lags),
+        'lags must be an array of slice offsets without lagTicks'
+      );
+      props = Object.freeze({
+        ...snapshot,
+        dateAxis: undefined,
+        lags: Object.freeze(Array.from(lags)),
+        lagTicks: undefined
+      });
+    }
+    this.props = props;
+    validateGraphPorts(id, props, {
       values: {required: true, viewType: 'either', formats: ['float32']},
       mask: {required: false, viewType: 'either', formats: ['uint32']},
       referenceIndex: {required: true, viewType: 'data', formats: ['float32']},
       parameters: {required: true, viewType: 'data', formats: ['float32']},
+      lagTicks: {required: Boolean(dateAxis), viewType: 'data', formats: ['uint32x2']},
       'output.correlations': {required: true, viewType: 'either', formats: ['float32']},
       'output.status': {required: true, viewType: 'either', formats: ['uint32']},
       'output.pairCount': {required: false, viewType: 'either', formats: ['uint32']}
     });
-    this.props = props;
-    const id = props.id ?? 'raster-lagged-correlation';
-    this.id = id;
-    const {cellCount, sliceCount, lags} = props;
+    const {cellCount, sliceCount} = props;
     validateCapacity(id, 'cellCount', cellCount);
     validateCapacity(id, 'sliceCount', sliceCount, 2, MAXIMUM_LAGGED_CORRELATION_SLICE_COUNT);
-    validateCapacity(id, 'lags length', lags.length, 1, MAXIMUM_LAGGED_CORRELATION_LAG_COUNT);
-    validateRequirement(
+    const lagCount = props.dateAxis !== undefined ? props.lagTicks.length : props.lags.length;
+    this.lagCount = lagCount;
+    validateCapacity(
       id,
-      lags.every(lag => Number.isInteger(lag) && Math.abs(lag) < sliceCount),
-      'lags must be integers in (-sliceCount, sliceCount)'
+      props.dateAxis ? 'lagTicks length' : 'lags length',
+      lagCount,
+      1,
+      MAXIMUM_LAGGED_CORRELATION_LAG_COUNT
     );
+    if (props.dateAxis !== undefined) {
+      resolveGPURasterIrregularDateAxis(id, props.dateAxis, sliceCount);
+    } else {
+      validateRequirement(
+        id,
+        props.lags.every(
+          lag => typeof lag === 'number' && Number.isInteger(lag) && Math.abs(lag) < sliceCount
+        ),
+        'lags must be integers in (-sliceCount, sliceCount)'
+      );
+    }
     const observations = cellCount * sliceCount;
     validateCapacity(id, 'cellCount times sliceCount', observations);
     validateRequirement(
@@ -133,7 +249,7 @@ export class GPURasterLaggedCorrelation<Rows extends RasterScalarView = GraphDat
       props.referenceIndex.length >= sliceCount,
       'referenceIndex must hold one entry per slice'
     );
-    const lagEntries = cellCount * lags.length;
+    const lagEntries = cellCount * lagCount;
     validateRequirement(
       id,
       [props.output.correlations, props.output.status, props.output.pairCount].every(
@@ -149,17 +265,38 @@ export class GPURasterLaggedCorrelation<Rows extends RasterScalarView = GraphDat
     this.chunkPlan = planRasterTimeSeriesChunks(this.id, props.cellCount, {
       values: {view: props.values, entriesPerCell: props.sliceCount},
       mask: {view: props.mask, entriesPerCell: props.sliceCount},
-      'output.correlations': {view: props.output.correlations, entriesPerCell: props.lags.length},
-      'output.status': {view: props.output.status, entriesPerCell: props.lags.length},
-      'output.pairCount': {view: props.output.pairCount, entriesPerCell: props.lags.length}
+      'output.correlations': {view: props.output.correlations, entriesPerCell: lagCount},
+      'output.status': {view: props.output.status, entriesPerCell: lagCount},
+      'output.pairCount': {view: props.output.pairCount, entriesPerCell: lagCount}
     });
-    this.estimatedCommandNodeCount = this.chunkPlan.estimatedCommandNodeCount;
-    validateRasterViews(this.id, this.getInputs(), this.getOutputs(), this.chunkPlan);
+    this.estimatedCommandNodeCount =
+      this.chunkPlan.estimatedCommandNodeCount + Number(Boolean(dateAxis));
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+    const inputs = this.getCorrelationInputs();
+    const outputs = this.getOutputs();
+    const dateInputs = this.getDateInputs();
+    validateRasterViews(
+      id,
+      [...inputs, ...dateInputs],
+      outputs,
+      this.chunkPlan,
+      dateInputs.length
+        ? [
+            {inputs: dateInputs, outputs: []},
+            {inputs, outputs}
+          ]
+        : undefined
+    );
   }
 
-  private getInputs(): RasterScalarView[] {
+  private getCorrelationInputs(): RasterScalarView[] {
     const {values, mask, referenceIndex, parameters} = this.props;
     return [values, referenceIndex, parameters, ...(mask ? [mask] : [])];
+  }
+
+  private getDateInputs(): RasterScalarView[] {
+    const {props} = this;
+    return props.dateAxis !== undefined ? [props.dateAxis.acquisitionTimes, props.lagTicks] : [];
   }
 
   private getOutputs(): RasterScalarView[] {
@@ -172,9 +309,21 @@ export class GPURasterLaggedCorrelation<Rows extends RasterScalarView = GraphDat
   ): readonly GPUCommandNode<Parameters>[] {
     const {props, id} = this;
     const {sliceCount: slices, values, mask, referenceIndex, parameters, lags, output} = props;
-    validateRasterGraph(id, graph, this.getInputs(), this.getOutputs());
-    const lagCount = lags.length;
-    return createRasterTimeSeriesNodes<Parameters>(graph, this.chunkPlan, {
+    validateRasterGraph(
+      id,
+      graph,
+      [...this.getCorrelationInputs(), ...this.getDateInputs()],
+      this.getOutputs()
+    );
+    const {lagCount} = this;
+    const pairs =
+      props.dateAxis !== undefined
+        ? this.createDatePairNode(graph, props.dateAxis, props.lagTicks)
+        : undefined;
+    const pairedSlice = pairs
+      ? `datePairs[datePairsOffset + lagIndex * ${slices}u + u32(slice)]`
+      : 'slice + lag';
+    const correlationNodes = createRasterTimeSeriesNodes<Parameters>(graph, this.chunkPlan, {
       id,
       operation: 'GPURasterLaggedCorrelation',
       invocationCount: props.cellCount,
@@ -184,12 +333,13 @@ export class GPURasterLaggedCorrelation<Rows extends RasterScalarView = GraphDat
         rasterBinding('referenceIndex', referenceIndex),
         rasterBinding('parameters', parameters),
         ...(mask ? [rasterBinding('mask', mask)] : []),
+        ...(pairs ? [rasterBinding('datePairs', pairs.view)] : []),
         rasterBinding('correlations', output.correlations, true),
         rasterBinding('status', output.status, true),
         ...(output.pairCount ? [rasterBinding('pairCount', output.pairCount, true)] : [])
       ],
       declarations: `${RASTER_FINITE_WGSL}
-const LAGS = array<i32, ${lagCount}>(${lags.map(lag => `${lag}`).join(', ')});
+${lags ? `const LAGS = array<i32, ${lagCount}>(${lags.join(', ')});` : ''}
 // Exact 2^exponent for exponent in [-126, 127], built from its bits.
 fn laggedCorrelationPowerOfTwo(exponent: i32) -> f32 {
   return bitcast<f32>(u32(exponent + 127i) << 23u);
@@ -203,7 +353,7 @@ fn laggedCorrelationScaleFactors(magnitude: f32) -> vec2<f32> {
 }`,
       body: `let minimumPairs = parameters[parametersOffset];
 for (var lagIndex = 0u; lagIndex < ${lagCount}u; lagIndex++) {
-  let lag = LAGS[lagIndex];
+  ${pairs ? '' : 'let lag = LAGS[lagIndex];'}
   // Pass 1: pair count and the range of each series.
   var count = 0u;
   var indexMinimum = 0.0;
@@ -211,7 +361,7 @@ for (var lagIndex = 0u; lagIndex < ${lagCount}u; lagIndex++) {
   var cellMinimum = 0.0;
   var cellMaximum = 0.0;
   for (var slice = 0i; slice < ${slices}i; slice++) {
-    let targetSlice = slice + lag;
+    let targetSlice = ${pairedSlice};
     if (targetSlice < 0i || targetSlice >= ${slices}i) { continue; }
     let indexValue = referenceIndex[referenceIndexOffset + u32(slice)];
     let source = index * ${slices}u + u32(targetSlice);
@@ -245,7 +395,7 @@ for (var lagIndex = 0u; lagIndex < ${lagCount}u; lagIndex++) {
     var indexTotal = 0.0;
     var cellTotal = 0.0;
     for (var slice = 0i; slice < ${slices}i; slice++) {
-      let targetSlice = slice + lag;
+      let targetSlice = ${pairedSlice};
       if (targetSlice < 0i || targetSlice >= ${slices}i) { continue; }
       let indexValue = referenceIndex[referenceIndexOffset + u32(slice)];
       let source = index * ${slices}u + u32(targetSlice);
@@ -267,7 +417,7 @@ for (var lagIndex = 0u; lagIndex < ${lagCount}u; lagIndex++) {
     var indexSquares = 0.0;
     var cellSquares = 0.0;
     for (var slice = 0i; slice < ${slices}i; slice++) {
-      let targetSlice = slice + lag;
+      let targetSlice = ${pairedSlice};
       if (targetSlice < 0i || targetSlice >= ${slices}i) { continue; }
       let indexValue = referenceIndex[referenceIndexOffset + u32(slice)];
       let source = index * ${slices}u + u32(targetSlice);
@@ -292,5 +442,51 @@ for (var lagIndex = 0u; lagIndex < ${lagCount}u; lagIndex++) {
   ${output.pairCount ? `pairCount[pairCountOffset + index * ${lagCount}u + lagIndex] = count;` : ''}
 }`
     });
+    return pairs ? [pairs.node, ...correlationNodes] : correlationNodes;
+  }
+
+  private createDatePairNode<Parameters>(
+    graph: GPUCommandGraph<Parameters>,
+    dateAxis: GPURasterIrregularDateAxis,
+    lagTicks: GraphDataView<'uint32x2'>
+  ) {
+    const {id, lagCount} = this;
+    const {sliceCount} = this.props;
+    const pairCount = sliceCount * lagCount;
+    validateGPUStorageBindingByteLength(
+      graph.device,
+      id,
+      'date pair scratch',
+      pairCount * Int32Array.BYTES_PER_ELEMENT,
+      'reduce sliceCount or lags length'
+    );
+    const view = createTransientView(graph, `${id}-date-pair-view`, 'sint32', pairCount);
+    const node = createWGSLKernelNode(graph, {
+      id: `${id}-date-pairs`,
+      operation: 'GPURasterLaggedCorrelation',
+      variant: 'date-pairs',
+      invocationCount: pairCount,
+      bindings: [
+        getGPURasterDateAxisBinding(dateAxis),
+        packedRasterBinding('lagTicks', lagTicks),
+        packedRasterBinding('datePairs', view, true)
+      ],
+      declarations: `${RASTER_DATE_AXIS_WORDS_WGSL}
+${getGPURasterDateBoundWGSL('lowerBoundRasterLagDate', 'rasterAxisWords', sliceCount, 'lower')}`,
+      body: `let date = rasterAxisWords(index % ${sliceCount}u);
+let lagWord = lagTicksOffset + 2u * (index / ${sliceCount}u);
+let lag = vec2<u32>(lagTicks[lagWord], lagTicks[lagWord + 1u]);
+let shifted = timeWordsSubtract(date, timeWordsSubtract(vec2<u32>(0u), lag));
+var matchedSlice = -1i;
+// A wrapped addition moves in the direction opposite to the lag.
+if (timeWordsIsNegative(lag) == (timeWordsCompare(shifted, date) < 0i)) {
+  let pairedSlice = lowerBoundRasterLagDate(shifted);
+  if (pairedSlice < ${sliceCount}u && timeWordsCompare(rasterAxisWords(pairedSlice), shifted) == 0i) {
+    matchedSlice = i32(pairedSlice);
+  }
+}
+datePairs[datePairsOffset + index] = matchedSlice;`
+    });
+    return {node, view};
   }
 }

@@ -22,7 +22,7 @@ import type {GPUCellTable} from './cell-table';
 import {
   validateCellDispatchOutputs,
   validateCellReadWriteDispatch
-} from '../cell-indexing/cell-dispatch-validation';
+} from '../../analysis-core/graph-support/cell-dispatch-validation';
 
 /** Validate logical separation globally and aligned ranges within each table publisher. @internal */
 export function validateCellTableWritableViews(

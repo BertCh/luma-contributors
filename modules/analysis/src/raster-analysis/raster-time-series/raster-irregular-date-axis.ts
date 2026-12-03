@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   resolveGPUTemporalContext,
   type GPUTemporalContext
@@ -22,6 +23,10 @@ import {TIME_WORDS_WGSL} from '../../dataframe-analysis/time-window-filter/time-
 /** Length of the Gregorian mean year, 365.2425 days, in seconds. */
 export const GPU_RASTER_SECONDS_PER_YEAR = 31556952;
 
+/** Signed range of an exact raster duration or lag encoded into two uint32 words. */
+export const MINIMUM_RASTER_DATE_OFFSET = -(1n << 63n);
+export const MAXIMUM_RASTER_DATE_OFFSET = (1n << 63n) - 1n;
+
 const TICKS_PER_SECOND: Readonly<Record<ArrowAnalyticsTimeUnit, number>> = {
   second: 1,
   millisecond: 1e3,
@@ -31,9 +36,8 @@ const TICKS_PER_SECOND: Readonly<Record<ArrowAnalyticsTimeUnit, number>> = {
 
 /**
  * Acquisition dates of a raster stack, one per slice. Times must be strictly increasing; this is a
- * precondition, not checked on the GPU. The axis is centred fractional years in float32: years of
- * 365.2425 days after the midpoint of the first and last acquisition, so trend columns are O(1)
- * and harmonic columns stay in [-1, 1].
+ * precondition. Year-based models use centred fractional years in float32, with a 365.2425-day
+ * year and the midpoint of the first and last acquisitions as origin.
  */
 export type GPURasterIrregularDateAxis = {
   /** One `uint32x2` Int64 `(low, high)` row per slice, in the unit of `temporalContext`. */
@@ -41,6 +45,42 @@ export type GPURasterIrregularDateAxis = {
   /** Must be `int64-words` with `{kind: 'irregular'}`; any unit and any epoch. */
   temporalContext: GPUTemporalContext;
 };
+
+/** Capture the date-axis port and its compile-time context while keeping the view by identity. */
+export function captureGPURasterIrregularDateAxis(
+  id: string,
+  axis: GPURasterIrregularDateAxis
+): GPURasterIrregularDateAxis {
+  validateRequirement(id, axis !== null && typeof axis === 'object', 'dateAxis must be a map');
+  const captured = captureConstructionFields(axis, ['acquisitionTimes', 'temporalContext']);
+  const context = captured.temporalContext;
+  validateRequirement(
+    id,
+    context !== null && typeof context === 'object',
+    'dateAxis.temporalContext must describe an irregular Int64 time axis'
+  );
+  const temporalContext = captureConstructionFields(context, [
+    'unit',
+    'epoch',
+    'encoding',
+    'timeZone',
+    'axis'
+  ]);
+  const temporalAxis = temporalContext.axis;
+  const capturedAxis =
+    !temporalAxis || typeof temporalAxis !== 'object'
+      ? temporalAxis
+      : temporalAxis.kind === 'regular'
+        ? captureConstructionFields(temporalAxis, ['kind', 'step'])
+        : captureConstructionFields(temporalAxis, ['kind']);
+  return Object.freeze({
+    acquisitionTimes: captured.acquisitionTimes,
+    temporalContext: Object.freeze({
+      ...temporalContext,
+      axis: capturedAxis
+    })
+  });
+}
 
 /** Validates a date axis and returns the ticks per year of its unit. */
 export function resolveGPURasterIrregularDateAxis(
@@ -114,9 +154,7 @@ export function getGPURasterDateAxisBinding(axis: GPURasterIrregularDateAxis): W
 export function getGPURasterDateAxisDeclarations(ticksPerYear: number, sliceCount: number): string {
   return `${TIME_WORDS_WGSL}
 const RASTER_AXIS_YEARS_PER_TICK: f32 = ${getWGSLFloatLiteral(Math.fround(1 / Math.fround(ticksPerYear)))};
-fn rasterAxisWords(slice: u32) -> vec2<u32> {
-  return vec2<u32>(acquisitionTimes[acquisitionTimesOffset + 2u * slice], acquisitionTimes[acquisitionTimesOffset + 2u * slice + 1u]);
-}
+${RASTER_DATE_AXIS_LOAD_WGSL}
 fn rasterAxisMidpoint() -> vec2<u32> {
   let first = rasterAxisWords(0u);
   let difference = timeWordsSubtract(rasterAxisWords(${sliceCount - 1}u), first);
@@ -130,4 +168,35 @@ fn rasterYearsBetween(later: u32, earlier: u32) -> f32 {
   return timeWordsDifferenceToF32(rasterAxisWords(later), rasterAxisWords(earlier)) * RASTER_AXIS_YEARS_PER_TICK;
 }
 `;
+}
+
+const RASTER_DATE_AXIS_LOAD_WGSL = `fn rasterAxisWords(slice: u32) -> vec2<u32> {
+  return vec2<u32>(acquisitionTimes[acquisitionTimesOffset + 2u * slice], acquisitionTimes[acquisitionTimesOffset + 2u * slice + 1u]);
+}`;
+
+/** Exact acquisition words and shared Int64 arithmetic, for kernels that do not need years. */
+export const RASTER_DATE_AXIS_WORDS_WGSL = `${TIME_WORDS_WGSL}
+${RASTER_DATE_AXIS_LOAD_WGSL}`;
+
+/** Generate a bound search for signed raster dates. The shared uint64 search uses unsigned order. */
+export function getGPURasterDateBoundWGSL(
+  functionName: string,
+  dateReader: string,
+  rowCount: number,
+  bound: 'lower' | 'upper'
+): string {
+  return `fn ${functionName}(date: vec2<u32>) -> u32 {
+  var lower = 0u;
+  var upper = ${rowCount}u;
+  for (var searchStep = 0u; searchStep < ${Math.ceil(Math.log2(rowCount + 1))}u; searchStep++) {
+    if (lower == upper) { break; }
+    let middle = lower + (upper - lower) / 2u;
+    if (timeWordsCompare(${dateReader}(middle), date) ${bound === 'upper' ? '<=' : '<'} 0i) {
+      lower = middle + 1u;
+    } else {
+      upper = middle;
+    }
+  }
+  return lower;
+}`;
 }

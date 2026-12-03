@@ -128,8 +128,26 @@ export const OPERATOR_ROUTES: Readonly<Record<string, readonly GPUAnalysisRoute[
       appliesWhen:
         'natural-breaks enabled, naturalBreaksMode exact and storage auto, omitted or recompute',
       scope: 'domain',
-      alternative: 'monotone or approximate',
+      alternative: 'explicit divide-and-conquer, monotone or approximate',
       accuracyImplications: 'Monotone and binned approximate routes may change class boundaries.',
+      source: `${SOURCE_ROOT}dataframe-analysis/column-classification/natural-breaks-limits.ts`
+    },
+    {
+      name: 'divide-and-conquer',
+      planner: {
+        package: '@luma-contributors/analysis/dataframe-analysis',
+        exportName: 'GPUClassBreaks'
+      },
+      kind: 'hard-limit',
+      quantity: 'values rows',
+      unit: 'rows',
+      maximum: 16384,
+      appliesWhen:
+        'natural-breaks enabled, naturalBreaksMode exact and naturalBreaksExactStorage divide-and-conquer',
+      scope: 'domain',
+      alternative: 'monotone or approximate',
+      accuracyImplications:
+        'Exhaustive Fisher-Jenks uses double-single interval costs and scores. Near ties can differ from float64.',
       source: `${SOURCE_ROOT}dataframe-analysis/column-classification/natural-breaks-limits.ts`
     }
   ],

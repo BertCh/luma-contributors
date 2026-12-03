@@ -5,9 +5,13 @@
 import {
   GPUSplatSelection,
   GPUSplatTransform,
+  GPUSplatTransportMorph,
   GPU_SPLAT_SELECTION_MAXIMUM_CLASSES,
   GPU_SPLAT_SELECTION_PARAMETER_LENGTH,
   GPU_SPLAT_TRANSFORM_PARAMETER_LENGTH,
+  GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ITERATIONS,
+  GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ROWS,
+  GPU_SPLAT_TRANSPORT_MORPH_PARAMETER_LENGTH,
   type GPUSplatScene,
   type GPUSplatSelectionProps,
   type GPUSplatTransformProps
@@ -69,6 +73,54 @@ function makeSelectionProps(
 
 /** Maximum portable Transform and Selection shapes and one refusal per named cap. */
 export const SPLAT_TRANSFORM_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUSplatTransportMorph',
+    name: 'maximum dense pair shape and sweep budget with both color formats and masks',
+    build: ({graph, view}) => {
+      const rowCount = GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ROWS;
+      const pairCount = rowCount * rowCount;
+      const scene = (colorFormat: 'float32x4' | 'unorm8x4'): GPUSplatScene => ({
+        positions: view('float32x3', rowCount),
+        scales: view('float32x3', rowCount),
+        rotations: view('float32x4', rowCount),
+        opacities: view('float32', rowCount),
+        colors:
+          colorFormat === 'float32x4' ? view('float32x4', rowCount) : view('unorm8x4', rowCount),
+        mask: view('uint32', rowCount)
+      });
+      graph.add(
+        new GPUSplatTransportMorph({
+          source: scene('float32x4'),
+          destination: scene('unorm8x4'),
+          search: 'exhaustive',
+          parameters: view('float32', GPU_SPLAT_TRANSPORT_MORPH_PARAMETER_LENGTH),
+          maximumIterations: GPU_SPLAT_TRANSPORT_MORPH_MAXIMUM_ITERATIONS,
+          output: {
+            positions: view('float32x3', pairCount),
+            scales: view('float32x3', pairCount),
+            rotations: view('float32x4', pairCount),
+            opacities: view('float32', pairCount),
+            colors: view('float32x4', pairCount),
+            validity: view('uint32', pairCount),
+            transportMass: view('float32', pairCount),
+            sourceRows: view('uint32', pairCount),
+            destinationRows: view('uint32', pairCount),
+            barycentricPositions: view('float32x3', rowCount),
+            maximumMarginalError: view('float32', 1),
+            status: {
+              iterationCount: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1),
+              invalidCount: view('uint32', 1),
+              unresolvedCount: view('uint32', 1),
+              complete: view('uint32', 1),
+              approximation: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
   {
     exportName: 'GPUSplatTransform',
     name: 'masked similarity at the portable row cap',

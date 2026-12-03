@@ -4,7 +4,7 @@
 
 import {GPUBVH, GPUCompaction, GPUScan, GPUSort} from '@luma.gl/graph/gpu-core';
 import {afterEach, beforeEach, vi} from 'vitest';
-import * as boundsReduction from '../../../src/gpu-spatial-analysis/hilbert-keys/bounds-reduction';
+import * as boundsReduction from '../../../src/analysis-core/graph-support/bounds-reduction';
 import {getBoundsReductionNodes} from './cpu-bounds-reduction-emulation';
 import {CPUGPUBVH, CPUGPUCompaction, CPUGPUScan, CPUGPUSort} from './cpu-gpu-core-emulations';
 

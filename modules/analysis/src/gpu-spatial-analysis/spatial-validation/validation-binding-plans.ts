@@ -7,12 +7,16 @@ import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph
 import {validateRegressionAllocations} from '../spatial-regression/spatial-likelihood-allocations';
 import type {GPUSpatialCrossValidationProps} from './gpu-spatial-cross-validation';
 import {getSpatialDesignInputs} from './spatial-validation-design';
+import {getHierarchicalCandidateCount} from '../spatial-cross-validation/spatial-block-design-parameters';
 
 /** All bindings of a fold builder, without declaring its generated masks or candidate partitions. */
 export function getSpatialCrossValidationBindingViews(props: GPUSpatialCrossValidationProps) {
   return {
     positions: props.positions,
-    blocks: !props.design || props.design.mode === 'groups' ? props.blocks : undefined,
+    blocks:
+      !props.design || props.design.mode === 'groups' || props.design.mode === 'balanced-blocks'
+        ? props.blocks
+        : undefined,
     mask: props.mask,
     ...props.output,
     ...Object.fromEntries(
@@ -29,6 +33,13 @@ export function getSpatialCrossValidationAllocationLengths(
   const rows = props.positions.length;
   const design = props.design;
   if (!design) return {'block order': 2 * rows};
+  if (design.mode === 'knndm' && design.candidateMethod === 'hierarchical') {
+    return {
+      'design state': 4,
+      'hierarchical kNNDM candidates':
+        rows * getHierarchicalCandidateCount(rows, props.foldCount, design.candidateCount)
+    };
+  }
   return {
     'design state': 4 + (design.mode === 'nndm' ? rows : 0),
     ...(design.mode === 'environmental'

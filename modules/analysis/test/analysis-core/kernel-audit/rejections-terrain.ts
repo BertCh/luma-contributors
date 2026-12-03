@@ -7,6 +7,13 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the terrain cases. */
 export const TERRAIN_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPUMeanRadiantTemperature',
+    name: 'approximation status above one row',
+    kind: 'binding',
+    limit: 1,
+    rejects: /^Error: mean-radiant-temperature output\.status\.approximation must have 1 rows$/
+  },
+  {
     exportName: 'GPURasterTracerTransport',
     name: 'grid above the maximum cell count',
     kind: 'binding',
@@ -19,6 +26,43 @@ export const TERRAIN_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'dispatch',
     limit: 256,
     rejects: /^Error: GPURasterTracerTransport maximumIterations must be an integer in \[0, 256\]$/
+  },
+  {
+    exportName: 'GPUTerrainSedimentTransport',
+    name: 'grid above the maximum cell count',
+    kind: 'binding',
+    limit: 2097152,
+    rejects: /^Error: GPUTerrainSedimentTransport grid cell count must be at most 2097152$/
+  },
+  {
+    exportName: 'GPUTerrainSedimentTransport',
+    name: 'step count above the maximum',
+    kind: 'dispatch',
+    limit: 128,
+    rejects:
+      /^Error: GPUTerrainSedimentTransport flowSteps\.length must be an integer in \[0, 128\]$/
+  },
+  {
+    exportName: 'GPUVegetationStandModel',
+    name: 'grid above the maximum cell count',
+    kind: 'binding',
+    limit: 1048576,
+    rejects: /^Error: vegetation-stand-model grid cell count must be at most 1048576$/
+  },
+  {
+    exportName: 'GPUVegetationStandModel',
+    name: 'species count above the maximum',
+    kind: 'binding',
+    limit: 8,
+    rejects:
+      /^Error: vegetation-stand-model output\.species\.length must be an integer in \[1, 8\]$/
+  },
+  {
+    exportName: 'GPUVegetationStandModel',
+    name: 'iteration budget above the maximum',
+    kind: 'dispatch',
+    limit: 128,
+    rejects: /^Error: vegetation-stand-model maximumIterations must be an integer in \[0, 128\]$/
   },
   {
     exportName: 'GPUTerrainAdaptiveMesh',

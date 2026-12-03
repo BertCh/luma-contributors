@@ -97,7 +97,7 @@ import {
   getRowTileSumNodes,
   REGRESSION_TILE_MAXIMUM_TILE_COUNT
 } from './regression-row-tiles';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {LOCAL_REGRESSION_PAIRS_WGSL} from './local-regression-pairs-wgsl';
 import {
   getSpatialErrorGMAffineCandidateWGSL,

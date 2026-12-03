@@ -14,6 +14,7 @@ import {
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
+  validateCommandNodeBudget,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
   validateRequirement,
@@ -26,10 +27,13 @@ import {
 import {COMPENSATED_SUM_WGSL} from '../../analysis-core/kernels/compensated-sum-wgsl';
 import {IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {createRankEnvelopeNodes} from './gpu-point-pattern-rank-envelope';
+import {POINT_PATTERN_RANK_LENGTH_SORT_NODE_ALLOWANCE} from './point-pattern-rank-length';
 import {
   snapshotEnvelopeConstruction,
   resolveEnvelopeSimulationCount,
-  resolveEnvelopeStatistic
+  resolveEnvelopeStatistic,
+  validateEnvelopeRankTieBreaker,
+  validateEnvelopeSignificanceLevel
 } from './point-pattern-envelope-construction';
 import {validatePointProcessView} from './point-process-utils';
 
@@ -37,8 +41,10 @@ import {validatePointProcessView} from './point-process-utils';
 export const MAXIMUM_CURVE_ROW_COUNT = 4096;
 /** Most simulated curves: the pointwise order statistics select from S values per row. */
 export const MAXIMUM_SIMULATION_COUNT = 4096;
-/** Quadratic rank comparison budget of the extreme-rank test; no curves are truncated. */
+/** Quadratic comparison budget per rank pass; no curves are truncated. */
 export const MAXIMUM_RANK_COMPARISON_COUNT = 16777216;
+/** Four scalar reductions with at most two levels and a publication node each. */
+const RANK_ENVELOPE_REDUCTION_NODE_ALLOWANCE = 4 * 3;
 
 /** Resident simulation-curve inference with explicit exchangeability metadata. */
 export type GPUPointPatternEnvelopeProps = {
@@ -55,6 +61,8 @@ export type GPUPointPatternEnvelopeProps = {
   /** Pointwise lower/upper order statistic, default 1. */
   rank?: number;
   statistic?: 'maximum-deviation' | 'integrated-squared-deviation' | 'extreme-rank';
+  /** Extreme rank only. Compare the complete sorted two-sided midrank vectors. */
+  rankTieBreaker?: 'extreme-rank-length';
   /** Global rank-envelope significance level, default 0.05. */
   significanceLevel?: number;
   /** Explicit provenance; curves are supplied by a simulation graph, never synthesized here. */
@@ -64,11 +72,14 @@ export type GPUPointPatternEnvelopeProps = {
   output: {
     lower: GraphDataView<'float32'>;
     upper: GraphDataView<'float32'>;
-    /** [observedStatistic, conservativePValue, pValueResolution, simulationCount]. */
+    /**
+     * [observedStatistic, conservativePValue, pValueResolution, simulationCount].
+     * Rank modes display the minimum midrank.
+     */
     statistics: GraphDataView<'float32'>;
     /** 0 valid, 1 invalid/nonfinite used input (including nonpositive weights in integrated mode). */
     status: GraphDataView<'uint32'>;
-    /** Extreme-rank p interval [strict, conservative]; available only in extreme-rank mode. */
+    /** Extreme-rank p interval [strict, conservative] under the selected rank ordering. */
     pValueInterval?: GraphDataView<'float32'>;
   };
 };
@@ -101,13 +112,17 @@ fn selectOrderedValue(column: u32, order: u32) -> f32 {
  * discarded: any invalid curve makes every inferential result NaN. Null calibration depends on
  * caller-provided exchangeable simulations and declared parameter treatment.
  * GPU limits: 4096 ordinates per curve, 4096 simulations, and for extreme rank
- * (simulationCount + 1)^2 * ordinateCount <= 16777216 comparisons in total.
+ * (simulationCount + 1)^2 * ordinateCount <= 16777216 comparisons per pairwise pass.
+ * Rank-length refinement adds a packed rank sort and a second bounded comparison pass.
+ * View contents are per-frame. Curve shapes, rank, statistic, tie breaker, significance level
+ * and simulation metadata are compile-time.
  * Maximum and integrated deviations are compared with exact dyadic integer arithmetic on
  * the stored float32 inputs. The displayed statistic remains float32.
  */
 export class GPUPointPatternEnvelope implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUPointPatternEnvelopeProps & {simulationCount: number};
+  readonly estimatedCommandNodeCount: number;
   constructor(input: GPUPointPatternEnvelopeProps) {
     const captured = snapshotEnvelopeConstruction(input);
     const props = snapshotEnvelopeConstruction({
@@ -128,6 +143,7 @@ export class GPUPointPatternEnvelope implements GPUCommandNodeProducer {
     const count = props.observed.length;
     const rank = props.rank ?? 1;
     const id = this.id;
+    validateEnvelopeRankTieBreaker(id, props.statistic, props.rankTieBreaker);
     validateCapacity(id, 'observed rows', count, 1, MAXIMUM_CURVE_ROW_COUNT);
     validateCapacity(id, 'simulationCount', props.simulationCount, 2, MAXIMUM_SIMULATION_COUNT);
     validateRequirement(
@@ -186,11 +202,7 @@ export class GPUPointPatternEnvelope implements GPUCommandNodeProducer {
         (props.simulationCount + 1) ** 2 * count <= MAXIMUM_RANK_COMPARISON_COUNT,
         `(simulationCount + 1)^2 * observed rows must not exceed ${MAXIMUM_RANK_COMPARISON_COUNT}`
       );
-      validateRequirement(
-        id,
-        (props.significanceLevel ?? 0.05) > 0 && (props.significanceLevel ?? 0.05) < 1,
-        'significanceLevel must lie in (0, 1)'
-      );
+      validateEnvelopeSignificanceLevel(id, props.statistic, props.significanceLevel);
     }
     if (props.output.pValueInterval) {
       validateRequirement(
@@ -206,6 +218,15 @@ export class GPUPointPatternEnvelope implements GPUCommandNodeProducer {
         2
       );
     }
+    this.estimatedCommandNodeCount =
+      props.statistic !== 'extreme-rank'
+        ? 5
+        : RANK_ENVELOPE_REDUCTION_NODE_ALLOWANCE +
+          4 +
+          (props.rankTieBreaker === 'extreme-rank-length'
+            ? 1 + POINT_PATTERN_RANK_LENGTH_SORT_NODE_ALLOWANCE
+            : 0);
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     validateSpatialOutputViews(this.id, props.output, [
       [props.output.statistics, props.output.status, props.output.pValueInterval],
@@ -250,6 +271,15 @@ export class GPUPointPatternEnvelope implements GPUCommandNodeProducer {
       (simulationCount + 1) * 4,
       'reduce simulationCount'
     );
+    if (props.rankTieBreaker === 'extreme-rank-length') {
+      validateGPUStorageBindingByteLength(
+        graph.device,
+        id,
+        'rank-length sort columns',
+        (simulationCount + 1) * count * 4,
+        'reduce simulationCount or observed rows'
+      );
+    }
     if (props.statistic === 'extreme-rank') return createRankEnvelopeNodes(graph, props, id);
     const residuals = createTransientView(graph, `${id}-residuals`, 'float32', simulationCount + 1);
     const comparisonFlags = createTransientView(

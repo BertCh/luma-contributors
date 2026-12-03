@@ -3,6 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  GPU_NETWORK_REACHABILITY_MAXIMUM_ITERATIONS,
+  GPU_NETWORK_REACHABILITY_MAXIMUM_LOCAL_ITERATIONS
+} from '../../analysis-core/contracts/network-reachability-limits';
+import {
   validateNetworkViewBindings,
   validateNetworkWritableViews,
   validateNetworkOutputsDisjointFromInputs
@@ -58,11 +62,10 @@ import {
 /** Sentinel written for "no predecessor" and "no band" (unreached or beyond the last threshold). */
 export const GPU_NETWORK_REACHABILITY_NONE = 0xffffffff;
 
-/** Largest accepted compile-time `maximumIterations`, matching the `GPUGraphTraversal` depth cap. */
-export const GPU_NETWORK_REACHABILITY_MAXIMUM_ITERATIONS = 1024;
-
-/** Largest accepted compile-time `localIterations`. */
-export const GPU_NETWORK_REACHABILITY_MAXIMUM_LOCAL_ITERATIONS = 64;
+export {
+  GPU_NETWORK_REACHABILITY_MAXIMUM_ITERATIONS,
+  GPU_NETWORK_REACHABILITY_MAXIMUM_LOCAL_ITERATIONS
+} from '../../analysis-core/contracts/network-reachability-limits';
 
 const OPERATION = 'GPUNetworkReachability';
 
@@ -96,6 +99,8 @@ export type GPUNetworkReachabilityProps = {
   /**
    * Directed network. `offsets` has `nodeCount + 1` rows as in `GPUGraphTraversal.offsets`;
    * `neighbors` indices `>= nodeCount` are ignored; negative or NaN `weights` are impassable.
+   * A `GPUNetworkTraversalAdapter` also provides this topology. Add the adapter before this
+   * traversal when converting dense adjacency or filling a unit-weight column.
    */
   topology: GPUNetworkTopology;
   /** Start node indices. Capacity is the length; out-of-range indices are ignored. */

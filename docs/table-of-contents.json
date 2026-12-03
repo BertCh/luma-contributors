@@ -17,7 +17,11 @@
         "type": "category",
         "label": "Analysis core",
         "items": [
+          "api/analysis-core/active-sets",
+          "api/analysis-core/certified-decision",
           "api/analysis-core/fitting-kernels",
+          "api/analysis-core/dirty-region-invalidation",
+          "api/analysis-core/ensemble-kalman-filter",
           "api/analysis-core/neural-kernels"
         ]
       },
@@ -283,10 +287,13 @@
               "api/gpu-raster/representation-error",
               "api/gpu-raster/remote-sensing",
               "api/gpu-raster/monocular-depth",
+              "api/gpu-raster/multiview-depth",
               "api/gpu-raster/segment-anything",
+              "api/gpu-raster/segment-anything-2",
               "api/gpu-raster/image-feature-match",
               "api/gpu-raster/image-geometry",
               "api/gpu-raster/image-dense-features",
+              "api/gpu-raster/model-tensor",
               "api/gpu-raster/image-skyline",
               "api/gpu-raster/sky-segmentation"
             ]
@@ -304,6 +311,7 @@
               "api/gpu-raster/view-factor-radiosity",
               "api/gpu-raster/physarum-network",
               "api/gpu-raster/optical-flow",
+              "api/gpu-raster/video-point-tracking",
               "api/gpu-raster/flow-map-and-particle-diagnostics"
             ]
           }

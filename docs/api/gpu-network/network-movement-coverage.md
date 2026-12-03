@@ -11,11 +11,11 @@ All outputs are caller-owned. Graph scratch is transient and graph-owned.
 | Backlog | Contributor | Implemented contract | Limits and exclusions |
 | --- | --- | --- | --- |
 | NW01 | `GPUNetworkPointRouting` | Batched static paths between fractional positions on identified directed edges; legal incoming/outgoing turn states, per-turn penalties, same-edge forward travel, parallel-edge identity, edge predecessor provenance | Reference mode: 128 edges, 4096 explicit turns. Scalable mode: device binding and command-budget limits. Fractions retain the selected directed-edge state even at endpoints. Reverse direction requires a separate directed edge. Snapping, reverse-edge discovery, and arbitrary restriction history are caller preparation. |
-| NW02 | `GPUNetworkFlow` | Integral maximum flow, residual source cut, edge-aligned feasible flow, flow/cut equality certificate and optional path decomposition; unit capacities provide edge-disjoint paths | Reference mode: 128 nodes, 1024 original directed edges and total capacity at most 16,777,215. Parallel mode: up to 30 million nodes/edges and total capacity at most 4,294,967,295, subject to device binding and command-budget limits. Optional decomposition requires at most 128 expanded vertices and 1024 expanded edges with either solver. Explicit reverse residuals preserve antiparallel edges. |
-| NW03 | `GPUNetworkFlow` with `costs`, `prepareGPUNetworkFlowDemands` | Minimum-cost requested/maximum flow, reverse cancellation, explicit balanced-demand preparation and optional exact 64-bit integer objective | Nonnegative original costs ≤32767; no negative-cost circulation or lower-bound constraints. Summary cost is f32; `exactCost` preserves the integer objective. |
+| NW02 | `GPUNetworkFlow` | Integral maximum flow, residual source cut, edge-aligned feasible flow, flow/cut equality certificate and optional path decomposition. Unit capacities provide edge-disjoint paths. | The reference solver accepts 128 nodes, 1024 original directed edges and total capacity at most 16,777,215. The parallel solver accepts up to 30 million nodes/edges and total capacity at most 4,294,967,295, subject to device binding and command-budget limits. Opt into [parallel path decomposition](#parallel-flow-path-decomposition) separately. Explicit reverse residuals preserve antiparallel edges. |
+| NW03 | `GPUNetworkFlow` with `costs`, `prepareGPUNetworkFlowDemands`, [`GPUNetworkCirculation`](#gpunetworkcirculation) | Minimum-cost requested/maximum flow and balanced-demand preparation. The circulation contributor accepts signed costs and edge lower bounds and returns an exact signed 64-bit objective. | `GPUNetworkFlow` accepts nonnegative original costs ≤32767. Circulation is a reference solver for ≤128 nodes, ≤1024 original edges, total upper capacity ≤16,777,215 and ≤256 committed iterations. |
 | NW04 | `GPUNetworkLouvain` | Sparse parallel weighted directed/undirected modularity, quotient coarsening, objective trace and convergence; legacy dense reference | See [Louvain limits](louvain.md#parameters-and-limits) for sparse addressing, per-binding storage, dense-reference and command-budget bounds. This is a modularity heuristic, never a global optimum certificate. |
-| NW05 | `GPUNetworkFacilityOptimization` | Exact backup coverage, p-dispersion and unsplit capacitated p-median by exhaustive GPU enumeration | Every mode requires ≤16 facilities, ≤64 total demand rows and ≤2^20 total candidates together. Candidate counts: `2^facilityCount` for backup coverage/p-dispersion; `facilityCount^demandRows` for capacitated p-median. One-facility p-median accepts 64 demand rows and rejects 65. `maximumCandidates` only shortens the examined prefix. |
-| NW06 | `GPUNetworkTimeRouting`, `prepareGPUNetworkRestrictionStates` | FIFO affine or piecewise-arrival routing, first-sample waiting, reachable forbidden-sequence states and original-edge provenance | ≤256 states,4096 transitions,256 samples/transition. Non-FIFO schedules and arbitrary time windows remain unsupported. CPU topology preparation never solves routes. |
+| NW05 | `GPUNetworkFacilityOptimization`, `GPUCapacitatedPMedian` | Exhaustive unsplit assignment, backup coverage and p-dispersion. Fractional transportation and a certified capacitated p-median bound. | Exhaustive search requires ≤16 facilities, ≤64 demand rows and ≤2^20 total candidates. The fractional route requires ≤16 facilities, ≤64 demand rows and ≤1,024 transportation arcs. |
+| NW06 | `GPUNetworkTimeRouting`, `prepareGPUNetworkRestrictionStates` | FIFO costs, first-sample waiting, forbidden-sequence states and original-edge provenance, plus [departure windows and transit timetables](./operators.md#routes-with-departure-windows-or-timetables) | GPU: ≤256 states, 4,096 transitions and 65,536 sweeps. FIFO piecewise mode allows 2–256 samples per transition. Schedule mode uses caller-prepared legs and allows waiting at each state. |
 | NW07 | `GPUNetworkRationalAccess` | Congestion equalization with integral/fractional demand, fractional/absolute shift caps, unserved demand and explicit equilibrium gap | ≤64 origins,32 facilities,4096 cycles; f32 demand total ≤2^24. Integral rounding stalls remain unconverged. Fractional conservation has f32 rounding tolerance. |
 | MV01 | `GPUTrajectoryKalman`, `prepareGPUTrajectoryObservations` | Isotropic or full correlated 4x4 Kalman/Joseph covariance and RTS smoothing; explicit WGS84 local-plane/bigint epoch preparation | Linear planar constant velocity; sequential per track, parallel across tracks. Local tangent projection is explicit and drops height/curvature, not an automatic CRS choice. |
 | MV02 | `GPUTrajectoryRestriction` | Rectangle/polygon-ring restriction, holes, open/closed/half-open endpoints, compact/merged intervals and analytic pairwise within-distance intervals | Planar linear interpolation; ≤128 polygon vertices, ≤256 slots/segment. Pairwise static query topology, ≤65536 slots/pair. Gaps/invalidity/capacity are explicit; no geodesic interpolation or general temporal SQL algebra. |
@@ -238,9 +238,11 @@ budgets still apply at contributor construction. Original costs must be nonnegat
 larger than 32767 for reference or `min(32767, floor(2147483646 / expandedNodeCount))` for parallel.
 
 Optional `GPUNetworkFlow.output.paths` decomposes the **final feasible flow**, including after
-reverse cancellation, into simple source-to-sink paths with integral volumes. This reference
-pass requires at most 128 expanded vertices and 1024 expanded edges, including super arcs,
-with either flow solver. The path capacity is `paths.volumes.length` in the range 1..1024.
+reverse cancellation, into simple source-to-sink paths with integral volumes. The path capacity
+is `paths.volumes.length`. By default, the reference decomposer accepts at most 128 expanded
+vertices and 1024 expanded edges, including super arcs, and a capacity from 1 to 1024 with either
+flow solver. Set [`pathDecomposition`](#parallel-flow-path-decomposition) to opt into the
+parallel decomposer.
 Allocate `lengths` with that capacity, `edgeRows` with `capacity * (nodeCount - 1)` words, and
 each `status` field (including `status.count`) with one word, all in distinct uint32 buffers. Each path occupies
 `nodeCount - 1` edge slots; only its first `lengths[row]` slots are used. Unused edge slots are
@@ -248,9 +250,9 @@ each `status` field (including `status.count`) with one word, all in distinct ui
 list, so retain rows below `originalEdgeCount` to recover the original demand paths. Paths
 retain their supply/demand endpoints via the adjacent super arcs. Circulating flow is omitted.
 
-The deterministic tie rule applies to a fixed final flow: repeatedly run breadth-first search
-over positive remaining flow, visiting queued vertices in FIFO order and each vertex's outgoing
-edges in ascending input row order. Keep the first predecessor, emit the discovered path with
+The reference tie rule applies to a fixed final flow. Repeatedly run breadth-first search over
+positive remaining flow, visiting queued vertices in FIFO order and each vertex's outgoing edges
+in ascending input row order. Keep the first predecessor, emit the discovered path with
 its bottleneck volume, subtract that volume and repeat. Thus the unit diamond emits both paths
 with volume 1; where two branches merge and split again, the earliest source branch is paired
 with the earliest sink branch. Equal-cost solvers can allocate different final edge flows; the
@@ -260,9 +262,11 @@ in that input order and a request of two units, capacity 1 retains edge row `[2]
 volume 1), with `requiredCount = 2` and `overflow = 1`. An edge-ordered depth-first walk would
 retain `[0,1]` instead and does not implement this tie rule.
 
-`paths.status.requiredCount` counts all decomposed paths before capacity truncation;
-`paths.status.count = min(requiredCount, capacity)`, and `overflow = 1` when paths were dropped. Counting
-continues after the output fills, so this count is exact for the incumbent flow. The required
+`paths.status.requiredCount` counts extracted paths before capacity truncation.
+`paths.status.count = min(requiredCount, capacity)`, and `overflow = 1` when paths were dropped.
+Counting continues after the output fills. The count is exact when decomposition finishes and a
+lower bound when its own budget runs out. The optional one-word `status.iterationCount` in the GPU
+contributor and both graph operations equals `requiredCount`. The required
 `invalidCount`, `converged` and `iterationLimitReached` fields propagate the solver's status:
 an exhausted augmentation/phase/search budget publishes the partial feasible paths with
 `converged = 0`, `iterationLimitReached = 1`. Path capacity loss sets `overflow` independently
@@ -281,8 +285,9 @@ An unmet request after residual exhaustion is complete, so `iterationLimitReache
 All explicit solver budgets retain their solver-specific meaning: `maximumAugmentations` binds
 reference and costed successive-shortest-path; `maximumRelabels` binds uncosted parallel flow;
 `maximumCostPhases` binds primal-dual. `maximumRelaxationRounds` binds parallel searches.
-Decomposition exhausts the incumbent in at most one path per expanded edge; it has no separate
-iteration budget. Path capacity truncates published rows and does not limit the solve.
+Reference decomposition exhausts the incumbent in at most one path per expanded edge. Parallel
+decomposition has its own extraction and search budgets. Path capacity truncates published rows
+independently of the solve and the decomposition budgets.
 On both backends, each uncosted/primal-dual phase recomputes sink-rooted labels, performs
 bounded forward discharges, and returns stranded excess before committing the feasible flow.
 Returned source excess is available to the next phase. For the demand-2 diamond with
@@ -295,9 +300,9 @@ Serving a finite request still converges when the final cut search exhausts its 
 
 `solver: 'reference'` rejects `maximumRelabels`, `maximumRelaxationRounds`, `maximumCostPhases`
 and `mode` in the contributor, both operation constructors and the pure CPU entry point.
-Errors identify the contributor/function ID and incompatible prop. All `output.paths` columns
-and its `status` object/fields are required when paths are enabled; missing fields produce
-ID-prefixed errors naming the full path (for example, `output.paths.status` or
+Errors identify the contributor/function ID and incompatible prop. When paths are enabled, supply
+all `output.paths` columns and its `status` object with every required field listed above. Missing
+fields produce ID-prefixed errors naming the full path (for example, `output.paths.status` or
 `output.paths.volumes`).
 
 Point routing accepts optional `turnPenalties: float32[turnCount]`, aligned with its allowed
@@ -437,6 +442,40 @@ previous step default.
 The three queries show same-edge partial travel, a route through two legal turns, and an
 unreachable reverse journey. Inspect the costs alongside completion status and edge predecessors.
 
+## Parallel flow path decomposition
+
+With `output.paths` supplied, set `pathDecomposition` on `GPUNetworkFlow` to extract paths with
+GPU frontier breadth-first search. For example, on a graph with at least 33 vertices, use
+`pathDecomposition: {maximumIterations: 16, maximumSearchDepth: 32}` to allow up to 16
+extractions with up to 32 hops each. Both graph operations accept the same option alongside
+`pathCapacity` and `output.paths`. `computeNetworkFlowOnCPU` uses it with `pathCapacity` and
+returns the paths in `result.paths`. An empty options object uses the defaults below.
+
+| Option | Default | Limit |
+| --- | --- | --- |
+| `maximumIterations` | 8 | GPU accepts 0 through 32,768. CPU accepts a nonnegative safe integer. Both clamp actual extractions to the edge count. |
+| `maximumSearchDepth` | `min(nodeCount - 1, 128)` | GPU accepts 1 through `min(nodeCount - 1, 8192)`. CPU accepts 1 through `nodeCount - 1`. |
+
+Parallel decomposition uses the selected solver's graph limits and at most 33,554,432 dense
+`uint32` edge slots across all path rows (128 MiB before binding alignment). The GPU also checks
+device binding limits and permits at most 32,768 command nodes across the solver and decomposer.
+Each active hop scans edges and vertices in parallel. Pointer doubling computes the path
+bottleneck and identifies its member edges. Extractions are sequential, so the command budget
+constrains the combination of hop depth and extraction count.
+
+At the shortest hop depth, choose the lowest incoming edge row at each vertex. For the same
+final edge flow, CPU and GPU use the same tie rule. The parallel rule can produce a different
+valid path order and pairing from FIFO reference processing. Each path removes the smaller of
+its edge bottleneck and the remaining net source-to-sink flow. Paths appear in extraction order
+and retain the expanded edge rows. Circulating flow is omitted.
+
+An exhausted extraction or hop budget leaves a completed prefix with `converged = 0` and
+`iterationLimitReached = 1`. If the search frontier empties before reaching the sink while net
+flow remains, `invalidCount = 1` and both iteration flags are zero. An incomplete solve propagates
+its status after decomposition of the feasible incumbent. For a complete published path list,
+require `converged = 1` and `overflow = 0`. Inspect the solver summary for unserved flow and cut
+certification.
+
 ## Residual flow example
 
 `GPUNetworkFlow`: Legacy solver selection and successive-shortest-path defaults remain. Opt-in mode
@@ -464,6 +503,71 @@ When optional `topology` is supplied, the CPU twin reads both CSR ports and chec
 monotonic offsets ending at the edge count, source-row membership, and destination identity against
 the aligned edge list. Inconsistent connectivity produces zero flow, cut, summary and exact cost,
 with `invalidCount=1`, `converged=0`, and `iterationLimitReached=0` on reference GPU, parallel GPU and CPU forms.
+
+
+## `GPUNetworkCirculation`
+
+Import `GPUNetworkCirculation` from `@luma-contributors/analysis/gpu-network`. Supply one
+directed edge per row and number vertices from zero to `nodeCount - 1`. A feasible circulation
+obeys each edge's bounds and conserves flow at every vertex. Parallel, antiparallel and self-loop
+edges keep their original row identities. To prescribe net flow from a source to a sink, add a
+zero-cost edge from sink to source and set both bounds to the prescribed amount.
+
+| View | Format | Contents |
+| --- | --- | --- |
+| `edges` | `uint32x2` | Ordered source and destination indices. |
+| `capacities` | `uint32` | Inclusive upper bound per edge. |
+| `costs` | `sint32` | Signed integer unit cost per edge. |
+| `lowerBounds` | `uint32` | Inclusive lower bound per edge. Omit for all-zero lower bounds. |
+| `output.flow` | `uint32` | One amount per original edge, including its lower bound. |
+| `output.exactCost` | `uint32x2` | One signed two's-complement objective row, low word first. |
+| `output.validity` | `uint32` | One scalar. A value of one certifies that the published flow is feasible. |
+| `output.status.complete` | `uint32` | One scalar. A value of one certifies optimality or infeasibility. |
+
+Decode the objective with `BigInt.asIntN(64, (BigInt(high) << 32n) | BigInt(low))`. Use
+distinct output buffers disjoint from the inputs. Replay can change the input values in place.
+View identities and shapes, optional ports, `nodeCount` and `maximumIterations` are fixed at
+construction.
+
+The solver starts at the edge lower bounds. Residual augmentations between a virtual source
+and sink balance the flow or prove infeasibility. Once feasible, Bellman–Ford finds negative-cost
+residual cycles across all connected components. Forward residual capacity is upper bound minus
+flow, at the original signed cost. Reverse residual capacity is flow minus lower bound, at the
+negated cost. Cancelling a cycle at its bottleneck preserves conservation and strictly lowers
+the exact objective.
+
+Optional `converged`, `invalidCount`, `iterationCount` and `iterationLimitReached` fields under
+`output.status` each take a one-row `uint32` destination.
+
+| Situation | `validity` | `complete` | `converged` | `invalidCount` | `iterationLimitReached` |
+| --- | --- | --- | --- | --- | --- |
+| Proven optimum, including an empty edge list | 1 | 1 | 1 | 0 | 0 |
+| Proven infeasible | 0 | 1 | 1 | 0 | 0 |
+| Budget exhausted with a feasible incumbent | 1 | 0 | 0 | 0 | 1 |
+| Budget exhausted before feasibility | 0 | 0 | 0 | 0 | 1 |
+| Rejected input | 0 | 0 | 0 | 1 | 0 |
+
+For accepted inputs, the published flow obeys all edge bounds, including when it is imbalanced,
+and the objective describes that flow. Rejected inputs publish zero flow and objective.
+`iterationCount` counts committed balancing paths and cycle cancellations. A final read-only
+probe can certify the result at zero budget or immediately after the last update.
+
+The GPU accepts 1–128 vertices, 0–1,024 original edges, unit costs from −32,767 to 32,767, total
+upper capacity at most 16,777,215 and `maximumIterations` from 0 to 256 (default 64). A nonempty
+graph declares `2 * maximumIterations + 4` command nodes, while an edgeless graph declares one.
+Each GPU search is serial and takes at most `O(nodeCount + incidentVertexCount * edgeCount)` work
+per round, counting only vertices in the edge rows in `incidentVertexCount`. Some inputs need
+more cycles than the available budget.
+
+`GPUNetworkCirculationOperation` and `CPUNetworkCirculationOperation` accept
+`NetworkCirculationOperationProps` with named graph values in the same formats and an explicit
+`edgeCount`. Use the CPU operation or `computeNetworkCirculationOnCPU` for rows already on the
+CPU. The CPU forms share the integer bounds and default budget. They omit GPU-specific shape
+and iteration caps and compact incident vertices while preserving edge row order. The local
+oracle independently enumerates small integer flow vectors to check conservation, edge bounds
+and exact cost.
+
+{/* lens:GPUNetworkCirculation */}
 
 ## `GPUNetworkLouvain`
 
@@ -528,6 +632,60 @@ reduction levels, each with a parameter upload and a dispatch), plus the optiona
 Construction enforces the shared command budget; encoding checks storage binding sizes before
 creating scratch or kernels.
 
+## `GPUCapacitatedPMedian`
+
+Construct `GPUCapacitatedPMedian` with caller-owned views, then use `graph.add(contributor)`. Encode
+costs in demand-major order. `GPU_CAPACITATED_P_MEDIAN_MISSING` marks an unreachable input arc. Choose
+common quantity units for demand, capacity, and allocation. For example, at a quarter-unit quantum,
+a demand of 0.75 is encoded as 3 and can be served as 0.5 plus 0.25 by allocations of 2 and 1.
+If the chosen unit-cost quantum is `costQuantum`, multiply the objective, bound, and gap by
+`quantityQuantum * costQuantum` to express them in original units. The certificate is for the
+encoded model with its supplied capacities, costs, and reachability. Any rounding is upstream.
+
+With `fixedFacilities`, mark exactly `selectCount` facilities using 0/1 flags. Selecting every
+facility also defines a fixed problem. The bipartite transportation LP sends supply through
+demand-to-facility arcs and applies capacity on facility-to-sink arcs. Its node-edge incidence
+matrix is totally unimodular, so for integer supplies and capacities an optimal continuous
+transportation solution exists with integer volumes in quantum units. `GPUNetworkFlow` solves it
+using the bounded successive-shortest-path route, including reverse residual arcs.
+
+With joint selection, the solver prices the demand equality with a multiplier per row. For prices
+`lambda`, each open facility independently minimizes the sum of `(cost - lambda) * volume`
+subject to its capacity, reachability and per-arc demand bounds. It fills the most negative
+reduced costs first. The `selectCount` lowest facility subproblem values, plus
+`sum(lambda * demand)`, form a lower bound. Diminishing signed subgradient steps use demand
+minus the relaxed allocation. When the relaxed allocation meets every demand exactly, its
+objective equals that round's lower bound and the allocation proves optimality without a
+transportation solve. The highest bound and best feasible allocation across all executed rounds
+are retained independently. A budget exit can return a positive fractional gap, or a bound
+without a feasible incumbent. Joint search does not certify infeasibility.
+
+`output.status.complete` and `converged` certify fractional optimality or solved fixed-set
+infeasibility. On valid but unfinished search, `iterationLimitReached` is set. `approximation`
+marks a feasible fractional incumbent with an open gap. An unavailable objective or gap is
+`GPU_CAPACITATED_P_MEDIAN_MISSING`. With no incumbent, the allocation and facility flags are
+cleared. A supplied zero `costsComplete` or `costLimit` other than positive infinity sets
+`inputIncomplete` and clears all result evidence.
+
+To score an unsplit incumbent, pass one facility row index per demand row through
+`unsplitAssignments`, together with `output.unsplit`. Positive-demand rows must have reachable
+assigned facilities, respect all loads, and use at most `selectCount` facilities chosen from the
+fixed set when applicable. Zero-demand rows are ignored. A verified assignment seeds the
+fractional incumbent before the first dual round. Sites are padded to `selectCount` in ascending
+facility order for a joint problem, and a fixed problem retains its supplied site flags. A
+strictly cheaper allocation can replace the seed. An unavailable or infeasible unsplit
+incumbent leaves its own objective and gap at the missing value. Its gap is measured against
+the fractional lower bound. A zero unsplit gap certifies its optimality even if the two solves
+used different allocations. Fractional completion alone provides no unsplit certificate.
+
+The reference implementation accepts 1–16 facilities and 1–64 demand rows. The total number of
+transportation arcs, `demandCount + facilityCount + demandCount * facilityCount`, is capped at
+1,024. Total demand and finite unit costs are capped at 32,767. Use `maximumIterations` to set
+1–32 joint rounds (default 12) and `transport.maximumIterations` to set 0–256 augmentations
+per solve (default 64).
+
+{/* lens:GPUCapacitatedPMedian */}
+
 ## Restriction-state preparation
 
 `prepareGPUNetworkRestrictionStates({nodeCount, edges, restrictions})` builds the expanded
@@ -582,6 +740,18 @@ separately. Its large-clock GPU regression is queued; absolute float32 payloads 
 The pure CPU result and CPU operation's optional `output.unrepresentable` distinguish finite
 float64 arrivals that overflow float32 from disconnected Infinity. See
 [clock units and rebasing](./network-time-geography.md#clock-units-and-rebasing).
+
+For [departure windows and timetables](./operators.md#routes-with-departure-windows-or-timetables),
+the sweep budget is `schedule.maximumIterations` and routing labels use the declared relative clock.
+
+### Overtaking timetable example
+
+::lens{scenario=gpu-network.network-time-routing.timetable rung=graph}
+
+The local leaves at three and reaches the transfer at twelve. A rider ready at three can wait
+for the express at five, reach the transfer at seven and catch the connection at that same
+time. The recorded arrival labels are `[3, 7, 9]` and the destination predecessor is row zero,
+the connecting leg.
 
 ## Congestion allocation example
 
@@ -649,3 +819,97 @@ matrix recovers cost 2 and `costsComplete=[1]`, the full unit is served and comp
 A finite horizon still prevents an unbounded-objective certificate. These checks preserve local
 iteration/enumeration diagnostics. Requesting facility `status.complete` adds one command beyond
 the documented 130/131 counts for the original iteration status ports.
+
+## `GPUTensorFieldStreetTracing`
+
+Import `GPUTensorFieldStreetTracing` from `@luma-contributors/analysis/gpu-network` and add it
+with `graph.add(new GPUTensorFieldStreetTracing(props))`. Supply a planar `grid` and at least one
+of `basis` and `elevation`. The signed affine defines raster placement, including rotation,
+reflection and shear. Use the same planar length unit for heights and horizontal coordinates.
+Basis centers and output positions use the same local frame. Add `localOrigin` in float64 when
+converting returned positions to world coordinates.
+
+Use `getGPUTensorStreetBasisValues` to pack eight `float32` words per element. A grid basis
+contributes a preferred orientation, with a doubled-angle direction of unit squared norm within
+`1e-6`. A radial basis gives tangents for the major family and spokes for the minor family. Both
+support Gaussian decay. The optional terrain contribution
+aligns the major family with contours and scales with the affine-corrected gradient magnitude and
+`terrainWeight`. The slope threshold, missing height stencil samples, nonzero or invalid water,
+and the half-open raster boundary restrict traversal. Raw elevation magnitudes above `1.5e38`
+are treated as missing before calibration.
+
+Each seed tile offers a major and a minor candidate. A one-word `uint32` `seed` controls Philox
+jitter and arbitration priorities. Bidirectional midpoint RK2 interpolates usable tensors and
+aligns the eigenvector sign across each step. Every cell in a step's pixel-space bounding box must
+be traversable. A conservative check stops a proposed segment at singular or ambiguous intervals
+between samples. Approaching arms can close a loop at tracing
+resolution. Separation uses independent occupancy planes for each family and expanded segment
+bounding boxes. This can trim a candidate that would fit by exact distance, including a loop.
+
+Allocate a separate physical buffer for each output field. Read line rows below
+`output.lines.status.count` through `output.lineOffsets` and `output.positions`. Line IDs are
+`2 * rowMajorSeed + family`, with `0` for major and `1` for minor. Unused offsets repeat
+`positionCount`. Unwritten vertex and ID tails are unspecified. Optional `eigenvectors` stores
+one `[majorX, majorY, minorX, minorY]` row per cell center. Blocked cells and singular tensors
+write NaN in all four lanes.
+
+`output.network` contains noded line pieces, endpoints, edge lengths and undirected weighted CSR.
+Each CSR weight is the length of the original noded piece. Pass `contributor.outputTopology` as
+`nodedTopology` to `GPUNetworkCostMatrix` or another compatible consumer. The one-word `float32`
+`snapTolerance` must be finite and nonnegative. Zero merges exactly coincident endpoints.
+Positive tolerance merges endpoints in the same snap cell. Near misses along another line's
+interior stay disconnected. The spacing guarantee applies to the traced polylines before snapping.
+
+| Status view | Meaning |
+| --- | --- |
+| `status.validity` | Packed per-frame settings and basis pass validation. |
+| `status.iterationCount` | Number of live GPU pruning rounds. |
+| `status.converged` | All candidates were decided on a valid submission. |
+| `status.iterationLimitReached` | Candidate decisions remain after the budget. Also appears as `lines.status.candidateOverflow`. |
+| `lines.status.requiredCount` | Number of accepted lines before capacity truncation. A lower bound when candidate work remains. |
+| `lines.status.overflow` | Line or vertex capacity dropped one or more lines. |
+| `network.pieces.status.candidateOverflow` | Inherited tracing loss or noding candidate loss. |
+| `network.status.uncertainCount` | Number of uncertified pairs the noding delegate left unsplit. |
+| `network.status.overflow` | Tracing or noding left the network incomplete. |
+| `status.approximation` | Valid output uses the conservative raster method. |
+| `status.complete` | Valid discrete result with no stage loss. |
+
+**Limits and replay.** Each axis supports up to 4,096 cells, with up to 1,048,576 cells total.
+Use at most 64 basis rows, 4,096 seed tiles, 128 steps per direction, 128 pruning rounds and
+262,144 noding candidate intersections. `maximumIterations` defaults to 32 and allows zero.
+Line capacity is 1 through twice the seed-tile count. Vertex capacity is at least 2 and at most
+`2 * seedColumns * seedRows * (2 * stepsPerDirection + 1)`. The noding delegate and device impose
+additional output and resource limits. A positive `stepLength` may project to at most half a cell
+in either pixel axis. Use a local origin that keeps the packed-coordinate error bound at or below
+one eighth of `separationDistance`. The packer checks a minimum absolute float32 determinant of
+`1e-20`, a maximum axis norm times inverse row norm of 1,024, and a local extent bound of `1e12`.
+Repack the affine and tracing settings on replay while
+preserving dimensions and pixel interpretation. Buffer contents can change on replay. View shapes,
+optional bindings, seed lattice, step and pruning budgets, and output capacities are fixed at
+construction. All status views are rewritten on replay.
+
+The tensor-field design follows [Chen et al., *Interactive Procedural Street Modeling* (2008)](https://www2.cs.uh.edu/~chengu/Publications/streetModeling/street_sig08.pdf).
+
+{/* lens:GPUTensorFieldStreetTracing */}
+
+{/* parameters: GPUTensorFieldStreetTracing generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUTensorFieldStreetTracing` parameters
+
+Import from `@luma-contributors/analysis/gpu-network`: `GPUTensorFieldStreetTracing`.
+
+- Packer: `getGPUTensorFieldStreetTracingParameterValues(settings, grid)`, writes `GPU_TENSOR_STREET_TRACING_PARAMETER_LENGTH` (12) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPUTensorFieldStreetTracingParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `stepLength` | `number` | Planar length of an RK2 step. Each inverse-affine row norm times this length must be at most 0.5. |
+| `separationDistance` | `number` | Positive minimum separation between the retained polylines of each eigenvector family. |
+| `maximumSlope` (optional) | `number` | Maximum magnitude of the terrain gradient, as rise/run. Defaults to 1. |
+| `terrainWeight` (optional) | `number` | Multiplier of the contour-aligned terrain tensor. Defaults to 0. |
+| `seedJitter` (optional) | `number` | Fraction of each seed tile used for jitter, from 0 (tile center) to 1 (whole tile). Defaults to 1. |
+| `localOrigin` (optional) | `readonly [number, number]` | Origin subtracted before rounding. Use a nearby origin when affine roundoff exceeds a spacing budget. |
+
+{/* /parameters */}

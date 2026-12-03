@@ -19,12 +19,12 @@ Monte Carlo inference, exact leave-one-out model selection and bounded continuou
 | ST03 | `GPUSpatialPanelErrorMaximumLikelihood` | Balanced unit, time and two-way fixed-effects spatial-error Gaussian ML; CPU/operation forms; pooled LM error and robust LM lag/error tests | Independent-unit random effects, larger period-effect designs, Hausman tests, clustered/serial inference |
 | ST04 | `GPUSeeminglyUnrelatedRegression` | One-step or iterated feasible SUR and fixed-GM spatial-error SUR, joint error covariance and full system coefficient covariance | small-sample inference |
 | ST05 | `GPUProbitRegression` | Binary probit, expected-information errors, average marginal effects and three spatial residual tests; optional weighted one-step latent spatial-lag linearization with HC0 errors | Constrained spatial maximum likelihood and strong-dependence bias correction |
-| ST06 | `GPULocalCollinearity`; `GPUGeneralizedGeographicallyWeightedRegression`; `GPUMultiscaleGeographicallyWeightedRegression` | Weighted collinearity diagnostics; exact GLM LOO bandwidth search; MGWR finite-grid/golden-section LOO or AICc selection and bandwidth-conditioned backfit inference | MGWR adaptive-neighbor selection and uncertainty from bandwidth reselection |
+| ST06 | `GPULocalCollinearity`; `GPUGeneralizedGeographicallyWeightedRegression`; `GPUMultiscaleGeographicallyWeightedRegression` | Weighted collinearity diagnostics, exact GLM LOO bandwidth search, MGWR finite-grid/golden-section LOO or AICc selection, last-sweep AICc-weight bandwidth intervals and bandwidth-conditioned coefficient inference | MGWR adaptive-neighbor selection and coefficient uncertainty from bandwidth reselection |
 | ST07 | `GPUMultivariateLocalGearyPermutationTest` | Joint-vector conditional randomization, replay, equal-tail or esda minimum-tail p-values and optional Bonferroni adjustment | Exact upstream classification-label parity and additional correction families |
-| ST08 | `GPURankMarkov` | Full-rank/geographic-rank transitions, common complete panels and absolute-rank mobility | Fractional ties and incomplete-panel interpolation; optional diagnostics retain 64 states |
+| ST08 | `GPURankMarkov` | Full-rank/geographic-rank transitions, average ties in full-rank mode, interior interpolation and absolute-rank mobility | GPU diagnostics above 64 transition states |
 | ST09 | `GPUFuzzyContiguity`, `GPUIslandAttachment` | Planar filled-polygon separation and nearest original-island attachment, with added-edge provenance | Geographic coordinates, topology repair and GEOS robust-predicate parity |
 | ST10 | `GPUSpatialCrossValidation`, `GPUSpatialCrossValidatedOLS`, `GPUNestedInterpolationValidation` | Block/group/environmental folds, buffers, bounded NNDM/kNNDM, training-only OLS and nested covariance/RBF selection with held-out metrics | [Explicit design, optimizer and capacity contracts](./spatial-validation-advanced.md) |
-| ST11 | `GPUSpatialInteraction` | Four constraint modes with grid or continuous bounded profile calibration, IPF, deviance and marginal residuals | multiple covariates, coefficient uncertainty |
+| ST11 | `GPUSpatialInteraction`; [`GPUSpatialInteractionGLM`](../gpu-dataframe-analysis.md#gpuspatialinteractionglm) | Four constraint modes with grid or continuous bounded profile calibration, IPF, deviance and marginal residuals. The GLM fits multiple covariates with Poisson or fixed-dispersion NB2 and reports Fisher standard errors. | Mixed-graph GLM operation and CPU twin. |
 
 ## IV covariance and robust spatial 2SLS
 
@@ -117,6 +117,11 @@ can therefore be `3` (unrestricted singular/nonfinite result) or `1` (no unrestr
 robust status is zero. Classical restricted codes 2/3 also cover nonfinite restricted/unrestricted
 computed residual sums, including after successful solves; neither code proves singularity alone.
 Classical outputs keep their existing status-dependent availability.
+
+For `robust: {type: 'white'}`, the `GPURestrictedRegimeRegression` constructor and
+`computeRestrictedRegimeRegressionOnCPU` each read `robust.smallSample` once, including inherited
+and non-enumerable properties. `false` or `undefined` selects HC0. The GPU constructor binds the
+four caller-owned views from its first read of `output.robust`.
 
 HAC kernels must be square on the original response row space, with sorted unique CSR neighbors,
 finite nonnegative weights, exact symmetry and unit diagonal, including masked rows. Build a
@@ -410,6 +415,113 @@ The GPU first stage retains the low words of the lagged residual moments. It pro
 variance moments before the lambda search, where their small difference can affect a covariance
 transformed through a large predictor origin.
 
+## `GPUSpatialSyntheticControl`
+
+Import `GPUSpatialSyntheticControl` from `@luma-contributors/analysis/gpu-spatial-analysis` and
+use `graph.add(new GPUSpatialSyntheticControl(props))` for caller-owned GPU views. Use
+`GPUSpatialSyntheticControlOperation` or `CPUSpatialSyntheticControlOperation` with the same
+named graph values in a logical GPUGraph. The pure CPU entry points are
+`computeSpatialSyntheticControlOnCPU` and `computeSpatialDifferenceInDifferencesOnCPU`.
+They return the estimand, assumptions and uncertainty method in `inference`. Contributor
+and operation instances expose the same metadata. After named graph readback,
+`readSpatialCausalResult(props, rows)` attaches that metadata to the packed results and status.
+
+Supply a complete unit-major `float32` panel at `outcomes[unit * periodCount + period]` and
+one `float32` parameter row. `preTreatmentPeriodCount` is the zero-based first post-treatment
+period and leaves at least one period in each window. Views have exact lengths. Output views
+use distinct buffers disjoint from the inputs. The view layout, counts, method, boundary,
+treated row and iteration budget are fixed at construction. View contents can change on replay.
+Both methods accept 2–128 periods on GPU. The CPU forms retain uint32 layout bounds and the
+caller’s iteration budget.
+
+### Synthetic control and in-space placebos
+
+Omit `method` or set it to `'synthetic-control'`. Supply `treatedUnitRow` in
+`[0, unitCount)`. GPU fitting accepts 3–24 units and `maximumIterations` from 0 to 256,
+default 128. Pack the relative duality-gap tolerance with
+`getGPUSpatialSyntheticControlParameterValues(tolerance)`, default `1e-6`, valid range
+`[1e-7, 1e-2]` in float32. Projected gradient minimizes equally weighted pre-treatment
+squared error over nonnegative donor weights that sum to one. It starts at uniform weights
+and tests the current simplex gap against the requested fraction of the starting gap.
+
+Each assignment excludes its own pseudo-treated unit and uses the common intervention
+boundary. The actual treated unit can appear in a placebo donor pool, so its post-treatment
+path can affect placebo errors under alternatives. `pValue` is the inclusive fraction of
+assignments with a post/pre RMSPE ratio at least as large as the observed assignment,
+including that assignment. The GPU compares exact cross-products of the stored float32
+errors. `placeboStatistics` stores the bounded score `postRMSPE / (postRMSPE + preRMSPE)`.
+Both errors zero give score zero. Zero pre-RMSPE with positive post-RMSPE ranks above finite
+ratios. Interpret the rank under exchangeable assignment and the sharp null. A causal
+counterfactual also requires stable donor relationships, adequate pre-treatment fit, no
+anticipation or donor interference, and no concurrent shocks specific to the treated unit.
+The placebo ranking is assignment-level uncertainty. Pointwise confidence intervals are outside this method. See
+[Abadie, Diamond and Hainmueller (2010)](https://doi.org/10.1198/jasa.2009.ap08746).
+
+| Output view | Packed layout and meaning |
+| --- | --- |
+| `weights` | One `float32` per unit. The treated row is zero. |
+| `counterfactual`, `effects` | One `float32` each per period. Effects are observed minus synthetic, including pre-treatment diagnostics. |
+| `fitErrors` | One `float32x2` per assignment, pre/post RMSPE in that order. |
+| `placeboStatistics`, `validity` | One `float32` score and one `uint32` validity word per assignment. |
+| `pValue` | One `float32`, NaN while any assignment is unresolved. |
+| `status` | One `uint32` each for `complete`, `converged`, `iterationCount`, `iterationLimitReached` and `unresolvedCount`. |
+
+The iteration words describe the observed fit. An iteration-limited fit can retain
+`validity = 1` and remains provisional. A nonfinite panel cell invalidates all assignments.
+On GPU, a nonzero donor contrast divided by the largest pre-treatment outcome magnitude
+must have magnitude at least 2⁻⁶³. Assignments below that bound are invalid. Every invalid
+or unconverged assignment contributes to `unresolvedCount` and clears `complete`.
+
+### Spillover difference-in-differences
+
+Set `method: 'difference-in-differences'`. GPU fitting accepts 4–256 units. Supply one
+`uint32` treatment word (0 or 1) and one `uint32` cluster ID per unit, with IDs in
+`[0, unitCount)`. Provide complete square CSR with ascending unique neighbors, finite
+nonnegative weights, no self edges and space for 1 to `unitCount * (unitCount - 1)` neighbors.
+For uploaded GPU weights, pass the `outputWeights` of `GPUSpatialWeightsValidation` to carry
+invalid-row evidence. Exposure uses `GPUSpatialLag` on treatment with the weights as supplied,
+with zero exposure on islands. Pack the minimum normalized within-treatment-group RMS exposure
+with `getGPUSpatialDifferenceInDifferencesParameterValues(relativeRankTolerance)`, default
+`1e-6`, valid range `[1e-7, 1e-2]` in float32.
+
+Regress each unit's mean post-minus-pre change on an intercept, own treatment and exposure.
+The intercept is the change at zero treatment and exposure. Within-group exposure variation
+identifies the spillover slope separately from the direct effect. Identification assumes
+parallel untreated and unexposed trends, no anticipation, and a common additive linear
+spillover response represented by the supplied weights. Interpreting the direct coefficient
+causally also requires a common effect across units and exposure levels. Cluster inference
+requires independent clusters and adequate support. See
+[Butts, Difference-in-Differences with Spatial Spillovers](https://www.kylebutts.com/files/Spillover.pdf).
+
+| Output view | Packed layout and meaning |
+| --- | --- |
+| `exposure` | One `float32` per unit. |
+| `coefficients`, `standardErrors` | Three `float32` rows each, in baseline/direct/spillover order. |
+| `validity`, `clusterCount` | One `uint32` each for usable coefficients and occupied clusters. |
+| `status` | One `uint32` each for `complete`, `invalidCount` and `inputIncomplete`. |
+
+CR1 uses the correction G/(G−1) × (N−1)/(N−3), with G occupied clusters and N units.
+Reference degrees of freedom are G−1. Fewer than two clusters or unrepresentable standard
+errors can leave valid coefficients with missing uncertainty and `complete = 0`. Every
+panel row is required for fitting. Supplied weight loss or failed weight validation sets
+`inputIncomplete` and suppresses exposure and model outputs.
+
+{/* lens:GPUSpatialSyntheticControl */}
+
+{/* parameters: GPUSpatialSyntheticControl generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUSpatialSyntheticControl` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpatialSyntheticControl`.
+
+- Packer: `getGPUSpatialDifferenceInDifferencesParameterValues(relativeRankTolerance?)`, writes the `float32` parameter view.
+  - Input port: `parameters`.
+  - `relativeRankTolerance` (`unknown`)
+- Packer: `getGPUSpatialSyntheticControlParameterValues(tolerance?)`, writes the `float32` parameter view.
+  - `tolerance` (`unknown`)
+
+{/* /parameters */}
+
 ## Probit and local collinearity
 
 `GPUProbitRegression` uses centered/scaled predictors, Fisher scoring and monotone likelihood
@@ -694,21 +806,47 @@ Classes are 0 nonsignificant, 1 significant similarity, 2 significant dissimilar
 Optional simulations expose every row/replicate draw for replay. Seed words and the shared
 Philox conditional-permutation purpose determine the stream.
 
-`GPURankMarkov` follows the pinned giddy 2.3.6 rank conventions with zero-based descending ranks.
-Equal values receive distinct ranks; default `tieOrder: 'giddy'` assigns the higher descending rank to the later original row, matching ascending ordinal ranks reversed by giddy. `tieOrder: 'row-id'` preserves earlier-row-first ties explicitly. Any missing value removes the row
-from **all** periods, avoiding changing rank populations over time. Full rank follows a location
-through rank states; geographic rank follows the occupant of a fixed rank through location states.
-`rankingMethod: 'auto'` chooses pairwise ranking through 64 rows and sorted ranking above
-that; explicit `'pairwise'` retains the 64-row reference bound. Sorted ranking accepts at most
-65,535 logical states/rows, 65,536 periods and 2,147,483,648 panel values, subject to dense
-`n * n` transition output, input/sort allocations and device bindings. Optional transition
-diagnostics retain their own 64-state bound: requesting `output.steadyStates`,
-`output.stateSparsity` or any `output.status` group constrains the job to 64 logical states,
-even with sorted ranking. `output.homogeneity` is unavailable at every size because Rank Markov
-has only one conditioning group. `output.status.converged` requires `output.steadyStates`.
-For more than 64 rows, use `rankingMethod: 'sorted'` only when the diagnostic/status outputs
-are omitted and every dense binding fits; optional `output.mobility`
-does not impose the diagnostic cap. Check the actual props and device before constructing:
+`GPURankMarkov` consumes a period-major `float32` panel. For `n` locations, the observation
+for location `row` in period `t` is at `t * n + row`. A zero `mask` word excludes the location.
+Full rank follows a location through rank states. Geographic rank follows the occupant of each
+fixed rank through location states. The default ordinal tie rule follows giddy 2.3.6.
+
+- `tieOrder: 'giddy'` (default) assigns better ranks to later original rows when values tie.
+  `'row-id'` assigns better ranks to earlier rows. With `'average'`, each tied location receives
+  the mean of the zero-based descending ranks occupied by its group. This option requires
+  `mode: 'full-rank'`, the default, because geographic rank needs one occupant per position.
+  `output.ranks` stores twice the mean as an exact `uint32` state ID. For example, a tie at ranks
+  0 and 1 produces state 1 for both locations, which decodes to rank 0.5. Check for the exclusion
+  sentinel `0xffffffff` before dividing an average-mode state by two.
+- `missingPanel: 'complete-case'` (default) excludes every row containing NaN or infinity.
+  `'interpolate'` fills interior gaps linearly between the nearest finite observations of the
+  same row on an equally spaced period axis. A row with a nonfinite first or last observation,
+  or a zero `mask` value, is excluded from every period. Each excluded row contributes
+  `periodCount - 1` to `output.ignored` when supplied. Values and mask contents can change
+  on each submission. The tie and missing-panel policies are fixed at construction.
+
+Interpolation forms the distance-weighted numerator before dividing by the period gap. The CPU
+uses float64 arithmetic, and the GPU uses float32 with power-of-two scaling for large endpoints.
+Both store interpolated values in float32, and rounding can affect the order near ties. Portable
+GPU rank ordering requires zero or normal float32 values, including after interpolation. A GPU
+may treat subnormal values (nonzero magnitudes below 2⁻¹²⁶) as zero. The CPU preserves them.
+
+For `n` input rows the transition state count `K` is `n` with ordinal ties and `2 * n - 1` with
+average ties. `output.counts` and `output.probabilities` use `K * K` cells in row-major order,
+with index `from * K + to`. `output.rowTotals` and `output.steadyStates` use `K` states. The
+state space includes the unused states when rows are excluded. Empty count and probability
+rows stay zero. Diagnostics include the empty rows. `output.mobility` averages absolute rank
+movement over the included locations for each adjacent period pair, in rank units for both tie
+policies. It returns NaN below two included rows.
+
+`rankingMethod: 'auto'` chooses pairwise ranking through 64 input rows and sorted ranking above
+that. Explicit `'pairwise'` retains the 64-row bound. Sorted ranking allows up to 65,535 states
+(65,535 rows for ordinal ties or 32,768 for average ties). Both routes allow at most 65,536 periods
+and 2,147,483,648 panel values, subject to actual device bindings. Optional `output.steadyStates`,
+`output.stateSparsity` and `output.status.converged` retain the 64-state diagnostic cap, which
+means up to 32 rows with average ties. `output.status.converged` requires `output.steadyStates`.
+`output.homogeneity` is unavailable because Rank Markov has one unconditional chain.
+`output.mobility` does not impose the diagnostic cap. Check the actual props and device before constructing:
 
 ```ts
 import type {Device} from '@luma.gl/core';
@@ -721,14 +859,16 @@ if (!plan.feasible) throw new Error('Rank Markov route or bindings exceed the re
 const contributor = new GPURankMarkov(props);
 ```
 
-The plan reports `route`, `feasible`, `constraints`, `bindings` and `deviceChecked`; omitting
-device limits leaves `deviceChecked` false. Dense counts and probabilities each require `n*n`
-elements, regardless of the ranking route or complete-row count. The separate CPU reference
-drops GPU pairwise/diagnostic and period caps but retains a 65,535-row dense-square bound;
-its output sizes and total transition opportunities must still fit uint32.
-The original `n × n` output capacity is retained when rows are excluded. Empty transition rows
-stay zero. Optional existing Markov diagnostics retain their ergodicity assumptions; optional
-mobility reports mean absolute rank movement per adjacent period, NaN below two complete rows.
+The plan reports `route`, `feasible`, `constraints`, `bindings` and `deviceChecked`. Omitting
+device limits leaves `deviceChecked` false. Check the dense transition outputs and, when
+interpolating, the panel scratch against the target device. The planner and contributor read
+each named construction field and output destination once before validating it.
+
+`GPURankMarkovOperation` and `CPURankMarkovOperation` expose the same policies through named
+graph vectors. Specify integer `rowCount` and `periodCount`. The CPU operation reads the original
+`output` map once and honors inherited and non-enumerable `tieOrder` and `missingPanel` fields.
+The CPU forms drop the GPU pairwise, diagnostic and period caps. They retain the 65,535-state
+dense-square bound, and panel sizes and total transition opportunities must fit uint32.
 
 ## Weights and spatial evaluation
 
@@ -891,6 +1031,10 @@ margins. Under both margins an additive `originTerm + destinationTerm` is also a
 Multiple coefficients can then produce the same fitted flows and deviance. Report the support,
 constraints and search interval, and do not interpret a selected grid endpoint as an identified
 gravity effect or as coefficient uncertainty.
+
+For multiple covariates and model-based coefficient uncertainty, use
+[`GPUSpatialInteractionGLM`](../gpu-dataframe-analysis.md#gpuspatialinteractionglm) with an
+explicit design for independent origin–destination cells.
 
 Optional `output.coefficientStatus` is one uint32 word, independent of prediction/fit success.
 Decode its typed words or logical byte read with `decodeGPUSpatialInteractionCoefficientStatus`
@@ -1075,11 +1219,10 @@ See [runtime parameters and inference semantics](./operators-statistics.md#gpumu
 ::lens{scenario=gpu-spatial-analysis.multivariate-local-geary-permutation-test rung=graph caption="Inspect the executed GPU command graph."}
 
 ### `GPURankMarkov`
-
-Sorted ranks above 64 rows support up to 65,535 logical states, subject to dense transition-output
-bindings. Use `GPURankMarkov.getExecutionPlan(props, device.limits)` before construction.
-The [rank-dynamics contract](#joint-randomization-and-rank-dynamics) lists the diagnostic/status
-outputs that retain the separate 64-state bound and the CPU dense-square limit.
+Select `tieOrder: 'average'` for full-rank midranks and `missingPanel: 'interpolate'` to fill
+interior gaps. The [rank-dynamics contract](#joint-randomization-and-rank-dynamics) describes
+the encoded ranks, dense output shapes and limits. Use `GPURankMarkov.getExecutionPlan(props,
+device.limits)` before construction.
 
 {/* lens:GPURankMarkov */}
 

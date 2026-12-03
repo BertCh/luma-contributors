@@ -21,6 +21,7 @@ import {
 } from './interpolation-view-validation';
 
 import {
+  createTransientView,
   GraphVectorView,
   type GPUCommandGraph,
   type GPUCommandNode,
@@ -42,6 +43,8 @@ import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-
 import {
   validateCapacity,
   validateFiniteNumber,
+  validateGPUStorageBindingByteLength,
+  validateMaximumCount,
   validateNonZeroFiniteNumber,
   validateCommandNodeBudget,
   validateSinglePackedView
@@ -56,12 +59,37 @@ import {
 import {
   createGraphChunkGroupKernelNode,
   GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET,
+  sliceGraphChunkGroupView,
   validateGraphChunkGroupKernelSupport
 } from '../../analysis-core/kernels/graph-chunk-groups';
 import {getEquilibratedSolveWGSL} from './equilibrated-solve-wgsl';
+import {
+  createInterpolationSampleIndex,
+  INTERPOLATION_GRID_COMMAND_NODE_ALLOWANCE,
+  INTERPOLATION_GRID_LATTICE_WGSL,
+  INTERPOLATION_GRID_RESCAN_WGSL,
+  INTERPOLATION_GRID_TIE_TOLERANCE
+} from './interpolation-sample-index';
+import {
+  getInsertNeighborWGSL,
+  getNearestNeighborSearchWGSL,
+  getNeighborSearchLatticeWGSL
+} from '../neighbor-search/neighbor-search-kernels';
 
 /** Bounds the private dense system (up to six polynomial columns) and cubic solve work per query. */
 export const GPU_LOCAL_RBF_MAXIMUM_NEIGHBOR_COUNT = 32;
+/** Auto switches from a scan to the grid above this many samples. */
+export const GPU_LOCAL_RBF_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT = 4096;
+/** Bounds sample/query pairs for a full scan or the grid's worst-case exact tie fallback. */
+export const GPU_LOCAL_RBF_MAXIMUM_BRUTE_FORCE_WORK = 2 ** 32;
+/** Limits reusable candidate scratch to 256 KiB (1024 queries x 64 candidates x 4 bytes). */
+const LOCAL_RBF_INDEX_TILE_QUERY_COUNT = 1024;
+/** Two coordinate differences at this magnitude still yield a finite squared distance. */
+const LOCAL_RBF_GRID_MAXIMUM_COORDINATE_MAGNITUDE = 2 ** 62;
+/** Below this, squared distances approach the float32 subnormal range and may lose their order. */
+const LOCAL_RBF_GRID_MINIMUM_CERTIFIED_DISTANCE = 2 ** -62;
+
+export type GPULocalRBFSampleIndex = 'auto' | 'brute-force' | 'grid';
 
 /** Distances are planar Euclidean in the native units of the positions. */
 const PLANAR_DISTANCE_SPATIAL_CONTEXT_SUPPORT = Object.freeze({
@@ -117,6 +145,8 @@ export type GPULocalRBFProps<
   neighborhoodOffsets?: GraphDataView<'uint32'>;
   /** Fixed candidate slots per query. Each row must contain distinct sample indices. */
   neighborhoodCapacity?: number;
+  /** Compile-time candidate source when neighborhoods are omitted. Both routes enforce the scan work cap. */
+  sampleIndex?: GPULocalRBFSampleIndex;
   neighborCount?: number;
   searchRadius?: number;
   output: {
@@ -140,6 +170,9 @@ const LOCAL_RBF_CHUNK_WORKGROUP_SIZE = 32;
 /**
  * One GPU augmented kernel/polynomial solve per query. Selection retains the nearest 1..32 rows,
  * ties use original row index. Optional fixed-width or CSR candidates compose resident GPU indexes.
+ * With no supplied candidates, auto uses a bounded scan on small workloads and a single resident
+ * grid of usable samples across larger query batches. Ambiguous grid boundaries use exact rescans.
+ * Construction bounds worst-case rescan work across all query chunks by the same cap as a scan.
  * Polynomial coordinates are centered/scaled locally. Extrapolation outside
  * the sample hull is allowed; the radius/neighbor count explicitly delimit the model. Smoothing
  * adds a nonnegative kernel diagonal. Duplicate zero-smoothing observations and collinear affine
@@ -147,6 +180,8 @@ const LOCAL_RBF_CHUNK_WORKGROUP_SIZE = 32;
  * Chunked queries borrow packed resident samples and candidate lists, use one node-owned
  * uniform for dispatch parameters, and preserve the packed result exactly. Candidate rows and
  * CSR offsets remain globally query-major. Chunked outputs have exactly one row per query.
+ * View contents are per-frame. Kernel, degree, epsilon, diagonal default, radius, sampleIndex,
+ * counts/capacities and the presence of optional views are compile-time.
  */
 export class GPULocalRBF<
   QueryRows extends
@@ -165,6 +200,7 @@ export class GPULocalRBF<
   readonly neighborCount: number;
   readonly degree: -1 | 0 | 1 | 2;
   readonly kernel: NonNullable<GPULocalRBFProps['kernel']>;
+  readonly sampleIndex: 'supplied' | 'brute-force' | 'grid';
   readonly estimatedCommandNodeCount: number;
   private readonly chunkPlan?: GraphChunkDispatchPlan;
 
@@ -185,6 +221,7 @@ export class GPULocalRBF<
         'output',
         'positions',
         'queries',
+        'sampleIndex',
         'sampleSmoothing',
         'searchRadius',
         'smoothing',
@@ -316,8 +353,49 @@ export class GPULocalRBF<
     }
     validateDisjointWritableViews(this.id, props.output);
     validateInterpolationOutputsDisjointFromInputs(this.id, Object.values(props.output), inputs);
+    const sampleIndex = props.sampleIndex ?? 'auto';
+    validateRequirement(
+      this.id,
+      ['auto', 'brute-force', 'grid'].includes(sampleIndex),
+      "sampleIndex must be 'auto', 'brute-force' or 'grid'"
+    );
+    validateRequirement(
+      this.id,
+      !(props.neighborhoods && sampleIndex === 'grid'),
+      "sampleIndex 'grid' needs neighborhoods to be omitted"
+    );
+    const scanWork = props.positions.length * props.queries.length;
+    this.sampleIndex = props.neighborhoods
+      ? 'supplied'
+      : scanWork > 0 &&
+          (sampleIndex === 'grid' ||
+            (sampleIndex === 'auto' &&
+              props.positions.length > GPU_LOCAL_RBF_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT))
+        ? 'grid'
+        : 'brute-force';
+    if (this.sampleIndex !== 'supplied')
+      validateMaximumCount(
+        this.id,
+        this.sampleIndex === 'grid'
+          ? 'sampleIndex grid fallback work (samples times queries)'
+          : 'sampleIndex brute-force work (samples times queries)',
+        scanWork,
+        GPU_LOCAL_RBF_MAXIMUM_BRUTE_FORCE_WORK
+      );
+    const queryLengths = this.chunkPlan?.chunks.map(chunk => chunk.length) ?? [
+      props.queries.length
+    ];
+    const indexedTileCount = queryLengths.reduce(
+      (total, length) => total + Math.ceil(length / LOCAL_RBF_INDEX_TILE_QUERY_COUNT),
+      0
+    );
+    const chunks = this.chunkPlan?.nonemptyChunkCount ?? 1;
     this.estimatedCommandNodeCount =
-      (this.chunkPlan ? this.chunkPlan.nonemptyChunkCount : 1) * (1 + lossViews.length);
+      this.sampleIndex === 'grid'
+        ? INTERPOLATION_GRID_COMMAND_NODE_ALLOWANCE +
+          indexedTileCount * 2 +
+          chunks * lossViews.length
+        : chunks * (1 + lossViews.length);
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
   }
 
@@ -325,6 +403,7 @@ export class GPULocalRBF<
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props, chunkPlan} = this;
+    const losses = getInterpolationNeighborhoodLossViews(id, props);
     validateGraphChunkBindingRanges(graph, id, {
       positions: props.positions,
       values: props.values,
@@ -333,9 +412,10 @@ export class GPULocalRBF<
       statuses: props.output.status,
       neighborhoods: props.neighborhoods,
       neighborhoodOffsets: props.neighborhoodOffsets,
-      sampleSmoothing: props.sampleSmoothing
+      sampleSmoothing: props.sampleSmoothing,
+      ...Object.fromEntries(losses.map((view, index) => [`neighborhoodLoss${index}`, view]))
     });
-    const losses = getInterpolationNeighborhoodLossViews(id, props);
+    if (this.sampleIndex === 'grid') return this.getIndexedCommandNodes(graph, losses);
     if (!chunkPlan) {
       const packed = props as PackedLocalRBFProps;
       return [
@@ -400,12 +480,184 @@ export class GPULocalRBF<
     return nodes;
   }
 
+  private getIndexedCommandNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>,
+    losses: readonly GraphDataView<'uint32'>[]
+  ): GPUCommandNode<Parameters>[] {
+    const {id, props, neighborCount, chunkPlan} = this;
+    const operation = 'GPULocalRBF';
+    const sampleCount = props.positions.length;
+    const candidateCount = neighborCount + Math.max(neighborCount, 8);
+    const packed = props as PackedLocalRBFProps;
+    const queryChunks = chunkPlan
+      ? chunkPlan.chunks.map(chunk => ({
+          rowCount: chunk.length,
+          id: `${id}-chunk-${chunk.chunkIndex}`,
+          queries: chunk.views['queries'] as GraphDataView<'float32x2'>,
+          output: {
+            values: chunk.views['results'] as GraphDataView<'float32x4'>,
+            status: chunk.views['statuses'] as GraphDataView<'uint32'>
+          }
+        }))
+      : [{rowCount: packed.queries.length, id, queries: packed.queries, output: packed.output}];
+    const tileLength = Math.min(
+      LOCAL_RBF_INDEX_TILE_QUERY_COUNT,
+      Math.max(...queryChunks.map(chunk => chunk.rowCount))
+    );
+    const columns = Math.ceil(Math.sqrt(sampleCount / 2));
+    validateGraphChunkGroupKernelSupport(
+      graph,
+      id,
+      LOCAL_RBF_CHUNK_BASE_STORAGE_BINDING_COUNT + 1 + Number(Boolean(props.sampleSmoothing)),
+      LOCAL_RBF_CHUNK_WORKGROUP_SIZE
+    );
+    for (const [name, bytes] of Object.entries({
+      gridPositions: sampleCount * 8,
+      sortedTargets: sampleCount * 12,
+      cellOffsets: (columns * columns + 1) * 4,
+      candidateRows: tileLength * candidateCount * 4,
+      gridParameters: 12 * 4
+    }))
+      validateGPUStorageBindingByteLength(graph.device, id, name, bytes, 'reduce the sample count');
+    const candidates = createTransientView(
+      graph,
+      `${id}-index-rows`,
+      'uint32',
+      tileLength * candidateCount
+    );
+    const sampleBindings = this.getSampleBindings();
+    const grid = createInterpolationSampleIndex(graph, {
+      id: `${id}-index`,
+      operation,
+      positions: props.positions,
+      sampleBindings,
+      sampleDeclarations: this.getSampleFilterWGSL()
+    });
+    const latticeWGSL = getNeighborSearchLatticeWGSL('knn', grid.gridSize);
+    const nodes = [...grid.nodes];
+    for (const chunk of queryChunks) {
+      for (let rowStart = 0; rowStart < chunk.rowCount; rowStart += tileLength) {
+        const rowCount = Math.min(tileLength, chunk.rowCount - rowStart);
+        const tileId = `${chunk.id}-tile-${rowStart}`;
+        const queries = sliceGraphChunkGroupView(graph, chunk.queries, rowStart, rowCount);
+        const output = {
+          values: sliceGraphChunkGroupView(graph, chunk.output.values, rowStart, rowCount),
+          status: sliceGraphChunkGroupView(graph, chunk.output.status, rowStart, rowCount)
+        };
+        nodes.push(
+          createGraphChunkGroupKernelNode(graph, {
+            id: `${tileId}-candidates`,
+            pipelineId: `${id}-index-candidates`,
+            operation,
+            variant: 'sample-index-candidates',
+            invocationCount: rowCount,
+            workgroupSize: LOCAL_RBF_CHUNK_WORKGROUP_SIZE,
+            bindings: [
+              {name: 'queries', view: queries, type: 'f32', access: 'read'},
+              {name: 'parameters', view: grid.parameters, type: 'f32', access: 'read'},
+              {name: 'cellOffsets', view: grid.cellOffsets, type: 'u32', access: 'read'},
+              {name: 'sortedTargets', view: grid.sortedTargets, type: 'u32', access: 'read'},
+              {name: 'candidates', view: candidates, type: 'u32', access: 'read_write'}
+            ],
+            declarations: `${getPackedPredictionAccessors({queries: 2})}\n${latticeWGSL}\n${IS_FINITE_VALUE_WGSL}\n${INTERPOLATION_GRID_LATTICE_WGSL}\n${INTERPOLATION_GRID_RESCAN_WGSL}\n${getInsertNeighborWGSL(candidateCount)}`,
+            body: `for (var slot = 0u; slot < K; slot++) { candidates[candidatesOffset + index * K + slot] = 0xffffffffu; }
+let query = read_queries(index);
+let x = query.x;
+let y = query.y;
+if (!isFiniteValue(x) || !isFiniteValue(y)) { return; }
+let lattice = readKrigingGridLattice();
+let maximumMagnitude = max(max(abs(x), abs(y)),
+  max(max(abs(lattice.minimumX), abs(lattice.maximumX)),
+    max(abs(lattice.minimumY), abs(lattice.maximumY))));
+if (!lattice.valid || !(lattice.cellWidth > 0.0) || !(lattice.cellHeight > 0.0) ||
+    maximumMagnitude > ${getWGSLFloatLiteral(LOCAL_RBF_GRID_MAXIMUM_COORDINATE_MAGNITUDE)}) {
+  candidates[candidatesOffset + index * K] = GRID_RESCAN;
+  return;
+}
+if (cellOffsets[cellOffsetsOffset + CELL_COUNT] == 0u) { return; }
+var found = 0u;
+var bestDistances: array<f32, ${candidateCount}>;
+var bestIds: array<u32, ${candidateCount}>;
+${getNearestNeighborSearchWGSL('true')}
+for (var slot = 0u; slot < found; slot++) { candidates[candidatesOffset + index * K + slot] = bestIds[slot]; }`
+          })
+        );
+        const prediction = this.getKernelProps<Parameters>({
+          ...packed,
+          queries,
+          output,
+          neighborhoods: candidates,
+          neighborhoodCapacity: candidateCount
+        });
+        nodes.push(
+          createGraphChunkGroupKernelNode(graph, {
+            ...prediction,
+            id: tileId,
+            pipelineId: id
+          })
+        );
+      }
+      if (chunk.rowCount > 0)
+        nodes.push(
+          ...createInterpolationNeighborhoodLossNodes(
+            graph,
+            chunk.id,
+            losses,
+            chunk.output,
+            chunk.rowCount
+          )
+        );
+    }
+    return nodes;
+  }
+
+  private getSampleBindings() {
+    const {props} = this;
+    return [
+      {name: 'values', view: props.values, type: 'f32' as const, access: 'read' as const},
+      ...(props.sampleSmoothing
+        ? [
+            {
+              name: 'sampleSmoothing',
+              view: props.sampleSmoothing,
+              type: 'f32' as const,
+              access: 'read' as const
+            }
+          ]
+        : [])
+    ];
+  }
+
+  private getSampleFilterWGSL(): string {
+    return `fn isUsableSample(sampleRow: u32) -> bool {
+  let position = read_positions(sampleRow);
+  ${this.props.sampleSmoothing ? 'let diagonal = sampleSmoothing[sampleSmoothingOffset + sampleRow]; if (!isFiniteValue(diagonal) || diagonal < 0.0) { return false; }' : ''}
+  return isFiniteValue(values[valuesOffset + sampleRow]) && isFiniteValue(position.x) && isFiniteValue(position.y);
+}`;
+  }
+
   private getKernelProps<Parameters>(
     props: PackedLocalRBFProps,
     queryRow: string = 'index',
     neighborLength = `${props.neighborhoods?.length ?? 0}u`
   ): WGSLKernelProps<Parameters> {
     const {id, neighborCount, degree, kernel} = this;
+    const indexed = this.sampleIndex === 'grid';
+    const searchRadius = getWGSLFloatLiteral(
+      Number.isFinite(props.searchRadius) ? props.searchRadius! : 3.402823e38
+    );
+    const candidateCount = props.neighborhoodCapacity ?? neighborCount;
+    const retainSample = `
+  if (sampleRow >= ${props.positions.length}u || !isUsableSample(sampleRow)) { continue; }
+  let separation = distance(read_positions(sampleRow), query);
+  ${indexed ? 'if (!isFiniteValue(separation)) { farthestCandidate = 3.4028234663852886e38; candidateDistanceUncertain = true; } else { farthestCandidate = max(farthestCandidate, separation); }' : ''}
+  if (!(separation <= ${searchRadius})) { continue; }
+  var insertion = retained;
+  for (var neighbor = 0u; neighbor < retained; neighbor++) { if (separation < distances[neighbor] || (separation == distances[neighbor] && sampleRow < neighbors[neighbor])) { insertion = neighbor; break; } }
+  if (insertion >= ${neighborCount}u) { continue; }
+  var shift = min(retained, ${neighborCount - 1}u);
+  loop { if (shift <= insertion) { break; } neighbors[shift] = neighbors[shift - 1u]; distances[shift] = distances[shift - 1u]; shift--; }
+  neighbors[insertion] = sampleRow; distances[insertion] = separation; retained = min(retained + 1u, ${neighborCount}u);`;
 
     const polynomialCount = degree < 0 ? 0 : degree === 0 ? 1 : degree === 1 ? 3 : 6;
     const radial =
@@ -446,7 +698,7 @@ export class GPULocalRBF<
       workgroupSize: 32,
       bindings: [
         {name: 'positions', view: props.positions, type: 'f32', access: 'read'},
-        {name: 'values', view: props.values, type: 'f32', access: 'read'},
+        ...this.getSampleBindings(),
         {name: 'queries', view: props.queries, type: 'f32', access: 'read'},
         {name: 'results', view: props.output.values, type: 'f32', access: 'read_write'},
         {name: 'statuses', view: props.output.status, type: 'u32', access: 'read_write'},
@@ -469,19 +721,11 @@ export class GPULocalRBF<
                 access: 'read' as const
               }
             ]
-          : []),
-        ...(props.sampleSmoothing
-          ? [
-              {
-                name: 'sampleSmoothing',
-                view: props.sampleSmoothing,
-                type: 'f32' as const,
-                access: 'read' as const
-              }
-            ]
           : [])
       ],
       declarations: `${getPackedPredictionAccessors({positions: 2, queries: 2}, ['results'])}\n${GET_NAN_WGSL}\n${IS_FINITE_VALUE_WGSL}\n${SCALED_QUOTIENT_WGSL}\n${getEquilibratedSolveWGSL(neighborCount + polynomialCount)}
+${this.getSampleFilterWGSL()}
+${indexed ? INTERPOLATION_GRID_RESCAN_WGSL : ''}
 var<private> radialScale: f32 = 1.0;
 fn radial(first: vec2<f32>, second: vec2<f32>) -> f32 {
   let separation = distance(first, second) * ${getWGSLFloatLiteral(props.epsilon ?? 1)} * radialScale;
@@ -509,20 +753,33 @@ var neighbors: array<u32, ${neighborCount}>;
 var distances: array<f32, ${neighborCount}>;
 var retained = 0u;
 ${props.neighborhoodOffsets ? `let candidateBegin = neighborhoodOffsets[neighborhoodOffsetsOffset + ${queryRow}]; let candidateEnd = neighborhoodOffsets[neighborhoodOffsetsOffset + ${queryRow} + 1u]; if (candidateBegin > candidateEnd || candidateEnd > ${neighborLength}) { return; }` : ''}
-for (var candidate = ${props.neighborhoodOffsets ? 'candidateBegin' : '0u'}; candidate < ${props.neighborhoodOffsets ? 'candidateEnd' : props.neighborhoods ? `${props.neighborhoodCapacity ?? neighborCount}u` : `${props.positions.length}u`}; candidate++) {
-  let sample = ${props.neighborhoods ? `neighborhoods[neighborhoodsOffset + ${props.neighborhoodOffsets ? '' : `${queryRow} * ${props.neighborhoodCapacity ?? neighborCount}u + `}candidate]` : 'candidate'};
-  if (sample >= ${props.positions.length}u) { continue; }
-  ${props.sampleSmoothing ? 'if (!isFiniteValue(sampleSmoothing[sampleSmoothingOffset + sample]) || sampleSmoothing[sampleSmoothingOffset + sample] < 0.0) { continue; }' : ''}
-  let position = read_positions(sample);
-  if (!isFiniteValue(values[valuesOffset + sample]) || !isFiniteValue(position.x) || !isFiniteValue(position.y)) { continue; }
-  let separation = distance(position, query);
-  if (!(separation <= ${getWGSLFloatLiteral(Number.isFinite(props.searchRadius) ? props.searchRadius! : 3.402823e38)})) { continue; }
-  var insertion = retained;
-  for (var neighbor = 0u; neighbor < retained; neighbor++) { if (separation < distances[neighbor] || (separation == distances[neighbor] && sample < neighbors[neighbor])) { insertion = neighbor; break; } }
-  if (insertion >= ${neighborCount}u) { continue; }
-  var shift = min(retained, ${neighborCount - 1}u);
-  loop { if (shift <= insertion) { break; } neighbors[shift] = neighbors[shift - 1u]; distances[shift] = distances[shift - 1u]; shift--; }
-  neighbors[insertion] = sample; distances[insertion] = separation; retained = min(retained + 1u, ${neighborCount}u);
+${
+  indexed
+    ? `var listed = 0u;
+var farthestCandidate = -1.0;
+var candidateDistanceUncertain = false;
+let candidateBase = neighborhoodsOffset + index * ${candidateCount}u;
+let uncertified = neighborhoods[candidateBase] == GRID_RESCAN;
+if (!uncertified) {
+  for (var candidate = 0u; candidate < ${candidateCount}u; candidate++) {
+    let sampleRow = neighborhoods[candidateBase + candidate];
+    if (sampleRow < ${props.positions.length}u) { listed++; }
+    ${retainSample}
+  }
+}
+let boundary = select(${searchRadius}, distances[${neighborCount - 1}u], retained == ${neighborCount}u);
+// Squared-distance ranking may split ties in distance(); certify a gap before trusting truncation.
+let requiredGap = max(${getWGSLFloatLiteral(LOCAL_RBF_GRID_MINIMUM_CERTIFIED_DISTANCE)}, boundary * ${getWGSLFloatLiteral(1 + INTERPOLATION_GRID_TIE_TOLERANCE)});
+if (uncertified || (listed == ${candidateCount}u && (candidateDistanceUncertain || !(farthestCandidate > requiredGap)))) {
+  retained = 0u;
+  for (var sampleRow = 0u; sampleRow < ${props.positions.length}u; sampleRow++) {
+    ${retainSample}
+  }
+}`
+    : `for (var candidate = ${props.neighborhoodOffsets ? 'candidateBegin' : '0u'}; candidate < ${props.neighborhoodOffsets ? 'candidateEnd' : props.neighborhoods ? `${candidateCount}u` : `${props.positions.length}u`}; candidate++) {
+  let sampleRow = ${props.neighborhoods ? `neighborhoods[neighborhoodsOffset + ${props.neighborhoodOffsets ? '' : `${queryRow} * ${candidateCount}u + `}candidate]` : 'candidate'};
+  ${retainSample}
+}`
 }
 if (retained == 0u || retained < ${polynomialCount}u) { return; }
 let coordinateScale = max(distances[retained - 1u], 1e-20);

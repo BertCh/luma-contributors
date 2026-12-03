@@ -214,7 +214,7 @@ const CANONICAL_GUIDE_CASES = [
     'GPUKernelFlowSmoothing',
     'gpu-network/origin-destination-flow-models.md',
     '## `GPUKernelFlowSmoothing`',
-    'S_ij = sum_a sum_b K_ia K_jb M_ab'
+    'S = W M Wᵀ'
   ],
   [
     'raster-analysis',
@@ -314,7 +314,7 @@ it.each([
   [
     'raster-analysis',
     'GPURasterStreamingAccumulator',
-    'Accumulates per-cell, per-slot counts, fixed-point sums and moments in chunks of at most 256 slices per dispatch. Stream encoding headroom defaults to 2^24 slices; valid-observation counts saturate at 2^32 - 1 per cell and slot, with optional sticky loss evidence in state.status until reset.'
+    'Accumulates per-cell, per-slot counts, fixed-point sums and moments in chunks of at most 256 slices per dispatch. Slots can come from caller-defined acquisition-date intervals. Stream encoding headroom defaults to 2^24 slices; valid-observation counts saturate at 2^32 - 1 per cell and slot, with optional sticky loss evidence in state.status until reset.'
   ]
 ] as const)('W5-02 publishes the current %s %s summary', (entryPoint, exportName, expected) => {
   expect(

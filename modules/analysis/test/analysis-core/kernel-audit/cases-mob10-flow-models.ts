@@ -8,6 +8,10 @@ import {
   GPUKernelFlowSmoothing,
   GPURadiationFlowModel
 } from '../../../src/gpu-network/flow-aggregation/index';
+import {
+  GPU_SCALABLE_RADIATION_FLOW_MODEL_MAXIMUM_ZONES,
+  GPUScalableRadiationFlowModel
+} from '../../../src/gpu-spatial-analysis/radiation-flow-model/index';
 import type {KernelAuditCase} from './kernel-audit-context';
 
 const RADIATION_ZONES = GPU_RADIATION_FLOW_MODEL_MAXIMUM_ZONES;
@@ -32,6 +36,26 @@ export const MOB10_FLOW_MODELS_AUDIT_CASES: readonly KernelAuditCase[] = [
         )
     })
   ),
+  {
+    exportName: 'GPUScalableRadiationFlowModel',
+    name: 'maximum zones with finite-size great-circle order and per-origin status',
+    build: ({graph, view}) => {
+      const zoneCount = GPU_SCALABLE_RADIATION_FLOW_MODEL_MAXIMUM_ZONES;
+      graph.add(
+        new GPUScalableRadiationFlowModel({
+          spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'},
+          positions: view('float32x2', zoneCount),
+          populations: view('float32', zoneCount),
+          outflows: view('float32', zoneCount),
+          normalization: 'finite-size',
+          output: {
+            flows: view('float32', zoneCount ** 2),
+            status: {invalidInput: view('uint32', zoneCount)}
+          }
+        })
+      );
+    }
+  },
   {
     exportName: 'GPUKernelFlowSmoothing',
     name: 'maximum zones, dense matrix, with radii',

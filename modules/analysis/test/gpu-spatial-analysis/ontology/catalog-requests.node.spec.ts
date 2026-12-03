@@ -69,14 +69,18 @@ it('records construction admission and attainable SKATER cuts without inventing 
   );
 });
 
-it('records the derived tile count and command budget while leaving unaudited metadata unknown', () => {
+it('records tiled reprojection limits and window loss while leaving unaudited metadata unknown', () => {
   const operator = getGPUAnalysisOperator('GPURasterTileReprojection')!;
   expect(operator.limits?.find(limit => limit.name === 'sources.length')?.maximum).toBe(16382);
+  expect(
+    operator.limits?.find(limit => limit.name === 'sources.length with automatic source window')
+      ?.maximum
+  ).toBe(16371);
   expect(operator.limits?.find(limit => limit.name === 'estimatedCommandNodeCount')?.maximum).toBe(
     32768
   );
   expect(operator.limitation).toContain('3 + 2 * sources.length');
-  expect(operator.status).toBe('unknown');
+  expect(operator.status).toEqual(['candidateOverflow']);
   expect(operator.readback).toBe('unknown');
   expect(operator.tier).toBe('unknown');
 });

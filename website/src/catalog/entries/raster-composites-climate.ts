@@ -272,7 +272,7 @@ export const entries: CatalogEntry[] = [
     title: 'Climate anomaly',
     summary: 'Expresses new slices as departures from a streamed per-month climatology.',
     explanation:
-      'Reads the means and sample standard deviations a `GPURasterStreamingAccumulator` holds per cell and calendar slot, and returns `value - mean` or, with `standardized`, a z-score. The state is unchanged, so one climatology serves any number of chunks.',
+      'Reads the streamed climatology per cell and calendar slot and returns a residual or z-score. With `dateAxis` and `dateSlots`, uncovered dates and invalid slot IDs yield NaN. The interval table accepts up to 1,048,576 intervals.',
     dataTypes: {input: ['raster', 'time-series'], output: ['raster']},
     useCases: ['detect-change', 'measure'],
     domains: ['hydrology', 'remote-sensing', 'ecology'],
@@ -297,7 +297,7 @@ export const entries: CatalogEntry[] = [
       ),
       makeParam('chunkSliceCount', 'number', 'Slices of the chunk to express as anomalies.'),
       makeParam('values', FLOAT, 'The chunk, cell-major; with `output.anomaly`.'),
-      makeParam('slotIndices', UINT, 'Slot of each chunk slice.'),
+      makeParam('slotIndices', UINT, 'Slot of each chunk slice for anomalies without dateAxis.'),
       makeParam('standardized', 'boolean', 'Divide by the slot standard deviation.', {
         default: 'false'
       })
@@ -555,7 +555,7 @@ export const entries: CatalogEntry[] = [
     title: 'Snapshot covariance',
     summary: "The Gram matrix of a field's snapshots, the GPU half of EOF analysis.",
     explanation:
-      "Removes each cell's temporal mean and sums the products of every pair of slices over cells, as exact fixed-point words, so the result does not depend on thread order. Read the words back, decode them, and hand the matrix to `getGPURasterSnapshotEOFDecomposition`.",
+      'Centers complete cell series and accumulates the Gram matrix in fixed-point words. With `dateAxis` it uses normalized elapsed-time weights for centering and covariance. The encoded `maximumValueMagnitude` is capped at 2^62.',
     dataTypes: {input: ['raster', 'time-series'], output: ['table']},
     useCases: ['summarize', 'find-patterns'],
     domains: ['hydrology', 'remote-sensing', 'ecology'],
@@ -613,7 +613,7 @@ export const entries: CatalogEntry[] = [
     title: 'EOF projection',
     summary: 'Projects a field onto temporal modes to give one spatial EOF map per mode.',
     explanation:
-      'The last step of the method of snapshots: after the CPU eigen step on the covariance, upload `temporalModes` and `singularValues` and write one spatial pattern per mode. `componentSpace` chooses plain or area-weighted orthonormality.',
+      'Upload the decomposed `temporalModes` and `singularValues` to write one spatial pattern per mode. For dated covariance, pass the same `dateAxis` and use `normalized-quadrature` in the CPU decomposition. An uploaded `maximumValueMagnitude` above 2^62 excludes every cell.',
     dataTypes: {input: ['raster', 'time-series'], output: ['raster']},
     useCases: ['find-patterns', 'summarize'],
     domains: ['hydrology', 'remote-sensing', 'ecology'],

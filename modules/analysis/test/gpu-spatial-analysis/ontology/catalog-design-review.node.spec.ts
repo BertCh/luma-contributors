@@ -5,6 +5,9 @@ import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
 import {entries as splatEntries} from '../../../../../website/src/catalog/entries/splat-analysis';
 import {entries as regressionEntries} from '../../../../../website/src/catalog/entries/regression-weights';
+import {entries as terrainEntries} from '../../../../../website/src/catalog/entries/terrain-hydrology-flow';
+import {entries as dataframeEntries} from '../../../../../website/src/catalog/entries/dataframe-pointcloud-records';
+import {entries as rasterEmbeddingEntries} from '../../../../../website/src/catalog/entries/raster-embeddings-flow';
 import {
   GPU_SPATIAL_ANALYSIS_OPERATORS,
   getGPUAnalysisCapabilityCatalog,
@@ -136,6 +139,42 @@ it('registers all nine neural helper kernels and binds one website entry to the 
   });
 });
 
+it('documents Galileo checkpoint inputs, patch embeddings and the pooling limit', () => {
+  const entry = rasterEmbeddingEntries.find(({id}) => id === 'raster-galileo-encoder');
+  expect(entry).toMatchObject({
+    symbol: 'GPURasterGalileoEncoder',
+    importPath: '@luma-contributors/analysis/raster-analysis',
+    reference: 'api/gpu-raster/raster-embeddings'
+  });
+  expect(entry?.params.map(({name}) => name)).toEqual(
+    expect.arrayContaining(['model', 'patchSize', 'timeCount', 'weights'])
+  );
+  expect(entry?.outputs.map(({name}) => name)).toEqual(['patches', 'pixels', 'status']);
+  expect(entry?.preview.caption).toContain('illustrative weights');
+  expect(entry?.interpretation?.cautions).toContainEqual({
+    text: 'A patch is invalid if a float32 channel sum overflows before averaging.'
+  });
+});
+it('binds global sensitivity to the dataframe entry and documents precision limits', () => {
+  const identity = {
+    exportName: 'GPUSensitivityIndices',
+    package: '@luma-contributors/analysis/dataframe-analysis'
+  } as const;
+  expect(getGPUAnalysisOperator(identity)).toMatchObject({
+    primaryCapability: 'dataframe-sensitivity-indices',
+    tier: 'scale',
+    limitation: expect.stringContaining('Extreme response magnitudes'),
+    evidence: {documentation: 'docs/api/gpu-dataframe-analysis.md'}
+  });
+  expect(dataframeEntries.filter(({symbol}) => symbol === identity.exportName)).toEqual([
+    expect.objectContaining({
+      id: 'sensitivity-indices',
+      importPath: identity.package,
+      reference: 'api/gpu-dataframe-analysis'
+    })
+  ]);
+});
+
 it('links ring assembly evidence to polygon shell group provenance', () => {
   const {evidence, limitation} = getGPUAnalysisOperator('GPUSegmentRingAssembly')!;
   expect(evidence.contract).toBe('GPUSegmentRingAssemblyOutput');
@@ -180,12 +219,13 @@ it('publishes the separate fusion and mesh status fields', () => {
   );
 });
 
-it('finds all five splat producers by their projection precision status', () => {
+it('finds all six splat producers by their projection precision status', () => {
   const packageName = '@luma-contributors/analysis/splat-analysis';
   const matches = queryGPUAnalysisOperators({package: packageName, status: 'precisionCullCount'});
   expect(matches.map(({exportName}) => exportName).sort()).toEqual([
     'GPUSplatCoverage',
     'GPUSplatDepth',
+    'GPUSplatFeatureLifting',
     'GPUSplatFrame',
     'GPUSplatTSDFFusion',
     'GPUSplatToMesh'
@@ -274,16 +314,19 @@ it('counts tier evidence across the two registration paths and keeps audited tie
   expect(
     GPU_SPATIAL_ANALYSIS_OPERATORS.filter(operator => operator.tier === 'unknown')
   ).toHaveLength(243);
-  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(131);
-  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(36);
-  expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(494);
+  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(232);
+  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(71);
+  expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(498);
   expect(getGPUAnalysisOperator('GPUTrajectoryHampel')?.tier).toBe('unknown');
   expect(getGPUAnalysisOperator('GPUHDBSCAN')?.tier).toBe('scale');
+  expect(getGPUAnalysisOperator('GPUPredictionReconciliation')?.tier).toBe('scale');
+  expect(getGPUAnalysisOperator('GPUPolygonOverlayWithMembership')?.tier).toBe('scale');
+  expect(getGPUAnalysisOperator('GPUAntimeridianLineCut')?.tier).toBe('scale');
 });
 
 it('publishes unspecified per-operator size without changing published coordinate models', () => {
   const operators = getGPUAnalysisOperatorCatalog();
-  expect(operators.filter(operator => operator.cardinality === 'unspecified')).toHaveLength(461);
+  expect(operators.filter(operator => operator.cardinality === 'unspecified')).toHaveLength(460);
   expect(getGPUAnalysisOperator('GPUForestInference')).toMatchObject({
     cardinality: 'unspecified',
     coordinateModels: ['none', 'grid']
@@ -407,4 +450,22 @@ it('describes format binding, captured options and status validation on qualifie
     getGPUAnalysisOperatorForms({package: network, exportName: 'computeNetworkLouvainOnCPU'})
       ?.contract?.limits
   ).toContain('Supply exactly one of weights or topology.');
+});
+
+it('binds the vegetation model to one terrain page and documents its closed boundaries', () => {
+  const exportName = 'GPUVegetationStandModel';
+  const packageName = '@luma-contributors/analysis/gpu-terrain';
+  expect(getGPUAnalysisOperator({exportName, package: packageName})).toMatchObject({
+    primaryCapability: 'vegetation-stand-model',
+    limitation: expect.stringContaining('closed tile boundaries'),
+    evidence: {documentation: 'docs/api/gpu-terrain/terrain-processing.md'}
+  });
+  expect(terrainEntries.filter(({symbol}) => symbol === exportName)).toEqual([
+    expect.objectContaining({
+      id: 'vegetation-stand-model',
+      importPath: packageName,
+      reference: 'api/gpu-terrain/terrain-processing',
+      explanation: expect.stringContaining('closed tile boundaries')
+    })
+  ]);
 });

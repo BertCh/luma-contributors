@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPU_RANK_MARKOV_ROUTES, GPU_RANK_MARKOV_PAIRWISE_MAXIMUM_ROWS} from './rank-markov-routes';
+import {
+  getRankMarkovStateCount,
+  GPU_RANK_MARKOV_ROUTES,
+  GPU_RANK_MARKOV_PAIRWISE_MAXIMUM_ROWS,
+  validateRankMarkovOptions
+} from './rank-markov-routes';
 export {GPU_RANK_MARKOV_ROUTES, GPU_RANK_MARKOV_PAIRWISE_MAXIMUM_ROWS} from './rank-markov-routes';
 
 import type {
@@ -49,11 +54,19 @@ import {
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {createSortedRankNodes, createRankMobilityNodes} from './rank-markov-sorted';
 import {getLoadBalancedTileCount} from '../../analysis-core/kernels/load-balanced-for-each';
+import {
+  createRankMarkovInterpolationNodes,
+  RANK_MARKOV_INTERPOLATION_COMMAND_NODE_ALLOWANCE
+} from '../../dataframe-analysis/rank-markov/rank-markov-interpolation';
 
 /** Period sort keys and the balanced-panel API retain the existing 65,536-period envelope. */
 export const GPU_RANK_MARKOV_MAXIMUM_PERIOD_COUNT = 65536;
 /** Published stable sorting indexes at most 2^31 panel entries; bindings impose a tighter cap. */
 export const GPU_RANK_MARKOV_MAXIMUM_PANEL_VALUES = 0x80000000;
+/** The transition matrix holds 2 * rowCount - 1 states when tieOrder is average. */
+const RANK_MARKOV_AVERAGE_MAXIMUM_ROWS = Math.floor(
+  (GPU_TRANSITION_MATRIX_MAXIMUM_CLASS_COUNT + 1) / 2
+);
 /** Two radix sorts, complete cases, scatter, transitions and mobility (including sort scans). */
 const RANK_MARKOV_COMMAND_NODE_ALLOWANCE = 512;
 /** Published stable radix sort uses 256-row workgroups and at most 16 histogram buckets. */
@@ -62,36 +75,80 @@ const RANK_MARKOV_SORT_BUCKET_COUNT = 16;
 
 export type GPURankMarkovProps = {
   id?: string;
-  /** Period-major balanced panel. Any nonfinite observation excludes its row from ALL periods. */
+  /** Period-major balanced panel. Nonfinite observations are missing. GPUs may flush subnormals to zero. */
   values: GraphDataView<'float32'>;
   periodCount: number;
   mask?: GraphDataView<'uint32'>;
   mode?: 'full-rank' | 'geographic-rank';
   /** auto uses pairwise through 64 rows, stable GPU sorting above it. Compile-time. */
   rankingMethod?: 'auto' | 'pairwise' | 'sorted';
-  /** giddy reverses ascending ordinal ranks: later row IDs win descending ties. */
-  tieOrder?: 'giddy' | 'row-id';
+  /** giddy reverses ascending ordinal ranks; average uses midranks and requires full-rank mode. */
+  tieOrder?: 'giddy' | 'row-id' | 'average';
+  /** Complete-case exclusion by default. Interpolate fills interior gaps on an equally spaced axis. */
+  missingPanel?: 'complete-case' | 'interpolate';
   output: GPUTransitionMatrixOutput & {
-    /** Zero-based descending ranks; ties follow tieOrder (giddy by default). Excluded rows: 0xffffffff. */
+    /** Zero-based descending ranks, doubled in average mode. Excluded rows: 0xffffffff. */
     ranks: GraphDataView<'uint32'>;
     /** Mean absolute rank change per adjacent period, NaN when fewer than two included rows. */
     mobility?: GraphDataView<'float32'>;
   };
 };
 
+/** Reads each declared option and output view once, before validation or device preflight. */
+function captureRankMarkovProps(inputProps: GPURankMarkovProps) {
+  const {output, ...construction} = captureConstructionFields(inputProps, [
+    'id',
+    'values',
+    'periodCount',
+    'mask',
+    'mode',
+    'rankingMethod',
+    'tieOrder',
+    'missingPanel',
+    'output'
+  ]);
+  const {status, ...outputFields} = captureConstructionFields(output, [
+    'ranks',
+    'counts',
+    'probabilities',
+    'rowTotals',
+    'ignored',
+    'mobility',
+    'homogeneity',
+    'steadyStates',
+    'stateSparsity',
+    'status'
+  ]);
+  const id = construction.id ?? 'rank-markov';
+  return {
+    ...construction,
+    output: {
+      ...outputFields,
+      status: status
+        ? captureWritableStatusFields(`${id}-transitions`, status, ['converged'])
+        : undefined
+    }
+  };
+}
+
 /**
  * giddy full-rank and geographic-rank transition conventions, pinned to giddy 2.3.6 (the version
  * that generated the reference in `test/oracles/fixtures/statistics-upstream.json`; the other
  * Markov contributors are pinned to giddy 2.3.9 in `statistics-markov.json`). Full rank follows each
  * location through rank states. Geographic rank follows the occupant of each fixed rank through
- * location states. No discretization, rank averaging or synthetic self-loops. Common complete
- * cases keep the population comparable over time. The n-by-n matrix retains original capacity
- * even when rows are excluded; zero transition rows remain zero. Existing transition diagnostics
+ * location states. By default, common complete cases keep the population comparable over time.
+ * `missingPanel: 'interpolate'` fills gaps between finite observations within each row. A row with a
+ * missing first or last observation, or excluded by the mask, is excluded from every period.
+ * `tieOrder: 'average'` represents the mean of occupied descending rank positions by its doubled
+ * integer, also the transition state ID. Counts and probabilities have (2n-1) by (2n-1) entries
+ * in this mode and n by n entries otherwise, with n the input row count. The matrix retains its
+ * original capacity when rows are excluded; zero transition rows remain zero. Transition diagnostics
  * explicitly report nonergodicity instead of inventing a unique stationary distribution.
- * Pairwise ranking and optional reference diagnostics support at most 64 logical states.
- * Sorted ranking supports up to 65,535 logical states over the domain, subject to dense n-by-n
- * output bindings. Request sorted without homogeneity, steadyStates, stateSparsity or status
- * diagnostics above 64 states.
+ * Pairwise ranking supports at most 64 input rows. Optional reference diagnostics support at
+ * most 64 transition states. Sorted ranking supports up to 65,535 states, subject to dense output
+ * bindings. All settings and view identities are compile-time; values and mask contents are per-frame.
+ * Portable GPU rank ordering requires zero or normal float32 values, including after interpolation.
+ * A nonzero magnitude below 2^-126 may be treated as zero by the GPU and change ties.
  */
 export class GPURankMarkov implements GPUCommandNodeProducer {
   /** Numeric route metadata; hard limits and automatic crossovers are distinct. */
@@ -106,32 +163,11 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
   readonly id: string;
   readonly rowCount: number;
   readonly rankingMethod: 'pairwise' | 'sorted';
-  readonly estimatedCommandNodeCount = RANK_MARKOV_COMMAND_NODE_ALLOWANCE;
+  readonly estimatedCommandNodeCount: number;
   readonly props: GPURankMarkovProps;
   constructor(inputProps: GPURankMarkovProps) {
-    const {output, ...construction} = inputProps;
-    const {status, ...outputFields} = captureConstructionFields(output, [
-      'ranks',
-      'counts',
-      'probabilities',
-      'rowTotals',
-      'ignored',
-      'mobility',
-      'homogeneity',
-      'steadyStates',
-      'stateSparsity',
-      'status'
-    ]);
-    this.id = construction.id ?? 'rank-markov';
-    const props = {
-      ...construction,
-      output: {
-        ...outputFields,
-        status: status
-          ? captureWritableStatusFields(`${this.id}-transitions`, status, ['converged'])
-          : undefined
-      }
-    };
+    const props = captureRankMarkovProps(inputProps);
+    this.id = props.id ?? 'rank-markov';
     this.props = props;
     validateCapacity(
       this.id,
@@ -146,8 +182,9 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
       ['auto', 'pairwise', 'sorted'].includes(props.rankingMethod ?? 'auto'),
       'rankingMethod must be auto, pairwise or sorted'
     );
-    const routePlan = getGPURankMarkovExecutionPlan(props);
+    const routePlan = getCapturedRankMarkovExecutionPlan(props);
     this.rankingMethod = routePlan.route;
+    this.estimatedCommandNodeCount = routePlan.estimatedCommandNodeCount;
     const hasDiagnostics = Boolean(
       props.output.homogeneity ||
         props.output.steadyStates ||
@@ -158,7 +195,7 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
       this.rankingMethod === 'pairwise' &&
       this.rowCount > GPU_RANK_MARKOV_PAIRWISE_MAXIMUM_ROWS
     ) {
-      const alternative = getGPURankMarkovExecutionPlan({...props, rankingMethod: 'sorted'});
+      const alternative = getCapturedRankMarkovExecutionPlan({...props, rankingMethod: 'sorted'});
       const failed = alternative.constraints.find(
         check => check.kind !== 'auto-crossover' && !check.satisfied
       );
@@ -175,7 +212,7 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
       1,
       this.rankingMethod === 'pairwise'
         ? GPU_RANK_MARKOV_PAIRWISE_MAXIMUM_ROWS
-        : GPU_TRANSITION_MATRIX_MAXIMUM_CLASS_COUNT
+        : getRankMarkovSortedMaximumRows(props.tieOrder)
     );
     validateCapacity(
       this.id,
@@ -195,10 +232,6 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
       Object.fromEntries(outputs.map((view, index) => [`output[${index}]`, view])),
       [{read: [props.output.ranks], write: [props.output.counts, props.output.ignored]}]
     );
-    if (props.tieOrder && !['giddy', 'row-id'].includes(props.tieOrder))
-      throw new Error(`${this.id}: invalid tie order`);
-    if (props.mode && props.mode !== 'full-rank' && props.mode !== 'geographic-rank')
-      throw new Error(`${this.id}: invalid rank mode`);
     for (const [view, format, length] of [
       [props.values, 'float32', props.values.length],
       [props.mask, 'uint32', this.rowCount],
@@ -215,7 +248,7 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
       id: `${this.id}-transitions`,
       classes: props.output.ranks,
       periodCount: props.periodCount,
-      classCount: this.rowCount,
+      classCount: getRankMarkovStateCount(this.rowCount, props.tieOrder),
       output: props.output
     });
   }
@@ -224,7 +257,7 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     validateStatisticsExecutionPlan(
       this.id,
-      getGPURankMarkovExecutionPlan(this.props, graph.device.limits)
+      getCapturedRankMarkovExecutionPlan(this.props, graph.device.limits)
     );
     const {id, props, rowCount: rows} = this;
     const ranks = props.output.ranks;
@@ -267,40 +300,58 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
       );
     }
     const valid = createTransientView(graph, `${id}-complete-cases`, 'uint32', rows);
+    const values =
+      props.missingPanel === 'interpolate'
+        ? createTransientView(graph, `${id}-interpolated-values`, 'float32', props.values.length)
+        : props.values;
     const classes =
       props.mode === 'geographic-rank'
         ? createTransientView(graph, `${id}-occupants`, 'uint32', ranks.length)
         : ranks;
-    const nodes: GPUCommandNode<Parameters>[] = [
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-complete`,
-        operation: 'GPURankMarkov',
-        variant: 'complete-cases',
-        invocationCount: rows,
-        bindings: [
-          {name: 'values', view: props.values, type: 'f32', access: 'read'},
-          ...(props.mask
-            ? [{name: 'mask', view: props.mask, type: 'u32' as const, access: 'read' as const}]
-            : []),
-          {name: 'valid', view: valid, type: 'u32', access: 'read_write'}
-        ],
-        body: `valid[validOffset + index] = ${props.mask ? 'select(0u, 1u, mask[maskOffset + index] != 0u)' : '1u'};`
-      }),
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-exclude-incomplete`,
-        operation: 'GPURankMarkov',
-        variant: 'exclude-incomplete',
-        invocationCount: ranks.length,
-        bindings: [
-          {name: 'values', view: props.values, type: 'f32', access: 'read'},
-          {name: 'valid', view: valid, type: 'atomic<u32>', access: 'read_write'}
-        ],
-        declarations: IS_FINITE_BITS_WGSL,
-        body: `if (!isFiniteBits(values[valuesOffset + index])) { atomicStore(&valid[validOffset + index % ${rows}u], 0u); }`
-      })
-    ];
+    const nodes: GPUCommandNode<Parameters>[] = [];
+    if (props.missingPanel === 'interpolate') {
+      nodes.push(
+        ...createRankMarkovInterpolationNodes(
+          graph,
+          id,
+          props.values,
+          props.periodCount,
+          props.mask,
+          valid,
+          values
+        )
+      );
+    } else
+      nodes.push(
+        createWGSLKernelNode<Parameters>(graph, {
+          id: `${id}-complete`,
+          operation: 'GPURankMarkov',
+          variant: 'complete-cases',
+          invocationCount: rows,
+          bindings: [
+            {name: 'values', view: props.values, type: 'f32', access: 'read'},
+            ...(props.mask
+              ? [{name: 'mask', view: props.mask, type: 'u32' as const, access: 'read' as const}]
+              : []),
+            {name: 'valid', view: valid, type: 'u32', access: 'read_write'}
+          ],
+          body: `valid[validOffset + index] = ${props.mask ? 'select(0u, 1u, mask[maskOffset + index] != 0u)' : '1u'};`
+        }),
+        createWGSLKernelNode<Parameters>(graph, {
+          id: `${id}-exclude-incomplete`,
+          operation: 'GPURankMarkov',
+          variant: 'exclude-incomplete',
+          invocationCount: ranks.length,
+          bindings: [
+            {name: 'values', view: props.values, type: 'f32', access: 'read'},
+            {name: 'valid', view: valid, type: 'atomic<u32>', access: 'read_write'}
+          ],
+          declarations: IS_FINITE_BITS_WGSL,
+          body: `if (!isFiniteBits(values[valuesOffset + index])) { atomicStore(&valid[validOffset + index % ${rows}u], 0u); }`
+        })
+      );
     if (this.rankingMethod === 'sorted')
-      nodes.push(...createSortedRankNodes(graph, id, props, valid));
+      nodes.push(...createSortedRankNodes(graph, id, props, values, valid));
     else
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
@@ -309,14 +360,21 @@ export class GPURankMarkov implements GPUCommandNodeProducer {
           variant: 'rank',
           invocationCount: ranks.length,
           bindings: [
-            {name: 'values', view: props.values, type: 'f32', access: 'read'},
+            {name: 'values', view: values, type: 'f32', access: 'read'},
             {name: 'valid', view: valid, type: 'u32', access: 'read'},
             {name: 'ranks', view: ranks, type: 'u32', access: 'read_write'}
           ],
           body: `let row = index % ${rows}u; let base = index - row; var rank = 0xffffffffu;
 if (valid[validOffset + row] != 0u) { rank = 0u; let value = values[valuesOffset + index];
   for (var other = 0u; other < ${rows}u; other++) { let candidate = values[valuesOffset + base + other];
-    if (valid[validOffset + other] != 0u && (candidate > value || (candidate == value && other ${props.tieOrder === 'row-id' ? '<' : '>'} row))) { rank++; }
+    ${
+      props.tieOrder === 'average'
+        ? `if (valid[validOffset + other] != 0u) {
+      // Twice the average of ranks [greater, greater + equal - 1].
+      rank += select(0u, 2u, candidate > value) + u32(candidate == value && other != row);
+    }`
+        : `if (valid[validOffset + other] != 0u && (candidate > value || (candidate == value && other ${props.tieOrder === 'row-id' ? '<' : '>'} row))) { rank++; }`
+    }
   }
 }
 ranks[ranksOffset + index] = rank;`
@@ -351,7 +409,7 @@ if (rank < ${rows}u) { classes[classesOffset + index - row + rank] = row; }`
         id: `${id}-transitions`,
         classes,
         periodCount: props.periodCount,
-        classCount: rows,
+        classCount: getRankMarkovStateCount(rows, props.tieOrder),
         output: props.output
       }).getCommandNodes(graph)
     );
@@ -360,22 +418,26 @@ if (rank < ${rows}u) { classes[classesOffset + index - row + rank] = row; }`
   }
 }
 
+function getRankMarkovSortedMaximumRows(tieOrder: GPURankMarkovProps['tieOrder']): number {
+  return tieOrder === 'average'
+    ? RANK_MARKOV_AVERAGE_MAXIMUM_ROWS
+    : GPU_TRANSITION_MATRIX_MAXIMUM_CLASS_COUNT;
+}
+
 /** Includes the dense state-square outputs and period-panel sorting scratch. */
 export function getGPURankMarkovExecutionPlan(
   props: GPURankMarkovProps,
   deviceLimits?: GPUStatisticsPlanDeviceLimits
 ) {
+  return getCapturedRankMarkovExecutionPlan(captureRankMarkovProps(props), deviceLimits);
+}
+
+function getCapturedRankMarkovExecutionPlan(
+  props: GPURankMarkovProps,
+  deviceLimits?: GPUStatisticsPlanDeviceLimits
+) {
   const id = props.id ?? 'rank-markov';
-  validateRequirement(
-    id,
-    ['full-rank', 'geographic-rank'].includes(props.mode ?? 'full-rank'),
-    `mode must be full-rank or geographic-rank; received ${props.mode}`
-  );
-  validateRequirement(
-    id,
-    ['giddy', 'row-id'].includes(props.tieOrder ?? 'giddy'),
-    `tieOrder must be giddy or row-id; received ${props.tieOrder}`
-  );
+  validateRankMarkovOptions(id, props);
   const requested = props.rankingMethod ?? 'auto';
   validateRequirement(
     id,
@@ -383,6 +445,7 @@ export function getGPURankMarkovExecutionPlan(
     `rankingMethod must be auto, pairwise or sorted; received ${requested}`
   );
   const rows = props.values.length / props.periodCount;
+  const stateCount = getRankMarkovStateCount(rows, props.tieOrder);
   const route =
     requested === 'pairwise' ||
     (requested === 'auto' && rows <= GPU_RANK_MARKOV_PAIRWISE_MAXIMUM_ROWS)
@@ -407,7 +470,7 @@ export function getGPURankMarkovExecutionPlan(
         maximum:
           route === 'pairwise'
             ? GPU_RANK_MARKOV_PAIRWISE_MAXIMUM_ROWS
-            : GPU_TRANSITION_MATRIX_MAXIMUM_CLASS_COUNT
+            : getRankMarkovSortedMaximumRows(props.tieOrder)
       },
       rows
     ),
@@ -460,7 +523,7 @@ export function getGPURankMarkovExecutionPlan(
           maximum: 64,
           appliesWhen: 'any diagnostic output or convergence destination'
         },
-        rows
+        stateCount
       )
     );
   const bindings: Record<string, number> = {
@@ -468,8 +531,17 @@ export function getGPURankMarkovExecutionPlan(
     ...(props.mask ? {mask: getStatisticsViewBindingByteLength(props.mask)} : {}),
     'panel scratch: rows * periodCount * 4': props.values.length * 4,
     'complete cases: rows * 4': rows * 4,
-    'dense counts: rows * rows * 4': rows * rows * 4,
+    [props.tieOrder === 'average'
+      ? 'dense counts: states * states * 4'
+      : 'dense counts: rows * rows * 4']: stateCount ** 2 * 4,
     'mobility offsets: periodCount * 4': props.periodCount * 4,
+    ...(props.missingPanel === 'interpolate'
+      ? {
+          'interpolated values': props.values.length * 4,
+          'observation flags': props.values.length * 4,
+          'observation prefixes': props.values.length * 4
+        }
+      : {}),
     ...(route === 'sorted'
       ? {
           'radix histogram: ceil(panelValues / 256) * 16 * 4':
@@ -495,12 +567,12 @@ export function getGPURankMarkovExecutionPlan(
     if (view) bindings[`output.${name}`] = getStatisticsViewBindingByteLength(view);
   for (const [name, view, minimum, exact] of [
     ['ranks', props.output.ranks, props.values.length, true],
-    ['counts', props.output.counts, rows * rows, false],
-    ['probabilities', props.output.probabilities, rows * rows, false],
-    ['rowTotals', props.output.rowTotals, rows, false],
+    ['counts', props.output.counts, stateCount ** 2, false],
+    ['probabilities', props.output.probabilities, stateCount ** 2, false],
+    ['rowTotals', props.output.rowTotals, stateCount, false],
     ['ignored', props.output.ignored, 1, false],
     ['mobility', props.output.mobility, props.periodCount - 1, true],
-    ['steadyStates', props.output.steadyStates, rows, false],
+    ['steadyStates', props.output.steadyStates, stateCount, false],
     ['stateSparsity', props.output.stateSparsity, 2, false],
     ['status.converged', props.output.status?.converged, 1, true]
   ] as const)
@@ -536,7 +608,9 @@ export function getGPURankMarkovExecutionPlan(
   return getStatisticsExecutionPlan(
     route,
     checks,
-    RANK_MARKOV_COMMAND_NODE_ALLOWANCE,
+    RANK_MARKOV_COMMAND_NODE_ALLOWANCE +
+      Number(route === 'sorted' && props.tieOrder === 'average') +
+      (props.missingPanel === 'interpolate' ? RANK_MARKOV_INTERPOLATION_COMMAND_NODE_ALLOWANCE : 0),
     bindings,
     deviceLimits,
     descriptor

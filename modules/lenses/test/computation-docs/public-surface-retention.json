@@ -27,9 +27,18 @@
     "toRecordedLensFile"
   ],
   "./computation-views": [
+    "GPUCrossfilterMaskBackend",
+    "GPUCrossfilterMaskBackendProps",
+    "GPUSelectionClauseBinding",
+    "GPUSelectionMaskRequest",
+    "GPUSelectionMaskResolutionResult",
+    "GPUSelectionMaskResolver",
+    "GPUSelectionTransferBinding",
+    "GPUSelectionViewBinding",
     "LadderCoordinator",
     "LensController",
     "LensControllerOptions",
+    "SelectionResolutionOptions",
     "buildDecodedLensTwin",
     "buildLensTwin",
     "createDefaultViewRegistry",

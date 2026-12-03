@@ -36,8 +36,8 @@ it('DOC-110 family guides declare public imports and typed caller inputs', () =>
     'global-coordinates',
     'track-similarity-measures'
   ];
-  // The lines guide adds withLocalFrameProjection's compiled-graph/projection cleanup example.
-  const fenceCounts = [8, 16, 1, 2, 1];
+  // The lines guide includes examples for antimeridian cutting and linear network conflation.
+  const fenceCounts = [8, 18, 1, 2, 1];
   const snippets = pages.flatMap((name, index) => {
     const page = `gpu-spatial-analysis/${name}.md`;
     const extracted = extractSnippets(page, readFileSync(join(DOCS_ROOT, page), 'utf8'));

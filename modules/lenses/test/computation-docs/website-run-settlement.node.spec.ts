@@ -3,7 +3,7 @@
 
 import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {gzipSync} from 'node:zlib';
-import {afterEach, expect, test, vi} from 'vitest';
+import {afterAll, afterEach, expect, test, vi} from 'vitest';
 import {renderRun} from '../../../../website/scripts/snapshot-runs.mjs';
 import {verifyRun} from '../../../../website/scripts/verify-runs.mjs';
 import {fetchDisplayRaster} from '../../../../website/src/gpu/data/display-raster-fetch';
@@ -19,6 +19,10 @@ import {getRunScene} from '../../../../website/src/gpu/runs/registry';
 import {getDisplayRasterRows} from '../../../../website/src/gpu/runs/inputs';
 import {loadFontPixels} from '../../../../website/src/gpu/runs/text/font';
 import type {GpuSceneContext} from '../../../../website/src/gpu/types';
+
+// The Node project shares its module cache. Load the run and text layer with this file's mocks
+// even when another website spec has already loaded them.
+vi.hoisted(() => vi.resetModules());
 
 vi.mock('../../../../website/src/gpu/demos', () => ({getDemo: () => undefined}));
 vi.mock('../../../../website/src/gpu/demos/kit', async importOriginal => ({
@@ -47,6 +51,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+afterAll(() => vi.resetModules());
 
 function createDevice(): GpuSceneContext['device'] {
   vi.spyOn(GraphRunner, 'create').mockImplementation(async (_, _name, build) => {

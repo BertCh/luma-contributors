@@ -169,7 +169,22 @@ function computeIncomeIndices(
   }
   result.hoover = absoluteTotal / (2 * totalIncome);
   const bottomShare = evaluateLorenz(palmaBottom);
-  result.palma = bottomShare > 0 ? (1 - evaluateLorenz(1 - palmaTop)) / bottomShare : NaN;
+  if (bottomShare > 0 && !Number.isNaN(palmaTop)) {
+    // Integrate from the richest row down so a small upper tail survives independently of L(1).
+    let upperIncome = 0;
+    if (palmaTop >= 1) {
+      upperIncome = totalIncome;
+    } else {
+      let remainingWeight = palmaTop * totalWeight;
+      for (let row = entries.length - 1; row >= 0 && remainingWeight > 0; row--) {
+        const {value, weight} = entries[row];
+        const includedWeight = Math.min(weight, remainingWeight);
+        upperIncome += includedWeight * value;
+        remainingWeight -= includedWeight;
+      }
+    }
+    result.palma = upperIncome / totalIncome / bottomShare;
+  }
   for (let knot = 0; knot < knotCount; knot++)
     result.knots[knot] = evaluateLorenz(knot / (knotCount - 1));
   return result;

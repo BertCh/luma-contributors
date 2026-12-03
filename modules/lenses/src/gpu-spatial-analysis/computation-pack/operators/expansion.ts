@@ -86,7 +86,7 @@ const expansionOperators: SpatialFamilyOperators = {
     formula: {
       formula: 'none',
       reason:
-        'Additive multiscale backfitting uses fixed bandwidths or per-component finite-grid/golden-section selection with leave-one-out SSE or partial-response AICc; convergence remains bounded.'
+        'Additive multiscale backfitting uses fixed bandwidths or per-component finite-grid or golden-section selection with leave-one-out SSE or partial-response AICc. Optional AICc-weight intervals use the last completed sweep of evaluated candidates for each component.'
     }
   },
   GPUSpatialPanelRegression: {

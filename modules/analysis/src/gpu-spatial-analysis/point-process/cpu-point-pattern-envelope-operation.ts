@@ -12,7 +12,9 @@ import {captureConstructionFields} from '../../analysis-core/kernels/constructio
 import {
   snapshotEnvelopeConstruction,
   resolveEnvelopeSimulationCount,
-  resolveEnvelopeStatistic
+  resolveEnvelopeStatistic,
+  validateEnvelopeRankTieBreaker,
+  validateEnvelopeSignificanceLevel
 } from './point-pattern-envelope-construction';
 import {
   validateCapacity,
@@ -34,7 +36,13 @@ export type CPUPointPatternEnvelopeInput = {
 /** Inference settings, including the contributor's required exchangeability metadata. */
 export type CPUPointPatternEnvelopeOptions = Pick<
   PointPatternEnvelopeOperationProps,
-  'simulationCount' | 'rank' | 'statistic' | 'significanceLevel' | 'nullModel' | 'fittedParameters'
+  | 'simulationCount'
+  | 'rank'
+  | 'statistic'
+  | 'rankTieBreaker'
+  | 'significanceLevel'
+  | 'nullModel'
+  | 'fittedParameters'
 >;
 /** Outputs in the contributor's scalar-vector layouts. */
 export type CPUPointPatternEnvelopeResult = {
@@ -53,6 +61,7 @@ function validateOptions(
   curveRowCount: number,
   options: CPUPointPatternEnvelopeOptions & {simulationCount: number}
 ): void {
+  validateEnvelopeRankTieBreaker(id, options.statistic, options.rankTieBreaker);
   validateCapacity(id, 'curveRowCount', curveRowCount);
   validateCapacity(id, 'simulationCount', options.simulationCount, 2);
   validateRequirement(
@@ -80,12 +89,27 @@ function validateOptions(
       ),
     'statistic must name a supported envelope statistic'
   );
-  if (options.statistic === 'extreme-rank')
-    validateRequirement(
-      id,
-      (options.significanceLevel ?? 0.05) > 0 && (options.significanceLevel ?? 0.05) < 1,
-      'significanceLevel must lie in (0, 1)'
-    );
+  validateEnvelopeSignificanceLevel(id, options.statistic, options.significanceLevel);
+}
+
+/** Competition ranks of ascending midrank vectors; equal vectors share the first position. */
+function getRankLengthOrdering(orderedRanks: Float64Array[]): Float64Array {
+  const compare = (first: number, second: number): number => {
+    for (let index = 0; index < orderedRanks[first].length; index++) {
+      const difference = orderedRanks[first][index] - orderedRanks[second][index];
+      if (difference !== 0) return difference;
+    }
+    return 0;
+  };
+  for (const ranks of orderedRanks) ranks.sort();
+  const curveRows = orderedRanks.map((_, index) => index).sort(compare);
+  const ordering = new Float64Array(curveRows.length);
+  let firstInGroup = 0;
+  for (let index = 0; index < curveRows.length; index++) {
+    if (index > 0 && compare(curveRows[index - 1], curveRows[index]) !== 0) firstInGroup = index;
+    ordering[curveRows[index]] = firstInGroup + 1;
+  }
+  return ordering;
 }
 
 /**
@@ -100,8 +124,9 @@ function validateOptions(
  *   packed simulation length must still fit uint32. Sorting computes exact order statistics.
  * - Finite float64 statistics that overflow float32 round to Infinity with status=0, whereas
  *   the GPU's float32 intermediate overflow invalidates every inferential result.
- * - Extreme-rank mode ignores reference and integrationWeights values, exactly as the kernel
- *   does. Maximum deviation ignores integrationWeights; integrated deviation requires positive finite weights.
+ * - Extreme-rank mode, including rank-length refinement, ignores reference and integrationWeights
+ *   values. Maximum deviation ignores integrationWeights; integrated deviation requires positive
+ *   finite weights.
  *
  * @throws If simulations, reference or integrationWeights have inconsistent lengths.
  */
@@ -115,6 +140,7 @@ export function computePointPatternEnvelopeOnCPU(
     'simulationCount',
     'rank',
     'statistic',
+    'rankTieBreaker',
     'significanceLevel',
     'nullModel',
     'fittedParameters'
@@ -164,32 +190,41 @@ export function computePointPatternEnvelopeOnCPU(
   );
   if (options.statistic === 'extreme-rank') {
     const extremes = new Float64Array(curves).fill(curves);
-    for (const column of columns) {
+    const orderedRanks =
+      options.rankTieBreaker === 'extreme-rank-length'
+        ? Array.from({length: curves}, () => new Float64Array(count))
+        : undefined;
+    for (const [ordinate, column] of columns.entries()) {
       let start = 0;
       while (start < curves) {
         let end = start + 1;
         while (end < curves && column[end].value === column[start].value) end++;
         const midrank = Math.min(start, curves - end) + (end - start + 1) / 2;
-        for (let index = start; index < end; index++)
-          extremes[column[index].curve] = Math.min(extremes[column[index].curve], midrank);
+        for (let index = start; index < end; index++) {
+          const curve = column[index].curve;
+          extremes[curve] = Math.min(extremes[curve], midrank);
+          if (orderedRanks) orderedRanks[curve][ordinate] = midrank;
+        }
         start = end;
       }
     }
-    const observed = extremes[simulationCount];
-    const strict = extremes.filter(rank => rank < observed).length;
-    const inclusive = extremes.filter(rank => rank <= observed).length;
+    const ordering = orderedRanks ? getRankLengthOrdering(orderedRanks) : extremes;
+    const observed = ordering[simulationCount];
+    const strict = ordering.filter(rank => rank < observed).length;
+    const inclusive = ordering.filter(rank => rank <= observed).length;
+    const budget = getPointPatternRejectionBudget(curves, options.significanceLevel ?? 0.05);
     let criticalRank = 1;
-    for (const candidate of new Set(extremes))
-      if (
-        extremes.filter(rank => rank < candidate).length <=
-        getPointPatternRejectionBudget(curves, options.significanceLevel ?? 0.05)
-      )
-        criticalRank = Math.max(criticalRank, candidate);
-    result.statistics[0] = observed;
+    for (const candidate of new Set(ordering)) {
+      const rejected = orderedRanks
+        ? candidate - 1
+        : ordering.filter(rank => rank < candidate).length;
+      if (rejected <= budget) criticalRank = Math.max(criticalRank, candidate);
+    }
+    result.statistics[0] = extremes[simulationCount];
     result.statistics[1] = inclusive / curves;
     result.pValueInterval.set([strict / curves, inclusive / curves]);
     columns.forEach((column, index) => {
-      const retained = column.filter(entry => extremes[entry.curve] >= criticalRank);
+      const retained = column.filter(entry => ordering[entry.curve] >= criticalRank);
       result.lower[index] = retained[0]?.value ?? NaN;
       result.upper[index] = retained[retained.length - 1]?.value ?? NaN;
     });

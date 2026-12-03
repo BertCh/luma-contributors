@@ -15,7 +15,14 @@ import {
   GPUKernelDensity,
   GPUStudyWindowPreparation,
   GPU_POINT_DENSITY_MAXIMUM_FIXED_POINT_CELL_COUNT,
+  GPUAccessibilityInverse,
+  GPU_ACCESSIBILITY_INVERSE_PARAMETER_LENGTH,
   GPUPointDensity,
+  GPUPointMinimumSpanningForest,
+  GPU_POINT_SPANNING_FOREST_MAXIMUM_EDGE_COUNT,
+  GPU_POINT_SPANNING_FOREST_MAXIMUM_VERIFICATION_POINT_COUNT,
+  GPU_POINT_SPANNING_FOREST_MAXIMUM_VERTEX_COUNT,
+  GPU_POINT_SPANNING_FOREST_PARAMETER_LENGTH,
   GPUFocalStatistics,
   GPUInverseDistanceWeighting,
   GPUHDBSCAN,
@@ -63,12 +70,18 @@ import {
   GPU_SPATIAL_KMEANS_PARAMETER_LENGTH,
   GPU_DBSCAN_PARAMETER_LENGTH,
   GPUSimilarLocations,
+  GPUMultimodalAnalogueSearch,
+  getGPUMultimodalAnalogueSearchParameterLength,
+  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_PAIR_COUNT,
+  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_RESULT_CAPACITY,
   GPU_SEGREGATION_MAXIMUM_GROUPS,
   getGPUSegregationLayout,
   getGPUSimilarLocationsParameterLength,
   GPU_KERNEL_DENSITY_PARAMETER_LENGTH,
   GPULocalOutlierFactor,
   GPULocationAllocation,
+  GPUSparseFacilityLocation,
+  GPU_SPARSE_FACILITY_LOCATION_PARAMETER_LENGTH,
   GPU_LOCAL_OUTLIER_FACTOR_PARAMETER_LENGTH,
   getGPULocationAllocationMaximumFacilityCount,
   getGPULocationAllocationMaximumDemandCount,
@@ -92,6 +105,7 @@ import type {
 } from '../../../src/gpu-spatial-analysis/index';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+import {createForestOutput} from '../../gpu-spatial-analysis/point-spanning-forest/point-spanning-forest-fixtures';
 
 const ROWS = 300;
 /** 256 + restarts * (64 + 5 * 64 + 4 * 256) must fit the 32,768-node budget. */
@@ -127,6 +141,48 @@ function compact(context: KernelAuditContext, capacity: number, includeCandidate
 
 /** Kernel-audit cases for points-and-regions. */
 export const POINTS_AND_REGIONS_CASES: KernelAuditCase[] = [
+  // Accessibility inverse
+  ...(
+    [
+      ['maximum observations, facilities and iterations with mask and all outputs', 16384, 16, 512],
+      ['facilities above the maximum', 16384, 17, 512],
+      ['observations above the maximum', 16385, 16, 512],
+      ['iterations above the maximum', 16384, 16, 513]
+    ] as const
+  ).map(
+    ([name, observationCount, facilityCount, maximumIterations]): KernelAuditCase => ({
+      exportName: 'GPUAccessibilityInverse',
+      name,
+      build: ({graph, view, construct}) => {
+        const statusWord = () => view('uint32', 1);
+        graph.add(
+          construct(GPUAccessibilityInverse, {
+            positions: view('float32x2', observationCount),
+            observedAccessibility: view('float32', observationCount),
+            mask: view('uint32', observationCount),
+            initialFacilities: view('float32x2', facilityCount),
+            parameters: view('float32', GPU_ACCESSIBILITY_INVERSE_PARAMETER_LENGTH),
+            maximumIterations,
+            output: {
+              facilities: view('float32x2', facilityCount),
+              gradients: view('float32x2', facilityCount),
+              residual: view('float32', 1),
+              lossHistory: view('float32', maximumIterations + 1),
+              validity: statusWord(),
+              status: {
+                iterationCount: statusWord(),
+                converged: statusWord(),
+                iterationLimitReached: statusWord(),
+                invalidCount: statusWord(),
+                unresolvedCount: statusWord(),
+                approximation: statusWord()
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
   ...(['queen', 'rook'] as const).map(criterion => ({
     exportName: 'GPUAnalysisContiguityStatistics',
     name: `${criterion} feature profile with all status and summary outputs`,
@@ -1087,6 +1143,54 @@ export const POINTS_AND_REGIONS_CASES: KernelAuditCase[] = [
       );
     }
   },
+  ...(['maximum-coverage', 'p-median'] as const).map(
+    (objective): KernelAuditCase => ({
+      exportName: 'GPUSparseFacilityLocation',
+      name: `10,000 candidate and demand rows, tiled swaps and seeded restarts for ${objective}`,
+      build: ({graph, view}) => {
+        const candidateCount = 10000;
+        const demandCount = 10000;
+        const edgeCapacity = 32768;
+        const status = () => view('uint32', 1);
+        graph.add(
+          new GPUSparseFacilityLocation({
+            candidatePositions: view('float32x2', candidateCount),
+            demandPositions: view('float32x2', demandCount),
+            demandWeights: view('float32', demandCount),
+            parameters: view('float32', GPU_SPARSE_FACILITY_LOCATION_PARAMETER_LENGTH),
+            gridSize: [128, 128],
+            objective,
+            maximumFacilityCount: 64,
+            maximumIterations: 8,
+            startCount: 2,
+            seed: status(),
+            output: {
+              coverage: {
+                offsets: view('uint32', candidateCount + 1),
+                demandRows: view('uint32', edgeCapacity),
+                distances: view('float32', edgeCapacity),
+                weights: view('float32', edgeCapacity),
+                status: {count: status(), requiredCount: status(), overflow: status()}
+              },
+              selectedFacilities: view('uint32', candidateCount),
+              assignments: view('uint32', demandCount),
+              assignedCosts: view('float32', demandCount),
+              objective: view('float32', 1),
+              coveredWeight: view('float32', 1),
+              status: {
+                complete: status(),
+                invalidCount: status(),
+                approximation: status(),
+                iterationCount: status(),
+                converged: status(),
+                iterationLimitReached: status()
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
   // Local outlier factor
   {
     exportName: 'GPULocalOutlierFactor',
@@ -1522,6 +1626,49 @@ export const POINTS_AND_REGIONS_CASES: KernelAuditCase[] = [
       }
     })
   ),
+  // Multimodal analogue search
+  ...([undefined, GEOGRAPHIC] as const).map(
+    (spatialContext): KernelAuditCase => ({
+      exportName: 'GPUMultimodalAnalogueSearch',
+      name: spatialContext ? 'great-circle with every port' : 'maximum pair work with every port',
+      build: ({graph, view, construct}) => {
+        const rowCount = spatialContext ? 257 : 4096;
+        const queryCount = spatialContext ? 2 : 256;
+        const resultCapacity = GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_RESULT_CAPACITY;
+        const results = queryCount * resultCapacity;
+        const blocks = Array.from({length: 8}, (_, blockIndex) => ({
+          columnCount: 8,
+          metric: blockIndex < 4 ? ('cosine' as const) : ('euclidean' as const)
+        }));
+        graph.add(
+          construct(GPUMultimodalAnalogueSearch, {
+            values: view('float32', rowCount * 64),
+            blocks,
+            queryIds: view('uint32', queryCount),
+            blockMask: view('uint32', rowCount * blocks.length),
+            mask: view('uint32', rowCount),
+            regionMask: view('uint32', queryCount * rowCount),
+            positions: view('float32x2', rowCount),
+            spatialContext,
+            parameters: view(
+              'float32',
+              getGPUMultimodalAnalogueSearchParameterLength(blocks.length)
+            ),
+            maximumPairCount: GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_PAIR_COUNT,
+            resultCapacity,
+            output: {
+              topIds: view('uint32', results),
+              distances: view('float32', results),
+              validity: view('uint32', results),
+              counts: view('uint32', queryCount),
+              contributions: view('float32', results * blocks.length),
+              status: {complete: view('uint32', 1)}
+            }
+          })
+        );
+      }
+    })
+  ),
   // Spatial clustering
   ...(['atomic', 'sorted'] as const).flatMap(sumOrder =>
     [
@@ -1887,6 +2034,45 @@ export const POINTS_AND_REGIONS_CASES: KernelAuditCase[] = [
             standardDeviation: view('float32', cells),
             counts: view('uint32', cells)
           }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUPointMinimumSpanningForest',
+    name: 'maximum point verification shape with a sparse kNN graph',
+    build: ({graph, view}) => {
+      const vertexCount = GPU_POINT_SPANNING_FOREST_MAXIMUM_VERIFICATION_POINT_COUNT;
+      graph.add(
+        new GPUPointMinimumSpanningForest({
+          input: {
+            kind: 'points',
+            positions: view('float32x2', vertexCount),
+            neighborCount: 255,
+            verification: 'radius-cut'
+          },
+          parameters: view('float32', GPU_POINT_SPANNING_FOREST_PARAMETER_LENGTH),
+          output: createForestOutput(view, vertexCount, vertexCount - 1, true)
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPUPointMinimumSpanningForest',
+    name: 'maximum vertex and weighted edge counts',
+    build: ({graph, view}) => {
+      const vertexCount = GPU_POINT_SPANNING_FOREST_MAXIMUM_VERTEX_COUNT;
+      const edgeCount = GPU_POINT_SPANNING_FOREST_MAXIMUM_EDGE_COUNT;
+      graph.add(
+        new GPUPointMinimumSpanningForest({
+          input: {
+            kind: 'edges',
+            vertexCount,
+            endpoints: view('uint32x2', edgeCount),
+            weights: view('float32', edgeCount)
+          },
+          parameters: view('float32', GPU_POINT_SPANNING_FOREST_PARAMETER_LENGTH),
+          output: createForestOutput(view, vertexCount, vertexCount - 1, false)
         })
       );
     }

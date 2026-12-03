@@ -1,17 +1,18 @@
 ---
 title: Raster patch metrics and sieving
-description: Per-patch shape metrics and small-patch removal over dense label rasters.
+description: Equal-class raster labelling, per-patch shape metrics and small-patch removal.
 ---
 
 # Raster patch metrics and sieving
 
 Import from `@luma-contributors/analysis/raster-analysis`.
 
-`GPURasterPatchMetrics` and `GPURasterSieve` are companions to upstream `GPURasterConnectedComponents` and
-`GPURasterDenseComponents` (`@luma.gl/graph/gpu-raster`). Both read dense labels (`0` is background) and take the same optional
+`GPURasterConnectedComponents` groups equal-class cells in a categorical raster. The package
+`@luma.gl/graph/gpu-raster` also supplies a binary-foreground producer of the same name and
+`GPURasterDenseComponents`, which converts its sparse labels to dense patch IDs.
+`GPURasterPatchMetrics` and `GPURasterSieve` read dense labels (`0` is background) and take the same optional
 `mask` (an input row filter: zero turns the pixel into background), `converged`, `componentCount`,
-and `overflow` guards, the last three as in `GPURasterRegionMeasurements`; the sparse labels of `GPURasterConnectedComponents` must go through
-`GPURasterDenseComponents` first.
+and `overflow` guards, the last three as in `GPURasterRegionMeasurements`.
 
 - `GPURasterPatchMetrics` writes per-patch columns, where row `r` is label `r + 1`: `pixelCounts`,
   `areas`, `perimeterFaceCounts`, `perimeters` (length in CRS units through `grid.affine`), and the
@@ -113,6 +114,190 @@ because the background cell contributes nothing. With unit cells and the default
 the row is `[2,6,2,2]` (area, perimeter, cell count, directed like-adjacent sides).
 See [landscape metrics and proximity](../gpu-spatial-analysis/landscape-ecology.md).
 
+#### `GPURasterConnectedComponents`
+
+Call `graph.add(new GPURasterConnectedComponents({grid, input, output}))`. Set `connectivity` to 4
+for shared edges (default) or 8 to include shared corners. The packed class band follows the
+grid's row-major order and keeps native `uint32` or `sint32` identity, including zero, signed
+extremes and integers above float32's exact range. Zero input validity, raw nodata and the
+reserved unsigned category `0xffffffff` exclude cells. The optional `foregroundClasses` view
+accepts up to 64 values in the input band's native format. An empty allowlist selects no cells.
+This matches SciPy `ndimage.label` with a cross or full 3 × 3 neighborhood applied to each
+eligible class independently. First-cell order is row-major.
+
+`output.labels` and `output.validity` each hold one word per cell. With `labelMode: 'minimum-cell'`
+(default), the label is the component's smallest linear cell index. With `labelMode: 'dense'`,
+the label is the zero-based rank in increasing first-cell order. Excluded cells receive
+`GPU_RASTER_COMPONENT_NO_LABEL` (0xffffffff) and validity zero. To pass a converged dense
+result to a patch consumer, add one to valid labels and use zero for excluded cells.
+
+Each component table column has the same caller-owned capacity, from zero through the number
+of grid cells. `ids` holds the first cell and `classValues` holds the native integer class.
+`cellCount` and the inclusive minimum and maximum row and column describe the full component.
+`touchesRasterEdge` is one when any member lies on an outer grid edge. The grid affine places
+the cells in the caller's coordinate system. Use disjoint output byte ranges and keep outputs
+separate from input buffers. Views bound together as writable need disjoint aligned binding
+ranges, and views bound read-only and writable in the same dispatch need separate buffers.
+In particular, `output.validity` and `output.components.status.requiredCount` need separate
+buffers for dense compaction.
+
+Supply both `valueBand` and `output.components.values` for statistics over a packed float32
+band on the same grid. `validCount` counts finite calibrated samples that pass the value band's
+validity and raw nodata tests. The sum uses a fixed-order float32 reduction and the mean divides
+it by `validCount`. A component with no value samples has sum zero and mean NaN. Missing
+value samples leave component geometry and population intact.
+
+For per-frame nodata or calibration, pack a five-word uint32 view with
+`getGPURasterConnectedComponentsParameterValues` and upload it with a uint32
+`GPUParameterBuffer`. Set `classFormat` to the categorical band's format. Set
+`classNoDataValue` and `valueNoDataValue` to enable their raw nodata comparisons.
+`valueScale` and `valueOffset` default to one and zero. The packed settings override
+both bands' nodata and the value band's calibration. With the view omitted, the
+contributor uses the band metadata captured at construction.
+
+All eight `output.components.status` fields are one-row uint32 views. On convergence,
+`componentCount` and `requiredCount` report the exact total, `count` is the number of rows
+written, and `overflow` indicates that capacity dropped rows. Read the first `count` rows.
+Overflow preserves every eligible raster label, including dense ranks beyond the retained
+table. `complete` is one when the labelling converged and the full table fit.
+
+`maximumIterations` accepts 1–1024 rounds and defaults to 32. `iterationCount` includes the
+first no-change round when one fits the budget. On exhaustion, `converged` is zero and
+`iterationLimitReached` is one. The flattened partial partition can split true components.
+Compact counts, overflow and dense ranks describe that partial partition. `componentCount`
+holds `GPU_RASTER_COMPONENT_COUNT_UNAVAILABLE` (0xffffffff) until convergence. GPU scheduling
+can affect iteration counts and partial partitions. Converged labels and table order are
+deterministic.
+
+The grid limit is 1,073,741,823 cells for uint32 adjacency indexing. Device storage and
+dispatch limits also apply. The largest scratch binding holds up to two neighbor slots per
+cell for 4-connectivity or four for 8-connectivity. Nonzero value scales must pack as normal
+float32 values. Extreme magnitudes can overflow intermediate sums and give backend-dependent
+results. A stored non-finite sum produces a NaN mean even when the mathematical mean fits
+in float32.
+
+The contributor builds equal-class adjacency for the published luma.gl weak-component
+solver. Published `GPURasterDenseComponents` supplies the root scan and internal one-based
+patch IDs. `GPURasterPatchMetrics` supplies integer population and bounds, and its patch-run
+segmentation also supplies the optional value count. The analysis core's stable sorted
+segmented reduction computes value sums.
+
+{/* lens:GPURasterConnectedComponents */}
+
+{/* parameters: GPURasterConnectedComponents generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+##### `GPURasterConnectedComponents` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterConnectedComponents`.
+
+- Packer: `getGPURasterConnectedComponentsParameterValues(parameters)`, writes `GPU_RASTER_CONNECTED_COMPONENTS_PARAMETER_LENGTH` (5) `uint32` values.
+
+Parameter-buffer settings packed by `getGPURasterConnectedComponentsParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `classFormat` | `GPURasterComponentClassFormat` | Must match the categorical input band when the packed words are used. |
+| `classNoDataValue` (optional) | `number` | - |
+| `valueNoDataValue` (optional) | `number` | - |
+| `valueScale` (optional) | `number` | - |
+| `valueOffset` (optional) | `number` | - |
+
+{/* /parameters */}
+
+
+#### `GPUTileSeamReconciliation`
+
+Use `GPUTileSeamReconciliation` to join tile-local raster labels across seams. Provide one global
+`grid` and 1–256 disjoint, halo-free tile cores. Each `tiles[i].pixelBounds` is
+`[minimumColumn, minimumRow, maximumColumn, maximumRow]` in the grid's integer lattice.
+The maxima are exclusive. Pass packed `uint32` labels and packed `uint32` or `sint32` classes,
+with one class format across all tiles. Both bands use identity calibration and follow the
+input affine's row order. Gaps remain uncovered.
+
+Within a tile, cells with the same valid label and native class form one region. Local IDs can
+be zero and can repeat on different tiles. Each band's validity and nodata exclude cells.
+The unsigned value `0xffffffff` is always excluded. A signed class of `-1` is eligible unless
+explicitly excluded. Set label nodata to zero when a label producer uses zero for background.
+
+The solver joins regions when eligible cells of the same class touch across a seam.
+`connectivity: 4` (default) uses shared edges. `connectivity: 8` also includes shifted side
+diagonals and corner-only contacts. A converged solve agrees with untiled
+[`GPURasterConnectedComponents`](#gpurasterconnectedcomponents) in minimum-cell mode when each
+tile supplies exact local components for the same classes, connectivity and eligibility rules.
+For watershed and model labels, the result is the transitive closure of equal-class seam
+contacts over the supplied local regions.
+
+Pass distinct caller-owned packed `uint32` views in `output.tiles[i].labels` and
+`output.tiles[i].validity` for every cell in the corresponding input core. Output views must
+be disjoint from input views. A retained cell's label is the smallest `row * grid.width + column`
+of its published region. Excluded cells receive `GPU_TILE_SEAM_NO_LABEL` (`0xffffffff`) and validity
+zero. On exhaustion, the published groups contain whole local regions connected by the joins
+committed so far. With no geometric seam pairs, the operator publishes local minimum-cell IDs
+with zero solve rounds.
+
+All five views in `output.status` hold one packed `uint32` value.
+
+| Status view | Meaning |
+| --- | --- |
+| `iterationCount` | Number of executed solver rounds, including a round that observes convergence. |
+| `converged` | One when the solver reached a fixed point. |
+| `iterationLimitReached` | One when the budget ran out before convergence was confirmed. |
+| `inputIncomplete` | One when any supplied `tiles[i].inputComplete` value is zero. |
+| `complete` | One when the solve converged and all supplied input certificates report completion. |
+
+An omitted certificate leaves that tile's prior computation under the caller's contract.
+`maximumIterations` accepts 1–1024 and defaults to 32, subject to the graph command limit.
+The grid has at most 4,294,967,295 cells. Covered cells and geometric seam candidates are
+each limited to 2,147,483,648 by sorting and uint32 addressability. Device limits also apply.
+For a 128 MiB storage binding, a four-byte cell plane holds at most 33,554,432 cells and the
+eight-byte candidate-pair plane holds at most 16,777,216 candidates, including filtered pairs.
+These binding sizes are individual ceilings and total temporary memory depends on the scene.
+
+Grid, tile bounds, connectivity, round budget, port shapes and band metadata are fixed at
+construction. The contents of input views may change between submissions. To change nodata,
+pack a tile's optional `parameters` view with `getGPUTileSeamReconciliationParameterValues`.
+The `GPU_TILE_SEAM_PARAMETER_LENGTH` (3) words are flags, label nodata and native class nodata
+bits. Flag bits 1 and 2 enable the corresponding comparisons. The view overrides both bands'
+metadata nodata values. Omitting a setting in the packer disables that comparison. The reserved
+unsigned value and validity masks apply in either route.
+
+```ts
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {
+  GPUTileSeamReconciliation,
+  type GPUTileSeamReconciliationOutput,
+  type GPUTileSeamReconciliationTile
+} from '@luma-contributors/analysis/raster-analysis';
+
+declare const graph: GPUCommandGraph;
+declare const grid: GPURasterMetadata;
+declare const tiles: readonly GPUTileSeamReconciliationTile[];
+declare const output: GPUTileSeamReconciliationOutput;
+
+graph.add(new GPUTileSeamReconciliation({grid, tiles, connectivity: 8, output}));
+const compiled = graph.compile();
+```
+
+{/* lens:GPUTileSeamReconciliation */}
+
+{/* parameters: GPUTileSeamReconciliation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+##### `GPUTileSeamReconciliation` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUTileSeamReconciliation`.
+
+- Packer: `getGPUTileSeamReconciliationParameterValues(parameters)`, writes the `uint32` parameter view.
+
+Parameter-buffer settings packed by `getGPUTileSeamReconciliationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `classFormat` | `'uint32' \| 'sint32'` | - |
+| `labelNoDataValue` (optional) | `number` | - |
+| `classNoDataValue` (optional) | `number` | - |
+
+{/* /parameters */}
 #### `GPURasterPatchMetrics`
 
 Measures pixel count, area and perimeter of each labelled patch of the burn mask.
@@ -190,6 +375,109 @@ Parameter-buffer settings packed by `getGPURasterSieveParameterValues`:
 ::lens{scenario=gpu-raster.raster-sieve rung=formula caption="A patch keeps its label when its size reaches the minimum; otherwise it becomes background."}
 ::lens{scenario=gpu-raster.raster-sieve rung=kernel caption="Counts per patch decide each target, then one pass relabels every pixel."}
 ::lens{scenario=gpu-raster.raster-sieve rung=graph caption="Labelling feeds counts, per-patch targets and the relabel node."}
+
+#### `GPUInstanceDeduplication`
+
+Use `graph.add(new GPUInstanceDeduplication(props))` from
+`@luma-contributors/analysis/raster-analysis`. Bind a three-word packed float32
+`parameters` view written with `getGPUInstanceDeduplicationParameterValues` and update
+it between submissions. Mode, bindings, capacities, and tile placement are construction
+settings. The contributor publishes results and status on the GPU.
+
+**Box mode.** Set `mode: 'boxes'`. Each box is
+`[minimumX, minimumY, maximumX, maximumY]` in a shared planar frame, with a float32
+score and a uint32 class ID. By default, compare boxes of the same class and exclude
+the missing class `0xffffffff`. Set `classAgnostic: true` to compare across classes.
+
+Hard non-maximum suppression walks detections by descending score, breaking ties by
+lowest input row. A kept box suppresses later boxes only when intersection over union
+(IoU) is strictly greater than `intersectionOverUnionThreshold`. The GPU builds a
+pairwise bitmask and accumulates suppression from the kept rows. With
+`suppression: 'linear'`, overlap at or above the threshold decays the score by
+`1 - IoU`. With `suppression: 'gaussian'`, positive overlap decays it by
+`exp(-IoU² / gaussianSigma)` with sigma 0.5 by default. Gaussian evaluates strong decay in log space to preserve representable adjusted
+scores when the decay factor alone underflows. Both soft modes rerank after decay
+and apply the inclusive `minimumScore` floor, which defaults to 0.001.
+
+Allocate equally sized `output.ids` and `output.scores` views for the selected rows
+and their original or adjusted scores. Read the first `output.status.count` rows.
+`requiredCount` reports the full selection, `overflow` signals truncation, and
+`invalidCount` counts rejected boxes. `complete` certifies usable parameters, zero
+rejected boxes, and sufficient capacity. Unusable parameters give an empty selection.
+
+`maximumBoxes` bounds both the input count and output capacity. It defaults to
+1,024 for hard NMS or 256 for Soft-NMS. Coordinates must be zero or normal float32
+values with magnitude at most 2^60. Each rounded span and the rounded area must be
+at least 2^-126. Scores must be finite and soft-mode scores must be nonnegative.
+The float64 CPU box computation can differ from the GPU near float32 rounding boundaries.
+
+**Mask mode.** Set `mode: 'masks'` and supply a shared area-pixel `grid` with an
+invertible affine. Each tile provides integer column and row offsets, dimensions,
+a declared `instanceCount`, and a raw uint32 label band backed by a packed buffer
+or sampled native texture. The grid affine governs tile placement. Background
+uses `DEDUPLICATION_BACKGROUND` (`0xffffffff`). Nodata and validity omit observations.
+Other observed labels outside the declared range contribute to `invalidCount`.
+
+For a pair of tiles, IoU counts only cells in their overlap observed by both tiles.
+An intersecting pair qualifies when its exact IoU exceeds the encoded float32
+threshold. The GPU retains up to `pairCapacity` qualifying edges in lexicographic
+global input-row order. Each union round reads a fixed snapshot of roots, combines
+proposals by integer minimum, and then follows the resulting hooks. An instance's
+global input row is its local label plus the declared counts of preceding tiles.
+
+Allocate a uint32 `output.globalIds` and `output.mergedArea` row for each declared
+instance. Each row gives its component's lowest global input row and the number of
+distinct observed common-grid cells in that component, including cells outside match
+windows. Conflicting components count shared cells independently. Unobserved
+declared instances remain isolated with zero area.
+
+Mask mode supports 16 tiles, 256 declared instances, 4,194,304 total tile cells and
+32,640 retained pair slots. `maximumInstances` defaults to 256.
+`maximumIterations` accepts 1–64 and defaults to 16. `iterationCount` includes the
+no-change round that certifies convergence. An empty retained graph certifies with
+zero rounds. `candidateOverflow` signals discarded edges, and
+`iterationLimitReached` signals a budget exit before convergence. The result describes
+the current forest. `complete` requires a usable threshold, zero invalid labels,
+zero lost edges and convergence. All status destinations in both modes are
+one-word uint32 views.
+
+{/* lens:GPUInstanceDeduplication */}
+
+{/* parameters: GPUInstanceDeduplication generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+##### `GPUInstanceDeduplication` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUInstanceDeduplication`.
+
+- Packer: `getGPUInstanceDeduplicationParameterValues(options)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPUInstanceDeduplicationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `intersectionOverUnionThreshold` | `number` | Strict for hard NMS and mask merging. Inclusive for linear Soft-NMS. |
+| `minimumScore` (optional) | `number` | Inclusive soft-NMS score floor. Defaults to 0.001. Ignored by hard NMS and mask merging. |
+| `gaussianSigma` (optional) | `number` | Positive normal float32 Gaussian decay scale. Defaults to 0.5. Only used by Gaussian NMS. |
+
+{/* /parameters */}
+
+#### `GPUInstanceDeduplicationOperation`
+
+The named-resource GPU graph form constructs the box route with the declared
+`boxCount` and `capacity`. It shares its input and output ports with the CPU graph form.
+
+#### `CPUInstanceDeduplicationOperation`
+
+The CPU graph form uses the same packed box inputs, class policy, modes and status
+ports. IoU and score decay use float64 arithmetic before the selected scores are
+written as float32.
+
+#### `computeBoxInstanceDeduplicationOnCPU`
+
+The standalone CPU box form accepts packed typed arrays and optional class policy,
+suppression mode and output capacity. Capacity defaults to the score count. Only
+the prefix below `count[0]` is live. The CPU forms support box counts beyond the GPU
+limits subject to host memory and uint32 shape limits.
 
 ## Related pages
 

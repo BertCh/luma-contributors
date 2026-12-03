@@ -100,7 +100,7 @@ const CASES = [
     bytes: 4
   },
   {
-    shader: 'gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation.ts',
+    shader: 'analysis-core/delaunay-tessellation/gpu-delaunay-tessellation.ts',
     expression: '(first >> 31u) == 1u',
     parameters: 'first: u32',
     bytes: 4

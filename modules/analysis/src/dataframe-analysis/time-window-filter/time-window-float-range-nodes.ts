@@ -14,7 +14,7 @@ import type {SortedTimeWindowRangeProps} from './time-window-sorted-nodes';
 /**
  * Two independent integer-lane boundary searches, followed by constant-work publication.
  * Each invocation takes at most SORTED_TIME_RANGE_MAXIMUM_SEARCH_STEPS = 32 midpoint steps;
- * no full-row scratch or scan is needed. The fingerprinted legacy serial search stays unchanged.
+ * no full-row scratch or scan is needed.
  * @internal
  */
 export function createSortedFloatTimeWindowRangeNodes<Parameters>(

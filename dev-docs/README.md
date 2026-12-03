@@ -12,6 +12,7 @@ Plans, rules and findings for `@luma-contributors/*`. User documentation lives i
 | [script-gates.md](./script-gates.md) | Fresh package artifacts, live typecheck ownership, oracle execution manifests, architecture rules and per-site baseline allowances |
 | [regression-loop-inventory.md](./regression-loop-inventory.md) | Reviewed regression loop axes, enforced bounds, execution routes, and the kernel-wrapper checker scope |
 | [coverage-matrix.md](./coverage-matrix.md) | Function-by-function coverage and the entry point each symbol lives in |
+| [representation-matrix.md](./representation-matrix.md) | Converter routes, physical layouts, coordinate frames, empty-value rules and fidelity |
 | [source-map.md](./source-map.md) | Generated: public analysis exports linked to their defining files, specs and API reference sections |
 | [release-package.md](./release-package.md) | Alpha installation contract, tested dependency target versus peer range, shipped licences and offline packed-consumer verification |
 | [publishing.md](./publishing.md) | Contributing during the alpha freeze and publishing the verified analysis archive |

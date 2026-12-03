@@ -4,7 +4,7 @@
 
 import {validateSphericalOverlayOperation} from './spherical-overlay-options';
 import {validateUnitVector} from './assert-unit-vector';
-import {validateGeometryReadWriteViews} from '../geometry-edit/geometry-storage-validation';
+import {validateGeometryReadWriteViews} from '../../analysis-core/graph-support/geometry-storage-validation';
 import {createTransientView} from '@luma.gl/graph/gpu-core';
 import type {
   GPUCommandGraph,
@@ -42,7 +42,7 @@ import {
   GPU_SPHERICAL_MINIMUM_TOLERANCE,
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT,
   validateAngularTolerance
-} from './spherical-limits';
+} from '../../analysis-core/contracts/spherical-limits';
 
 /** Status bit: invalid topology, input or reference point. */
 export const GPU_SPHERICAL_ARC_OVERLAY_STATUS_INVALID = 1;

@@ -8,10 +8,14 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
-import {IS_NAN_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
+import {
+  GET_NAN_WGSL,
+  IS_FINITE_VALUE_WGSL,
+  IS_NAN_VALUE_WGSL
+} from '../../analysis-core/kernels/wgsl-common';
 import type {GPUInhomogeneousPointPatternProps} from './gpu-inhomogeneous-point-pattern';
 
-/** Validate the entire radius curve once per submission for both edge corrections. */
+/** Validate the entire radius curve once per submission for every edge correction. */
 export function createPointPatternRadiusValidation<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
@@ -53,19 +57,24 @@ export function createAnnularPairCorrelationNode<Parameters>(
   id: string,
   props: GPUInhomogeneousPointPatternProps
 ) {
-  const translation = props.edgeCorrection === 'translation';
+  const correction = props.edgeCorrection ?? 'border';
+  const isotropic = correction === 'isotropic';
   return createWGSLKernelNode(graph, {
-    id: `${id}-${translation ? 'translation-annular' : 'pair-correlation'}`,
+    id: `${id}-${correction === 'border' ? 'pair-correlation' : `${correction}-annular`}`,
     operation: 'GPUInhomogeneousPointPattern',
-    variant: translation ? 'translation-annular-pcf' : 'annular-pcf',
+    variant: correction === 'border' ? 'annular-pcf' : `${correction}-annular-pcf`,
     invocationCount: props.radii.length,
     bindings: [
       {name: 'radii', view: props.radii, type: 'f32', access: 'read'},
       {name: 'values', view: props.output.k, type: 'f32', access: 'read'},
-      {name: 'result', view: props.output.pairCorrelation, type: 'f32', access: 'read_write'}
+      {name: 'result', view: props.output.pairCorrelation, type: 'f32', access: 'read_write'},
+      ...(isotropic
+        ? [{name: 'status', view: props.output.status, type: 'u32', access: 'read_write'} as const]
+        : [])
     ],
     declarations: `${IS_NAN_VALUE_WGSL}
 ${SCALED_QUOTIENT_WGSL}
+${isotropic ? `${IS_FINITE_VALUE_WGSL}\n${GET_NAN_WGSL}` : ''}
 
 fn scaleAnnularValue(value: f32, exponent: i32) -> f32 {
   if (value == 0.0) { return value; }
@@ -77,10 +86,16 @@ fn getAnnularPairCorrelation(value: f32, previousValue: f32, radius: f32, previo
   if (isNanValue(value)) { return value; }
   if (isNanValue(previousValue)) { return previousValue; }
   if (value == previousValue) { return value - previousValue; }
-  // Within [2^-50, 2^62], the area of even adjacent float32 radii and its reciprocal
-  // are normal. Keep the original rounding in this range.
+  // Within [2^-50, 2^62], the area of even adjacent float32 radii and its reciprocal are normal.
   if (radius >= ${2 ** -50}f && radius <= ${2 ** 62}f) {
-    return (value - previousValue) / (3.141592653589793 * (radius * radius - previousRadius * previousRadius));
+    ${
+      isotropic
+        ? `let area = 3.141592653589793 * ((radius - previousRadius) * (radius + previousRadius));
+    let increment = value - previousValue;
+    if (area < 1.0 && abs(increment) > area * 3.4028234663852886e38) { return getNaN(); }
+    return increment / area;`
+        : 'return (value - previousValue) / (3.141592653589793 * (radius * radius - previousRadius * previousRadius));'
+    }
   }
   let radiusParts = frexp(radius);
   let scaledPrevious = scaleAnnularValue(previousRadius, radiusParts.exp);
@@ -88,8 +103,20 @@ fn getAnnularPairCorrelation(value: f32, previousValue: f32, radius: f32, previo
   let scaledIncrement = scaleAnnularValue(value, valueExponent) - scaleAnnularValue(previousValue, valueExponent);
   // Factor the difference of squares in the scaled domain and restore the area exponent
   // in the quotient. The K increment is also scaled in case its difference is subnormal.
-  return getScaledQuotient(scaledIncrement, radiusParts.fract - scaledPrevious,
-    3.141592653589793 * (radiusParts.fract + scaledPrevious), valueExponent - 2i * radiusParts.exp);
+  ${
+    isotropic
+      ? `let width = radiusParts.fract - scaledPrevious;
+  if (!(width > 0.0)) { return getNaN(); }
+  let scaledQuotient = getScaledQuotient(scaledIncrement, width,
+    3.141592653589793 * (radiusParts.fract + scaledPrevious), 0i);
+  let quotientParts = frexp(scaledQuotient);
+  let exponent = quotientParts.exp + valueExponent - 2i * radiusParts.exp;
+  // WGSL ldexp has an indeterminate result for exponents above the float32 limit.
+  if (exponent > 128i || exponent < -148i) { return getNaN(); }
+  return ldexp(quotientParts.fract, exponent);`
+      : `return getScaledQuotient(scaledIncrement, radiusParts.fract - scaledPrevious,
+    3.141592653589793 * (radiusParts.fract + scaledPrevious), valueExponent - 2i * radiusParts.exp);`
+  }
 }`,
     body: `var previousRadius = 0.0;
   var previousValue = 0.0;
@@ -97,7 +124,23 @@ fn getAnnularPairCorrelation(value: f32, previousValue: f32, radius: f32, previo
     previousRadius = radii[radiiOffset + index - 1u];
     previousValue = values[valuesOffset + index - 1u];
   }
-  result[resultOffset + index] = getAnnularPairCorrelation(values[valuesOffset + index], previousValue,
+  ${
+    isotropic
+      ? `let value = values[valuesOffset + index];
+  if (status[statusOffset + index] != 0u) {
+    result[resultOffset + index] = getNaN();
+    return;
+  }
+  let correlation = getAnnularPairCorrelation(value, previousValue, radii[radiiOffset + index], previousRadius);
+  let hasIncrement = bitcast<u32>(value) != bitcast<u32>(previousValue);
+  if (!isFiniteValue(correlation) || (hasIncrement && correlation == 0.0)) {
+    status[statusOffset + index] = 5u;
+    result[resultOffset + index] = getNaN();
+    return;
+  }
+  result[resultOffset + index] = correlation;`
+      : `result[resultOffset + index] = getAnnularPairCorrelation(values[valuesOffset + index], previousValue,
     radii[radiiOffset + index], previousRadius);`
+  }`
   });
 }

@@ -53,5 +53,6 @@ export type {
   GPUReliefBlendLayerSettings,
   GPUReliefBlendMode,
   GPUReliefBlendOutput,
+  GPUReliefBlendPercentileStretch,
   GPUReliefBlendProps
 } from './gpu-relief-blend';

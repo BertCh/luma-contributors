@@ -10,6 +10,9 @@ import {
   type GPURasterExtremaPyramidOutput
 } from '@luma-contributors/analysis/raster-analysis';
 import {
+  GPU_TERRAIN_TRAVERSABILITY_COST_PARAMETER_LENGTH,
+  GPU_TERRAIN_TRAVERSABILITY_DIRECTIONS,
+  GPUTerrainTraversabilityCost,
   GPU_TERRAIN_VIEWSHED_PARAMETER_LENGTH,
   GPUGeomorphons,
   GPUPointHorizonProfile,
@@ -185,6 +188,44 @@ const COMPARISONS: GPUGeomorphonComparison[] = ['anglev1', 'anglev2', 'anglev2-d
 
 /** Kernel-audit cases for terrain. */
 export const TERRAIN_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUTerrainTraversabilityCost',
+    name: '7x7 geographic window with calibrated elevation, class validity and all outputs',
+    build: ({graph, view}) => {
+      const grid = makeGPURasterMetadata({
+        width: SMALL.width,
+        height: SMALL.height,
+        cellSize: 0.001,
+        origin: [-122, 45]
+      });
+      const count = cellCount(grid);
+      graph.add(
+        new GPUTerrainTraversabilityCost({
+          grid,
+          elevation: makeGPURasterBand(view('float32', count), grid, {
+            id: 'elevation',
+            validity: view('uint32', count),
+            scale: 0.5,
+            offset: 3
+          }),
+          surfaceClasses: makeGPURasterBand(view('uint32', count), grid, {
+            id: 'surface-classes',
+            validity: view('uint32', count)
+          }),
+          parameters: view('float32', GPU_TERRAIN_TRAVERSABILITY_COST_PARAMETER_LENGTH),
+          cellSizeMode: 'geographic',
+          window: '7x7',
+          output: {
+            isotropicCost: view('float32', count),
+            validity: view('uint32', count),
+            directionalCosts: view('float32', count * GPU_TERRAIN_TRAVERSABILITY_DIRECTIONS.length),
+            impassableMask: view('uint32', count),
+            status: {invalidCount: view('uint32', 1), approximation: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
   {
     exportName: 'GPUTerrainFlow',
     name: 'continued flats with GPU stage dependencies',
@@ -754,6 +795,36 @@ export const TERRAIN_CASES: KernelAuditCase[] = [
     )
   ),
 
+  {
+    exportName: 'GPUReliefBlend',
+    name: 'five layers with manual, exact and histogram stretches and all outputs',
+    build: context => {
+      const {graph, view} = context;
+      const count = cellCount(SMALL);
+      graph.add(
+        new GPUReliefBlend({
+          grid: SMALL,
+          layers: Array.from({length: GPU_RELIEF_BLEND_MAXIMUM_LAYER_COUNT}, (_, index) =>
+            view('float32', count, `layer-${index}`)
+          ),
+          parameters: view('float32', GPU_RELIEF_BLEND_PARAMETER_LENGTH),
+          percentileStretch: [
+            undefined,
+            {probabilities: view('float32', 2, 'probabilities')},
+            {method: 'histogram', lowerPercentile: 0.02, upperPercentile: 0.98},
+            {lowerPercentile: 0.05, upperPercentile: 0.95},
+            undefined
+          ],
+          output: {
+            blend: view('float32', count),
+            color: view('uint32', count),
+            validity: view('uint32', count),
+            status: {approximation: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
   // ---- terrain analysis: derivatives
   ...(['clamp', 'reflect', 'constant', 'nodata'] as const).flatMap((borderMode, modeIndex) =>
     TEXTURE_GRIDS.map(

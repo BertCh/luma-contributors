@@ -35,7 +35,7 @@ import {
   getKeyGroupNodes,
   getKeyPairSortNodes,
   KEY_PAIR_INVALID
-} from '../spatial-weights/key-pair-grouping';
+} from '../../analysis-core/kernels/key-pair-grouping';
 import {getGPUSegmentIntersectionMaximumVertexCount} from '../segment-intersection/index';
 import {
   GPULineSimplification,
@@ -44,7 +44,7 @@ import {
   type GPULineSimplificationProps
 } from '../line-simplification/index';
 import {createSegmentTableNode} from '../segment-intersection/segment-table';
-import {getSegmentBVHNodes} from '../segment-intersection/segment-bvh';
+import {getSegmentBVHNodes} from '../../analysis-core/graph-support/segment-bvh';
 import {SEGMENT_TABLE_STRIDE} from '../segment-intersection/segment-intersection-wgsl';
 import {IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
 

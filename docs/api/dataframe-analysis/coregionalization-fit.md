@@ -34,13 +34,14 @@ can produce nonunique coefficients; only the summed covariance is identified.
 
 ## Parameters and outputs
 
-`getGPUCoregionalizationFitParameterValues(structures, tolerance = 1e-5)` packs
-`[tolerance, modelCode, nugget, sill, range, …]`. Families are `spherical`, `exponential`, `gaussian`, `matern-3/2` and
-`matern-5/2`, with the existing kriging effective-range convention. Each basis is
-`g(h) = nugget + sill * shape(h/range)` at positive lags. Unit-sill structures use
-`sill: 1, nugget: 0`; a pure nugget uses `sill: 0, nugget: 1` and any positive range.
-Model codes, nuggets, sills, ranges and tolerance are per-frame input values.
-Counts, shapes and `maximumIterations` (default 128) are compile-time.
+`getGPUCoregionalizationFitParameterValues(structures, tolerance = 1e-5, target?, layout = 'standard')`
+packs `[tolerance, modelCode, nugget, sill, range, …]`. Families are `spherical`,
+`exponential`, `gaussian`, `matern-3/2` and `matern-5/2`, with the existing kriging
+effective-range convention. Each basis is `g(h) = nugget + sill * shape(h/range)` at
+positive lags. Unit-sill structures use `sill: 1, nugget: 0`. A pure nugget uses
+`sill: 0, nugget: 1` and any positive range. Each total sill must be positive and finite
+in float32. Model codes, nuggets, sills, ranges and tolerance are per-frame input values.
+The layout, counts, view shapes and `maximumIterations` (default 128) are compile-time.
 `GPUCoregionalizationFit` captures these options and all input/output/status views at
 construction, including getter-backed fields. Its props and port maps are frozen snapshots;
 later edits to the caller's objects do not change generated kernels or bindings. Views and
@@ -63,7 +64,8 @@ publishes zero matrices and factors. Empty usable input, invalid parameters, a z
 structure, or nonfinite arithmetic gives validity 0, convergence/limit flags 0 and NaN
 coefficients/objective/change. Usable-bin and weight diagnostics remain available.
 `invalidCount` counts excluded lag matrices. Output views may have trailing capacity;
-only the documented result prefix is written. Views must be packed and output buffers distinct.
+only the documented result prefix is written. Views must be packed. Each direct GPU output
+needs a distinct physical buffer, including the five status outputs.
 
 Validity does not imply convergence. For example, at the default tolerance `1e-5`,
 at unit lag a unit spherical structure
@@ -76,6 +78,56 @@ These status meanings apply to the contributor and both operation forms. Every e
 rewrites the result prefix, including clearing earlier nonzero flags when inputs change.
 The stopping comparison is inclusive: with tolerance `1`, the first sweep's relative change
 `3 / 3 = 1` already satisfies it, giving one iteration, convergence 1 and limit 0.
+
+## Extended layout
+
+Set `layout: 'extended'` on `GPUCoregionalizationFit`, `GPUCoregionalizationFitOperation`,
+`CPUCoregionalizationFitOperation` or the options for `computeCoregionalizationFitOnCPU`.
+The default `layout: 'standard'` fits 2–4 variables and 1–4 structures. The extended GPU
+layout fits 2–8 variables and 1–8 structures. The extended CPU layout fits 2–32 variables
+and 1–64 structures, with at most `floor(1_048_576 / structureCount)` lag bins to bound
+its float64 lag-shape cache. Both GPU layouts allow up to 256 bins and 1,024 sweeps.
+
+For the extended layout, pass `'extended'` as the fourth parameter-packer argument.
+Use `getGPUCoregionalizationFitParameterValues` for up to eight structures or
+`getCPUCoregionalizationFitParameterValues` for up to 64. Pass `undefined` for the third
+argument to allocate a new array. The packed formats are the same for both layouts.
+
+This CPU fit uses five variables and one pure nugget. Its single lag contains the
+upper triangle of a rank-one matrix with signed cross-semivariances.
+
+```ts
+import {
+  computeCoregionalizationFitOnCPU,
+  getCPUCoregionalizationFitParameterValues
+} from '@luma-contributors/analysis/dataframe-analysis';
+
+const loadings = [1, -0.5, 0.75, 1.25, -1.5];
+const semivariances = Float32Array.from(
+  loadings.flatMap((left, row) => loadings.slice(row).map(right => left * right))
+);
+const parameters = getCPUCoregionalizationFitParameterValues(
+  [{model: 'spherical', range: 1, sill: 0, nugget: 1}],
+  1e-5,
+  undefined,
+  'extended'
+);
+const fit = computeCoregionalizationFitOnCPU(
+  {distances: Float32Array.of(1), pairCounts: Uint32Array.of(20), semivariances, parameters},
+  {layout: 'extended', variableCount: 5, structureCount: 1}
+);
+if (!fit.validity[0]) throw new Error('Coregionalization fit is invalid');
+```
+
+For each PSD projection, the extended GPU fit checks each remaining off-diagonal magnitude
+against `1e-7` times the geometric mean of the corresponding diagonal magnitudes. If the check
+fails, the GPU retries the eigensolve once with zero relative tolerance. A failed retry publishes
+invalid status. Check `output.status.validity`, `converged` and `iterationLimitReached` before using
+a fit. Duplicate or nearly collinear shapes can require many sweeps and yield poorly identified
+individual structure coefficients.
+
+`GPULocalKriging` and `fitLinearModelOfCoregionalization` accept up to four variables and four
+structures. The larger fit outputs are available for consumers that support their dimensions.
 
 ## CPUCoregionalizationFitOperation and supplied kriging model
 
@@ -147,11 +199,11 @@ operation to change these options or ports; graph input values remain dynamic on
 
 ## Reference-tier bounds and verification
 
-GPU limits are 2–4 variables, 1–4 structures, 0–256 lag matrices and 0–1024 sweeps.
-The existing co-kriging bounds are unchanged. Construction validates shapes and limits
-with named helpers. Each sweep uses one gated fit kernel and one gate-update kernel;
-finished sweeps dispatch no fit work. The exact node estimate is `2 * maximumIterations + 3`.
-The maximum configuration has 2051 command nodes and at most eight storage bindings.
+Construction validates the standard and extended bounds with named helpers. Each GPU sweep
+uses one gated fit kernel and one gate-update kernel. Finished sweeps dispatch no fit work.
+The exact node estimate is `2 * maximumIterations + 3`, up to 2,051 command nodes with at most
+eight storage bindings per kernel. The extended GPU layout does up to eight order-eight PSD
+projections per sweep, each with one possible eigensolver retry.
 
 The independent NumPy fixture generator forms bin residuals directly and uses
 `numpy.linalg.eigh`; its Matérn shapes are evaluated with 80-digit Python Decimal arithmetic
@@ -159,4 +211,6 @@ to avoid cancellation in the oracle itself. Node specs cover signed crosses, ind
 structures including 4-by-4 bounds, padding, empty bins and budget exits. Headless specs
 compare every GPU/CPU output (factor Gram matrices for loadings), then feed a fitted LMC
 to local co-kriging and check a hand-solved two-observation predictor and variance.
-The maximal configuration is registered in the kernel audit.
+Extended specs exercise signed eight-variable matrices, all eight structure slots, the
+mixed-scale eigensolver retry and larger CPU fits. The kernel audit covers the maximal
+configuration and above-limit refusals for both layouts.

@@ -50,7 +50,7 @@ import {
   GPU_SPHERICAL_MINIMUM_TOLERANCE,
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT,
   validateAngularTolerance
-} from './spherical-limits';
+} from '../../analysis-core/contracts/spherical-limits';
 
 /** Status of one query: inside or outside the polygon (or its complement). */
 export const GPU_SPHERICAL_POLYGON_CONTAINS_STATUS_VALID = 0;

@@ -411,7 +411,7 @@ export function addSpaceTimeHotSpotsRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUSpaceTimeHotSpotsRecipeProps
 ): GPUSpaceTimeHotSpotsRecipeResult {
-  return addPreparedRecipe(graph, props, declareSpaceTimeHotSpotsRecipe);
+  return addPreparedRecipe(graph, props, declareSpaceTimeHotSpotsRecipe, 'declared');
 }
 
 function declareSpaceTimeHotSpotsRecipe<Parameters>(

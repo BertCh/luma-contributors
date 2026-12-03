@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
-import {GPUDelaunayTessellation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {GPUDelaunayTessellation} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {GPUVoronoiDiagram} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-voronoi-diagram';
 import {
   recordWGSLKernelNodes,
@@ -17,12 +17,12 @@ import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   computeDelaunayTessellationOnCPU,
   CPUDelaunayTessellationOperation
-} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/cpu-delaunay-tessellation-operation';
+} from '../../../src/analysis-core/delaunay-tessellation/cpu-delaunay-tessellation-operation';
 import {useCPUExecutorTestHooks} from '../segment-intersection/cpu-executor-test-hooks';
 import {
   GPUDelaunayTessellationOperation,
   type DelaunayTessellationOperationProps
-} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation-operation';
+} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation-operation';
 
 useCPUExecutorTestHooks();
 

@@ -151,6 +151,7 @@ import {
 const OPERATION = 'GPUSpatialPredicateJoin';
 // Diagnostic contributor IDs may be reused by replacements before either producer is added.
 let predicateOutputAllocation = 0;
+let preflightJoin: typeof preflightGPUSpatialPredicateJoin;
 
 import {
   createSpatialJoinLiveInputNodes,
@@ -733,6 +734,11 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
   private readonly distanceView: GraphDataView<'float32'> | undefined;
   private readonly graphOwnedStatusCount: number;
 
+  static {
+    // Give the implementation module's composition helper access to the validated instance state.
+    preflightJoin = (join, graph) => join.preflight(graph);
+  }
+
   constructor(props: GPUSpatialPredicateJoinProps<FrameParameters>) {
     const snapshot = captureConstructionFields(props, [
       'id',
@@ -1312,31 +1318,22 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
     return plan;
   }
 
-  getCommandNodes<Parameters>(
-    graph: GPUCommandGraph<Parameters>
-  ): readonly GPUCommandNode<Parameters>[] {
-    const {id, views, leftCount, rightCount, candidateCapacity, pairCapacity, how} = this;
-    const {left, predicate, pairs, weights, prepared, unmatched, relate} = views;
-    validateGraphViewsBelongToGraph(id, graph, [...this.getInputViews(), ...this.getOutputViews()]);
+  /** Preflights binding and scratch requirements without declaring nodes or resources. */
+  private preflight<Parameters>(graph: GPUCommandGraph<Parameters>): void {
+    const {id, views, leftCount, rightCount, pairCapacity} = this;
+    const {left, weights, prepared, unmatched} = views;
+    const boundViews = [...this.getInputViews(), ...this.getOutputViews()];
+    validateGraphViewsBelongToGraph(id, graph, boundViews);
     if (prepared && !prepared.isDeclaredIn(graph)) {
       throw new Error(`${id} requires prepared to be added to the graph first`);
     }
-    const right = prepared
-      ? {...prepared.getGeometry(graph), sourceIds: views.right.sourceIds}
-      : views.right;
     // All caller bindings (including alignment prefixes) and every derived allocation are
     // checked before bounds, BVH or candidate nodes can mutate the graph. A failure is retryable.
-    const boundViews = [
-      ...this.getInputViews(),
-      ...this.getOutputViews(),
-      ...Object.values(prepared?.storage ?? {})
-    ];
-    const usesRobustPointPolygon = this.usesRobustPointPolygon;
-    const tileCapacity = this.candidatePages.capacity;
+    boundViews.push(...Object.values(prepared?.storage ?? {}));
     const scratchBytes = getSpatialPredicateScratchByteLengths({
       leftCount,
       rightCount,
-      tileCapacity,
+      tileCapacity: this.candidatePages.capacity,
       pairCapacity,
       leafCapacity: this.leafCapacity,
       prepared: Boolean(prepared),
@@ -1345,7 +1342,7 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
       hasWeights: Boolean(weights),
       hasUnmatched: Boolean(unmatched),
       hasCandidateTruncatedCount: Boolean(views.candidateTruncatedCount),
-      robustPointPolygon: usesRobustPointPolygon,
+      robustPointPolygon: this.usesRobustPointPolygon,
       liveGeographicRingOffsetCount:
         left.kind === 'polygons' &&
         views.leftFeatureCount &&
@@ -1361,6 +1358,19 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
       scratchBytes
     );
     validateGraphChunkGroupKernelSupport(graph, id, 8);
+  }
+
+  getCommandNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>
+  ): readonly GPUCommandNode<Parameters>[] {
+    this.preflight(graph);
+    const {id, views, leftCount, rightCount, candidateCapacity, pairCapacity, how} = this;
+    const {left, predicate, pairs, weights, prepared, unmatched, relate} = views;
+    const right = prepared
+      ? {...prepared.getGeometry(graph), sourceIds: views.right.sourceIds}
+      : views.right;
+    const usesRobustPointPolygon = this.usesRobustPointPolygon;
+    const tileCapacity = this.candidatePages.capacity;
     const nodes: GPUCommandNode<Parameters>[] = [];
     if (
       this.spatialContext.coordinateSpace === 'longitude-latitude' &&
@@ -2514,4 +2524,12 @@ ${
       leftFeatureCount: this.views.leftFeatureCount
     });
   }
+}
+
+/** Check a constructed join before declaring any stages of a composed contributor. @internal */
+export function preflightGPUSpatialPredicateJoin<FrameParameters, Parameters>(
+  join: GPUSpatialPredicateJoin<FrameParameters>,
+  graph: GPUCommandGraph<Parameters>
+): void {
+  preflightJoin(join, graph);
 }

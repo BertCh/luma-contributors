@@ -8,6 +8,9 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import type {GPUNetworkTimeRoutingProps} from './gpu-network-time-routing';
+import {getNetworkTimeRoutingScheduleWGSL} from './time-routing-schedule/network-time-routing-schedule-wgsl';
+
+const SOLVE_WORKGROUP_SIZE = 64;
 
 type NetworkTimeRoutingInputs = Pick<
   GPUNetworkTimeRoutingProps,
@@ -17,28 +20,30 @@ type NetworkTimeRoutingInputs = Pick<
   | 'costModel'
   | 'samplesPerTransition'
   | 'maximumRelaxations'
+  | 'schedule'
   | 'endpoints'
   | 'departure'
 >;
 
-/** Preserves the standalone router's bare-ID preflight before declaring elapsed scratch. @internal */
+/** Checks the cooperative dispatch and bindings before declaring standalone scratch. @internal */
 export function preflightNetworkTimeRouting<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: GPUNetworkTimeRoutingProps,
-  summary: GraphDataView<'uint32'>
+  props: GPUNetworkTimeRoutingProps
 ): void {
+  const {output, schedule} = props;
   preflightWGSLKernelNode(graph, {
     id,
     operation: 'GPUNetworkTimeRouting',
-    invocationCount: 1,
-    workgroupSize: 2,
+    invocationCount: SOLVE_WORKGROUP_SIZE,
+    workgroupSize: SOLVE_WORKGROUP_SIZE,
+    guardIndex: false,
     bindings: getNetworkTimeRoutingSolveBindings(
       props,
-      props.output.predecessorTransitions,
-      'arrivals',
-      props.output.arrivals,
-      summary
+      output.predecessorTransitions,
+      schedule ? 'arrivals' : 'elapsed',
+      schedule ? output.arrivals : (output.elapsedTimes ?? output.arrivals),
+      output.summary
     )
   });
 }
@@ -62,31 +67,37 @@ function getNetworkTimeRoutingSolveBindings(
   ];
 }
 
-/** Cooperative elapsed-label solve. Each transition commits before the next, preserving sweeps. */
+/** Cooperative solve. Each transition commits before the next, preserving sweeps. */
 export function createNetworkTimeRoutingElapsedNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
   props: NetworkTimeRoutingInputs,
   predecessors: GraphDataView<'uint32'>,
-  elapsed: GraphDataView<'float32'>,
+  times: GraphDataView<'float32'>,
   summary: GraphDataView<'uint32'>,
   countsIterations: boolean
 ) {
   const stateCount = props.stateVertices.length;
   const transitionCount = props.transitions.length;
   const sampleCount = props.samplesPerTransition ?? 1;
-  const workgroupSize = 64;
+  const workgroupSize = SOLVE_WORKGROUP_SIZE;
+  const {schedule} = props;
+  const timesName = schedule ? 'arrivals' : 'elapsed';
+  const maximumIterations = schedule?.maximumIterations ?? props.maximumRelaxations ?? stateCount;
   // Elapsed-only percentile solves also retain the original nested bare-ID diagnostic.
-  const nodeId = graph.device.limits.maxStorageBuffersPerShaderStage < 8 ? id : `${id}-elapsed`;
+  const nodeId =
+    graph.device.limits.maxStorageBuffersPerShaderStage < 8
+      ? id
+      : `${id}-${schedule ? 'scheduled' : 'elapsed'}`;
   return createWGSLKernelNode<Parameters>(graph, {
     id: nodeId,
     operation: 'GPUNetworkTimeRouting',
-    variant: 'cooperative-elapsed',
+    variant: schedule?.kind ?? 'cooperative-elapsed',
     invocationCount: workgroupSize,
     workgroupSize,
     // Every lane participates in barriers; a local-index early return is nonuniform.
     guardIndex: false,
-    bindings: getNetworkTimeRoutingSolveBindings(props, predecessors, 'elapsed', elapsed, summary),
+    bindings: getNetworkTimeRoutingSolveBindings(props, predecessors, timesName, times, summary),
     declarations: `${IS_FINITE_VALUE_WGSL}
 var<workgroup> labels: array<f32, ${stateCount}>;
 var<workgroup> parents: array<u32, ${stateCount}>;
@@ -96,7 +107,10 @@ var<workgroup> running: u32;
 var<workgroup> valid: u32;
 var<workgroup> converged: u32;
 var<workgroup> iterations: u32;
-fn elapsedArrival(edge: u32, time: f32, origin: f32) -> f32 {
+${
+  schedule
+    ? getNetworkTimeRoutingScheduleWGSL(schedule.kind)
+    : `fn elapsedArrival(edge: u32, time: f32, origin: f32) -> f32 {
 ${
   props.costModel === 'piecewise-arrival'
     ? `
@@ -122,6 +136,7 @@ ${
   return time + durationAtOrigin + slope * time;
 `
 }
+}`
 }`,
     body: `var infinityBits = 0x7f800000u; let infinity = bitcast<f32>(infinityBits);
 let origin = departure[departureOffset];
@@ -130,13 +145,15 @@ if (index == 0u) {
   atomicStore(&invalid, select(1u, 0u, initial < ${stateCount}u && isFiniteValue(origin) && origin >= 0.0));
   valid = 0u; converged = 0u; iterations = 0u; running = 0u;
 }
-for (var state = index; state < ${stateCount}u; state += ${workgroupSize}u) { labels[state] = select(infinity, 0.0, state == initial); parents[state] = 0xffffffffu; }
+for (var state = index; state < ${stateCount}u; state += ${workgroupSize}u) { labels[state] = select(infinity, ${schedule ? 'origin' : '0.0'}, state == initial); parents[state] = 0xffffffffu; }
 workgroupBarrier();
 for (var edge = index; edge < ${transitionCount}u; edge += ${workgroupSize}u) {
   if (transitions[transitionsOffset + 2u * edge] >= ${stateCount}u || transitions[transitionsOffset + 2u * edge + 1u] >= ${stateCount}u) { atomicStore(&invalid, 1u); }
   ${
-    props.costModel === 'piecewise-arrival'
-      ? `
+    schedule
+      ? 'if (!isScheduledCostValid(edge)) { atomicStore(&invalid, 1u); }'
+      : props.costModel === 'piecewise-arrival'
+        ? `
   var previousDeparture = -1.0; var previousArrival = -1.0;
   for (var sample = 0u; sample < ${sampleCount}u; sample++) {
     let offset = costsOffset + 2u * (edge * ${sampleCount}u + sample);
@@ -144,22 +161,22 @@ for (var edge = index; edge < ${transitionCount}u; edge += ${workgroupSize}u) {
     if (!isFiniteValue(sampleDeparture) || !isFiniteValue(sampleArrival) || sampleDeparture < 0.0 || sampleDeparture <= previousDeparture || sampleArrival < sampleDeparture || sampleArrival < previousArrival) { atomicStore(&invalid, 1u); }
     previousDeparture = sampleDeparture; previousArrival = sampleArrival;
   }`
-      : `
+        : `
   let base = costs[costsOffset + 2u * edge]; let slope = costs[costsOffset + 2u * edge + 1u];
   if (!isFiniteValue(base) || !isFiniteValue(slope) || base < 0.0 || slope < 0.0) { atomicStore(&invalid, 1u); }`
   }
 }
 workgroupBarrier();
 if (index == 0u) { valid = 1u - atomicLoad(&invalid); running = valid; }
-for (var round = 0u; round < ${props.maximumRelaxations ?? stateCount}u; round++) {
+for (var round = 0u; round < ${maximumIterations}u; round++) {
   if (workgroupUniformLoad(&running) == 0u) { break; }
   if (index == 0u) { atomicStore(&changed, 0u); iterations++; }
   workgroupBarrier();
   for (var edge = 0u; edge < ${transitionCount}u; edge++) {
     let source = transitions[transitionsOffset + 2u * edge];
     let targetState = transitions[transitionsOffset + 2u * edge + 1u];
-    if (index == targetState % ${workgroupSize}u && isFiniteValue(labels[source]) && atomicLoad(&invalid) == 0u) {
-      let candidate = elapsedArrival(edge, labels[source], origin);
+    if (index == targetState % ${workgroupSize}u && isFiniteValue(labels[source]) && atomicLoad(&invalid) == 0u${schedule ? ' && labels[source] <= scheduleClosingTime(edge)' : ''}) {
+      let candidate = ${schedule ? 'scheduledArrival(edge, labels[source])' : 'elapsedArrival(edge, labels[source], origin)'};
       if (!isFiniteValue(candidate)) { atomicStore(&invalid, 1u); }
       else if (candidate < labels[targetState]) { labels[targetState] = candidate; parents[targetState] = edge; atomicStore(&changed, 1u); }
     }
@@ -172,7 +189,7 @@ for (var round = 0u; round < ${props.maximumRelaxations ?? stateCount}u; round++
 }
 workgroupBarrier();
 for (var state = index; state < ${stateCount}u; state += ${workgroupSize}u) {
-  elapsed[elapsedOffset + state] = select(infinity, labels[state], valid != 0u);
+  ${timesName}[${timesName}Offset + state] = select(infinity, labels[state], valid != 0u);
   predecessors[predecessorsOffset + state] = select(0xffffffffu, parents[state], valid != 0u);
 }
 if (index == 0u) {
@@ -181,7 +198,7 @@ if (index == 0u) {
     if (valid != 0u && vertices[verticesOffset + state] == endpoints[endpointsOffset + 1u] && labels[state] < best) { best = labels[state]; bestState = state; }
   }
   summary[summaryOffset] = valid; summary[summaryOffset + 1u] = converged;
-  summary[summaryOffset + 2u] = bestState; summary[summaryOffset + 3u] = bitcast<u32>(select(infinity, origin + best, bestState != 0xffffffffu));
+  summary[summaryOffset + 2u] = bestState; summary[summaryOffset + 3u] = bitcast<u32>(select(infinity, ${schedule ? 'best' : 'origin + best'}, bestState != 0xffffffffu));
   ${countsIterations ? 'summary[summaryOffset + 4u] = iterations;' : ''}
 }`
   });

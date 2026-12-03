@@ -41,9 +41,8 @@ const OPERATION = 'GPURadiationFlowModel';
  * Largest accepted zone count. The model is registered with `tier: 'reference'`: each of the
  * `zoneCount^2` output pairs sums the populations of the zones nearer to the origin than the
  * destination, a loop over all zones inside one invocation, so work grows with `zoneCount^3`
- * (about 1.1e9 distance evaluations at this cap). The scalable route is a per-origin segmented
- * sort by distance plus a prefix sum, which needs a float segmented scan that `GPUScan` (uint32
- * only) does not offer.
+ * (about 1.1e9 distance evaluations at this cap). `GPUScalableRadiationFlowModel` uses tiled
+ * per-origin distance sorting and parallel population prefixes for larger inputs.
  */
 export const GPU_RADIATION_FLOW_MODEL_MAXIMUM_ZONES = 1024;
 
@@ -100,9 +99,8 @@ export type GPURadiationFlowModelProps = {
  * is, excluding `i` and `j` themselves. The expected flow is `T_i` times that probability. The
  * model has no fitted parameter.
  *
- * Ties: zones at exactly the distance `d_ij` do not count in `s_ij` (strict inequality). Where two
- * zones are at the same distance from an origin, implementations that sort the zones by distance
- * count one of them and not the other, depending on sort order, so results differ there.
+ * Ties: zones at exactly the distance `d_ij` do not count in `s_ij` (strict inequality).
+ * A sorted implementation must take the same exclusive prefix for every member of a tie.
  *
  * This is the expected flow matrix. scikit-mobility's `Radiation.generate` draws integer flows from
  * the probabilities; this contributor does not draw.

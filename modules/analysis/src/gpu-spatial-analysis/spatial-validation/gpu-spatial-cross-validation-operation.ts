@@ -2,12 +2,26 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import {
+  GPUContributorOperation,
+  type GPUContributorOperationOutput
+} from '../../analysis-core/operations/gpu-contributor-operation';
+import {
+  validateCapacity,
+  validateViewLength
+} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  validateBalancedBlockDesign,
+  validateHierarchicalBlockDesign,
+  validateHierarchicalMaximumFoldFraction,
+  validateKNNDMBlockCandidateMethod
+} from '../spatial-cross-validation/spatial-block-design-parameters';
 import {
   GPUSpatialCrossValidation,
   type GPUSpatialCrossValidationProps
 } from './gpu-spatial-cross-validation';
 import {
+  MAXIMUM_PREDICTION_ROW_COUNT,
   snapshotSpatialCrossValidationProps,
   validateSpatialValidationDesignMode,
   type GPUSpatialValidationDesign
@@ -15,9 +29,13 @@ import {
 
 type OperationDesign<Design = GPUSpatialValidationDesign> =
   Design extends GPUSpatialValidationDesign
-    ? Omit<Design, 'features' | 'predictionPositions' | 'candidates' | 'diagnostics'> & {
+    ? Omit<
+        Design,
+        'features' | 'predictionPositions' | 'candidates' | 'diagnostics' | 'response'
+      > & {
         diagnostics?: string;
       } & (Design extends {mode: 'environmental'} ? {features: string} : {}) &
+        (Design extends {mode: 'balanced-blocks'} ? {response: string} : {}) &
         (Design extends {mode: 'nndm' | 'knndm'}
           ? {predictionPositions: string; predictionRowCount: number}
           : {}) &
@@ -37,49 +55,118 @@ export type SpatialCrossValidationOperationProps = Pick<
   output: {folds: string; training: string; testing: string; counts: string; status: string};
 };
 
+/** @internal Describe the same named ports for GPU lowering and CPU execution. */
+export function getSpatialCrossValidationOperationPorts(
+  props: SpatialCrossValidationOperationProps
+): {inputs: Record<string, string>; outputs: Record<string, GPUContributorOperationOutput>} {
+  const {design, rowCount, foldCount, output} = props;
+  return {
+    inputs: {
+      positions: props.positions,
+      blocks: props.blocks,
+      ...(props.mask !== undefined ? {mask: props.mask} : {}),
+      ...(design?.mode === 'environmental' ? {features: design.features} : {}),
+      ...(design?.mode === 'balanced-blocks' ? {response: design.response} : {}),
+      ...(design?.mode === 'nndm' || design?.mode === 'knndm'
+        ? {predictionPositions: design.predictionPositions}
+        : {}),
+      ...(design?.mode === 'knndm' && design.candidates !== undefined
+        ? {candidates: design.candidates}
+        : {})
+    },
+    outputs: {
+      folds: {value: output.folds, format: 'uint32' as const, length: rowCount},
+      training: {value: output.training, format: 'uint32' as const, length: rowCount * foldCount},
+      testing: {value: output.testing, format: 'uint32' as const, length: rowCount * foldCount},
+      counts: {value: output.counts, format: 'uint32' as const, length: foldCount * 3},
+      status: {value: output.status, format: 'uint32' as const, length: foldCount},
+      ...(design?.diagnostics !== undefined
+        ? {
+            diagnostics: {
+              value: design.diagnostics,
+              format: 'float32' as const,
+              length: 4 + (design.mode === 'nndm' ? rowCount : 0)
+            }
+          }
+        : {})
+    }
+  };
+}
+
 /** Vector operation form. */
 export class GPUSpatialCrossValidationOperation extends GPUContributorOperation {
   constructor(props: SpatialCrossValidationOperationProps) {
     props = snapshotSpatialCrossValidationProps(props);
-    if (props.design)
-      validateSpatialValidationDesignMode(
-        props.id ?? 'spatial-cross-validation',
-        props.design.mode
+    const id = props.id ?? 'spatial-cross-validation';
+    const {design, rowCount, foldCount} = props;
+    if (design) validateSpatialValidationDesignMode(id, design.mode);
+    if (design?.mode === 'balanced-blocks') {
+      validateBalancedBlockDesign(id, design, rowCount, foldCount);
+    }
+    if (design?.mode === 'nndm' || design?.mode === 'knndm') {
+      validateCapacity(
+        id,
+        'design.predictionRowCount',
+        design.predictionRowCount,
+        1,
+        MAXIMUM_PREDICTION_ROW_COUNT
       );
-    const {design, rowCount, foldCount, output} = props;
+    }
+    if (design?.mode === 'knndm') {
+      validateKNNDMBlockCandidateMethod(
+        id,
+        design.candidateMethod,
+        design.candidates !== undefined
+      );
+      if (design.candidateMethod === 'hierarchical') {
+        validateHierarchicalBlockDesign(id, rowCount, foldCount, design.candidateCount);
+        validateHierarchicalMaximumFoldFraction(id, foldCount, design.maximumFoldFraction);
+      }
+    }
     super({
-      id: props.id ?? 'spatial-cross-validation',
-      inputs: {
-        positions: props.positions,
-        blocks: props.blocks,
-        ...(props.mask !== undefined ? {mask: props.mask} : {}),
-        ...(design?.mode === 'environmental' ? {features: design.features} : {}),
-        ...(design?.mode === 'nndm' || design?.mode === 'knndm'
-          ? {predictionPositions: design.predictionPositions}
-          : {}),
-        ...(design?.mode === 'knndm' && design.candidates !== undefined
-          ? {candidates: design.candidates}
-          : {})
-      },
-      outputs: {
-        folds: {value: output.folds, format: 'uint32', length: rowCount},
-        training: {value: output.training, format: 'uint32', length: rowCount * foldCount},
-        testing: {value: output.testing, format: 'uint32', length: rowCount * foldCount},
-        counts: {value: output.counts, format: 'uint32', length: foldCount * 3},
-        status: {value: output.status, format: 'uint32', length: foldCount},
-        ...(design?.diagnostics !== undefined
-          ? {
-              diagnostics: {
-                value: design.diagnostics,
-                format: 'float32' as const,
-                length: 4 + (design.mode === 'nndm' ? rowCount : 0)
-              }
-            }
-          : {})
-      },
+      id,
+      ...getSpatialCrossValidationOperationPorts(props),
       createContributor: getView => {
         const diagnostics =
           design?.diagnostics !== undefined ? getView<'float32'>('diagnostics') : undefined;
+        let resolvedDesign: GPUSpatialValidationDesign | undefined;
+        switch (design?.mode) {
+          case 'groups':
+            resolvedDesign = {...design, diagnostics};
+            break;
+          case 'balanced-blocks':
+            resolvedDesign =
+              design.responseKind === 'classes'
+                ? {...design, diagnostics, response: getView('response', 'uint32')}
+                : {...design, diagnostics, response: getView('response', 'float32')};
+            break;
+          case 'environmental':
+            resolvedDesign = {...design, diagnostics, features: getView('features', 'float32')};
+            break;
+          case 'nndm':
+          case 'knndm': {
+            const predictionPositions = getView('predictionPositions', 'float32x2');
+            validateViewLength(
+              id,
+              'design.predictionPositions',
+              predictionPositions,
+              design.predictionRowCount
+            );
+            resolvedDesign =
+              design.mode === 'nndm'
+                ? {...design, diagnostics, predictionPositions}
+                : {
+                    ...design,
+                    diagnostics,
+                    predictionPositions,
+                    candidates:
+                      design.candidates !== undefined ? getView('candidates', 'uint32') : undefined
+                  };
+            break;
+          }
+          default:
+            break;
+        }
         return new GPUSpatialCrossValidation({
           id: props.id,
           spatialContext: props.spatialContext,
@@ -89,27 +176,7 @@ export class GPUSpatialCrossValidationOperation extends GPUContributorOperation 
           foldCount,
           seed: props.seed,
           bufferDistance: props.bufferDistance,
-          design: !design
-            ? undefined
-            : design.mode === 'groups'
-              ? {...design, diagnostics}
-              : design.mode === 'environmental'
-                ? {...design, diagnostics, features: getView('features', 'float32')}
-                : design.mode === 'nndm'
-                  ? {
-                      ...design,
-                      diagnostics,
-                      predictionPositions: getView('predictionPositions', 'float32x2')
-                    }
-                  : {
-                      ...design,
-                      diagnostics,
-                      predictionPositions: getView('predictionPositions', 'float32x2'),
-                      candidates:
-                        design.candidates !== undefined
-                          ? getView('candidates', 'uint32')
-                          : undefined
-                    },
+          design: resolvedDesign,
           output: {
             folds: getView<'uint32'>('folds'),
             training: getView<'uint32'>('training'),

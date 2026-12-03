@@ -52,13 +52,35 @@ Texture handles must include `Texture.SAMPLE` usage. Supplied tile `input.scale`
 must remain finite after float32 conversion; invalid usage or calibration is rejected at construction.
 Every source's graph ownership is checked before the mosaic clear or any scratch allocation.
 
+Buffer bands are validated at construction against their own tile extent. Values and optional
+validity each have one row per tile cell. Buffer-band calibration must remain finite in float32.
+Float32 nodata accepts a finite float32 value or NaN. Integer nodata must fit the native format.
+
 The sourceGrid declares one shared CRS, pixel interpretation, affine lattice and resolution for all
-source tiles. Bounds select cells on that lattice; mixed overviews, resolutions or CRS require
-separate explicit alignment passes. Rotated and sheared affine lattices are supported. The caller
-selects the finite source window; tile discovery and automatic window planning are outside this API.
-When adapting `GPURasterTile` or `GPURasterTileHaloSource`, subtract the selected source window's
-pixel origin from their absolute available bounds, and use the corresponding source window affine.
-Do not silently mix level-zero bounds and overview-level pixel bounds.
+source tiles. Bounds select cells on that lattice. Mixed overviews, resolutions or CRS require
+separate explicit alignment passes. Rotated and sheared affine lattices are supported. With
+full-grid packing, use the selected finite window as `sourceGrid`. When adapting
+`GPURasterTile` or `GPURasterTileHaloSource`, subtract that window's origin from their available
+pixel bounds and use its affine. Use one overview level for all bounds. In automatic mode, keep
+resident tile bounds in the supplied source grid's coordinates.
+
+## Automatic source windows
+
+Pass `maximumSourceWindowCellCount` and a one-row `uint32` view at
+`output.status.candidateOverflow` together. Capacity is a positive integer up to the number of
+`sourceGrid` cells. Omit both to assemble the full `sourceGrid` as before.
+
+On every submission, the GPU maps all destination sample centers into source sample coordinates,
+expands them by the selected filter's support and clips to `sourceGrid`. It reduces the result to
+one rectangular window. This includes interior extrema and skips invalid projection results.
+The sampler reuses the same projected positions. Writing a new affine packet changes the window
+on the next encoding. Tile writes are clipped to that window and preserve source priority.
+
+Supply resident tiles for the desired support, including any neighbors the filter needs. Tile
+discovery and fetching remain caller responsibilities. Disjoint footprints still consume the
+area of their enclosing rectangle. If the rectangle exceeds capacity, `candidateOverflow` is
+1 and every destination value is NaN with validity zero. Empty support gives the same invalid
+output with `candidateOverflow` set to 0. The flag is rewritten each submission.
 
 ## Priority, coverage and interpolation
 
@@ -68,14 +90,13 @@ after lower-priority halo sources. Each band resolves its own raw nodata, validi
 checks, scale and offset before copying. Missing coverage and invalid samples produce output
 validity zero and NaN values. Invalid higher-priority samples do not fall back to older tiles.
 
-Bilinear interpolation resolves all four taps from the assembled mosaic, so taps can cross both
-horizontal and vertical tile boundaries. `'propagate'` requires every positive-weight tap to be
-valid. `'renormalize'` divides by the sum of available valid weights.
-Both direct and tiled reprojection accept only `method: 'nearest' | 'bilinear'` (default
-`'bilinear'`) and `noDataPolicy: 'propagate' | 'renormalize'` (default `'propagate'`).
-Unknown method or policy values reject at construction. With `'propagate'`, missing outer
-support yields nodata. Include an interpolation halo of one source pixel beyond the required
-sample centers when dividing work into independent windows.
+All interpolation taps resolve from the assembled mosaic and can cross tile seams. Both
+contributors accept `method: 'nearest' | 'bilinear' | 'cubic' | 'lanczos-3'` (default
+`'bilinear'`) and `noDataPolicy: 'propagate' | 'renormalize'` (default `'propagate'`). Unknown
+options reject at construction. See [interpolation and nodata](./expansion.md#interpolation-and-nodata)
+for the signed weights, magnitude limits and validity rules. When manually dividing work into
+independent windows, include filter support as needed around the required sample centers. Bilinear
+can need one neighboring cell per axis, Keys cubic two and Lanczos-3 three.
 Nearest sampling compares the fractional coordinate to 0.5 before incrementing the integer part.
 Exact half-cell ties select the higher index; representable coordinates just below a tie select
 the lower index without rounding an added 0.5.
@@ -108,21 +129,22 @@ or sint32 domain. This is the same
 
 ## Resources and reuse
 
-Packing is explicit: dense mosaic scratch uses eight bytes per sourceGrid pixel (float32 values and
-uint32 validity), plus the existing per-tile calibration and projection intermediates. This is intended
-for bounded local source windows, not a sparse whole-world atlas. Each buffer must fit the device's
-storage binding and allocation limits. Sequential copy passes use four storage bindings, independent
-of source tile count. `estimatedCommandNodeCount` is `3 + 2 * sources.length`: one mosaic clear,
-one allowance for final mosaic canonicalization, one sampler, and one canonicalization allowance
-plus one route per tile. The published buffer canonicalizer and texture-to-buffer converter each
-use one command node. The native-label route samples the assembled label words and validity
-directly, so it uses one fewer node and allocates two fewer full-mosaic scratch planes.
-Tests check that the actual graph fits this estimate. Construction calls
-`validateCommandNodeBudget` against 32,768 nodes, accepting at most **16,382 source tiles** and
-rejecting 16,383, including overlapping one-cell tiles. The error identifies `sources.length`.
-This check uses only list length and runs before copying or reading any tile metadata.
-Compile size and dispatch overhead grow with tile count. There is no measured throughput or
-large-window performance guarantee.
+The two mosaic planes use eight bytes per sourceGrid cell by default or per configured capacity
+cell in automatic mode. The full-grid continuous route can need two extra canonicalization
+planes. Automatic planning adds up to 24 bytes per destination cell across five planes, plus
+reduction partials. Tile conversion can process and allocate for a complete resident tile even
+when its copy is clipped to the window. Every allocation and storage binding must fit the
+device. Automatic selection and the signed filters limit source axes to `2^24` cells.
+Automatic selection allows at most `2^31 - 1` destination cells before device limits because
+it stores an interleaved coordinate pair per cell.
+
+`estimatedCommandNodeCount` is `3 + 2 * sources.length` with full-grid packing, with an extra
+22 reserved in automatic mode. Each route binds its own tile and the mosaic planes. The
+automatic route also binds the computed window. Full-grid native-label sampling uses one fewer
+node and avoids the two full-grid canonicalization planes. Construction checks the estimate
+against 32,768 nodes before reading tile metadata. It accepts at most **16,382 source tiles**
+with full-grid packing or **16,371** with automatic selection. Compile size and dispatch overhead
+grow with tile count.
 
 Changing borrowed input buffer or texture contents and executing the same compiled graph recomputes the mosaic
 and output. Tile metadata and source order are graph topology: rebuild the contributor and graph when
@@ -145,6 +167,10 @@ explicit NumPy compositions; they are not claims of matching GDAL's edge-clampin
 The focused tests cover shader parsing and eight-storage-binding limits with 32 source tiles, real
 WebGPU core-device seam and corner-seam sampling, missing tiles, overlap priority, nodata, empty
 coverage, and changed borrowed inputs on a reused compiled graph.
+
+The signed-filter and window specs compare against a CPU sampling oracle. They cover projected
+interior extrema, priority across resident tiles, overflow and empty support on affine replay,
+integer-center support, and exact native nearest labels through a selected window.
 
 {/* parameters: GPURasterTileReprojection generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 

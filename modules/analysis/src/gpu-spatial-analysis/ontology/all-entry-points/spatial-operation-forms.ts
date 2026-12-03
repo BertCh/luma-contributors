@@ -7,6 +7,116 @@ import type {GPUAnalysisOperator} from '../spatial-analysis-ontology';
  * comes first in `arrays`. Source documentation is retained as contract notes; unknown notes do
  * not establish semantic parity. */
 export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator['forms']>> = {
+  '@luma-contributors/analysis/geospatial-analysis:CPUA5PointToCellOperation': {
+    cpu: {
+      package: '@luma-contributors/analysis/geospatial-analysis',
+      exportName: 'CPUA5PointToCellOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/geospatial-analysis',
+        exportName: 'computeA5PointToCellOnCPU',
+        signature:
+          'function computeA5PointToCellOnCPU(positions: Float32Array | Float64Array, options: A5PointToCellOptions & {mask?: Uint32Array}): CPUA5PointToCellOutput',
+        supportedInputs: [
+          'positions: Float32Array | Float64Array',
+          'options: A5PointToCellOptions & {mask?: Uint32Array}'
+        ],
+        differences: ['The array form accepts float64 coordinates as well as packed float32.']
+      }
+    ]
+  },
+  '@luma-contributors/analysis/geospatial-analysis:GPUA5CellAggregation': {
+    gpu: {
+      package: '@luma-contributors/analysis/geospatial-analysis',
+      exportName: 'GPUA5CellAggregationOperation'
+    }
+  },
+  '@luma-contributors/analysis/geospatial-analysis:GPUAdaptiveS2PredicateFilter': {
+    cpu: {
+      package: '@luma-contributors/analysis/geospatial-analysis',
+      exportName: 'CPUAdaptiveS2PredicateOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/geospatial-analysis',
+        exportName: 'computeAdaptiveS2PredicatesOnCPU',
+        signature:
+          'function computeAdaptiveS2PredicatesOnCPU(predicate: AdaptiveS2PredicateKind, input: AdaptiveS2PredicateInput): AdaptiveS2PredicateResult',
+        supportedInputs: ['predicate: AdaptiveS2PredicateKind', 'input: AdaptiveS2PredicateInput'],
+        differences: [
+          'Returns resolved relations, per-row validity and aggregate fallback and invalid counts. Near the filter cutoff, the CPU twin and mixed route may report different fallback counts while agreeing on relation and validity.'
+        ]
+      }
+    ]
+  },
+  '@luma-contributors/analysis/geospatial-analysis:computeS2CoveringMinimizationOnCPU': {
+    cpu: {
+      package: '@luma-contributors/analysis/geospatial-analysis',
+      exportName: 'CPUS2CoveringMinimizationOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/geospatial-analysis',
+        exportName: 'computeS2CoveringMinimizationOnCPU',
+        signature:
+          'function computeS2CoveringMinimizationOnCPU(input: S2CoveringMinimizationInput, options: S2CoveringMinimizationOptions): S2CoveringMinimizationResult',
+        supportedInputs: [
+          'input: S2CoveringMinimizationInput',
+          'options: S2CoveringMinimizationOptions'
+        ],
+        differences: [
+          'The array result exposes numeric status fields instead of named one-row graph outputs.'
+        ]
+      }
+    ]
+  },
+  '@luma-contributors/analysis/analysis-core:GPUEnsembleCMAESBatch': {
+    cpu: {
+      package: '@luma-contributors/analysis/analysis-core',
+      exportName: 'CPUEnsembleCMAESBatchOperation'
+    },
+    gpu: {
+      package: '@luma-contributors/analysis/analysis-core',
+      exportName: 'GPUEnsembleCMAESBatchOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/analysis-core',
+        exportName: 'computeEnsembleCMAESBatchOnCPU',
+        signature:
+          'function computeEnsembleCMAESBatchOnCPU(parameterCount: number, populationSize: number, parameters: Readonly<Float32Array>, seed: Readonly<Uint32Array>, evaluateModel: CPUEnsembleCMAESBatchModel): Float32Array',
+        supportedInputs: [
+          'parameterCount: number',
+          'populationSize: number',
+          'parameters: Readonly<Float32Array>',
+          'seed: Readonly<Uint32Array>',
+          'evaluateModel: CPUEnsembleCMAESBatchModel'
+        ],
+        differences: [
+          'The CPU callback must finish synchronously. Its arithmetic determines score rounding.'
+        ]
+      }
+    ]
+  },
+  '@luma-contributors/analysis/analysis-core:GPUEnsembleCMAES': {
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/analysis-core',
+        exportName: 'computeEnsembleCMAESOnCPU',
+        signature:
+          'function computeEnsembleCMAESOnCPU(options: GPUEnsembleCMAESOptions, evaluateModel: CPUEnsembleCMAESModel, output: GPUEnsembleCMAESOutput): GPUEnsembleCMAESStatus',
+        supportedInputs: [
+          'options: GPUEnsembleCMAESOptions',
+          'evaluateModel: CPUEnsembleCMAESModel',
+          'output: GPUEnsembleCMAESOutput'
+        ],
+        differences: [
+          'The CPU callback must finish synchronously. Score rounding near ties can change the subsequent search.'
+        ]
+      }
+    ]
+  },
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUPettittTest': {
     cpu: {
       package: '@luma-contributors/analysis/gpu-spatial-analysis',
@@ -218,7 +328,7 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
           'mask?: Uint32Array'
         ],
         differences: [
-          '/**\n * Complete-case ordinal-rank Markov transitions, including all unconditional diagnostics.\n *\n * What differs from the GPU contributor:\n * - Arithmetic uses float64 and rounds once at the outputs; use 2e-6 relative tolerance for floats.\n * - GPU pairwise ranking and unconditional diagnostics are limited to 64 locations; sorted ranking supports up to 65535 logical locations subject to dense output bindings. The 65536-period cap is dropped by the CPU. Dense output sizes and total\n *   transition opportunities must fit uint32.\n * - Sorting replaces pairwise ranking. Tie order and missing ranks are unchanged.\n * - Diagnostics call the public float64 computeTransitionDiagnosticsOnCPU, including its\n *   rescaled GTH stationary solver. Empty chains keep converged=1 and NaN steady states.\n *\n * @throws If values is not a balanced panel or mask does not have exactly one word per location.\n */'
+          '/**\n * Rank Markov transitions with the selected tie and missing-panel policies and unconditional diagnostics.\n *\n * What differs from the GPU contributor:\n * - Mobility and diagnostics use float64 arithmetic before rounding the outputs. Use 2e-6\n *   relative tolerance for float outputs from the same ranked panel.\n * - The GPU pairwise 64-row, diagnostic 64-state and 65,536-period caps are dropped. The CPU retains\n *   its 65,535-state dense-square bound. Dense output sizes and total\n *   transition opportunities must fit uint32.\n * - The CPU uses sorted ranking. The tie and missing-data rules match the GPU pairwise and sorted routes. Interpolated\n *   values round to float32 before ranking on both paths; values near ties may order differently\n *   because the CPU evaluates interpolation in float64. CPU ranking preserves subnormal float32\n *   observations, which a GPU may flush to zero.\n * - Diagnostics call the public float64 computeTransitionDiagnosticsOnCPU, including its\n *   rescaled GTH stationary solver. Empty chains keep converged=1 and NaN steady states.\n *\n * @throws If values is not a balanced panel or mask does not have exactly one word per location.\n */'
         ]
       }
     ]
@@ -1803,11 +1913,41 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       exportName: 'GPUFlowCartogramOperation'
     }
   },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUMeshDifferentialOperators': {
+    gpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'GPUMeshDifferentialOperatorsOperation'
+    }
+  },
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUPoissonDiskSample': {
     gpu: {
       package: '@luma-contributors/analysis/gpu-spatial-analysis',
       exportName: 'GPUPoissonDiskSampleOperation'
     }
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUKrigingVarianceReduction': {
+    cpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'CPUKrigingVarianceReductionOperation'
+    },
+    gpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'GPUKrigingVarianceReductionOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'computeKrigingVarianceReductionOnCPU',
+        signature:
+          'function computeKrigingVarianceReductionOnCPU(input: CPUKrigingVarianceReductionInput): CPUKrigingVarianceReductionResult',
+        supportedInputs: ['input: CPUKrigingVarianceReductionInput'],
+        differences: [
+          'The CPU eliminates observations one at a time with a float64 pivot floor and does not estimate LU conditioning. It rounds published gains to float32.',
+          'Near ties and near-singular designs may produce different results from the GPU. Exact computed ties prefer the lower row.',
+          'Dense float64 storage and update budgets replace the GPU-specific row and iteration caps.'
+        ]
+      }
+    ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUSpatialBalancedSample': {
     cpu: {
@@ -1830,6 +1970,34 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
         ],
         differences: [
           "/**\n * Computes the stratified randomized-quadtree circular-systematic design in float64. All rows\n * must be finite, enclosed by bounds and assigned to an allocation; otherwise every stratum is\n * invalidated. Invalid ticket totals invalidate only their own stratum. Missing output IDs are\n * 0xffffffff and their probabilities and weights are NaN. IDs need not be unique for execution;\n * uniqueness is the caller's design responsibility, as on GPU.\n *\n * What differs from the GPU contributor:\n * - Float64 normalization can assign a different hierarchy cell at a float32 cell boundary;\n *   Philox words, rotations, row-index tie breaking and integer selection are otherwise identical.\n * - Float64 probabilities and reciprocal weights are rounded independently once at output;\n *   compare positive floats with relative tolerance 2e-6.\n * - The GPU-only 4096-row and 256-stratum caps and 128-draw rejection budget are removed.\n *   Rejection continues until accepted, so RNG-exhaustion status 2 is never emitted.\n * - Bounds still round to float32, and the 24-bit stratum IDs and inclusion-ticket total remain\n *   limits of the design. Non-finite positions produce invalid-frame status 1, as on GPU.\n * - Integer sample-rank arithmetic does not wrap at 2^32 on larger CPU frames.\n *\n * @throws If positions, frameIds, strata, inclusionTickets or parameters lengths disagree.\n */"
+        ]
+      }
+    ]
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUSpatialSampleLocalVariance': {
+    cpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'CPUSpatialSampleLocalVarianceOperation'
+    },
+    gpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'GPUSpatialSampleLocalVarianceOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'computeSpatialSampleLocalVarianceOnCPU',
+        signature:
+          'function computeSpatialSampleLocalVarianceOnCPU( positions: Float32Array, values: Float32Array, probabilities: Float32Array, id?: string ): CPUSpatialSampleLocalVarianceResult',
+        supportedInputs: [
+          'positions: Float32Array',
+          'values: Float32Array',
+          'probabilities: Float32Array',
+          'id?: string'
+        ],
+        differences: [
+          'The dense system, distance ordering and contrasts use float64. Nearly tied distances and estimates near the validity threshold can differ. CPU output preserves subnormal estimates that GPU output can round to zero.',
+          'The CPU form accepts more than 32 sites. Its dense solve has cubic cost.'
         ]
       }
     ]
@@ -1984,6 +2152,43 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
         ],
         differences: [
           "/**\n * Calibrates the four Poisson gravity constraints, with log-domain proportional fitting and\n * float64 candidate selection. Missing pairs are excluded before reading IDs/flow/covariate;\n * structural-zero covariates are ignored, as on the GPU.\n *\n * What differs from the GPU contributor:\n * - Float64 log-sum-exp balancing removes the GPU's exponent-span >80 rejection (candidate code 4\n *   is never set). Predictions outside the float64 exponential range become zero internally;\n *   their finite log means still contribute to deviance. Final float32 rounding can underflow\n *   additional predictions. Subnormals are retained internally.\n * - Pair/group/candidate caps and GPU upper limits on iteration budgets are dropped. Explicit\n *   maximumIterations and maximumCalibrationIterations still bind the solve. Without a budget,\n *   balancing continues to tolerance or float64 stagnation, and ordinary bounded calibration\n *   continues to coefficientTolerance or an unrepresentable narrower bracket. Recovery when\n *   both probes fail preserves the interval and defaults to 32 exploratory rounds; an explicit\n *   maximumCalibrationIterations overrides that limit. Candidate code 1/status 3\n *   describe balancing exhaustion or stagnation; status 4 describes a coefficient bracket that\n *   did not converge. Iteration counts may differ from the GPU at tolerance boundaries.\n * - Plain numeric props stay float64. Coefficients need not be representable as float32 shader\n *   literals. A non-finite float64 coefficient-times-covariate product reports invalid input.\n * - Output arithmetic is rounded once. Compare predictions/deviance with 5e-4 relative tolerance;\n *   marginal errors/residuals near numerical zero need absolute tolerance relative to mass.\n *   Grid ties choose the first candidate; ordinary bounded ties retain the lower bracket and\n *   exploratory ties retain the incumbent, as on the GPU.\n * - A candidate with finite float64 deviance remains successful even if publishing that deviance\n *   as float32 gives Infinity. The GPU's finite-deviance gate may instead reject it (candidate\n *   code 1/status 3); the target-device outcome is covered by a pending headless case.\n * - The pure function accepts empty pair arrays (status 1); an operation needs positive pairCount.\n *\n * @throws If origins, destinations, flows, covariate or pairState lengths disagree.\n */"
+        ]
+      }
+    ]
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUSpatialSyntheticControl': {
+    cpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'CPUSpatialSyntheticControlOperation'
+    },
+    gpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'GPUSpatialSyntheticControlOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'computeSpatialSyntheticControlOnCPU',
+        signature:
+          'function computeSpatialSyntheticControlOnCPU(rows: PanelRows, options: SpatialSyntheticControlOptions)',
+        supportedInputs: ['rows: PanelRows', 'options: SpatialSyntheticControlOptions'],
+        differences: [
+          'Float64 fitting and error accumulation can change stopping counts and numerically tied placebo ranks.',
+          'Drops GPU-only panel, iteration and minimum scaled-contrast limits.'
+        ]
+      },
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'computeSpatialDifferenceInDifferencesOnCPU',
+        signature:
+          'function computeSpatialDifferenceInDifferencesOnCPU(rows: CPUSpatialDifferenceInDifferencesRows, options: SpatialCausalPanelOptions)',
+        supportedInputs: [
+          'rows: CPUSpatialDifferenceInDifferencesRows',
+          'options: SpatialCausalPanelOptions'
+        ],
+        differences: [
+          'Float64 accumulation and exposure products can change near-threshold rank decisions.',
+          'Validates CSR contents and drops GPU-only panel and CSR capacity limits.'
         ]
       }
     ]
@@ -2209,7 +2414,32 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
           'function computeNetworkFlowOnCPU( input: CPUNetworkFlowInput, options: CPUNetworkFlowOptions ): CPUNetworkFlowResult',
         supportedInputs: ['input: CPUNetworkFlowInput', 'options: CPUNetworkFlowOptions'],
         differences: [
-          '/**\n * Integral flow CPU twin. Reference and successive-shortest-path solves scan residual arcs in\n * input order (forward then reverse per edge), with strict-improvement predecessor updates.\n * Parallel phase solves use bounded preflow discharges and excess returns. Parallel, antiparallel\n * and self-loop edges retain their slots. complete=1 means the solve finished, including an\n * infeasible finite request (unserved > 0). cutCertified is set only on residual exhaustion.\n * Invalid endpoints/source/sink, capacity totals or supplied CSR connectivity return zero outputs\n * and valid=0. CSR slots must match the edge-list source row and destination at every slot.\n * Optional pathCapacity enables final-flow decomposition: FIFO BFS, ascending outgoing edge rows,\n * first predecessor wins, one bottleneck volume per path. Paths retain expanded super arcs.\n *\n * What differs from the GPU contributor:\n * - Solver selection matches the contributor. Reference and costed successive-shortest-path use\n *   maximumAugmentations; uncosted parallel uses maximumRelabels; primal-dual uses maximumCostPhases.\n *   Parallel phases use sink-rooted labels, bounded preflow discharges and excess returns, then a\n *   separate source-rooted cut search. CPU discharges scan input edge rows; GPU atomic ordering may\n *   choose another equal-cost branch. Explicit maximumRelaxationRounds bounds synchronous searches,\n *   including the final unchanged sweep. Omitted CPU budgets are uncapped. GPU private-array caps\n *   are dropped for the solve; optional decomposition keeps the 128-node/1024-edge layout limits.\n *   Decomposition and padding agree exactly for the same final edge flow.\n * - Total capacity may reach 0xffffffff (the uint32 output limit), rather than 0x00ffffff;\n *   original costs may use the entire uint32 range rather than 0..32767.\n * - Integral distances and the objective use exact integers (BigInt), avoiding signed-distance\n *   overflow. The summary cost is rounded once directly to float32; exactCost is [low32, high32].\n *   The GPU accumulates a float32 summary cost, compared with relative tolerance 2e-5.\n *   Aggregate value and objective agree when both complete within their numerical limits; parallel\n *   path allocation, phase progress and diagnostics can differ with GPU scheduling.\n * - Both operation forms and the pure function support zero edges and empty edge-flow outputs.\n *\n * @throws If edges/capacities/costs/parameters lengths are inconsistent or nodeCount is invalid.\n */'
+          '/**\n * Integral flow CPU twin. Reference and successive-shortest-path solves scan residual arcs in\n * input order (forward then reverse per edge), with strict-improvement predecessor updates.\n * Parallel phase solves use bounded preflow discharges and excess returns. Parallel, antiparallel\n * and self-loop edges retain their slots. complete=1 means the solve finished, including an\n * infeasible finite request (unserved > 0). cutCertified is set only on residual exhaustion.\n * Invalid endpoints/source/sink, capacity totals or supplied CSR connectivity return zero outputs\n * and valid=0. CSR slots must match the edge-list source row and destination at every slot.\n * Optional pathCapacity enables final-flow decomposition: FIFO BFS by default. With\n * pathDecomposition, ties choose the lowest incoming edge row at the shortest hop depth and\n * the same stage budgets apply as on the GPU. Paths retain expanded super arcs.\n *\n * What differs from the GPU contributor:\n * - Solver selection matches the contributor. Reference and costed successive-shortest-path use\n *   maximumAugmentations; uncosted parallel uses maximumRelabels; primal-dual uses maximumCostPhases.\n *   Parallel phases use sink-rooted labels, bounded preflow discharges and excess returns, then a\n *   separate source-rooted cut search. CPU discharges scan input edge rows; GPU atomic ordering may\n *   choose another equal-cost branch. Explicit maximumRelaxationRounds bounds synchronous searches,\n *   including the final unchanged sweep. Omitted CPU budgets are uncapped. GPU private-array caps\n *   are dropped for the solve. Decomposition and padding agree exactly for the same final edge\n *   flow when both use the same budgets. The CPU bounds hops by graph size and bounds actual\n *   extractions by the edge count.\n * - Total capacity may reach 0xffffffff (the uint32 output limit), rather than 0x00ffffff;\n *   original costs may use the entire uint32 range rather than 0..32767.\n * - Integral distances and the objective use exact integers (BigInt), avoiding signed-distance\n *   overflow. The summary cost is rounded once directly to float32; exactCost is [low32, high32].\n *   The GPU accumulates a float32 summary cost, compared with relative tolerance 2e-5.\n *   Aggregate value and objective agree when both complete within their numerical limits; parallel\n *   path allocation, phase progress and diagnostics can differ with GPU scheduling.\n * - Both operation forms and the pure function support zero edges and empty edge-flow outputs.\n *\n * @throws If edges/capacities/costs/parameters lengths are inconsistent or nodeCount is invalid.\n */'
+        ]
+      }
+    ]
+  },
+  '@luma-contributors/analysis/gpu-network:GPUNetworkCirculation': {
+    cpu: {
+      package: '@luma-contributors/analysis/gpu-network',
+      exportName: 'CPUNetworkCirculationOperation'
+    },
+    gpu: {
+      package: '@luma-contributors/analysis/gpu-network',
+      exportName: 'GPUNetworkCirculationOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/gpu-network',
+        exportName: 'computeNetworkCirculationOnCPU',
+        signature:
+          'function computeNetworkCirculationOnCPU(inputs: NetworkCirculationCPUInputs, options: NetworkCirculationCPUOptions): NetworkCirculationCPUResult',
+        supportedInputs: [
+          'inputs: NetworkCirculationCPUInputs',
+          'options: NetworkCirculationCPUOptions'
+        ],
+        differences: [
+          'The CPU drops the GPU reference shape and iteration caps and shares the default budget, integer domain, tie handling and status meanings.'
         ]
       }
     ]
@@ -2889,6 +3119,29 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       }
     ]
   },
+  '@luma-contributors/analysis/dataframe-analysis:GPUParetoRanking': {
+    cpu: {
+      package: '@luma-contributors/analysis/dataframe-analysis',
+      exportName: 'CPUParetoRankingOperation'
+    },
+    gpu: {
+      package: '@luma-contributors/analysis/dataframe-analysis',
+      exportName: 'GPUParetoRankingOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/dataframe-analysis',
+        exportName: 'computeParetoRankingOnCPU',
+        signature:
+          'function computeParetoRankingOnCPU(input: CPUParetoRankingInput, options: CPUParetoRankingOptions): CPUParetoRankingResult',
+        supportedInputs: ['input: CPUParetoRankingInput', 'options: CPUParetoRankingOptions'],
+        differences: [
+          'Crowding uses float64 intermediates and rounds once to float32 on publication.',
+          'The array function drops GPU binding and command-graph caps. CPU work and dominance edge storage grow quadratically. Named forms retain the GPU shape limits.'
+        ]
+      }
+    ]
+  },
   '@luma-contributors/analysis/dataframe-analysis:GPUVariogramModelFit': {
     cpu: {
       package: '@luma-contributors/analysis/dataframe-analysis',
@@ -2961,6 +3214,34 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       }
     ]
   },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUSpatialPanelErrorRandomEffectsMaximumLikelihood':
+    {
+      cpu: {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'CPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOperation'
+      },
+      gpu: {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'GPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOperation'
+      },
+      arrays: [
+        {
+          package: '@luma-contributors/analysis/gpu-spatial-analysis',
+          exportName: 'computeSpatialPanelErrorRandomEffectsMaximumLikelihoodOnCPU',
+          signature:
+            'function computeSpatialPanelErrorRandomEffectsMaximumLikelihoodOnCPU(input: CPUSpatialPanelErrorRandomEffectsInput, options: CPUSpatialPanelErrorRandomEffectsOptions): CPUSpatialPanelErrorRandomEffectsResult',
+          supportedInputs: [
+            'input: CPUSpatialPanelErrorRandomEffectsInput',
+            'options: CPUSpatialPanelErrorRandomEffectsOptions'
+          ],
+          differences: [
+            'Float64 profile arithmetic can select a different grid point or resolve finer objective ties.',
+            'Conditioning and failures next to numerical or representability limits can differ.',
+            'Invalid typed-array lengths throw named errors.'
+          ]
+        }
+      ]
+    },
   '@luma-contributors/analysis/dataframe-analysis:GPUCoregionalizationFit': {
     cpu: {
       package: '@luma-contributors/analysis/dataframe-analysis',
@@ -2981,7 +3262,33 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
           'options: CoregionalizationFitOptions'
         ],
         differences: [
-          '/**\n * Goulard–Voltz fitting from zero: sequential conditional least squares and PSD projection.\n *\n * What differs from the GPU contributor:\n * - Float64 sufficient statistics, eigendecompositions and coefficients; one rounding at output.\n * - GPU-only bin and sweep caps are dropped; variable/structure bounds keep the kriging layout.\n * - Convergence iteration counts and eigenvector signs/bases can differ at float32 rounding\n *   thresholds or repeated eigenvalues. Compare B and L L^T, not individual factor entries.\n * - Finite float64 intermediate arithmetic can fit bins the GPU rejects on float32 overflow.\n *\n * Empty/invalid bins skip the complete lag matrix. Malformed array lengths throw. Invalid model\n * parameters or a zero-energy structure return validity 0 and NaN coefficients. Budget exits\n * return the current PSD matrices, including the zero model for a zero budget.\n */'
+          '/**\n * Goulard–Voltz fitting from zero: sequential conditional least squares and PSD projection.\n *\n * What differs from the GPU contributor:\n * - Float64 sufficient statistics, eigendecompositions and coefficients; one rounding at output.\n * - CPU extended fits support 32 variables and 64 structures and bound lag-shape scratch separately.\n * - The GPU sweep cap does not apply on CPU.\n * - Convergence iteration counts and eigenvector signs/bases can differ at float32 rounding\n *   thresholds or repeated eigenvalues. Compare B and L L^T, not individual factor entries.\n * - Finite float64 intermediate arithmetic can fit bins the GPU rejects on float32 overflow.\n *\n * Empty/invalid bins skip the complete lag matrix. Malformed array lengths throw. Invalid model\n * parameters or a zero-energy structure return validity 0 and NaN coefficients. Budget exits\n * return the current PSD matrices, including the zero model for a zero budget.\n */'
+        ]
+      }
+    ]
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPULocalRegressionPrediction': {
+    cpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'CPULocalRegressionPredictionOperation'
+    },
+    gpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'GPULocalRegressionPredictionOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/gpu-spatial-analysis',
+        exportName: 'computeLocalRegressionPredictionOnCPU',
+        signature:
+          'function computeLocalRegressionPredictionOnCPU(input: CPULocalRegressionPredictionInput, options: CPULocalRegressionPredictionOptions): CPULocalRegressionPredictionResult',
+        supportedInputs: [
+          'input: CPULocalRegressionPredictionInput',
+          'options: CPULocalRegressionPredictionOptions'
+        ],
+        differences: [
+          'Uses float64 distances and accumulation and weighted QR for GWR.',
+          'The GPU dispatch row and pair limits are absent. The model predictor and adaptive-neighbor limits still apply.'
         ]
       }
     ]
@@ -3044,6 +3351,12 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       exportName: 'GPUScalarFieldPersistenceOperation'
     }
   },
+  '@luma-contributors/analysis/raster-analysis:GPUSegmentationTopologyCleanup': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUSegmentationTopologyCleanupOperation'
+    }
+  },
   '@luma-contributors/analysis/raster-analysis:GPUSignedDistanceField': {
     gpu: {
       package: '@luma-contributors/analysis/raster-analysis',
@@ -3056,10 +3369,28 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       exportName: 'GPURasterTravelTimeOperation'
     }
   },
+  '@luma-contributors/analysis/raster-analysis:GPUCrowdSimulation': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUCrowdSimulationOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterStructureTensor': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURasterStructureTensorOperation'
+    }
+  },
   '@luma-contributors/analysis/raster-analysis:GPURasterBlockCodec': {
     gpu: {
       package: '@luma-contributors/analysis/raster-analysis',
       exportName: 'GPURasterBlockCodecOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterBlockCompressedStatistics': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURasterBlockCompressedStatisticsOperation'
     }
   },
   '@luma-contributors/analysis/raster-analysis:GPURepresentationErrorReport': {
@@ -3074,16 +3405,34 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       exportName: 'GPURasterOpticalFlowOperation'
     }
   },
+  '@luma-contributors/analysis/raster-analysis:GPUVideoPointTracking': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUVideoPointTrackingOperation'
+    }
+  },
   '@luma-contributors/analysis/raster-analysis:GPURasterMonocularDepth': {
     gpu: {
       package: '@luma-contributors/analysis/raster-analysis',
       exportName: 'GPURasterMonocularDepthOperation'
     }
   },
+  '@luma-contributors/analysis/raster-analysis:GPUImageMultiviewDepth': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUImageMultiviewDepthOperation'
+    }
+  },
   '@luma-contributors/analysis/raster-analysis:GPUImageSegmentAnything': {
     gpu: {
       package: '@luma-contributors/analysis/raster-analysis',
       exportName: 'GPUImageSegmentAnythingOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUImageSegmentAnything2': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUImageSegmentAnything2Operation'
     }
   },
   '@luma-contributors/analysis/raster-analysis:GPUImageFeatureMatch': {
@@ -3104,16 +3453,46 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       exportName: 'GPUImageDenseFeaturesOperation'
     }
   },
+  '@luma-contributors/analysis/raster-analysis:GPUImageObjectDetection': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUImageObjectDetectionOperation'
+    }
+  },
   '@luma-contributors/analysis/raster-analysis:GPUTesseraNanoEncoder': {
     gpu: {
       package: '@luma-contributors/analysis/raster-analysis',
       exportName: 'GPUTesseraNanoEncoderOperation'
     }
   },
+  '@luma-contributors/analysis/raster-analysis:GPURasterGalileoEncoder': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURasterGalileoEncoderOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterPrithviEncoder': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURasterPrithviEncoderOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterEmbeddingChangeClassifier': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURasterEmbeddingChangeClassifierOperation'
+    }
+  },
   '@luma-contributors/analysis/raster-analysis:GPUTensorFieldEigen': {
     gpu: {
       package: '@luma-contributors/analysis/raster-analysis',
       exportName: 'GPUTensorFieldEigenOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUVariationalHyperbolicLCS': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUVariationalHyperbolicLCSOperation'
     }
   },
   '@luma-contributors/analysis/raster-analysis:GPUCostDistance': {
@@ -3259,6 +3638,33 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       }
     ]
   },
+  '@luma-contributors/analysis/raster-analysis:GPUInstanceDeduplication': {
+    cpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'CPUInstanceDeduplicationOperation'
+    },
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUInstanceDeduplicationOperation'
+    },
+    arrays: [
+      {
+        package: '@luma-contributors/analysis/raster-analysis',
+        exportName: 'computeBoxInstanceDeduplicationOnCPU',
+        signature:
+          'function computeBoxInstanceDeduplicationOnCPU(input: CPUInstanceDeduplicationBoxInput, options?: CPUInstanceDeduplicationBoxOptions): CPUInstanceDeduplicationBoxResult',
+        supportedInputs: [
+          'input: CPUInstanceDeduplicationBoxInput',
+          'options?: CPUInstanceDeduplicationBoxOptions'
+        ],
+        differences: [
+          'The named graph forms and CPU array function cover box suppression.',
+          'The CPU uses float64 IoU and score decay and retains the shared float32 input classification rules.',
+          'The CPU forms allow box counts above the GPU caps, subject to uint32 shape and host memory limits.'
+        ]
+      }
+    ]
+  },
   '@luma-contributors/analysis/raster-analysis:GPURasterGeometricMedianComposite': {
     cpu: {
       package: '@luma-contributors/analysis/raster-analysis',
@@ -3333,7 +3739,7 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
           'options: CPURasterWatershedSegmentationOptions'
         ],
         differences: [
-          "/**\n * Marker-controlled FIFO minimax priority flooding, or a rooted minimum-spanning forest. FIFO\n * ties follow discovery age, starting with row-major markers and row-major neighbour offsets.\n * Forest edges order by maximum endpoint elevation and then canonical edge ID.\n *\n * What differs from the GPU contributor:\n * - Calibration and costs use float64 without intermediate float32 rounding; nearly equal\n *   calibrated elevations can therefore order differently. Calibrated elevations beyond float32\n *   range can participate instead of becoming GPU nodata.\n * - Explicit `maximumSteps` bounds FIFO pops and `maximumIterations` bounds synchronous rooted\n *   Boruvka contractions, matching the GPU budgets. An incomplete run marks usable non-seeds\n *   unresolved (0xfffffffe), with `converged=0` and `iterationLimitReached=1`.\n * - GPU FIFO cell and forest round limits are dropped. The forest's uint32 edge-ID cell bound\n *   remains so canonical edge identities retain their documented representation.\n *\n * @throws If band values/validity do not exactly match the grid, markers do not cover it, or options are invalid.\n */"
+          "/**\n * Marker-controlled minimax priority flooding, or a rooted minimum-spanning forest. FIFO ties\n * follow discovery age, starting with row-major markers and row-major neighbor offsets.\n * `scikit-image` uses equal seed ages and visits orthogonal neighbors before diagonals.\n * Forest edges order by maximum endpoint elevation and then canonical edge ID.\n *\n * What differs from the GPU contributor:\n * - FIFO and forest calibration and costs use float64 without intermediate float32 rounding;\n *   nearly equal elevations can order differently, and elevations beyond float32 can participate.\n *   `scikit-image` rounds the buffer calibration's multiply and add separately in float32.\n *   The GPU can round differently, including through fusion. Exact label parity requires\n *   the same valid domain and identical post-calibration elevations in the normal float32 range\n *   or zero. GPUs can also flush subnormal values to zero during the flood.\n * - Explicit `maximumSteps` bounds flood pops and `maximumIterations` bounds synchronous rooted\n *   Boruvka contractions, matching the GPU budgets. An incomplete run marks usable non-seeds\n *   unresolved (0xfffffffe), with `converged=0` and `iterationLimitReached=1`.\n * - GPU flood cell and forest round limits are dropped. The forest's uint32 edge-ID cell bound\n *   remains so canonical edge identities retain their documented representation.\n *\n * @throws If band values/validity do not exactly match the grid, markers do not cover it, or options are invalid.\n */"
         ]
       }
     ]

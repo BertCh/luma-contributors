@@ -6,6 +6,7 @@ import type {
   GPUSpatialAnalysisCapability,
   GPUSpatialAnalysisOperator
 } from './spatial-analysis-ontology';
+import {GPU_ANALYSIS_OPERATOR_KIND_RECORDS} from './analysis-experience/analysis-operator-kind-records';
 import {
   freezeCatalog,
   withCatalogStability,
@@ -128,12 +129,12 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
   {
     capability: {
       id: 'local-prediction-and-simulation',
-      title: 'Local prediction and conditional simulation',
+      title: 'Spatial prediction and conditional simulation',
       status: 'available',
       domain: 'density-and-interpolation',
       stage: 'infer',
       summary:
-        'Bounded local kriging, radial basis prediction, stolen-area natural neighbors and joint conditional Gaussian simulation.',
+        'Bounded local kriging, local and global radial basis prediction, stolen-area natural neighbors and joint conditional Gaussian simulation.',
       inputs: ['points', 'attributes', 'parameters'],
       outputs: ['attributes', 'summary'],
       coordinateModels: ['planar'],
@@ -141,11 +142,12 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
       operators: [
         'GPULocalKriging',
         'GPULocalRBF',
+        'GPUGlobalRBF',
         'GPUNaturalNeighbor',
         'GPUConditionalGaussianSimulation'
       ],
       limitation:
-        'Neighbor, cavity and simulation sizes are explicitly bounded. Rank failure, hull exclusion and capacity exhaustion remain observable.',
+        'Neighbor, cavity, global fit and simulation sizes are explicitly bounded. Rank failure, iteration exhaustion, hull exclusion and capacity exhaustion remain observable.',
       evidence: {
         representativeSourceRows: 4,
         transientMemory: 'solver-matrix',
@@ -214,6 +216,7 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
         'GPUInhomogeneousPointPattern',
         'GPUPointPatternEnvelope',
         'GPUSpatialBalancedSample',
+        'GPUSpatialSampleLocalVariance',
         'GPUContinuousSpatialSample',
         'GPUOPTICS'
       ],
@@ -515,6 +518,37 @@ const CONTINUOUS_SAMPLING_OPERATOR_OVERRIDES: Readonly<
  * (catalog CAT-101). Packed or per-row status code words are not catalog kinds and stay out.
  */
 const COVERAGE_STATUS_OVERRIDES: Readonly<Record<string, Partial<CoverageOperatorOverride>>> = {
+  GPUGlobalRBF: {
+    ...GPU_ANALYSIS_OPERATOR_KIND_RECORDS['GPUGlobalRBF'],
+    dimensionality: '2d',
+    topology: 'fixed',
+    cardinality: 'source-sized',
+    semantics: 'approximate',
+    readback: 'none',
+    status: ['complete', 'converged', 'iterationLimitReached'],
+    summary:
+      'Global planar radial basis interpolation with optional smoothing and a bounded GPU PCG solve.',
+    tests: `${TEST_ROOT}/spatial-interpolation/in05-rbf.spec.ts`
+  },
+  GPUSpatialBalancedSample: {
+    summary:
+      'Selects a finite-frame probability sample and optionally publishes ordered same-stratum reserves and applies a response mask.',
+    tests: `${TEST_ROOT}/point-process/survey-sample.spec.ts`
+  },
+  GPUSpatialSampleLocalVariance: {
+    ...GPU_ANALYSIS_OPERATOR_KIND_RECORDS['GPUSpatialSampleLocalVariance'],
+    coordinateModels: ['planar'],
+    dimensionality: '2d',
+    topology: 'fixed',
+    cardinality: 'fixed-sized',
+    semantics: 'approximate',
+    deterministic: true,
+    readback: 'none',
+    status: ['invalidCount'],
+    summary:
+      'Local-neighborhood design variance of a Horvitz–Thompson total for one finite stratum.',
+    tests: `${TEST_ROOT}/point-process/survey-sample-operation.spec.ts`
+  },
   // Result-wide certificate for shared-path adjacency, not a stage or row mask.
   addBuildingAdjacencyRecipe: {
     status: ['complete'],

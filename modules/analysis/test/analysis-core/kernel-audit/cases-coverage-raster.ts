@@ -4,17 +4,174 @@
 
 import {
   GPURasterConservativeRemapping,
+  GPURasterCurvilinearConservativeRemapping,
   GPURasterTexture,
   GPURasterTemporal,
   GPURasterRegistration,
+  DENSE_DISPLACEMENT_PARAMETER_COUNT,
+  GPURasterDenseDisplacement,
+  type GPURasterDenseDisplacementProps,
+  MAXIMUM_DENSE_DISPLACEMENT_ITERATIONS,
+  MAXIMUM_DENSE_DISPLACEMENT_PYRAMID_LEVELS,
+  MAXIMUM_DENSE_DISPLACEMENT_RADIUS,
+  GPURasterSimilarityRegistration,
+  type GPURasterSimilarityRegistrationProps,
+  MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION,
+  MAXIMUM_SIMILARITY_REGISTRATION_TILE_COUNT,
+  SIMILARITY_REGISTRATION_PARAMETER_COUNT,
   GPURasterSpectralFilter,
   GPURasterRegionGraph,
   GPURasterSpectralUnmixing,
+  GPU_SPECTRAL_UNMIXING_PARAMETER_LENGTH,
+  GPURasterEndmemberDiscovery,
+  MAXIMUM_SPECTRAL_DISCOVERY_BAND_COUNT,
+  MAXIMUM_SPECTRAL_DISCOVERY_CELL_COUNT,
+  MAXIMUM_SPECTRAL_DISCOVERY_ENDMEMBER_COUNT,
+  MAXIMUM_SPECTRAL_DISCOVERY_ITERATIONS,
+  GPURasterSpectralISRA,
+  MAXIMUM_SPECTRAL_ISRA_ITERATIONS,
+  GPURasterSpectralNMF,
+  MAXIMUM_SPECTRAL_NMF_BAND_COUNT,
+  MAXIMUM_SPECTRAL_NMF_CELL_COUNT,
+  MAXIMUM_SPECTRAL_NMF_ENDMEMBER_COUNT,
+  MAXIMUM_SPECTRAL_NMF_ITERATIONS,
+  GPURasterPansharpen,
+  GPU_RASTER_PANSHARPEN_PARAMETER_LENGTH,
+  makeGPURasterBand,
+  type GPURasterPansharpenMethod,
   GPURasterSeasonalBreak,
   makeGPURasterMetadata,
   addRasterRegionGraphTiles
 } from '@luma-contributors/analysis/raster-analysis';
-import type {KernelAuditCase} from './kernel-audit-context';
+import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
+
+function makeSpectralFitAuditStatus(view: KernelAuditContext['view']) {
+  return {
+    iterationCount: view('uint32', 1),
+    converged: view('uint32', 1),
+    iterationLimitReached: view('uint32', 1),
+    invalidCount: view('uint32', 1)
+  };
+}
+
+function makeDenseDisplacementAuditProps({
+  view
+}: KernelAuditContext): GPURasterDenseDisplacementProps {
+  const width = 2048;
+  const height = 2048;
+  const cellCount = width * height;
+  const grid = makeGPURasterMetadata({width, height});
+  const band = (id: string) =>
+    makeGPURasterBand(view('float32', cellCount), grid, {
+      id,
+      validity: view('uint32', cellCount)
+    });
+  return {
+    grid,
+    reference: band('reference'),
+    moving: band('moving'),
+    radius: MAXIMUM_DENSE_DISPLACEMENT_RADIUS,
+    gaussian: true,
+    prefilter: true,
+    maximumIterations: MAXIMUM_DENSE_DISPLACEMENT_ITERATIONS,
+    maximumPyramidLevels: MAXIMUM_DENSE_DISPLACEMENT_PYRAMID_LEVELS,
+    parameters: view('float32', DENSE_DISPLACEMENT_PARAMETER_COUNT),
+    output: {
+      pixelDisplacement: view('float32x2', cellCount),
+      worldDisplacement: view('float32x2', cellCount),
+      confidence: view('float32', cellCount),
+      validity: view('uint32', cellCount),
+      status: {
+        iterationCount: view('uint32', 1),
+        converged: view('uint32', 1),
+        iterationLimitReached: view('uint32', 1)
+      }
+    }
+  };
+}
+function makePansharpenAuditProps(
+  {view}: Parameters<KernelAuditCase['build']>[0],
+  method: GPURasterPansharpenMethod,
+  width = 65,
+  height = 65,
+  boxFilterSize = 17
+) {
+  const grid = makeGPURasterMetadata({width, height});
+  const cellCount = width * height;
+  const bandIds = ['red', 'green', 'blue', 'nir'];
+  return {
+    grid,
+    method,
+    ...(method === 'hpf' ? {boxFilterSize} : {}),
+    panchromatic: makeGPURasterBand(view('uint32', cellCount), grid, {
+      id: 'pan',
+      validity: view('uint32', cellCount),
+      scale: 0.5,
+      offset: -16777216
+    }),
+    multispectral: bandIds.map(id => makeGPURasterBand(view('float32', cellCount), grid, {id})),
+    reference: bandIds.map(id => makeGPURasterBand(view('float32', cellCount), grid, {id})),
+    parameters: view('float32', GPU_RASTER_PANSHARPEN_PARAMETER_LENGTH),
+    output: {
+      bands: bandIds.map(() => view('float32', cellCount)),
+      validity: view('uint32', cellCount),
+      status: {validCount: view('uint32', 1)},
+      metrics: {
+        rmse: view('float32', bandIds.length),
+        uiqi: view('float32', bandIds.length),
+        meanUiqi: view('float32', 1),
+        meanSpectralAngle: view('float32', 1),
+        ergas: view('float32', 1),
+        q4: view('float32', 1),
+        status: {validCount: view('uint32', 1), spectralAngleValidCount: view('uint32', 1)}
+      }
+    }
+  };
+}
+function makeSimilarityRegistrationAuditProps(
+  {view}: KernelAuditContext,
+  {
+    width = MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION,
+    tileWidth = MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION,
+    tileCount = MAXIMUM_SIMILARITY_REGISTRATION_TILE_COUNT
+  } = {}
+): GPURasterSimilarityRegistrationProps {
+  const height = MAXIMUM_SIMILARITY_REGISTRATION_DIMENSION;
+  const cellCount = width * height;
+  const band = (id: string) => ({
+    id,
+    format: 'float32' as const,
+    storage: {kind: 'buffer' as const, values: view('float32', cellCount)},
+    validity: view('uint32', cellCount)
+  });
+  return {
+    grid: makeGPURasterMetadata({width, height}),
+    reference: band('reference'),
+    moving: band('moving'),
+    parameters: view('float32', SIMILARITY_REGISTRATION_PARAMETER_COUNT),
+    tiles: Array.from({length: tileCount}, (_, index) => ({
+      id: `tile-${index}`,
+      column: 0,
+      row: 0,
+      width: tileWidth,
+      height
+    })),
+    output: {
+      transform: view('float32x4', 1),
+      affine: view('float32', 6),
+      confidence: view('float32', 1),
+      validity: view('uint32', 1),
+      tiles: {
+        displacement: view('float32x2', tileCount),
+        confidence: view('float32', tileCount),
+        overlap: view('uint32', tileCount),
+        residualError: view('float32', tileCount),
+        validity: view('uint32', tileCount)
+      },
+      status: {approximation: view('uint32', 1), unresolvedCount: view('uint32', 1)}
+    }
+  };
+}
 
 /** Every bounded remote-sensing kernel variant at documented model and binding limits. */
 export const COVERAGE_RASTER_KERNEL_CASES: KernelAuditCase[] = [
@@ -80,6 +237,53 @@ export const COVERAGE_RASTER_KERNEL_CASES: KernelAuditCase[] = [
         );
       }
     }))
+  ),
+  ...(['prepare', 'reuse'] as const).map(
+    (weightMode): KernelAuditCase => ({
+      exportName: 'GPURasterCurvilinearConservativeRemapping',
+      name: `masked-${weightMode}-maximum-candidate-and-visit-budgets-with-offset-views`,
+      build: ({graph, view, buffer}) => {
+        const sourceCount = 256;
+        const destinationCount = 256;
+        const maximumCandidates = 256;
+        const weightCount = destinationCount * maximumCandidates;
+        const corners =
+          weightMode === 'prepare'
+            ? graph.createDataView(buffer(sourceCount * 4 * 8 + 4, 'corners'), {
+                format: 'float32x2',
+                length: sourceCount * 4,
+                byteOffset: 4
+              })
+            : undefined;
+        graph.add(
+          new GPURasterCurvilinearConservativeRemapping({
+            source: {width: 16, height: 16, corners},
+            destination: {width: 16, height: 16, origin: [0, 0], spacing: [2, 3]},
+            parameters: view('float32', 1),
+            values: view('float32', sourceCount),
+            mask: view('uint32', sourceCount),
+            normalization: 'covered-area',
+            maximumCandidates,
+            maximumNodeVisits: 4096,
+            weightMode,
+            preparedWeights: {
+              indices: view('uint32', weightCount),
+              areas: graph.createDataView(buffer(weightCount * 8 + 4, 'areas'), {
+                format: 'float32x2',
+                length: weightCount,
+                byteOffset: 4
+              }),
+              status: view('uint32x2', destinationCount)
+            },
+            output: {
+              values: view('float32', destinationCount),
+              coveredArea: view('float32', destinationCount),
+              status: view('uint32', destinationCount)
+            }
+          })
+        );
+      }
+    })
   ),
   {
     exportName: 'GPURasterRegionGraph',
@@ -229,6 +433,66 @@ export const COVERAGE_RASTER_KERNEL_CASES: KernelAuditCase[] = [
       );
     }
   },
+  {
+    exportName: 'GPURasterDenseDisplacement',
+    name: 'maximum cells, Gaussian window, prefilter, warp budget and replay ports',
+    build: context => {
+      context.graph.add(new GPURasterDenseDisplacement(makeDenseDisplacementAuditProps(context)));
+    }
+  },
+  ...(
+    [
+      ['radius above the maximum', {radius: MAXIMUM_DENSE_DISPLACEMENT_RADIUS + 1}],
+      [
+        'warp budget above the maximum',
+        {maximumIterations: MAXIMUM_DENSE_DISPLACEMENT_ITERATIONS + 1}
+      ]
+    ] as const
+  ).map(
+    ([name, options]): KernelAuditCase => ({
+      exportName: 'GPURasterDenseDisplacement',
+      name,
+      build: context => {
+        const props = makeDenseDisplacementAuditProps(context);
+        context.construct(GPURasterDenseDisplacement, {...props, ...options});
+      }
+    })
+  ),
+  {
+    exportName: 'GPURasterDenseDisplacement',
+    name: 'moment scratch above the device binding limit',
+    build: context => {
+      const {device, graph} = context;
+      const props = makeDenseDisplacementAuditProps(context);
+      Object.assign(device.limits, {maxStorageBufferBindingSize: 117440508});
+      graph.add(new GPURasterDenseDisplacement(props));
+    }
+  },
+  {
+    exportName: 'GPURasterSimilarityRegistration',
+    name: 'maximum dimensions and tile count with masks and replay parameters',
+    build: context => {
+      context.graph.add(
+        new GPURasterSimilarityRegistration(makeSimilarityRegistrationAuditProps(context))
+      );
+    }
+  },
+  ...(
+    [
+      ['grid width above the maximum', {width: 1024}],
+      ['tile width is not a power of two', {tileWidth: 48}],
+      ['tile count above the maximum', {tileCount: 17}]
+    ] as const
+  ).map(
+    ([name, options]): KernelAuditCase => ({
+      exportName: 'GPURasterSimilarityRegistration',
+      name,
+      build: context => {
+        const props = makeSimilarityRegistrationAuditProps(context, options);
+        context.construct(GPURasterSimilarityRegistration, props);
+      }
+    })
+  ),
   ...(['fixed', 'adaptive'] as const).map(mergeMode => ({
     exportName: 'GPURasterRegionGraph',
     name: `maximum-regions-iterations-and-inputs-${mergeMode}`,
@@ -279,6 +543,128 @@ export const COVERAGE_RASTER_KERNEL_CASES: KernelAuditCase[] = [
       );
     }
   })),
+  ...[false, true].map(
+    (reject): KernelAuditCase => ({
+      exportName: 'GPURasterEndmemberDiscovery',
+      name: reject
+        ? 'iteration budget above the maximum'
+        : 'maximum spectral shape and iteration budget',
+      build: context => {
+        const {graph, view} = context;
+        const bandCount = MAXIMUM_SPECTRAL_DISCOVERY_BAND_COUNT;
+        const endmemberCount = MAXIMUM_SPECTRAL_DISCOVERY_ENDMEMBER_COUNT;
+        const cellCount = MAXIMUM_SPECTRAL_DISCOVERY_CELL_COUNT;
+        const endmemberDiscovery = {
+          cellCount,
+          bandCount,
+          endmemberCount,
+          maximumIterations: MAXIMUM_SPECTRAL_DISCOVERY_ITERATIONS + Number(reject),
+          values: view('float32', cellCount * bandCount),
+          mask: view('uint32', cellCount * bandCount),
+          parameters: view('uint32', GPU_SPECTRAL_UNMIXING_PARAMETER_LENGTH),
+          output: {
+            endmembers: view('float32', bandCount * endmemberCount),
+            sourceCellRows: view('uint32', endmemberCount),
+            validity: view('uint32', 1),
+            status: {...makeSpectralFitAuditStatus(view), approximation: view('uint32', 1)}
+          }
+        };
+        if (reject) context.construct(GPURasterEndmemberDiscovery, endmemberDiscovery);
+        else graph.add(new GPURasterEndmemberDiscovery(endmemberDiscovery));
+      }
+    })
+  ),
+  ...[false, true].map(
+    (reject): KernelAuditCase => ({
+      exportName: 'GPURasterSpectralISRA',
+      name: reject
+        ? 'iteration budget above the maximum'
+        : 'maximum spectral shape and iteration budget',
+      build: context => {
+        const {graph, view, maximumRows} = context;
+        const bandCount = 256;
+        const endmemberCount = 8;
+        const cellCount = Math.floor(maximumRows(4) / bandCount);
+        const spectralISRA = {
+          cellCount,
+          bandCount,
+          endmemberCount,
+          maximumIterations: MAXIMUM_SPECTRAL_ISRA_ITERATIONS + Number(reject),
+          values: view('float32', cellCount * bandCount),
+          mask: view('uint32', cellCount * bandCount),
+          parameters: view('uint32', GPU_SPECTRAL_UNMIXING_PARAMETER_LENGTH),
+          endmembers: view('float32', bandCount * endmemberCount),
+          output: {
+            abundances: view('float32', cellCount * endmemberCount),
+            residual: view('float32', cellCount),
+            validity: view('uint32', cellCount),
+            iterationCount: view('uint32', cellCount),
+            converged: view('uint32', cellCount),
+            iterationLimitReached: view('uint32', cellCount)
+          }
+        };
+        if (reject) context.construct(GPURasterSpectralISRA, spectralISRA);
+        else graph.add(new GPURasterSpectralISRA(spectralISRA));
+      }
+    })
+  ),
+  ...[false, true].map(
+    (reject): KernelAuditCase => ({
+      exportName: 'GPURasterSpectralNMF',
+      name: reject
+        ? 'iteration budget above the maximum'
+        : 'maximum spectral shape and iteration budget',
+      build: context => {
+        const {graph, view} = context;
+        const bandCount = MAXIMUM_SPECTRAL_NMF_BAND_COUNT;
+        const endmemberCount = MAXIMUM_SPECTRAL_NMF_ENDMEMBER_COUNT;
+        const cellCount = MAXIMUM_SPECTRAL_NMF_CELL_COUNT;
+        const spectralNMF = {
+          cellCount,
+          bandCount,
+          endmemberCount,
+          maximumIterations: MAXIMUM_SPECTRAL_NMF_ITERATIONS + Number(reject),
+          values: view('float32', cellCount * bandCount),
+          mask: view('uint32', cellCount * bandCount),
+          parameters: view('uint32', GPU_SPECTRAL_UNMIXING_PARAMETER_LENGTH),
+          output: {
+            abundances: view('float32', cellCount * endmemberCount),
+            endmembers: view('float32', bandCount * endmemberCount),
+            residual: view('float32', 1),
+            validity: view('uint32', cellCount),
+            status: makeSpectralFitAuditStatus(view)
+          }
+        };
+        if (reject) context.construct(GPURasterSpectralNMF, spectralNMF);
+        else graph.add(new GPURasterSpectralNMF(spectralNMF));
+      }
+    })
+  ),
+  ...(['brovey', 'fast-ihs', 'gram-schmidt', 'hpf'] as const).map(
+    (method): KernelAuditCase => ({
+      exportName: 'GPURasterPansharpen',
+      name: `four bands with calibrated PAN and all metrics (${method})`,
+      build: context => {
+        context.graph.add(new GPURasterPansharpen(makePansharpenAuditProps(context, method)));
+      }
+    })
+  ),
+  {
+    exportName: 'GPURasterPansharpen',
+    name: 'grid cell count above the maximum',
+    build: context => {
+      const props = makePansharpenAuditProps(context, 'brovey', 4097, 4096);
+      context.construct(GPURasterPansharpen, props);
+    }
+  },
+  {
+    exportName: 'GPURasterPansharpen',
+    name: 'HPF box side above the maximum',
+    build: context => {
+      const props = makePansharpenAuditProps(context, 'hpf', 65, 65, 19);
+      context.construct(GPURasterPansharpen, props);
+    }
+  },
   {
     exportName: 'GPURasterSeasonalBreak',
     name: 'maximum-dates-component-binding-and-candidate-boundaries',

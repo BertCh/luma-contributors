@@ -13,7 +13,7 @@ import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-node
 import {createSortedSegmentOffsetsNode} from '../../analysis-core/kernels/sorted-segment-offsets';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 
 /** Threads of one regime workgroup: strided row partials, then a fixed binary tree. */
 const REGIME_WORKGROUP_SIZE = 256;

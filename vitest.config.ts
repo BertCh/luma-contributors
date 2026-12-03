@@ -49,7 +49,7 @@ const browserProject = {
   define: getOptInBrowserDefines(),
   // Declared up front so the first run that reaches DuckDB does not make Vite re-optimise
   // dependencies and reload mid-test, which can leave two apache-arrow module instances.
-  optimizeDeps: {include: ['@duckdb/duckdb-wasm', 'apache-arrow']},
+  optimizeDeps: {include: ['@duckdb/duckdb-wasm', 'apache-arrow', '@luma.gl/graph/gpu-physics']},
   test: {
     environment: 'node',
     // Concurrent pages contend for one GPU; match CI locally.

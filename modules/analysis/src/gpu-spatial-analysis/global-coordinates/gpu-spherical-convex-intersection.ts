@@ -35,7 +35,7 @@ import {
   GPU_SPHERICAL_MINIMUM_TOLERANCE,
   GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT,
   validateAngularTolerance
-} from './spherical-limits';
+} from '../../analysis-core/contracts/spherical-limits';
 import {SPHERICAL_CONVEX_VALIDATION_WGSL} from './spherical-convex-validation-wgsl';
 
 /** Status bit: invalid, nonconvex or unsupported input in the row. */

@@ -102,9 +102,9 @@ export const OPERATOR_ROUTE_DETAILS: Readonly<Record<string, readonly GPUAnalysi
       appliesWhen:
         'natural-breaks enabled, naturalBreaksMode exact and naturalBreaksExactStorage auto or omitted: materialized through 1024 rows, recompute above; enabled exact admission rejects above 8192',
       scope: 'domain',
-      alternative: 'approximate or monotone (explicit)',
+      alternative: 'explicit divide-and-conquer, approximate or monotone',
       accuracyImplications:
-        'Both exact storage routes retain the exact dynamic program; approximate and monotone can change boundaries.',
+        'Both auto-selected storage routes use the same exact float32 recurrence. Explicit divide-and-conquer uses double-single scores.',
       source: `${ROOT}dataframe-analysis/column-classification/gpu-class-breaks.ts`
     },
     {
@@ -236,8 +236,10 @@ export const OPERATOR_ROUTE_DETAILS: Readonly<Record<string, readonly GPUAnalysi
       quantity: 'commands',
       unit: 'commands',
       maximum: 32768,
-      conditionExpression: '8 + 256 * ceil(tupleCount / tupleTileSize) <= 32768',
-      appliesWhen: 'all modes; at most 127 tuple tiles before binding checks',
+      conditionExpression:
+        '(zoneDictionary ? 11 + 260 * ceil(tupleCapacity / tupleTileSize) : 8 + 256 * ceil(tupleCapacity / tupleTileSize)) <= 32768',
+      appliesWhen:
+        'Both modes use the declared tuple capacity; at most 125 tiles with zoneDictionary or 127 tiles with dense IDs, before binding checks.',
       scope: 'dispatch',
       accuracyImplications: 'Tiling input does not lift zone/category output bindings.',
       source: `${ROOT}raster-analysis/gpu-raster-fractional-categorical-statistics.ts`

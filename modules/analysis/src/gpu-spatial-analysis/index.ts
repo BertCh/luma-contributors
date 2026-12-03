@@ -6,6 +6,17 @@
 // name exported by two subdirectories is a compile error.
 
 export * from '../analysis-core/ring-assembly/index';
+export {
+  GPUAccessibilityInverse,
+  getGPUAccessibilityInverseParameterValues,
+  GPU_ACCESSIBILITY_INVERSE_PARAMETER_LENGTH
+} from './accessibility-inverse/index';
+export type {
+  GPUAccessibilityInverseOutput,
+  GPUAccessibilityInverseProps,
+  GPUAccessibilityInverseSettings,
+  GPUAccessibilityInverseStatus
+} from './accessibility-inverse/index';
 export * from './analysis-spacing/index';
 export * from './areal-interpolation/index';
 export * from './bounds-filter/index';
@@ -48,6 +59,11 @@ export * from './categorical-association/index';
 export * from './catchment-accessibility/index';
 export * from './cell-aggregation/index';
 export * from './change-points/index';
+export {GPUBayesianChangeAccumulation} from './bayesian-change/index';
+export type {
+  GPUBayesianChangeAccumulationOutput,
+  GPUBayesianChangeAccumulationProps
+} from './bayesian-change/index';
 export * from './cell-cover/index';
 export * from './cell-indexing/index';
 export * from './cell-set-outline/index';
@@ -57,6 +73,21 @@ export * from './delaunay-tessellation/index';
 export * from './distribution-dynamics/index';
 export * from './dot-density/index';
 export * from './emerging-hot-spots/index';
+
+export {
+  GPUFeatureConflation,
+  GPU_FEATURE_CONFLATION_CHANGE,
+  GPU_FEATURE_CONFLATION_NO_ROW,
+  GPU_FEATURE_CONFLATION_PARAMETER_LENGTH,
+  getGPUFeatureConflationParameterValues
+} from './feature-conflation/index';
+export type {
+  GPUFeatureConflationFeatureOutput,
+  GPUFeatureConflationOutput,
+  GPUFeatureConflationParameters,
+  GPUFeatureConflationProps,
+  GPUFeatureConflationStatus
+} from './feature-conflation/index';
 export {
   GPUFeatureDisplacement,
   GPU_FEATURE_DISPLACEMENT_PARAMETER_LENGTH,
@@ -69,6 +100,30 @@ export type {
   GPUFeatureDisplacementProps,
   GPUFeatureDisplacementStatus
 } from './feature-displacement/index';
+
+export {
+  GPUAntimeridianLineCut,
+  GPUPolygonOverlayWithMembership
+} from './geometry-capabilities/index';
+export type {
+  GPUAntimeridianLineCutOutput,
+  GPUAntimeridianLineCutProps,
+  GPUPolygonOverlayMembership,
+  GPUPolygonOverlayWithMembershipOutput,
+  GPUPolygonOverlayWithMembershipProps
+} from './geometry-capabilities/index';
+export {
+  GPUMapGeneralization,
+  GPU_MAP_GENERALIZATION_PARAMETER_LENGTH,
+  getGPUMapGeneralizationParameterValues
+} from './map-generalization/index';
+export type {
+  GPUMapGeneralizationMode,
+  GPUMapGeneralizationOutput,
+  GPUMapGeneralizationParameters,
+  GPUMapGeneralizationProps,
+  GPUMapGeneralizationStatus
+} from './map-generalization/index';
 export {
   getGPUFiniteSizeLyapunovExponentParameterValues,
   GPU_FINITE_SIZE_LYAPUNOV_MAXIMUM_FIELD_AXIS,
@@ -102,6 +157,26 @@ export * from './geographical-detector/index';
 export * from './geometry-edit/index';
 export * from './geometry-measures/index';
 export * from './geometry-predicates/index';
+export {
+  getGPUGeometryQuantizationParameterValues,
+  GPUGeometryQuantization,
+  GPU_GEOMETRY_QUANTIZATION_MAXIMUM_BITS,
+  GPU_GEOMETRY_QUANTIZATION_MAXIMUM_FEATURE_VERTICES,
+  GPU_GEOMETRY_QUANTIZATION_MAXIMUM_LEVELS,
+  GPU_GEOMETRY_QUANTIZATION_MAXIMUM_VERTICES,
+  GPU_GEOMETRY_QUANTIZATION_PART_KIND,
+  GPU_GEOMETRY_QUANTIZATION_WORDS_PER_VERTEX
+} from './geometry-quantization/index';
+export type {
+  GPUGeometryQuantizationDecodeOutput,
+  GPUGeometryQuantizationDecodeProps,
+  GPUGeometryQuantizationDecodeStatus,
+  GPUGeometryQuantizationLevelOutput,
+  GPUGeometryQuantizationOutput,
+  GPUGeometryQuantizationProps,
+  GPUGeometryQuantizationSettings,
+  GPUGeometryQuantizationStatus
+} from './geometry-quantization/index';
 export * from './geometry-topology/index';
 export * from './geometry-validity/index';
 export * from './global-spatial-statistics/index';
@@ -157,35 +232,187 @@ export * from './line-simplification/index';
 export * from './line-split/index';
 export * from './linear-referencing/index';
 export * from './location-allocation/index';
+export {
+  GPUSparseFacilityLocation,
+  GPU_SPARSE_FACILITY_LOCATION_PARAMETER_LENGTH,
+  getGPUSparseFacilityLocationParameterValues
+} from './sparse-facility-location/index';
+export type {
+  GPUSparseFacilityLocationObjective,
+  GPUSparseFacilityLocationOutput,
+  GPUSparseFacilityLocationProps,
+  GPUSparseFacilityLocationSettings
+} from './sparse-facility-location/index';
 export * from './map-coloring/index';
+export {
+  getGPUMeshDifferentialParameterValues,
+  getMeshDifferentialEntryCapacity,
+  GPUMeshDifferentialOperators,
+  GPUMeshDifferentialOperatorsOperation,
+  MESH_DIFFERENTIAL_MAXIMUM_INCIDENT_TRIANGLES,
+  MESH_DIFFERENTIAL_MAXIMUM_ITERATIONS,
+  MESH_DIFFERENTIAL_MAXIMUM_TIME_STEP,
+  MESH_DIFFERENTIAL_MAXIMUM_TRIANGLE_COUNT,
+  MESH_DIFFERENTIAL_MAXIMUM_VERTEX_COUNT,
+  MESH_DIFFERENTIAL_MINIMUM_TIME_STEP,
+  MESH_DIFFERENTIAL_PARAMETER_LENGTH
+} from './mesh-differential/index';
+export type {
+  GPUMeshDifferentialOperatorsOutput,
+  GPUMeshDifferentialOperatorsProps,
+  GPUMeshDifferentialStatus,
+  GPUMeshHeatGeodesicOptions,
+  GPUMeshHeatGeodesicOutput,
+  GPUMeshHeatGeodesicStatus,
+  MeshDifferentialOperatorsOperationProps
+} from './mesh-differential/index';
 export * from './minimum-bounds/index';
 export * from './minimum-clearance/index';
 export * from './multiple-testing/index';
 export * from './neighbor-search/index';
 export * from './neighborhood-summary/index';
+export {
+  GPUObjectLineage,
+  GPU_OBJECT_LINEAGE_EVENT,
+  GPU_OBJECT_LINEAGE_NO_ROW
+} from './object-lineage/index';
+export type {
+  GPUObjectLineageEpoch,
+  GPUObjectLineageOutput,
+  GPUObjectLineageProps,
+  GPUObjectLineageStatus,
+  GPUObjectLineageTransition
+} from './object-lineage/index';
+export {
+  GPULinearNetworkConflation,
+  getGPULinearNetworkConflationParameterValues
+} from './network-conflation/index';
+export type {
+  GPULinearNetworkConflationGeometry,
+  GPULinearNetworkConflationOutput,
+  GPULinearNetworkConflationPairOutput,
+  GPULinearNetworkConflationParameters,
+  GPULinearNetworkConflationProps
+} from './network-conflation/index';
 export * from './offset-expansion/index';
 export * from './outlier-detection/index';
 export * from './outline-geometry/index';
 export * from './pair-gather/index';
 export * from './permutation-inference/index';
 export * from './point-density/index';
+export {
+  GPUPointMinimumSpanningForest,
+  getGPUPointMinimumSpanningForestParameterValues,
+  GPU_POINT_SPANNING_FOREST_MAXIMUM_ABSOLUTE_COORDINATE,
+  GPU_POINT_SPANNING_FOREST_MAXIMUM_EDGE_COUNT,
+  GPU_POINT_SPANNING_FOREST_MAXIMUM_VERIFICATION_POINT_COUNT,
+  GPU_POINT_SPANNING_FOREST_MAXIMUM_VERTEX_COUNT,
+  GPU_POINT_SPANNING_FOREST_PARAMETER_LENGTH
+} from './point-spanning-forest/index';
+export type {
+  GPUPointMinimumSpanningForestInput,
+  GPUPointMinimumSpanningForestOutput,
+  GPUPointMinimumSpanningForestProps,
+  GPUPointMinimumSpanningForestSettings,
+  GPUPointMinimumSpanningForestStatus
+} from './point-spanning-forest/index';
 export * from './polygon-buffer/index';
 export * from './polygon-coverage-simplification/index';
 export * from './polygon-coverage-topology/index';
 export * from './polygon-overlay/index';
 export * from './polygon-triangulation/index';
+export {
+  GPUPredictionReconciliation,
+  GPU_PREDICTION_RECONCILIATION_CHANGE,
+  GPU_PREDICTION_RECONCILIATION_NO_ROW,
+  GPU_PREDICTION_RECONCILIATION_PARAMETER_LENGTH,
+  GPU_PREDICTION_RECONCILIATION_RASTER_PARAMETER_LENGTH,
+  addGPUPredictionReconciliationPolygonInput,
+  getGPUPredictionReconciliationParameterValues,
+  getGPUPredictionReconciliationRasterParameterValues
+} from './prediction-reconciliation/index';
+export type {
+  GPUPredictionReconciliationFeatureOutput,
+  GPUPredictionReconciliationOutput,
+  GPUPredictionReconciliationParameters,
+  GPUPredictionReconciliationProps,
+  GPUPredictionReconciliationStatus,
+  GPUPredictionReconciliationSummaryOutput,
+  GPUPredictionReconciliationZones
+} from './prediction-reconciliation/index';
+export {
+  GPUScalableRadiationFlowModel,
+  GPU_SCALABLE_RADIATION_FLOW_MODEL_MAXIMUM_ZONES
+} from './radiation-flow-model/index';
+export type {
+  GPUScalableRadiationFlowModelOutput,
+  GPUScalableRadiationFlowModelProps
+} from './radiation-flow-model/index';
+
 export * from './rate-smoothing/index';
 export * from './recipes/index';
 export * from './rectangle-clip/index';
 export * from './region-statistics/index';
+export {
+  getGPURobustFacilityChoiceParameterValues,
+  GPURobustFacilityChoice,
+  GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_ABSOLUTE_COST,
+  GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_DECISION_COUNT,
+  GPU_ROBUST_FACILITY_CHOICE_MAXIMUM_SCENARIO_COUNT,
+  GPU_ROBUST_FACILITY_CHOICE_SELECTION
+} from './robust-facility/index';
+export type {
+  GPURobustFacilityChoiceOutput,
+  GPURobustFacilityChoiceProps,
+  GPURobustFacilityChoiceStatus
+} from './robust-facility/index';
 export * from './scan-statistics/index';
 export * from './scoring-rules/index';
 export * from './optimal-transport/index';
+export {
+  GPUTransportMorph,
+  getGPUTransportMorphParameterValues,
+  GPU_TRANSPORT_MORPH_MAXIMUM_ABSOLUTE_COORDINATE,
+  GPU_TRANSPORT_MORPH_MAXIMUM_MASS,
+  GPU_TRANSPORT_MORPH_MAXIMUM_PAIR_COUNT,
+  GPU_TRANSPORT_MORPH_MAXIMUM_POINT_COUNT,
+  GPU_TRANSPORT_MORPH_PARAMETER_LENGTH,
+  GPU_TRANSPORT_MORPH_RASTER_PARAMETER_LENGTH,
+  interpolateTransportMorphProjection,
+  projectTransportMorphRow
+} from './transport-morph/index';
+export type {
+  GPUTransportMorphOutput,
+  GPUTransportMorphPointDistribution,
+  GPUTransportMorphPointInput,
+  GPUTransportMorphProps,
+  GPUTransportMorphRasterInput,
+  GPUTransportMorphSettings,
+  GPUTransportMorphStatus
+} from './transport-morph/index';
 export * from './space-time-hawkes/index';
 export * from './segment-intersection/index';
 export * from './segregation/index';
 export * from './shape-descriptors/index';
 export * from './similar-locations/index';
+export {
+  GPUMultimodalAnalogueSearch,
+  getGPUMultimodalAnalogueSearchParameterLength,
+  getGPUMultimodalAnalogueSearchParameterValues,
+  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_BLOCK_COUNT,
+  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_COLUMN_COUNT,
+  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_PAIR_COLUMN_COUNT,
+  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_PAIR_COUNT,
+  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_QUERY_COUNT,
+  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_RESULT_CAPACITY,
+  GPU_MULTIMODAL_ANALOGUE_SEARCH_MAXIMUM_ROW_COUNT
+} from './analogue-search/index';
+export type {
+  GPUMultimodalAnalogueSearchBlock,
+  GPUMultimodalAnalogueSearchOutput,
+  GPUMultimodalAnalogueSearchProps,
+  GPUMultimodalAnalogueSearchSettings
+} from './analogue-search/index';
 export * from './space-time-statistics/index';
 export * from './space-time-tests/index';
 export * from './spatial-autocorrelation/index';
@@ -195,8 +422,42 @@ export * from './spatial-join/index';
 export * from './redcap-regions/index';
 export * from './spatial-regionalization/index';
 export * from './spatial-regression/index';
+export {
+  CPUSpatialSyntheticControlOperation,
+  GPUSpatialSyntheticControl,
+  GPUSpatialSyntheticControlOperation,
+  computeSpatialDifferenceInDifferencesOnCPU,
+  computeSpatialSyntheticControlOnCPU,
+  getGPUSpatialDifferenceInDifferencesParameterValues,
+  getGPUSpatialSyntheticControlParameterValues,
+  readSpatialCausalResult
+} from './synthetic-control/index';
+export type {
+  CPUSpatialDifferenceInDifferencesRows,
+  GPUSpatialDifferenceInDifferencesOutput,
+  GPUSpatialDifferenceInDifferencesProps,
+  GPUSpatialSyntheticControlFitProps,
+  GPUSpatialSyntheticControlOutput,
+  GPUSpatialSyntheticControlProps,
+  SpatialSyntheticControlOperationProps
+} from './synthetic-control/index';
 export * from './spatial-weights/index';
 export * from './study-window/index';
+export {
+  GPUTemporalLabelPlacement,
+  GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_ITERATIONS,
+  GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_LABEL_COUNT,
+  GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_OBSTACLE_COUNT,
+  GPU_TEMPORAL_LABEL_PLACEMENT_MAXIMUM_PRIORITY_TIER,
+  GPU_TEMPORAL_LABEL_PLACEMENT_PARAMETER_LENGTH,
+  getGPUTemporalLabelPlacementParameterValues
+} from './temporal-label-placement/index';
+export type {
+  GPUTemporalLabelPlacementOutput,
+  GPUTemporalLabelPlacementParameters,
+  GPUTemporalLabelPlacementProps,
+  GPUTemporalLabelPlacementStatus
+} from './temporal-label-placement/index';
 export * from './track-similarity/index';
 export * from './trajectory-analysis/index';
 export * from './trajectory-cleaning/index';
@@ -207,6 +468,26 @@ export * from './trajectory-mobility/index';
 export * from './trajectory-recursion/index';
 export * from './trajectory-staypoints/index';
 export * from './trajectory-zones/index';
+export {
+  GPUKrigingVarianceReduction,
+  GPUKrigingVarianceReductionOperation,
+  CPUKrigingVarianceReductionOperation,
+  computeKrigingVarianceReductionOnCPU,
+  getGPUKrigingVarianceReductionParameterValues,
+  GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_CANDIDATE_COUNT,
+  GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_DENSE_MATRIX_SIZE,
+  GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_ITERATIONS,
+  GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_TARGET_COUNT,
+  GPU_KRIGING_VARIANCE_REDUCTION_PARAMETER_LENGTH
+} from './variance-reduction-design/index';
+export type {
+  GPUKrigingVarianceReductionOutput,
+  GPUKrigingVarianceReductionProps,
+  GPUKrigingVarianceReductionStatus,
+  KrigingVarianceReductionOperationProps,
+  CPUKrigingVarianceReductionInput,
+  CPUKrigingVarianceReductionResult
+} from './variance-reduction-design/index';
 export * from './vertex-snap/index';
 export * from './zonal-statistics/index';
 
@@ -267,4 +548,77 @@ export type {
 
 export * from './dorling-cartogram/index';
 
+export {
+  getGPUProbabilisticGeometryParameterValues,
+  GPUProbabilisticGeometry,
+  PROBABILISTIC_GEOMETRY_PARAMETER_LENGTH
+} from './probabilistic-geometry/index';
+export type {
+  GPUProbabilisticGeometryOutput,
+  GPUProbabilisticGeometryPolygon,
+  GPUProbabilisticGeometryPredicate,
+  GPUProbabilisticGeometryProps
+} from './probabilistic-geometry/index';
+
 export type {RasterGridAffine} from '../analysis-core/contracts/raster-grid';
+export {
+  GPUSegregationChange,
+  getGPUSegregationChangeValueCount,
+  GPU_SEGREGATION_CHANGE_MAXIMUM_REPLICATES,
+  GPU_SEGREGATION_CHANGE_MAXIMUM_SCALES,
+  GPU_SEGREGATION_CHANGE_MAXIMUM_UNITS
+} from './segregation-change/index';
+export type {
+  GPUSegregationChangeOutput,
+  GPUSegregationChangeProps,
+  GPUSegregationChangeRandomization,
+  GPUSegregationChangeRandomizationOutput,
+  GPUSegregationChangeScope
+} from './segregation-change/index';
+export {
+  CPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOperation,
+  computeSpatialPanelErrorRandomEffectsMaximumLikelihoodOnCPU,
+  getGPUSpatialPanelErrorRandomEffectsParameterValues,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_ENTITY_COUNT,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_ITERATIONS,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_PERIOD_COUNT,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_MAXIMUM_PREDICTOR_COUNT,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_PARAMETER_LENGTH,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_STATUS,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_SUMMARY,
+  GPU_PANEL_ERROR_RANDOM_EFFECTS_SUMMARY_LENGTH,
+  GPUSpatialPanelErrorRandomEffectsMaximumLikelihood,
+  GPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOperation
+} from './spatial-panel-error/index';
+export type {
+  CPUSpatialPanelErrorRandomEffectsInput,
+  CPUSpatialPanelErrorRandomEffectsOptions,
+  CPUSpatialPanelErrorRandomEffectsResult,
+  GPUSpatialPanelErrorRandomEffectsMaximumLikelihoodOutput,
+  GPUSpatialPanelErrorRandomEffectsMaximumLikelihoodProps,
+  GPUSpatialPanelErrorRandomEffectsParameters,
+  SpatialPanelErrorRandomEffectsMaximumLikelihoodOperationProps
+} from './spatial-panel-error/index';
+export {
+  CPULocalRegressionPredictionOperation,
+  computeLocalRegressionPredictionOnCPU,
+  GPULocalRegressionPrediction,
+  GPULocalRegressionPredictionOperation,
+  GPUSpatialLaggedRegression,
+  GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_PAIR_COUNT,
+  GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_QUERY_ROW_COUNT,
+  GPU_LOCAL_REGRESSION_PREDICTION_MAXIMUM_TRAINING_ROW_COUNT
+} from './spatial-regression-capabilities/index';
+export type {
+  CPULocalRegressionPredictionInput,
+  CPULocalRegressionPredictionOptions,
+  CPULocalRegressionPredictionResult,
+  GPULocalRegressionPredictionModel,
+  GPULocalRegressionPredictionOutput,
+  GPULocalRegressionPredictionProps,
+  GPUSpatialLaggedRegressionModel,
+  GPUSpatialLaggedRegressionOutput,
+  GPUSpatialLaggedRegressionProps,
+  LocalRegressionPredictionOperationProps
+} from './spatial-regression-capabilities/index';
+export type {GPUSpatialValidationBalancedBlocksDesign} from './spatial-cross-validation/index';

@@ -9,7 +9,7 @@ import {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {VertexFormat} from '@luma.gl/core';
-import {getCellPackedFields} from '../../../src/gpu-spatial-analysis/cell-indexing/cell-dispatch-validation';
+import {getCellPackedFields} from '../../../src/analysis-core/graph-support/cell-dispatch-validation';
 import {
   getTrajectoryBindingViews,
   validateTrajectoryWritableDispatches,

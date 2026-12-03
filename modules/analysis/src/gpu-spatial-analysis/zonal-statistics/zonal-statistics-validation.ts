@@ -14,7 +14,7 @@ import {validateGraphChunkGroupKernelSupport} from '../../analysis-core/kernels/
 import {
   validateCellDispatchBindings,
   validateCellReadWriteDispatch
-} from '../cell-indexing/cell-dispatch-validation';
+} from '../../analysis-core/graph-support/cell-dispatch-validation';
 import {
   getDefaultEdgeSlabs,
   getDefaultQuerySort,

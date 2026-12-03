@@ -18,7 +18,10 @@ import {fileURLToPath} from 'node:url';
 import typescript from 'typescript';
 import {afterEach, describe, expect, it} from 'vitest';
 import {assertPackedFileList} from '../../../../scripts/packed-file-inventory.mjs';
-import {createPackedConsumerContractFixture} from '../utils/packed-consumer-fixture';
+import {
+  createPackedConsumerContractFixture,
+  PACKED_TRANSITION_DIAGNOSTICS_FIXTURE
+} from '../utils/packed-consumer-fixture';
 
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const CONTRACT = createPackedConsumerContractFixture();
@@ -121,8 +124,8 @@ function createFixture(): string {
     'package/dist/index.js': `import dependency from 'fixture-dependency'; import peer from 'fixture-peer'; export const value = dependency + peer;\n${CONTRACT.esmSource}\nexport {${CONTRACT.exportNames.join(',')}};`,
     'package/dist/index.cjs': `exports.value = require('fixture-dependency') + require('fixture-peer');\n${CONTRACT.commonjsSource}\n${CONTRACT.exportNames.map(name => `exports.${name} = ${name};`).join('\n')}`,
     'package/dist/index.d.ts': `export declare const value: number;\n${CONTRACT.declarationSource}`,
-    'package/dist/gpu-spatial-analysis/index.js': `export ${zonalFixture}\nexport const GPU_LINE_DENSITY_PARAMETER_SCHEMA = {wordLength: 4}; export const GPU_LINE_SEGMENTIZE_PARAMETER_SCHEMA = {format: 'float32', wordLength: 4};`,
-    'package/dist/gpu-spatial-analysis/index.cjs': `${zonalFixture}\nexports.GPUZonalStatistics = GPUZonalStatistics; exports.GPU_LINE_DENSITY_PARAMETER_SCHEMA = {wordLength: 4}; exports.GPU_LINE_SEGMENTIZE_PARAMETER_SCHEMA = {format: 'float32', wordLength: 4};`,
+    'package/dist/gpu-spatial-analysis/index.js': `export ${zonalFixture}\nexport ${PACKED_TRANSITION_DIAGNOSTICS_FIXTURE}\nexport const GPU_LINE_DENSITY_PARAMETER_SCHEMA = {wordLength: 4}; export const GPU_LINE_SEGMENTIZE_PARAMETER_SCHEMA = {format: 'float32', wordLength: 4};`,
+    'package/dist/gpu-spatial-analysis/index.cjs': `${zonalFixture}\n${PACKED_TRANSITION_DIAGNOSTICS_FIXTURE}\nexports.GPUZonalStatistics = GPUZonalStatistics; exports.GPUTransitionDiagnostics = GPUTransitionDiagnostics; exports.GPU_LINE_DENSITY_PARAMETER_SCHEMA = {wordLength: 4}; exports.GPU_LINE_SEGMENTIZE_PARAMETER_SCHEMA = {format: 'float32', wordLength: 4};`,
     'package/dist/gpu-spatial-analysis/index.d.ts': SPATIAL_DECLARATION,
     'package/dist/dataframe-analysis/index.js': `export ${computeFunction}`,
     'package/dist/dataframe-analysis/index.cjs': `${computeFunction}\nexports.computeVariogramModelFitOnCPU = computeVariogramModelFitOnCPU;`,
@@ -220,6 +223,7 @@ describe('packed consumer checker', () => {
         'package/THIRD-PARTY-NOTICES.md',
         'package/dist/index.js',
         'package/dist/index.cjs',
+        'package/dist/testing/inverse-problem/index.js',
         'package/dist/index.d.ts',
         'package/dist/index.js.map'
       ])
@@ -598,7 +602,7 @@ describe('packed consumer checker', () => {
     const directory = createFixture();
     const result = runChecker(directory);
     expect(result.exitCode, result.output).toBe(0);
-    expect(result.output).toContain('verified 12 packed entry points');
+    expect(result.output).toContain('verified 13 packed entry points');
     expect(result.output).toContain(
       `resolved 0 relative references in ${countFixtureDeclarations(directory)} packed declaration files`
     );

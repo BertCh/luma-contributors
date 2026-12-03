@@ -27,7 +27,7 @@ import {
 import {getWeightsRowBodyWGSL} from './chunked-weights-kernels';
 import {snapshotRegressionConstructionProps} from './regression-construction-snapshot';
 import {validateGWRBindings, validateGWROutputs} from './gwr-scalability-utils';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {
   getRegressionWeightsLossNodes,
   getRegressionWeightsSuppressionNodes

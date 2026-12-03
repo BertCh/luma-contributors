@@ -10,15 +10,97 @@ NumPy-generated ridge and geographic-flow fixtures; OceanParcels was not run.
 ## Choose a flow diagnostic
 
 - [Advect persistent particles](./operations-analysis.md#gpuparticleadvection) for frame-by-frame trajectories and trails.
+- [Trace pathlines, streaklines or ribbons](#gpuflowpathlines) through a stack of velocity rasters.
 - [Integrate a two-slice flow map](#gpulagrangianflowmap) for fixed-duration endpoints and residence times.
 - [Measure vorticity deviation along trajectories](#gpulagrangianvortexboundaries) and find candidate vortex centres.
 - [Measure first exit and cumulative exposure](#gpuresidencetime) for releases inside a raster mask.
+- [Map a backward particle footprint](#gpuparticlefootprint) from one or more receptor cells.
 - [Compute FTLE](#gpufinitetimelyapunovexponent) from a regular seed lattice; extract [scalar ridges](#gpuscalarfieldridges).
+- [Trace candidate hyperbolic material lines](#gpuvariationalhyperboliclcs) from a planar flow map.
 - [Compute FSLE](../gpu-spatial-analysis/finite-size-lyapunov.md#gpufinitesizelyapunovexponent) at a prescribed separation scale for planar seeds.
 - [Find instantaneous rotation and critical points](#gpuvectorfieldtopology) in two velocity bands.
 - [Find principal directions and anisotropy](#gputensorfieldeigen) in tensors or two gradient bands.
 - [Count region connectivity](#connectivity-matrix) using start/end region classes.
 - [Inspect flow recordings](./expansion-lenses.md#flow-diagnostics-recordings) and their operation contracts.
+
+## `GPUFlowPathlines`
+
+Supply velocity snapshots on one planar area-pixel grid. Pack each `float32` buffer band in
+snapshot order, then in raster row order within a snapshot. Values are planar world units per
+temporal tick after optional scale and offset. Each band may have its own validity and no-data
+value. The affine controls sampling, including signed, rotated and sheared axes. The grid and
+seed CRS identifiers must agree when both are declared. For a relative-origin spatial frame,
+upload seed positions as world coordinates minus `frame.origin` and add the origin back in
+float64 when displaying the results. Supply the affine in the native CRS.
+
+Declare a `float32-relative` temporal context with an irregular axis and give the actual
+snapshot timestamps, including for equally spaced data. Write the result of
+`getGPUFlowPathlinesParameterValues` into a caller-owned `float32` parameter view with
+`4 + snapshotCount` rows, then use `graph.add(contributor)`. The grid, mode, counts and port
+layouts are fixed at construction. You can update velocity, seed and timing buffer contents
+before each submission.
+
+Each trace uses forward midpoint Runge–Kutta with bilinear spatial sampling and linear temporal
+interpolation. The full spatial stencil must be valid at each sampled time. An exact snapshot
+time uses only that snapshot. Steps are shortened at snapshot boundaries and at `endTime`.
+Integration uses the raster origin and a snapshot-interval clock internally. Published float32
+positions or sample times can coincide after rounding. A coarse step can skip an exit or a
+no-data gap between sampled positions.
+
+- **Pathline** stores one seed followed by each accepted step, using `maximumIterations + 1`
+  slots per seed. Each shortened advance consumes one iteration.
+- **Streakline** stores `releaseCount` slots per seed, ordered by release time from `startTime`
+  through `releaseEndTime`, inclusive. Every valid result is at the common observation
+  `endTime`. Invalid slots break the polyline. Supply `lastAcceptedState` as a `float32x4`
+  view holding `(x, y, lastAcceptedTime, releaseTime)` per release, including releases that
+  stopped early. These four words are NaN if timing or seed validation failed before release.
+  The entire schedule is rejected if the release span is nonpositive or nonfinite in float32,
+  or if adjacent releases coalesce after packing.
+- **Ribbon** takes a matching `ribbonSeeds` row per seed. It stores both edge positions in
+  each `float32x4` row, using `maximumIterations + 1` slots per pair, and advances both edges
+  together. `ribbonGeometry` contains the width and the signed change in across-ribbon bearing
+  in radians since the previous vertex. Positive twist turns counterclockwise in the XY plane.
+  The initial twist is zero at positive width. Twist is undefined across a collapsed section.
+
+`times` contains `(sampleTime, releaseTime)` for each vertex. Invalid slots have zero
+`validity` and NaN positions and times. `traceDiagnostics` contains
+`(termination code, iterationCount, iterationLimitReached, converged)` as four uint32 words.
+Paths and ribbons supply one diagnostic row per seed and retain the accepted prefix after an
+exit, missing data or an exhausted budget. Streaklines supply one diagnostic row per release.
+`GPUFlowPathlinesTermination` names the termination codes. `status.approximation` is one when
+a valid timing plan uses fixed-step integration and zero when the plan is rejected.
+
+The contributor supports 2–64 snapshots, 0–2,048 accepted advances per trace and 2–2,048
+releases per streakline. Storage limits cap the velocity stack at 16,777,216 cells and the
+history at 8,388,608 vertex slots. Each raster axis is limited to 65,535 cells and the affine
+must have a nonsingular float32 inverse. Device binding limits also apply.
+
+For CPU-resident normalized seeds on a shared forward clock, luma.gl's
+`@luma.gl/graph/experimental-simulation` entry offers `ScientificFlowTracer` and
+`FlowTrajectoryHistory`. The tracer owns field upload, execution and counter readback.
+`GPUFlowPathlines` takes graph views for velocity snapshots and retains independent releases.
+
+{/* lens:GPUFlowPathlines */}
+
+{/* parameters: GPUFlowPathlines generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUFlowPathlines` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUFlowPathlines`.
+
+- Packer: `getGPUFlowPathlinesParameterValues(settings)`, writes the `float32` parameter view.
+
+Parameter-buffer settings packed by `getGPUFlowPathlinesParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `snapshotTimes` | `readonly number[]` | Timestamp of each velocity snapshot, in velocity stack order. Strictly increasing. |
+| `startTime` | `number` | Initial path/ribbon release time, or first streakline release time. |
+| `endTime` | `number` | Common end of the observation. Must be within the snapshot times. |
+| `timeStep` | `number` | Positive maximum RK2 step. Steps are shortened at snapshot times and at endTime. |
+| `releaseEndTime` (optional) | `number` | Last streakline release time, inclusive. Defaults to endTime. Streaklines require a positive finite float32 release span. |
+
+{/* /parameters */}
 
 ## `GPULagrangianFlowMap`
 
@@ -304,6 +386,91 @@ Parameter-buffer settings packed by `getGPUResidenceTimeParameterValues`:
 
 {/* /parameters */}
 
+
+## `GPUParticleFootprint`
+
+Release particles from raster cell centers and trace them backward through a deterministic
+planar flow. Supply `release: {kind: 'cells', receptorCells}` with a row-major `uint32` cell index
+per particle. Repeat an index to give that receptor more weight. With
+`release: {kind: 'mask', mask, particleCount}`, select receptor cells with nonzero `uint32` flags.
+Particles are assigned cyclically over the selected cells in row-major order. An empty mask
+releases zero particles.
+
+Each `velocitySlices` entry pairs `horizontal` and `vertical` float32 buffer bands on the same
+grid. Each band can supply calibration, nodata and validity. Velocity components use planar
+CRS units per temporal tick. Supply the existing row order and affine, including signed or
+rotated axes. The inverse linear transform converts world velocities to pixel velocities.
+
+A single slice is steady. For multiple slices, list them oldest first on a numeric regular axis
+with a bigint epoch at the oldest slice and `float32-relative` time encoding. The kernel uses
+cell-center bilinear sampling and linear interpolation between adjacent slices. At an encoded
+slice timestamp it samples that slice alone. Beyond the slice span it holds the nearest endpoint
+constant. The continuous reverse is exact for deterministic advection and evaluates negated
+velocity at decreasing original times. The midpoint (RK2) path is a numerical approximation
+and models deterministic advection without diffusion or decay. The published luma.gl
+`ScientificFlowTracer` and `SphericalFlowTracer` are forward-only (LM-09).
+
+| Output | Meaning |
+| --- | --- |
+| `dwellTime` | Total particle-time in ticks, including transit cells along each resolved step chord. |
+| `visitDensity` | Supported release and landing instants per cell divided by actual releases. Revisits count again. |
+| `sensitivity` | Dwell time divided by actual releases. For a conservative tracer this weights source mixing-ratio rates. |
+| `firstArrivalTime` (optional) | Earliest elapsed time at a supported release or entry along a resolved chord. Untouched cells hold NaN. |
+| `status.particleCount` | Actual in-range releases, including releases on missing velocity. |
+| `status.escapedCount` | Particles whose chord heads outside the raster without first meeting unsupported velocity. |
+| `status.invalidCount` | Out-of-range seed indices and particles stopped by unsupported velocity or nonfinite arithmetic. |
+| `status.stepCount` | Greatest number of steps attempted by any particle. |
+| `status.unresolvedCount` | Particles stopped at the chord traversal bound. This can include an escape whose credited prefix ends before the boundary. |
+| `status.complete` | One when at least one particle was released and every particle reached the horizon or exited normally without invalid or unresolved trajectories. |
+| `status.approximation` | One for the midpoint and piecewise-linear path approximation. |
+
+Each raster output has one `float32` row per grid cell in the input order. Each status view
+has one `uint32` row. Output ranges must be disjoint. Outputs bound together by one publisher
+also need disjoint aligned storage ranges. Each step deposits time along a straight chord,
+rounded at crossings to 1/65536 of a step and accumulated with fixed-point integer atomics. A midpoint predictor
+that leaves the grid uses the start velocity for the clipped path. An unsupported in-grid midpoint
+prevents the corrected chord from forming. A formed chord contributes its supported prefix up
+to an invalid spatial or temporal interval, the boundary or the traversal bound. Landing exactly
+on the exclusive upper raster face credits dwell through that face and counts as an escape.
+An interior landing that would round onto the face keeps its signed distance for the next step.
+
+Pass all views to `graph.add(new GPUParticleFootprint(props))`. Pack a positive `timeStep` in
+[2^-125, 2^95] after float32 rounding, the relative `releaseTime`, the authoritative affine,
+and the current slice spacing. Use the grid affine and the declared regular-axis step
+on initial upload. On replay, keep dimensions, spatial and temporal interpretation, band metadata,
+and slice order fixed. Updates can change the affine, spacing, timings, velocity values, validity
+and the contents of the release views. Rebuild for changes to release mode, capacity,
+`maximumSteps`, optional-output presence, or view layouts. A parameter buffer with an unusable
+duration, slice span or inverse affine clears previous results and produces zero releases.
+With no releases, dwell time, visit density and sensitivity contain zeros.
+
+Use 1 to 64 slices and at most 1,048,576 cells on either grid axis. The number of cells times
+the slice count may be at most 16,777,216. The grid may have at most 11,184,810 cells, or
+8,388,608 with first arrival. The device's binding limits also apply. Request at most
+33,554,432 releases and 0 to 8,192 steps. The requested particle count times
+`(maximumSteps + 1)` must fit uint32. Each step can resolve at most 256 positive-length
+cell intervals.
+
+{/* lens:GPUParticleFootprint */}
+
+{/* parameters: GPUParticleFootprint generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUParticleFootprint` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUParticleFootprint`.
+
+- Packer: `getGPUParticleFootprintParameterValues(settings)`, writes `GPU_PARTICLE_FOOTPRINT_PARAMETER_LENGTH` (7) `float32` values.
+
+Parameter-buffer settings packed by `getGPUParticleFootprintParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `timeStep` | `number` | Positive duration of one backward step in the declared temporal unit. |
+| `releaseTime` (optional) | `number` | Release time in ticks relative to the oldest slice; defaults to zero. |
+| `affine` | `readonly [number, number, number, number, number, number]` | Authoritative affine for this encoding. Supply the declared grid affine on initial upload. |
+| `sliceSpacing` | `number` | Fixed interval between consecutive velocity slices in ticks. |
+
+{/* /parameters */}
 ## `GPUFiniteTimeLyapunovExponent`
 
 `FTLE = ln(sqrt(lambdaMax(J^T J))) / |T|`, where `J` is the gradient of the final positions with
@@ -347,6 +514,106 @@ Parameter-buffer settings packed by `getGPUFiniteTimeLyapunovExponentParameterVa
 
 {/* /parameters */}
 
+
+## `GPUVariationalHyperbolicLCS`
+
+Supply the planar `positions` and optional `validity` from a regular-seed
+[`GPULagrangianFlowMap`](#gpulagrangianflowmap). The `grid` describes the initial seed grid.
+Its affine sets the sample centers and row direction. Caller `seeds` can be off-grid in that
+same planar frame. A forward map gives repelling candidates at its start time. A backward map
+gives forward-attracting candidates at the backward start time.
+
+Central differences give the endpoint-map Jacobian `J` and the right Cauchy–Green tensor
+`C = transpose(J) * J`. Each `eigenvalues` row is `[lambda1, lambda2]` in ascending order.
+Each `eigenvectors` row contains the smaller-stretch direction `xi1` and then `xi2` as two
+packed planar vectors. Missing or nonfinite stencil samples give NaN diagnostics. Degenerate
+axes give NaN eigenvectors and preserve finite eigenvalues. The eigensystem has a one-cell halo.
+
+The condition mask requires `0 < lambda1 < lambda2`, `lambda2 > 1`, the configured relative
+eigenvalue gap, a near-zero derivative of `lambda2` along `xi2`, and normal curvature
+strictly below `-minimumNormalCurvature`. The grid affine transforms the gradient and Hessian,
+including mixed derivatives, to the planar metric. `output.validity` distinguishes an evaluable
+condition from a missing stencil. The condition stencil has a two-cell halo.
+[Farazmand and Haller (2012)](https://www.georgehaller.com/reprints/compvariLCS.pdf)
+
+The tracer follows `xi1` in both directions with midpoint RK2 and joins the branches at
+the seed. The seed, every midpoint and every endpoint must pass the interpolated condition.
+Contributing axes must agree within 45 degrees modulo sign relative to the first contributing
+axis. This ends traces where the samples cannot resolve an axis exchange. Samples within
+float32 roundoff of the stencil boundary can snap to it. Displacements accumulate relative
+to the seed. A seed with no accepted step produces no line. The sampled curves are candidates.
+Curve-wide ranking among neighboring strainlines and deduplication are separate operations.
+
+Use `getGPUVariationalHyperbolicLCSParameterValues(settings, grid)` with a
+`GPUParameterBuffer`. The operation uses a planar linear metric and uniform cell-size mode.
+For large world coordinates, set `localOrigin` and supply both endpoint and seed positions in
+that origin-relative frame. Returned vertices use that frame. Repack the affine on replay
+while preserving shape and pixel interpretation. After float32 packing, the determinant
+must agree with the axis products within eight float32 unit roundoffs times the larger
+absolute product, and its magnitude must exceed that bound. The step length is positive
+and projects to at most half a cell on either axis. The default budget is 64 accepted
+steps per seed and direction.
+
+| Output | Contract |
+|---|---|
+| `eigenvalues`, `eigenvectors` | One `float32x2` and one `float32x4` per grid cell. |
+| `conditionMask`, `validity` | One `uint32` each per grid cell. A one means the test passed or was evaluable, respectively. |
+| `lines.positions` | Packed planar vertices through `status.vertexCount`. Its length sets vertex capacity. |
+| `lines.offsets`, `lines.sourceFeatureRows` | Line ranges and original seed rows in seed order. Offsets have one more row than the line capacity. |
+| `status` | One-row `uint32` views for retained and required counts, tracing outcomes and settings validity. |
+
+`status.count` and `status.vertexCount` delimit a seed-ordered prefix of whole polyline
+records. Their required counterparts count candidates after the tracing budget and before
+capacity truncation. `status.overflow` reports capacity loss. `status.iterationCount` is
+the largest accepted step count for any single direction, and one lookahead distinguishes
+natural termination from `status.iterationLimitReached`. `status.converged` means all
+branches stopped naturally with usable settings. `status.approximation` marks the sampled
+finite-difference and tracing approximation. `status.validity` describes the packed settings.
+
+Optional `status.unresolvedCount` counts seeds with a branch that could not advance
+numerically, including when a step rounds to the previous vertex. Optional `status.complete`
+requires usable settings, natural termination of all traces and sufficient output capacity.
+An empty seed set still produces the grid diagnostics. Empty line or vertex storage still
+produces required counts and an initial zero offset.
+
+Grids support 5–65,535 cells per axis and at most 4,194,304 cells total. Limits are
+1,048,576 seeds, 1,048,576 lines, 8,388,608 output vertices and 0–256 steps per direction.
+Trace scratch is limited to 16,777,216 words, and device binding limits apply. At extreme
+stretch ratios, a scaled Jacobian component or determinant below the normal float32 range
+(`2^-126`) can flush to zero even if both final eigenvalues fit. The resulting zero smaller
+eigenvalue is visible in the diagnostics and makes that stencil ineligible.
+
+Use `graph.add(new GPUVariationalHyperbolicLCS(props))` with `GPUCommandGraph` views.
+
+{/* lens:GPUVariationalHyperbolicLCS */}
+
+### `GPUVariationalHyperbolicLCSOperation`
+
+For a `GPUGraph`, pass the names of the input and output graph values to
+`GPUVariationalHyperbolicLCSOperation` from the same entry point. Supply `lineCapacity`
+and `vertexCapacity` so the adapter can declare the packed line views. The adapter lowers
+to the same command producer.
+
+{/* parameters: GPUVariationalHyperbolicLCS generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUVariationalHyperbolicLCS` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUVariationalHyperbolicLCS`.
+
+- Packer: `getGPUVariationalHyperbolicLCSParameterValues(settings, grid)`, writes `GPU_VARIATIONAL_HYPERBOLIC_LCS_PARAMETER_LENGTH` (12) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPUVariationalHyperbolicLCSParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `stepLength` | `number` | RK2 arc length. The displacement along each pixel axis must be at most half a cell. |
+| `relativeEigenvalueGap` (optional) | `number` | Require (lambda2 - lambda1) > relativeEigenvalueGap * lambda2. Defaults to 1e-5. |
+| `normalGradientTolerance` (optional) | `number` | Absolute tolerance on the normal derivative of lambda2, in inverse length. |
+| `minimumNormalCurvature` (optional) | `number` | Require strictly more negative normal curvature than this magnitude, in inverse length squared. |
+| `localOrigin` (optional) | `readonly [number, number]` | Subtracted from the grid origin before float32 packing. Seeds and returned lines use this frame. |
+
+{/* /parameters */}
 ## `GPUScalarFieldRidges`
 
 {/* lens:GPUScalarFieldRidges */}

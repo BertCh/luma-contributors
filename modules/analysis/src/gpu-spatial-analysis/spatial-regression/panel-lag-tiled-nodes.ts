@@ -27,7 +27,7 @@ import {getRegressionTileLayout} from './regression-row-tiles';
 import {getPairwiseSumWGSL} from './pairwise-sum-wgsl';
 import {getPanelWithinNodes, getPanelWithinScratchLengths} from './panel-within-nodes';
 import {validateRegressionAllocations} from './spatial-likelihood-allocations';
-import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
+import {ROUNDED_DIFFERENCE_WGSL} from '../../analysis-core/kernels/rounded-difference-wgsl';
 import {PANEL_LAG_PROFILE_WGSL} from './panel-lag-profile-wgsl';
 import {PANEL_LAG_PROFILE_SCORE_WGSL} from './panel-lag-profile-score-wgsl';
 import {getPanelLagPoleAllocationLengths, getPanelLagPoleNodes} from './panel-lag-pole-nodes';

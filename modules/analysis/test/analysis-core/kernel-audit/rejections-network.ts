@@ -7,6 +7,34 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the network cases. */
 export const NETWORK_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPUNetworkNearestPOIs',
+    name: 'POI rows above the maximum',
+    kind: 'dispatch',
+    limit: 64,
+    rejects: /^Error: network-nearest-pois poiNodes rows must be an integer in \[1, 64\]$/
+  },
+  {
+    exportName: 'GPUNetworkNearestPOIs',
+    name: 'rank slots above the maximum',
+    kind: 'dispatch',
+    limit: 16,
+    rejects: /^Error: network-nearest-pois neighborCount must be an integer in \[1, 16\]$/
+  },
+  {
+    exportName: 'GPUNetworkNearestPOIs',
+    name: 'query batches above the command budget',
+    kind: 'dispatch',
+    limit: 32768,
+    rejects: /^Error: network-nearest-pois estimated command node count must be at most 32768$/
+  },
+  {
+    exportName: 'GPUStreetStatistics',
+    name: 'endpoint distances shorter than segment lengths',
+    kind: 'binding',
+    limit: 10,
+    rejects: /^Error: street-statistics segmentEndpointDistances must have 10 rows$/
+  },
+  {
     exportName: 'GPUFlowAggregation',
     name: 'maximum pairCapacity 2^23 with weights and sorted sums, rows at the binding limit',
     kind: 'dispatch',
@@ -56,6 +84,14 @@ export const NETWORK_REJECTIONS: readonly KernelAuditRejection[] = [
     kind: 'binding',
     limit: 16777216,
     rejects: /^Error: network-reachability output.costs rows must be at most 16777216$/
+  },
+  {
+    exportName: 'GPUNetworkTraversalAdapter',
+    name: 'weighted dense adjacency above the binding limit',
+    kind: 'binding',
+    limit: 134217728,
+    rejects:
+      /^Error: network-traversal-adapter view 0 chunk 0 needs 134235396 bytes in one binding \(limit 134217728\); reduce the chunk row count or output capacity$/
   },
   {
     exportName: 'GPUNetworkKFunction',

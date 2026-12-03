@@ -9,20 +9,27 @@ import {
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
 /** Maximum reference-tier shape; all named status ports wired. */
-export function createCoregionalizationAuditProps({
-  view
-}: KernelAuditContext): GPUCoregionalizationFitProps {
+export function createCoregionalizationAuditProps(
+  {view}: KernelAuditContext,
+  layout?: GPUCoregionalizationFitProps['layout']
+): GPUCoregionalizationFitProps {
+  const variableCount = layout === 'extended' ? 8 : 4;
+  const structureCount = layout === 'extended' ? 8 : 4;
+  const binCount = 256;
+  const triangleLength = (variableCount * (variableCount + 1)) / 2;
+  const matrixLength = structureCount * variableCount ** 2;
   return {
-    variableCount: 4,
-    structureCount: 4,
+    layout,
+    variableCount,
+    structureCount,
     maximumIterations: 1024,
-    distances: view('float32', 256),
-    semivariances: view('float32', 2560),
-    pairCounts: view('uint32', 256),
-    parameters: view('float32', 17),
+    distances: view('float32', binCount),
+    semivariances: view('float32', binCount * triangleLength),
+    pairCounts: view('uint32', binCount),
+    parameters: view('float32', 1 + 4 * structureCount),
     output: {
-      matrices: view('float32', 64),
-      loadings: view('float32', 64),
+      matrices: view('float32', matrixLength),
+      loadings: view('float32', matrixLength),
       diagnostics: view('float32x4', 1),
       status: {
         validity: view('uint32', 1),
@@ -41,6 +48,18 @@ export const COREGIONALIZATION_FIT_AUDIT_CASES: KernelAuditCase[] = [
     build(context) {
       context.graph.add(
         context.construct(GPUCoregionalizationFit, createCoregionalizationAuditProps(context))
+      );
+    }
+  },
+  {
+    exportName: 'GPUCoregionalizationFit',
+    name: 'extended layout with eight variables, eight structures, 256 bins and 1024 sweeps',
+    build(context) {
+      context.graph.add(
+        context.construct(
+          GPUCoregionalizationFit,
+          createCoregionalizationAuditProps(context, 'extended')
+        )
       );
     }
   }
@@ -64,6 +83,21 @@ for (const [property, maximum] of [
           ...(property === 'distances.length'
             ? {distances: context.view('float32', maximum + 1)}
             : {[property]: maximum + 1})
+        })
+      );
+    }
+  });
+}
+
+for (const property of ['variableCount', 'structureCount'] as const) {
+  COREGIONALIZATION_FIT_AUDIT_CASES.push({
+    exportName: 'GPUCoregionalizationFit',
+    name: `extended-${property}-above-maximum`,
+    build(context) {
+      context.graph.add(
+        context.construct(GPUCoregionalizationFit, {
+          ...createCoregionalizationAuditProps(context, 'extended'),
+          [property]: 9
         })
       );
     }

@@ -38,7 +38,7 @@ import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {validateDelaunayLogicalOutputs} from './gpu-delaunay-tessellation';
+import {validateDelaunayLogicalOutputs} from '../../analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 
 /** Four endpoint words per candidate, with three candidate edges per input triangle. */
 const VORONOI_MAXIMUM_TRIANGLE_COUNT = Math.floor(0xffffffff / 12);

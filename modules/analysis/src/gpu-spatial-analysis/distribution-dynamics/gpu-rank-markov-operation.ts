@@ -7,7 +7,9 @@ import {
   captureConstructionFields,
   captureWritableStatusFields
 } from '../../analysis-core/kernels/construction-snapshot';
-import {GPURankMarkov} from './gpu-rank-markov';
+import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {GPURankMarkov, type GPURankMarkovProps} from './gpu-rank-markov';
+import {getRankMarkovStateCount, validateRankMarkovOptions} from './rank-markov-routes';
 
 /** Shared graph-value properties. All properties are compile-time; vector contents are per-frame. */
 export type RankMarkovOperationProps = {
@@ -16,8 +18,9 @@ export type RankMarkovOperationProps = {
   rowCount: number;
   periodCount: number;
   mask?: string;
-  mode?: 'full-rank' | 'geographic-rank';
-  tieOrder?: 'giddy' | 'row-id';
+  mode?: GPURankMarkovProps['mode'];
+  tieOrder?: GPURankMarkovProps['tieOrder'];
+  missingPanel?: GPURankMarkovProps['missingPanel'];
   rankingMethod?: 'auto' | 'pairwise' | 'sorted';
   output: {
     ranks: string;
@@ -32,25 +35,48 @@ export type RankMarkovOperationProps = {
   };
 };
 
+/** Captures selected options and output names before validation or deferred execution. @internal */
+export function captureRankMarkovOperationProps(inputProps: RankMarkovOperationProps) {
+  const {output: inputOutput, ...props} = captureConstructionFields(inputProps, [
+    'id',
+    'values',
+    'rowCount',
+    'periodCount',
+    'mask',
+    'mode',
+    'tieOrder',
+    'missingPanel',
+    'rankingMethod',
+    'output'
+  ]);
+  const output = captureConstructionFields(inputOutput, [
+    'ranks',
+    'counts',
+    'probabilities',
+    'rowTotals',
+    'ignored',
+    'mobility',
+    'steadyStates',
+    'stateSparsity',
+    'status'
+  ]);
+  return {...props, output};
+}
+
 /**
  * Vector operation form of GPURankMarkov.
  * Homogeneity is unavailable: the contributor has one unconditional chain.
  */
 export class GPURankMarkovOperation extends GPUContributorOperation {
   constructor(inputProps: RankMarkovOperationProps) {
-    const {output: inputOutput, ...props} = inputProps;
-    const {status, ...outputFields} = captureConstructionFields(inputOutput, [
-      'ranks',
-      'counts',
-      'probabilities',
-      'rowTotals',
-      'ignored',
-      'mobility',
-      'steadyStates',
-      'stateSparsity',
-      'status'
-    ]);
+    const {output: capturedOutput, ...props} = captureRankMarkovOperationProps(inputProps);
+    const {status, ...outputFields} = capturedOutput;
     const id = props.id ?? 'rank-markov';
+    validateRankMarkovOptions(id, props);
+    // This form also declares ports for the CPU twin, which has a larger period-count limit.
+    validateCapacity(id, 'rowCount (ranks length)', props.rowCount, 1);
+    validateCapacity(id, 'periodCount', props.periodCount, 2);
+    const stateCount = getRankMarkovStateCount(props.rowCount, props.tieOrder);
     const output = {
       ...outputFields,
       status: status
@@ -63,18 +89,18 @@ export class GPURankMarkovOperation extends GPUContributorOperation {
         format: 'uint32' as const,
         length: props.rowCount * props.periodCount
       },
-      counts: {value: output.counts, format: 'uint32' as const, length: props.rowCount ** 2},
+      counts: {value: output.counts, format: 'uint32' as const, length: stateCount ** 2},
       ...(output.probabilities !== undefined
         ? {
             probabilities: {
               value: output.probabilities,
               format: 'float32' as const,
-              length: props.rowCount ** 2
+              length: stateCount ** 2
             }
           }
         : {}),
       ...(output.rowTotals !== undefined
-        ? {rowTotals: {value: output.rowTotals, format: 'uint32' as const, length: props.rowCount}}
+        ? {rowTotals: {value: output.rowTotals, format: 'uint32' as const, length: stateCount}}
         : {}),
       ...(output.ignored !== undefined
         ? {ignored: {value: output.ignored, format: 'uint32' as const, length: 1}}
@@ -93,7 +119,7 @@ export class GPURankMarkovOperation extends GPUContributorOperation {
             steadyStates: {
               value: output.steadyStates,
               format: 'float32' as const,
-              length: props.rowCount
+              length: stateCount
             }
           }
         : {}),
@@ -116,6 +142,7 @@ export class GPURankMarkovOperation extends GPUContributorOperation {
           mask: props.mask === undefined ? undefined : getView('mask', 'uint32'),
           mode: props.mode,
           tieOrder: props.tieOrder,
+          missingPanel: props.missingPanel,
           rankingMethod: props.rankingMethod,
           output: {
             ranks: getView<'uint32'>('ranks'),

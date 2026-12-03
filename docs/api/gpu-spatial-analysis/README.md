@@ -69,7 +69,7 @@ contributors by task; the [operators index](./operators.md) lists them all.
 | [Distribution dynamics and space-time tests](./operators-dynamics.md) | `GPUClassAssignment`, `GPUClassificationFit`, `GPUTransitionMatrix`, `GPUSpatialMarkov`, `GPULISAMarkov`, `GPUTransitionDiagnostics`, `GPUKnoxTest`, `GPUMantelTest`, `GPUSpatialScanStatistic` |
 | [Space-time statistics](./space-time-statistics.md) | `GPUSpatialWeightsAlgebra` operation `'spaceTime'`, `GPUSpaceTimeLocalMoran`, `GPUSpaceTimeCrossCorrelation` |
 | [Space-time clustering](./space-time-clustering.md) | ST-DBSCAN and ST-OPTICS through `times` on `GPUDBSCAN` and `GPUOPTICS` |
-| [Movement semantics](./movement-semantics.md) | `GPUTrajectoryStaypoints`, `GPUTrajectoryLocations`, `GPUTrajectorySegments`, `GPUMobilityIndicators`, `GPUModalSplit`, `GPUTrajectoryOutlierFlags`, `GPUTrajectoryHampel`, `GPUTrajectorySplit`, `GPUTrajectoryThinning`, `GPUTrajectoryTrackRelativeTimes` |
+| [Movement semantics](./movement-semantics.md) | `GPUTrajectoryStaypoints`, `GPUTrajectoryLocations`, `GPUTrajectorySegments`, `GPUMobilityIndicators`, `GPUModalSplit`, `GPUScalableRadiationFlowModel`, `GPUTrajectoryOutlierFlags`, `GPUTrajectoryHampel`, `GPUTrajectorySplit`, `GPUTrajectoryThinning`, `GPUTrajectoryTrackRelativeTimes` |
 | [Finite-size Lyapunov exponent](./finite-size-lyapunov.md) | `GPUFiniteSizeLyapunovExponent` |
 | [Track similarity measures](./track-similarity-measures.md) | EDR, ERP, SSPD and bounded search on `GPUTrackSimilarity` and `GPUTrackSimilaritySearch` |
 | [Proper scoring rules](./scoring-rules.md) | `GPUEnsembleScores`, `GPUGaussianPredictiveScores` |

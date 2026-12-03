@@ -16,7 +16,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
-import {ADAPTIVE_INCIRCLE_WGSL} from '../delaunay-tessellation/gpu-delaunay-tessellation';
+import {ADAPTIVE_INCIRCLE_WGSL} from '../../analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import type {GPUConstrainedDelaunayTriangulationProps} from './gpu-constrained-delaunay-triangulation';
 
 /** One clear, candidate, apply, adjacency-repair and gate pass per order-preserving flip round. */

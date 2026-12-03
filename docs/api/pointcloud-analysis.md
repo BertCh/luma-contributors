@@ -13,9 +13,12 @@ filtering and octree construction (`GPUPointCloudVoxelDownsample`, `GPUPointClou
 | `GPUPointCloudFeatures` | Oriented normals, covariance eigenvalues, shape measures | O(points × capacity) |
 | `GPUPointCloudStatisticalFilter` | Mean neighbor distance and neighborhood-query-aligned inlier mask | O(queries × capacity) + bounded-count published reductions |
 | `GPUPointCloudSurfaces` / `GPUPointCloudHeight` | Indexed DTM/DSM/CHM and cell, bilinear or bounded-IDW HAG | Sort + O(points + cells); HAG O(points × sampling window) |
+| `GPUPointCloudGroundHeight` | Signed height over scattered ground with optional geoid correction | Ground index build, optional Delaunay tessellation and O(queries × maximumNodeVisits) traversal |
+| `GPUPointCloudRasterize` | Count, minimum, maximum, mean, population standard deviation and IDW from points | Bin: O(points + cells). Radius: O(points × stencil cells + cells) |
 | `GPUPointCloudGround` / `GPUPointCloudSMRF` | Progressive morphology / SMRF ground mask/classification | O(cells × sum(windowArea) + points × stages) |
 | `GPUPointCloudICP` | Point-to-point / point-to-plane rigid transform, robust weights, status/history | With `targetGrid`: O(iterations × visited candidates + sourcePoints). Without: O(iterations × source × target), refused above 2^27 pairs |
 | `GPUPointCloudChange` | Signed cylinder change, confidence interval and support | With `grid`: sort + O(cores × points in the cylinder's cells). Without: O(cores × totalPoints), refused above 2^27 core-point pairs |
+| `GPUPointCloudVoxelCentroids` | Per-voxel XYZ means, populations and minimum source rows | Sort + O(points + voxels × log(points + 2)) |
 | `GPUPointCloudVoxelMerge` | Associative merge of per-part voxel counts, centroids, representatives and attribute means | O(voxels × parts) |
 
 ## Runtime parameter updates
@@ -175,10 +178,16 @@ The limits are exported from `pointcloud-analysis/operations/pointcloud-limits.t
 
 ### GPUPointCloudNeighborhoods
 
-- Props: `positions` (`float32x3`), `radius` (inclusive, positive), optional `capacity` (1 to 64,
-  `GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY`), optional `queryRows`, `strategy` (`'serial'` default or
-  `'cooperative'`), `supportBounds` (requires `status`) and `grid`. Runtime `parameters` also
-  require `status`, since they can enable `supportBounds` on any frame.
+- Props: `positions` (`float32x3`), `radius` (inclusive, positive), optional `capacity`,
+  optional `queryRows`, `strategy` (`'serial'` default, `'cooperative'` or `'cooperative-wide'`),
+  `supportBounds` (requires `status`) and `grid`. Runtime `parameters` also require `status`,
+  since they can enable `supportBounds` on any frame. Retain 1 to 64 neighbors with serial or
+  cooperative (`GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY`), or up to 256 with cooperative-wide
+  (`GPU_POINT_CLOUD_MAXIMUM_WIDE_NEIGHBOR_CAPACITY`). When omitted, the output slot length
+  determines capacity for nonempty queries. Indexed wide search requires finite float32
+  grid-relative offsets. Statistical filtering, features and normal-scale consumers accept up
+  to 64 slots per query.
+
 - Outputs: `indices` and `squaredDistances` (`capacity` slots per query), `counts` (full radius
   support), optional `status`.
 - Status bits: 1 `..._NEIGHBORHOODS_STATUS_INVALID_QUERY` (query row out of range, not finite or outside
@@ -258,24 +267,150 @@ Parameter-buffer settings packed by `getGPUPointCloudFeaturesParameterValues`:
 
 {/* /parameters */}
 
+### `GPUPointCloudNormalOrientation`
+
+Run this optional stage after `GPUPointCloudFeatures` to orient fitted axes consistently along
+the selected links. Pass `normals` as packed `float32x3` source rows in one Cartesian basis.
+Supply `neighbors` in identity query order using packed `uint32` `indices` and `counts`, a
+fixed `capacity` from 1 to 64, and optional neighborhood `status`. A row contributes the first
+`min(counts[row], capacity)` entries. One listed direction makes an undirected link. Duplicate
+slots and self links in the neighbor lists are harmless. Pass `featureStatus` to use the fit's
+per-row diagnostics.
+
+For the augmented graph in [Hoppe et al. (1992), section 3.3](https://hhoppe.com/recon.pdf#page=3),
+pass `euclideanTreeEdges`, a packed `uint32x2` view with `max(0, pointCount - 1)` source-row
+pairs. The caller computes the Euclidean minimum spanning tree of tangent-plane centers and
+is responsible for its geometry and connectivity. The stage uses the supplied adjacency as-is
+and performs no spatial search. Omitting the backbone leaves disconnected neighbor components
+independent.
+
+The forest orders links by angular cost `1 - |dot(unitNormalA, unitNormalB)|`. Equal float32
+affinities favor lower fixed-stride slots, followed by Euclidean edges in input order. Tiny
+scaled lanes can underflow when ranking links. The exact sign of the original float32 dot
+product determines relative flips along selected edges. A zero dot product leaves the two
+relative flip bits equal. Each tree preserves the input sign of its smallest source row. That
+anchor also determines the absolute sign of an isolated usable row.
+
+Bind distinct caller-owned views. `output.normals` retains the original magnitudes,
+`output.validity` is one for every usable row, and `output.componentRows` gives the current
+tree's smallest source row. Nonfinite, zero or subnormal-only normals and rows marked as invalid
+queries, degenerate fits or failed eigensolves produce zero normals, zero validity and root
+`0xffffffff`. Truncated lists and incomplete-support rows still contribute their usable edges.
+
+| `output.status` view | Meaning |
+| --- | --- |
+| `complete` | The usable supplied graph converged and reported neither truncation nor incomplete input. The empty forest is complete. |
+| `converged` | No usable edge connects two different current components. |
+| `iterationCount` | Merge rounds that joined at least two components. |
+| `iterationLimitReached` | A cross-component edge remains. Outputs describe the current forest. |
+| `candidateOverflow` | A count exceeded capacity or supplied status reported truncation. |
+| `inputIncomplete` | Nonfinite input, out-of-range live edge endpoints, Euclidean self edges, an invalid query, incomplete support or a failed eigensolve was reported. |
+
+Each status view is one `uint32` row. `maximumIterations` accepts 0 to 30 and defaults to
+`ceil(log2(max(1, pointCount)))`. A zero budget preserves the input signs of usable rows. All
+views are packed. The point count is bounded by 1,073,741,823, and the sum of allocated neighbor
+slots and Euclidean edges by 2,147,483,647 before device storage-binding limits. Scratch is
+linear in points plus slots. View shapes, capacity, optional inputs and the iteration budget are
+fixed at construction. Buffer contents may change on replay.
+
+Add the stage to the graph with `graph.add(new GPUPointCloudNormalOrientation(props))`.
+
+{/* lens:GPUPointCloudNormalOrientation */}
 ### `GPUPointCloudStatisticalFilter`
 
-- Props: `squaredDistances`, `counts`, optional `capacity` (1 to 64), `standardDeviations` (default 2),
-  optional query-aligned `neighborhoodStatus: uint32`.
-- Outputs: neighborhood-query-aligned `meanDistances` (`-1` without support) and `validity`
-  (1 inlier, 0 outlier); neither is implicitly reordered into source-position rows. Optional
-  `thresholdComplete: uint32[1]` is 0 when any supplied neighborhood status reports invalid or
-  unsupported support, and 1 otherwise (also for empty input). Such loss excludes those queries
-  from both moments and suppresses the entire validity mask. Truncation alone does neither;
-  omitted evidence assumes complete support.
-- Per-frame: optional `parameters: float32[1]` from
-  `getGPUPointCloudStatisticalFilterParameterValues` overrides `standardDeviations`.
-  The static and packed multipliers must be nonnegative and finite after conversion to float32.
-- Compile-time: capacity and view shapes.
-- Status: none per row. A row without neighbors is an outlier by definition.
-- Limits: capacity 64. Published reductions compute a supported reference minimum plus count,
-  centered mean and variance sums; supplied status adds a support-loss maximum reduction.
-  A single-row kernel builds the threshold; no kernel loops over the query rows.
+- Props include `squaredDistances`, `counts`, optional `capacity` (1 to 64), optional
+  query-aligned `neighborhoodStatus: uint32` and the optional shared `partitionedThreshold`.
+  Use the multiplier `standardDeviations` (default 2) for the resident route.
+- Outputs include query-aligned `meanDistances` (`-1` without support) and `validity`
+  (`1` for an inlier, `0` otherwise). Optional `thresholdComplete: uint32[1]` is `0` for
+  invalid or unsupported neighborhood status or an unusable shared threshold. Such loss
+  suppresses the entire validity mask. Truncation preserves nearest-K semantics, and omitted
+  neighborhood evidence assumes complete local support.
+- For per-frame updates, write `parameters: float32[1]` from
+  `getGPUPointCloudStatisticalFilterParameterValues` on the resident route to override
+  `standardDeviations`. The static and packed multipliers must be nonnegative and finite in
+  float32. The partitioned route uses the shared threshold and certificate words on each replay.
+- At construction, fix the capacity, view shapes and choice of route. An empty query set needs
+  an explicit capacity. A query without neighbors is an outlier.
+- The resident threshold uses published reductions for the supported reference minimum, count,
+  centered mean and variance sums. Supplied status adds a support-loss maximum reduction on
+  either route. A single-row kernel builds the resident threshold.
+
+#### Partitioned statistical outlier filtering
+
+Give each partition disjoint owned query rows and enough neighbors for its required support.
+Halo points can supply neighbors. Summarize only the owned queries, using the same distance
+units and neighborhood policy across partitions. Call
+`summarizePointCloudStatisticalFilterPartition(meanDistances, neighborhoodStatus?)` with
+CPU-resident `Float32Array` row means and optional matching `Uint32Array` status. Count finite,
+nonnegative means. Invalid or unsupported status excludes that row and clears the certificate.
+Truncated nearest-K support participates. Omitting status treats local support as complete.
+
+An equivalent caller-produced summary has `validCount`, `mean`, `sumSquaredDeviations` (M2)
+and `status.complete`. An empty summary uses zero mean and M2. A singleton uses zero M2.
+The total valid count is limited to `Number.MAX_SAFE_INTEGER`, and the GPU keeps the same
+1–64 retained slots per query and device storage-binding limits as the resident route.
+
+`mergePointCloudStatisticalFilterPartitions(partitions, standardDeviations = 2)` merges those
+summaries in caller order. For counts `countA` and `countB`, let `count = countA + countB` and
+`difference = meanB - meanA`. The pooled mean is `meanA + difference * countB / count`. The
+pooled M2 is `M2A + M2B + difference² * countA * countB / count`. The population standard
+deviation is `sqrt(M2 / count)`. These identities are exact in real arithmetic. The host uses
+float64 for the moments, so regrouping or reordering can change rounding. The multiplier is
+encoded as float32. The host computes the cutoff once, clamps it to the largest finite
+float32, and rounds it to nearest float32 with ties to even. Rows at the cutoff are inliers.
+Boundary classifications can differ from the resident float32 reduction.
+
+Broadcast the same one-row `float32` threshold and `uint32` certificate to each partition before
+submission. Use a distinct `id` for each partition filter on a graph. Omit `parameters` and
+`standardDeviations` from the GPU props when using `partitionedThreshold`.
+
+```ts
+import type {Buffer} from '@luma.gl/core';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUPointCloudStatisticalFilter,
+  mergePointCloudStatisticalFilterPartitions,
+  summarizePointCloudStatisticalFilterPartition,
+  type GPUPointCloudStatisticalFilterPartitionedThreshold,
+  type GPUPointCloudStatisticalFilterProps
+} from '@luma-contributors/analysis/pointcloud-analysis';
+
+declare const graph: GPUCommandGraph;
+declare const partitionedThreshold: GPUPointCloudStatisticalFilterPartitionedThreshold;
+// The shared scalar views in this example start at byte zero of these buffers.
+declare const thresholdBuffer: Buffer, certificateBuffer: Buffer;
+declare const ownedPartitions: readonly Pick<GPUPointCloudStatisticalFilterProps,
+  'squaredDistances' | 'counts' | 'capacity' | 'neighborhoodStatus' | 'output'>[];
+declare const ownedRows: readonly {meanDistances: Float32Array; neighborhoodStatus?: Uint32Array}[];
+
+const summaries = ownedRows.map(({meanDistances, neighborhoodStatus}) =>
+  summarizePointCloudStatisticalFilterPartition(meanDistances, neighborhoodStatus)
+);
+const merged = mergePointCloudStatisticalFilterPartitions(summaries, 2);
+thresholdBuffer.write(Float32Array.of(merged.threshold));
+certificateBuffer.write(Uint32Array.of(merged.status.complete));
+for (const [index, partition] of ownedPartitions.entries()) {
+  graph.add(new GPUPointCloudStatisticalFilter({
+    ...partition,
+    id: `statistical-filter-partition-${index}`,
+    partitionedThreshold
+  }));
+}
+```
+
+If the row means come from this same graph, first submit with a cutoff of `-1` and certificate
+`0`, read back the means and matching neighborhood status, and then write both merged words
+and replay. The views stay fixed and both scalar contents can change between frames. Merge and
+certify the same neighborhood inputs that the GPU will classify.
+
+A complete empty population returns `threshold = -1` and `status.complete = 1`. An incomplete
+population returns `threshold = -1` and `status.complete = 0` and suppresses every partition's
+mask. The returned mean and standard deviation are `NaN` in either case. A malformed cutoff
+word or local support loss also suppresses the affected partition's mask, even with an uploaded
+certificate of `1`. Row means are still written. Optional `output.thresholdComplete` reports
+the combined certificate, cutoff validity and local support. The partitioned route skips the
+resident moment reductions.
 
 {/* parameters: GPUPointCloudStatisticalFilter generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -443,6 +578,168 @@ Parameter-buffer settings packed by `getGPUPointCloudHeightParameterValues`:
 
 {/* /parameters */}
 
+
+### GPUPointCloudGroundHeight
+
+Import `GPUPointCloudGroundHeight` from `@luma-contributors/analysis/pointcloud-analysis` and
+add it with `graph.add(new GPUPointCloudGroundHeight(props))`. Pass packed query XYZ in
+`positions` and scattered ground XYZ in `groundPositions`, both in the same native planar XY
+frame. An optional `mask` admits nonzero ground rows. Nonfinite ground rows are excluded.
+Allocate `output.heights`, `output.validity` and `output.pointStatus` with one packed row per
+query. Each submission overwrites all three views.
+
+- `method: 'nearest'` uses the ground row with the smallest XY distance and chooses the earliest
+  eligible row on a tie. It accepts up to `GPU_POINT_CLOUD_GROUND_HEIGHT_MAXIMUM_NEAREST_SITE_COUNT`
+  (1,048,576) ground rows.
+- `method: 'delaunay'` uses barycentric interpolation on the closed Delaunay hull and keeps the
+  earliest eligible row at duplicate XY sites. Empty or collinear input and queries outside the
+  hull have no support. The tessellator's coordinate exponent-span and convergence limits apply.
+  This route accepts up to `GPU_POINT_CLOUD_GROUND_HEIGHT_MAXIMUM_DELAUNAY_SITE_COUNT` (2,048) rows.
+- Both methods use a bounds hierarchy. `maximumNodeVisits` defaults to the smaller of the tree
+  size and `GPU_POINT_CLOUD_GROUND_HEIGHT_DEFAULT_MAXIMUM_NODE_VISITS` (4,096). An explicit budget
+  can be as large as the full tree's node count, or one for an empty tree.
+
+When the query and ground datums differ, supply `geoid` with a buffer-backed `float32` band of
+undulations, its `grid` and the packed `parameters` view. Use `ellipsoidal-to-orthometric` to
+subtract the sampled undulation from query Z and `orthometric-to-ellipsoidal` to add it. The
+ground elevations must use the resulting datum. Both heights and the undulations use the same
+vertical unit.
+
+Pass `geoid.positions` for sampling in another horizontal frame. The view has one XY row per
+query, expressed in the grid's CRS and relative to the `localOrigin` passed to the packer, if any.
+A known CRS conflict is refused when sampling directly at query XY. The raster affine defines
+sample centers and row direction. Bilinear interpolation is confined to the closed rectangle of
+sample centers. Every positive-weight tap must be finite and valid. The sampler compares raw
+values to the packed nodata sentinel before applying scale and offset. The grid allows 8,388,608
+sample centers per axis and at most 2,147,483,647 cells, subject to device binding limits.
+
+A usable row has `output.validity` equal to 1 and a signed height. Invalid rows have zero height
+and validity. `output.pointStatus` contains one value from `GPU_POINT_CLOUD_GROUND_HEIGHT_STATUS`
+per query.
+
+| Code | Name | Meaning |
+| --- | --- | --- |
+| 0 | `valid` | Valid signed height |
+| 1 | `invalidPoint` | Nonfinite query XYZ |
+| 2 | `unsupportedTerrain` | No eligible nearest site or containing triangle |
+| 3 | `nonfinite` | Barycentric calculation or height outside the supported float32 range |
+| 4 | `unsupportedGeoid` | Outside the sample-center domain or missing a required tap |
+| 5 | `inputIncomplete` | Tessellation failed certification or overflowed |
+| 6 | `searchLimitReached` | Visit budget ended before the result was resolved |
+| 7 | `arithmeticLimitReached` | An intermediate exceeded the supported float32 range |
+
+The ground difference and each signed addition must fit in finite `float32`, even if a later
+correction could cancel an overflow. Nonvertex Delaunay relative heights are bounded in magnitude
+by 2^126. When the magnitude of geoid scale exceeds one, the scaled undulation is bounded by
+2^127 before applying the calibration offset. Use local coordinates if barycentric areas fall
+outside the normal `float32` range.
+
+Replays read the current query positions, ground positions, mask, geoid samples and validity,
+and the packed geoid affine and calibration. Repack `geoid.parameters` with
+`getGPUPointCloudGeoidParameterValues(grid, localOrigin, band)` to change affine, scale, offset
+or numeric nodata without rebuilding. The 13-word view holds the local affine origin, forward
+and inverse axes, scale, offset and raw nodata sentinel. Row counts, optional binding layouts,
+method, visit budget, grid shape, pixel interpretation, CRS and conversion direction are fixed at
+construction.
+
+{/* lens:GPUPointCloudGroundHeight */}
+
+{/* parameters: GPUPointCloudGroundHeight generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUPointCloudGroundHeight` parameters
+
+Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudGroundHeight`.
+
+- Packer: `getGPUPointCloudGeoidParameterValues(grid, localOrigin?, calibration?)`, writes `GPU_POINT_CLOUD_GEOID_PARAMETER_LENGTH` (13) `float32` values.
+  - Input port: `geoid.parameters`.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+  - `localOrigin` (`readonly [number, number]`)
+
+Parameter-buffer settings packed by `getGPUPointCloudGeoidParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `offset` (optional) | `number` | Explicit source-domain calibration offset. Defaults to zero. |
+| `scale` (optional) | `number` | Explicit source-domain calibration multiplier. Defaults to one. |
+| `noDataValue` (optional) | `number` | Raw source-domain nodata value, compared before calibration. |
+
+{/* /parameters */}
+### GPUPointCloudRasterize
+
+Add `GPUPointCloudRasterize` to a caller-owned command graph with `graph.add(producer)`. Supply
+packed `float32x3` positions, the affine raster `grid` and caller-owned `output` views. The
+statistic uses position Z by default. An aligned `float32` `values` view selects another
+dimension. The XY coordinates and selected value must be finite. An optional aligned `uint32`
+`mask` skips rows with value zero.
+
+- Radius mode (default) admits points strictly closer than `radius` to each cell centre, including
+  exterior points whose support reaches the centre. All six statistics share this support. The
+  radius defaults to the longer affine pixel diagonal. IDW uses inverse distance raised to
+  `power`, with a default power of 1. An exact centre hit takes precedence, with ties resolved
+  by the lowest input row. Population standard deviation divides by `pointCount`. The strict
+  radius, exact-centre precedence and population divisor follow [PDAL's GDAL grid implementation](https://github.com/PDAL/PDAL/blob/master/io/private/GDALGrid.cpp).
+- Bin mode assigns a point to the containing half-open pixel. An interior edge belongs to the
+  larger pixel index, and the terminal edge is excluded. Bin IDW takes the lowest admitted input
+  row. The inverse affine proposes a pixel and forward-affine edge checks correct the proposal.
+- The affine maps `(column, row)` to planar coordinates and defines storage row order. An area
+  pixel's centre is half a pixel inward on each axis. For point pixels the affine maps the centre
+  directly. Use planar native distances with uniform cell-size mode.
+- The `pointCount`, `minimum`, `maximum`, `mean`, `standardDeviation`, `idw` and `validity`
+  views write exactly the `grid.width * grid.height` prefix. Use disjoint output bindings in
+  buffers separate from the inputs. Empty cells have zero count and validity, and all five float
+  bands receive `emptyCellValue` (default `-9999`). Use `output.validity` to distinguish a real
+  statistic that equals the sentinel. Wrap the views in published `GPURaster` buffer bands with
+  the active grid metadata and attach that validity to each band for downstream raster consumers.
+- Optional scalar `output.status.complete` is 1 when the settings were usable and all admitted
+  rows were processed. Malformed borrowed settings produce empty bands and clear the status.
+  A malformed borrowed empty sentinel falls back to `-9999`.
+
+For replay, write values from `getGPUPointCloudRasterizeParameterValues(settings)` into a
+caller-owned float32 `GPUParameterBuffer` and supply its graph view as `parameters` in place of
+inline `radius`, `power` and `emptyCellValue`. The seven words hold radius, power, the empty
+sentinel, rounded XY origin and XY origin residuals. To translate the grid, change affine
+coefficients 2 and 5 in the settings passed to the packer. The linear affine, grid shape, pixel
+interpretation, mode, view lengths and optional bindings stay fixed.
+
+Count and extrema use integer atomics. The 320-bit mean accumulator sums finite float32
+significands in units of `2^-149`. IDW keeps an exponent with each distance ratio and sums the
+products and their rounding residuals in a signed 480-bit accumulator with unit `2^-320`. IDW
+weights and centred moment sums use 96-bit fixed-point accumulators. The sums are independent of
+GPU thread scheduling. Geometry and distance weights use float32, including compensated tests
+near bin edges and the radius boundary. Float32 weights, centred moments, final rounding and
+device treatment of subnormal coordinates limit precision.
+
+Limits are 11,184,810 points, 1,157,049 cells, 131,072 cells per axis, an affine infinity-norm
+condition number of 32 and a projected radius of 16 cells along either axis. Radius is at most
+`2^127`. Radius and power are at least the smallest positive normal float32, and power is at
+most 8. The affine must remain invertible after float32 packing. Origin components must be within
+half the float32 range. The circular test filters a stencil of at most 37 × 37 candidate cells.
+Scratch uses 160 bytes per cell, of which the largest binding uses 116 bytes per cell. Device
+storage and allocation limits also apply. PDAL window fill, percentiles, file output and
+reprojection are outside the contributor's scope.
+
+Computation lens coverage is pending.
+
+{/* parameters: GPUPointCloudRasterize generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUPointCloudRasterize` parameters
+
+Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudRasterize`.
+
+- Packer: `getGPUPointCloudRasterizeParameterValues(settings)`, writes `GPU_POINT_CLOUD_RASTERIZE_PARAMETER_LENGTH` (7) `float32` values.
+
+Parameter-buffer settings packed by `getGPUPointCloudRasterizeParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `grid` | `GPUPointCloudRasterizeGrid` | - |
+| `mode` (optional) | `'radius' \| 'bin'` | Radius mode (default) uses a circle about each centre. Bin mode uses the containing pixel. |
+| `radius` (optional) | `number` | Strict radius in planar units. Defaults to the longer affine pixel diagonal in radius mode. |
+| `power` (optional) | `number` | IDW exponent in radius mode. Defaults to 1. |
+| `emptyCellValue` (optional) | `number` | Finite float32 no-data value for the five float outputs. Defaults to -9999. |
+
+{/* /parameters */}
+
 ### `GPUPointCloudGround`
 
 - Props include `positions`, `classifications`, `grid`, `minimumSurface`, `coverage` and `radii`.
@@ -551,6 +848,51 @@ Parameter-buffer settings packed by `getGPUPointCloudSMRFParameterValues`:
 - Status codes (values, not bits): 0 `..._ICP_STATUS_CONVERGED`, 1 `..._ITERATION_LIMIT`,
   2 `..._INSUFFICIENT_MATCHES`, 3 `..._DEGENERATE`, 4 `..._EIGENSOLVE_EXHAUSTED`.
 - Limits: iterations are unrolled graph nodes. Without `targetGrid`, source × target at most 2^27.
+
+#### Trimmed ICP and coarse initialization
+
+Set `overlapRatio` to a fixed fraction in `(0, 1]` for unweighted point-to-point ICP with
+`robust` omitted. Each round finds the nearest eligible target within the inclusive
+`maximumDistance` for each source row and fits the smallest `ceil(source.length × overlapRatio)`
+float32 squared residuals. Equal ranking keys keep source row order. The ratio counts every source
+row, including rows without a match. A ratio of one requires an eligible match for every source
+row. Trimming accepts up to 16,777,216 source rows, subject to device binding and graph limits.
+
+The fit needs at least three retained pairs and the full requested overlap. History reports
+retained support and pre-update RMSE. The final `inlierMask` marks the ranked prefix at the
+published transform, in original source order. An update that loses support reports
+`GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES`, restores the last accepted pose and reports
+a zero translation step. When the initial pose has too few pairs, ICP returns it with its partial
+mask. After the trimmed fit stops, later history rows repeat the last accepted count and RMSE
+with zero step.
+
+Set `globalAlignment: true` to try a bounded, descriptor-free pose search before local ICP.
+Supply a writable one-row `GraphDataView<'uint32'>` at
+`output.globalAlignment.status.approximation`. It receives 1 when the search is enabled,
+including fallback to the caller pose, and 0 when the view is supplied with the option disabled.
+The main `status` describes the subsequent local fit.
+
+The search samples at most 16 eligible positions per cloud. A supplied `targetGrid` restricts
+the sample to indexed target rows. The candidates include the caller pose, four proper PCA
+axis-sign poses and rigid fits to approximately congruent four-point tuples. Up to four source
+bases each consider up to 16⁴ ordered target tuples. A four-point fit must pass all six edge
+length comparisons, yield a unique proper rotation and place all four pairs within the cutoff.
+Missing sample slots are excluded.
+
+Coarse scoring prefers greater support within `maximumDistance`, then lower quantized squared
+Euclidean residual. Ties keep the earlier candidate, starting with the caller pose. The nearest
+sampled target must also have a usable normal for point-to-plane and positive weight when robust
+weighting is enabled. An alternative pose needs at least three supported sample rows for
+point-to-point or six for point-to-plane. The local solver still determines rank.
+
+Sampling can miss overlap or select an ambiguous pose. PCA requires the second eigenvalue of the
+centered, scaled scatter matrix to exceed both `1e-30` and `1e-6` times the largest eigenvalue.
+Positions are scaled by the largest absolute sample coordinate. Use origin-relative positions
+when a large shared offset pushes the scatter below that floor. The four-point and caller-pose
+candidates remain available within their eligibility rules.
+
+Both options are fixed at construction. The 22-word per-frame `parameters` view still supplies
+the live cutoff and caller pose.
 
 {/* parameters: GPUPointCloudICP generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -703,19 +1045,75 @@ Parameter-buffer settings packed by `getGPUPointCloudChangeParameterValues`:
 
 {/* /parameters */}
 
+### `GPUPointCloudVoxelCentroids`
+
+Add `GPUPointCloudVoxelCentroids` to a caller-owned command graph with `graph.add(producer)`.
+Supply packed `float32x3` positions in a local Cartesian frame with native linear units on all
+three axes. An optional aligned `uint32` mask excludes rows with a zero word. The caller-owned
+parameter view holds four float32 words for the grid origin and voxel size. Pack them with
+`getGPUPointCloudVoxelCentroidsParameterValues({origin, voxelSize})` and write them before
+submission. The origin defaults to `[0, 0, 0]`. Position, mask and parameter contents can change
+between submissions. Grid dimensions and view layouts are fixed at construction.
+
+Packed float32 positions, origin and voxel size define the faces. An interior face belongs to
+the positive-side voxel. The minimum faces are included and the upper outer faces are excluded.
+Nonfinite, masked and out-of-grid rows are excluded. Voxel `(x, y, z)` occupies row
+`x + width * (y + height * z)`.
+
+Supply one row per voxel in the caller-owned `output.counts` (`uint32`), `output.centroids`
+(`float32x3`) and `output.representatives` (`uint32`). Populated voxels contain the exact
+population, an arithmetic XYZ mean and the minimum original source row. Empty voxels contain
+count zero, mean `[0, 0, 0]` and representative `0xffffffff`. Stable sort and a fixed
+pairwise mean tree determine the order of float32 arithmetic. Centroid precision is subject to
+float32 rounding and device treatment of subnormal results.
+
+The required one-row `uint32` output `status.complete` is 1 for a valid grid, including a valid
+empty cloud. Invalid runtime parameters publish empty voxels and clear completeness. Choose a
+positive normal float32 voxel size at most `2 ** (127 - ceil(log2(max(gridSize))))`. This
+bounds each axis span by 2^127. Limits are 2^24 input points, 2^24 cells per axis and
+4,294,967,294 total voxels, subject to the device's buffer and storage binding limits. The
+nonempty route stores a packed float32x3 mean tree with fewer than twice the input row count
+and a uint32 segment-offset array with one more row than the voxel count.
+
+For partitioned clouds, use an identical grid for every part and mask out any halo replicas.
+Pass `{...producerOutput, sourceRowOffset}` to `GPUPointCloudVoxelMerge`. Attribute means,
+when needed, are a separate input to the merge.
+
+{/* parameters: GPUPointCloudVoxelCentroids generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUPointCloudVoxelCentroids` parameters
+
+Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudVoxelCentroids`.
+
+- Packer: `getGPUPointCloudVoxelCentroidsParameterValues(inputSettings)`, writes `GPU_POINT_CLOUD_VOXEL_CENTROIDS_PARAMETER_LENGTH` (4) `float32` values.
+
+Parameter-buffer settings packed by `getGPUPointCloudVoxelCentroidsParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `origin` (optional) | `readonly [number, number, number]` | Local coordinate of the minimum corner of voxel [0, 0, 0]. Defaults to [0, 0, 0]. |
+| `voxelSize` | `number` | Common voxel edge length, in the same units as positions. |
+
+{/* /parameters */}
+
+
 ### GPUPointCloudVoxelMerge
 
 Construction captures the `parts` array, each part's view handles and `sourceRowOffset`, and nested
-attribute `means`/`counts` descriptors (including the output attribute descriptor). Later array or
-descriptor edits cannot redirect bindings. Contents of the captured GPU buffers remain live.
+attribute `means`/`counts` and completeness descriptors. Later descriptor edits cannot redirect
+bindings. Contents of the captured GPU buffers remain live.
 
-- Props: `parts` (counts, centroids, representatives, `sourceRowOffset`, optional attribute),
-  `partitionPolicy: 'disjoint-owned-rows'`, merged outputs and optional `attribute`.
+- Props: `parts` (counts, centroids, representatives, `sourceRowOffset`, optional attribute and
+  optional `status.complete`), `partitionPolicy: 'disjoint-owned-rows'` and merged outputs.
 - Outputs: `counts`, `centroids`, `representatives`, `status`, optional attribute means and counts.
 - Status bits: 1 `..._VOXEL_MERGE_STATUS_COUNT_OVERFLOW` (merged count above uint32),
-  2 `..._REPRESENTATIVE_OVERFLOW` (representative plus offset above the largest row ID). Reject flagged voxels.
-- Limits: part `sourceRowOffset` below 2^32 - 1. No published or local contributor produces the
-  `centroids` input yet; the tests build the parts by hand.
+  2 `..._REPRESENTATIVE_OVERFLOW` (representative plus offset above the largest row ID), and
+  4 `GPU_POINT_CLOUD_VOXEL_MERGE_STATUS_INPUT_INCOMPLETE` (a supplied part certificate differs
+  from 1). The incompleteness bit is set for every voxel, combines with either overflow bit,
+  and clears on a later complete submission. The merge still writes its payload for inspection.
+  Reject voxels with nonzero status.
+- Limits: part `sourceRowOffset` below 2^32 - 1. Supply one packed `uint32` completeness word
+  per certified part, including when the voxel-aligned views are chunked.
 
 ### `GPULidarNoiseModel`
 
@@ -989,18 +1387,12 @@ source row ID per voxel), `counts` and `output` (the representative's position).
 `centroids` and no `attribute` option: an earlier version of this page described both, and they
 are not in the published release. Gather sampled attributes using the representative IDs.
 
-`GPUPointCloudVoxelMerge` needs a per-voxel `centroids` input (the arithmetic mean of the member
-positions) and, optionally, per-voxel attribute means with their own counts. Nothing published or
-local produces them, so today the caller computes them per part: on the CPU while the part is
-built, or on the GPU as a keyed mean, with the voxel index
-`(z * gridSize[1] + y) * gridSize[0] + x` of `floor((position - origin) / voxelSize)` as a dense
-`uint32` key and the coordinates (and attribute components) as columns, for example with
-`GPUGroupStatistics` and `keyCount = voxelCount`. Empty voxels must hold count 0. Do not pass the
-published `output` as `centroids`: the merge would then return a count-weighted mean of
-representative points, which is not the centroid. Voxel centroids and attribute means on
-`GPUPointCloudVoxelDownsample` are an upstream gap. `GPUPointCloudVoxelMerge` combines disjoint partition reductions as described below. Applications must supply complete
-neighborhood halos for tiled filtering; per-tile statistical thresholds are different from a
-global-cloud threshold.
+`GPUPointCloudVoxelCentroids` provides the coordinate means, counts and representative source
+rows consumed by `GPUPointCloudVoxelMerge`. When using the published downsampler, compute
+coordinate means separately. Its `output` contains selected source positions. Using those
+positions as `centroids` gives a count-weighted mean of representatives. Optional attribute
+means and counts are supplied separately. Applications must supply complete neighborhood halos
+for tiled filtering. Per-tile statistical thresholds differ from a global-cloud threshold.
 
 The website voxel-merge example and lidar support showcase compute each tile's arithmetic means
 with `computePointCloudVoxelMeans(ownedPositions, voxelSize, gridSize, origin)` from the public
@@ -1207,7 +1599,7 @@ Iterations are emitted as graph passes;
 there is no intermediate host readback. The GPU freezes updates after convergence or failure.
 History records pre-update support, RMSE, and translation step length. Final inlier flags are
 recomputed using the returned transform. A zero-support RMSE of zero is **not** success: inspect
-status (0 converged, 1 budget exhausted, 2 fewer than three matches, 3 underdetermined rotation,
+status (0 converged, 1 budget exhausted, 2 insufficient matches, 3 underdetermined rotation,
 4 eigensolve exhaustion). Convergence requires both translation and rotation-column change below
 their respective tolerances (default `1e-5`). Frozen history entries repeat the current residual
 with zero step.
@@ -1222,7 +1614,9 @@ integer squared norms to preserve small displacements. Ties after refinement ret
 target row ID.
 Stable weighted moments are computed in 256-row blocks and merged before the small transform
 solve. Independent scans can be represented by independent operations. Poor initialization,
-partial overlap, repeated structures, or high outlier rates can lead to local minima. No global registration guarantee or automatic initialization is claimed. Robust reweighting is not a trimmed objective.
+partial overlap, repeated structures or high outlier rates can lead to local minima. Use the
+optional [trimmed objective and coarse initializer](#trimmed-icp-and-coarse-initialization) for
+fixed source overlap or a bounded pose search.
 
 ### Local origin and work limits
 

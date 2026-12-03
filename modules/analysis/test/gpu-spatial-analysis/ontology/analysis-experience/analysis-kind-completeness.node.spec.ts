@@ -221,7 +221,7 @@ describe('authoritative operator kind completeness', () => {
     ['GPUVariogramModelFit', ['attributes'], ['summary']],
     ['GPUPointCloudStatisticalFilter', ['attributes', 'parameters'], ['attributes']],
     ['GPUPointCloudHeight', ['points', 'surface'], ['attributes']],
-    ['GPUDatumGridTransform', ['points', 'surface'], ['points', 'attributes']],
+    ['GPUDatumGridTransform', ['points', 'surface', 'parameters'], ['points', 'attributes']],
     ['GPUPointBuffer', ['points', 'parameters'], ['polygons']],
     ['GPUSnapshotArena', ['parameters'], ['summary']]
   ])('publishes the individual %s contract', (name, inputs, outputs) => {

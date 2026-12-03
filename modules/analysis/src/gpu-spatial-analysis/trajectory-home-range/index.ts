@@ -29,6 +29,7 @@ export type {
 export {
   estimateBrownianMotionVariance,
   estimateBrownianMotionVarianceWithStatus,
+  estimateDynamicBrownianMotionVariance,
   estimateWindowedBrownianMotionVariance,
   estimateWindowedBrownianMotionVarianceWithStatus
 } from './brownian-bridge-variance-estimation';
@@ -36,6 +37,8 @@ export type {
   BrownianBridgeTrack,
   BrownianMotionVarianceEstimate,
   BrownianMotionVarianceOptions,
+  DynamicBrownianMotionVarianceEstimate,
+  DynamicBrownianMotionVarianceOptions,
   WindowedBrownianMotionVarianceEstimate,
   WindowedBrownianMotionVarianceOptions
 } from './brownian-bridge-variance-estimation';

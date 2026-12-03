@@ -113,3 +113,124 @@ dimensions and peak logical live activation bytes. The peak excludes weights, ca
 allocator slack. The GPU spec compares intermediate stages and outputs with an independent
 NumPy reference. Set `VITE_MOGE_WEIGHTS` to the extracted directory to opt in to its checkpoint
 comparison.
+
+## `GPUImageHeightSurface`
+
+Import `GPUImageHeightSurface` from `@luma-contributors/analysis/raster-analysis`. Add it with
+`graph.add(new GPUImageHeightSurface(props))`. Choose `mode: 'nadir'` for a georeferenced height
+regression band or `mode: 'oblique'` for a posed depth image and a bare-earth DEM. In both modes
+the affine of `grid` governs placement and row order.
+
+### Nadir predictions and band calibration
+
+Supply a packed float32 `prediction` band with one score per cell, already aligned to `grid`.
+The contributor converts the supplied scores to metres. Several canopy-height model releases
+use non-commercial terms. Supply predictions from a model licensed for the intended use.
+The package bundles no checkpoints or weights.
+
+Each prediction, depth and DEM band accepts an optional packed `uint32` validity mask and
+a float32 `calibration` view. Nonzero validity keeps a sample. Pack the three calibration words
+with `getGPUImageHeightSurfaceBandParameterValues({scale, offset, noDataValue})`. The shader
+compares the raw sample with the float32 nodata sentinel before applying scale and offset.
+The defaults are one, zero and NaN respectively. A NaN sentinel disables finite sentinel
+matching. Without `calibration`, supply calibrated samples and mark missing cells with
+the validity mask or NaN. Use the calibration view for scale, offset and raw nodata.
+Static band fields for these settings are rejected.
+
+### Oblique depth and terrain
+
+Supply `imageGrid` for the undistorted depth image and `terrain` in metres on `grid`. Pack
+the perspective camera and inverse DEM affine with
+`getGPUImageHeightSurfaceParameterValues(camera, grid)`. Use the actual image intrinsics after
+any crop or resize. Camera axes are x right, y down and z forward. Use a right-handed planar
+metre frame with world z up and the same vertical datum for camera and DEM. When the DEM
+declares a CRS, its units must be metres and its authority must agree with the declared
+camera frame authority. Camera rotation is scene-to-camera and uses the shared splat
+correction for accepted nonorthonormal poses. Camera translation is localized before float32
+packing. Rotated and sheared DEM affines are supported. Point pixels have footprints
+centered on the sample.
+
+Choose `depthKind: 'relative-inverse-z'` for a near-is-large `GPURasterMonocularDepth` prediction.
+Supply 2–32 packed `uint32x2` rows as `anchors`. Each pair is a row-major
+`[imagePixel, terrainCell]` correspondence for visible bare ground. At least two controls
+must survive masks, camera clipping and the check that each ray meets its declared cell
+at positive depth. The fit is equal-weight affine least squares in inverse optical-axis depth.
+The solver subtracts the minimum control prediction and scales by the control span. That
+span must be finite, positive and normal in float32. The fitted slope and each recovered
+inverse depth must be positive.
+
+Choose `depthKind: 'metric-z'` for a band already calibrated to optical-axis depth in metres.
+`GPUImageGeometryEstimate` can supply metric depth when its estimated intrinsics and depth
+agree with the posed camera. Convert any upstream terrain-anchored Euclidean range to
+optical-axis depth before using this route. Pass the upstream validity view with its band.
+Set `inputComplete` to the upstream completeness port when available.
+
+The oblique route samples pixel centers, assigns each usable projected point to a containing
+DEM cell and subtracts that cell's terrain elevation. It keeps the largest height in the
+cell. Cells without usable depth and terrain support are nodata. Terrain is piecewise constant.
+Oblique projection leaves gaps and performs no terrain occlusion or interpolation.
+
+### Outputs and limits
+
+Allocate distinct packed buffers for the outputs, disjoint from the inputs.
+
+| Port | Layout and meaning |
+| --- | --- |
+| `output.heights` | One float32 height in metres per cell. Finite negative heights clamp to zero. Nodata is NaN. |
+| `output.validity` | One uint32 per cell. One marks a usable height, including zero. |
+| `output.status.complete` | One uint32. One when frame preparation succeeds and the optional input certificate equals one. Coverage may be partial or empty. |
+| `output.status.approximation` | One uint32. One on a successful oblique frame. |
+
+Failed frame preparation or an input certificate other than one produces nodata in every
+cell and zeroes both status words. Grid shapes, route and view topology are fixed at
+construction. Rewrite input views, calibration words, camera parameters, anchors and the
+optional completeness word between submissions. The camera record is checked on replay.
+Each packed ray basis vector needs a normal, nonzero maximum component magnitude. The
+absolute determinant after scaling each vector by that magnitude must exceed `2^-20`.
+
+Each axis allows up to `2^23` samples and each grid has at most `2^32 - 1` cells before
+device limits. Every packed data and scratch buffer must fit the device's storage binding
+limit. An uncalibrated band with inferred validity also needs the raster neighborhood's
+8 × 8 workgroup and two-dimensional dispatch to fit. The oblique fit has a fixed control
+cap and no iteration budget.
+
+{/* lens:GPUImageHeightSurface */}
+
+{/* parameters: GPUImageHeightSurface generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUImageHeightSurface` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUImageHeightSurface`.
+
+- Packer: `getGPUImageHeightSurfaceBandParameterValues({
+  scale = 1,
+  offset = 0,
+  noDataValue = NaN
+}?)`, writes `GPU_IMAGE_HEIGHT_SURFACE_BAND_PARAMETER_LENGTH` (3) `float32` values.
+- Packer: `getGPUImageHeightSurfaceParameterValues(camera, grid)`, writes `GPU_IMAGE_HEIGHT_SURFACE_PARAMETER_LENGTH` (16) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPUImageHeightSurfaceBandParameterValues({
+  scale = 1,
+  offset = 0,
+  noDataValue = NaN
+}?)`:
+
+| Field | Type | Description |
+|---|---|---|
+| `scale` (optional) | `number` | - |
+| `offset` (optional) | `number` | - |
+| `noDataValue` (optional) | `number` | - |
+
+Parameter-buffer settings packed by `getGPUImageHeightSurfaceParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `viewMatrix` | `readonly number[]` | Column-major 4x4 rigid transform from the scene frame to camera space (x right, y down, z forward). Sixteen numbers. The upper 3x3 block must be a proper rotation within the validation tolerance. Packing corrects excess Gram error before float32 encoding. |
+| `principalPoint` | `readonly [number, number]` | Pixel coordinates `[cx, cy]` of the camera-space origin. |
+| `kind` | `'perspective'` | - |
+| `focalLength` | `readonly [number, number]` | Focal lengths `[fx, fy]` in pixels. |
+| `near` | `number` | Nearest accepted centre depth; positive. |
+| `far` | `number` | Farthest accepted centre depth. |
+
+{/* /parameters */}

@@ -21,7 +21,7 @@ import {
   getDelaunayMaximumTriangleCount,
   getDelaunayScratchTriangleCapacity,
   validateDelaunayScratch
-} from '../delaunay-tessellation/gpu-delaunay-tessellation';
+} from '../../analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext

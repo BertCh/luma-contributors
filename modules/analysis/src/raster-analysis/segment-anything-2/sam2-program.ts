@@ -1,0 +1,216 @@
+// luma.gl
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+
+import type {Device} from '@luma.gl/core';
+import {
+  createTransientView,
+  GPUReduction,
+  type GPUCommandGraph,
+  type GPUCommandNode,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
+import {
+  validateCommandNodeBudget,
+  validateGPUStorageBindingByteLength,
+  validateMaximumCount,
+  validateRequirement
+} from '@luma-contributors/analysis/analysis-core';
+import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
+import {GPUNeuralFlashAttention} from '../../analysis-core/neural-kernels/index';
+import {
+  getMobileSAMCommandNodes,
+  MobileSAMProgram,
+  preflightMobileSAMProgram,
+  type MobileSAMBindings,
+  type MobileSAMTensor
+} from '../segment-anything/mobile-sam-program';
+
+// Shared attention fits 16 keys of width 96 in the WebGPU minimum 16 KiB workgroup.
+const ATTENTION_TILE_KEYS = 16;
+const ATTENTION_MINIMUM_WORKGROUP_BYTES = 16384;
+const ATTENTION_MAXIMUM_HEAD_WIDTH = 96;
+const ATTENTION_SUMMARY_WORDS = 3;
+
+type AttentionShape = {
+  windowCount: number;
+  headCount: number;
+  queryCount: number;
+  keyCount: number;
+  headWidth: number;
+};
+type Attention = AttentionShape & {
+  kind: 'attention';
+  name: string;
+  query: MobileSAMTensor;
+  key: MobileSAMTensor;
+  values: MobileSAMTensor;
+  result: MobileSAMTensor;
+  complete: MobileSAMTensor<'uint32'>;
+};
+type Sum = {
+  kind: 'sum';
+  name: string;
+  source: MobileSAMTensor<'uint32'>;
+  result: MobileSAMTensor<'uint32'>;
+};
+type DeferredStep = Attention | Sum;
+
+/** Extends the shared SAM graph plan at sites that need batched attention or a sum reduction. */
+export class SAM2Program extends MobileSAMProgram {
+  readonly deferred = new Map<number, DeferredStep[]>();
+  readonly attentionCompletes: MobileSAMTensor<'uint32'>[] = [];
+
+  private append(step: DeferredStep) {
+    const index = this.steps.length;
+    const steps = this.deferred.get(index) ?? [];
+    steps.push(step);
+    this.deferred.set(index, steps);
+  }
+
+  attention(
+    name: string,
+    shape: AttentionShape,
+    query: MobileSAMTensor,
+    key: MobileSAMTensor,
+    values: MobileSAMTensor
+  ) {
+    const result = this.allocate(name, query.length, 'float32');
+    const complete = this.allocate(`${name}-complete`, 1, 'uint32');
+    this.append({kind: 'attention', name, ...shape, query, key, values, result, complete});
+    this.attentionCompletes.push(complete);
+    return result;
+  }
+
+  sum(name: string, source: MobileSAMTensor<'uint32'>) {
+    const result = this.allocate(name, 1, 'uint32');
+    this.append({kind: 'sum', name, source, result});
+    return result;
+  }
+
+  override get estimatedCommandNodeCount() {
+    let count = super.estimatedCommandNodeCount;
+    for (const steps of this.deferred.values()) {
+      for (const step of steps) {
+        count += step.kind === 'sum' ? 4 : 3 + Math.ceil(Math.log2(step.keyCount));
+      }
+    }
+    return count;
+  }
+}
+
+export function preflightSAM2Program(
+  id: string,
+  device: Device,
+  program: SAM2Program,
+  bindings: MobileSAMBindings
+) {
+  validateCommandNodeBudget(id, program.estimatedCommandNodeCount);
+  preflightMobileSAMProgram(id, device, program, bindings);
+  for (const steps of program.deferred.values()) {
+    for (const step of steps) {
+      if (step.kind !== 'attention') continue;
+      const {name, windowCount, headCount, queryCount, keyCount, headWidth} = step;
+      validateMaximumCount(id, `${name} head width`, headWidth, ATTENTION_MAXIMUM_HEAD_WIDTH);
+      validateMaximumCount(
+        id,
+        `${name} workgroup storage bytes`,
+        ATTENTION_MINIMUM_WORKGROUP_BYTES,
+        device.limits.maxComputeWorkgroupStorageSize,
+        'maxComputeWorkgroupStorageSize'
+      );
+      const tileCount = Math.ceil(keyCount / ATTENTION_TILE_KEYS);
+      if (tileCount <= 1) continue;
+      const summaryByteLength =
+        windowCount *
+        headCount *
+        queryCount *
+        tileCount *
+        (headWidth + ATTENTION_SUMMARY_WORDS) *
+        Float32Array.BYTES_PER_ELEMENT;
+      validateMaximumCount(
+        id,
+        `${name} summary byteLength`,
+        summaryByteLength,
+        device.limits.maxBufferSize
+      );
+      validateGPUStorageBindingByteLength(
+        device,
+        id,
+        `${name} summary`,
+        summaryByteLength,
+        'use a device with a larger storage binding'
+      );
+    }
+  }
+}
+
+export function getSAM2CommandNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  device: Device,
+  program: SAM2Program,
+  bindings: MobileSAMBindings
+): readonly GPUCommandNode<Parameters>[] {
+  validateRequirement(
+    id,
+    graph.device === device,
+    'graph.device must match the construction device'
+  );
+  validateGraphChunkBindingRanges(graph, id, bindings);
+  const resident = {...bindings};
+  for (const tensor of program.scratch) {
+    resident[tensor.name] = createTransientView(
+      graph,
+      `${id}-${tensor.name}`,
+      tensor.format,
+      tensor.length
+    );
+  }
+  const resolve = <Format extends 'float32' | 'uint32'>(tensor: MobileSAMTensor<Format>) =>
+    resident[tensor.name] as GraphDataView<Format>;
+  const nodes: GPUCommandNode<Parameters>[] = [];
+  let first = 0;
+  const lowerShared = (end: number) => {
+    if (end === first) return;
+    const shared = new MobileSAMProgram();
+    shared.steps.push(...program.steps.slice(first, end));
+    for (const [group, tensor] of program.weightGroups) shared.weightGroups.set(group, tensor);
+    nodes.push(...getMobileSAMCommandNodes(graph, id, device, shared, resident));
+    first = end;
+  };
+  for (const [index, steps] of program.deferred) {
+    lowerShared(index);
+    for (const step of steps) {
+      if (step.kind === 'sum') {
+        nodes.push(
+          ...new GPUReduction({
+            id: `${id}-${step.name}`,
+            operation: 'sum',
+            input: resolve(step.source),
+            output: resolve(step.result)
+          }).getCommandNodes(graph)
+        );
+      } else {
+        nodes.push(
+          ...new GPUNeuralFlashAttention({
+            id: `${id}-${step.name}`,
+            device,
+            batchSize: step.windowCount,
+            headCount: step.headCount,
+            queryCount: step.queryCount,
+            keyCount: step.keyCount,
+            queryWidth: step.headWidth,
+            valueWidth: step.headWidth,
+            query: resolve(step.query),
+            key: resolve(step.key),
+            inputValues: resolve(step.values),
+            output: {values: resolve(step.result), status: {complete: resolve(step.complete)}}
+          }).getCommandNodes(graph)
+        );
+      }
+    }
+  }
+  lowerShared(program.steps.length);
+  return nodes;
+}

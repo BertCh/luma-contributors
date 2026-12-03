@@ -56,7 +56,7 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     domain: 'spatial-models',
     stage: 'infer',
     summary:
-      'Fits bounded generalized and multiscale local models, pooled or unit-effects spatial-lag panels and regime-specific ordinary regressions.',
+      'Fits bounded generalized and multiscale local models, pooled or unit-effects spatial-lag panels and regime-specific ordinary regressions. Multiscale GWR can report intervals over evaluated AICc bandwidths.',
     inputs: ['points', 'attributes', 'spatial-weights', 'parameters'],
     outputs: ['attributes', 'summary'],
     coordinateModels: ['planar', 'topological'],

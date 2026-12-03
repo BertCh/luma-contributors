@@ -10,7 +10,7 @@ import {
 import {
   validateCellDispatchBindings,
   validateCellDispatchOutputs
-} from '../cell-indexing/cell-dispatch-validation';
+} from '../../analysis-core/graph-support/cell-dispatch-validation';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext,
@@ -34,7 +34,7 @@ import {
   createWGSLKernelNode,
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {getBoundsReductionNodes} from './bounds-reduction';
+import {getBoundsReductionNodes} from '../../analysis-core/graph-support/bounds-reduction';
 import {IS_FINITE_VALUE_WGSL, SPREAD_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 

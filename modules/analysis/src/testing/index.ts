@@ -47,3 +47,22 @@ export {
   validateNoGPUResourceLeaks
 } from './gpu-resource-counts';
 export type {GPUResourceCounts} from './gpu-resource-counts';
+export {
+  AdjointDotProductCheck,
+  FiniteDifferenceGradientCheck,
+  INVERSE_PROBLEM_MAXIMUM_GRADIENT_PARAMETER_COUNT,
+  INVERSE_PROBLEM_MAXIMUM_GRADIENT_STEP_SIZE_COUNT,
+  INVERSE_PROBLEM_MAXIMUM_VECTOR_LENGTH,
+  TwinExperiment
+} from './inverse-problem/index';
+export type {
+  AdjointDotProductCheckProps,
+  AdjointDotProductCheckResult,
+  FiniteDifferenceGradientCheckProps,
+  FiniteDifferenceGradientCheckResult,
+  FiniteDifferenceGradientCheckStep,
+  InverseProblemObservationNoise,
+  InverseProblemVectorOperator,
+  TwinExperimentProps,
+  TwinExperimentResult
+} from './inverse-problem/index';

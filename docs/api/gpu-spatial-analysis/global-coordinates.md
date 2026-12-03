@@ -11,10 +11,13 @@ within eight bindings per compute stage.
 | Roadmap | Delivered API and scope | Remaining scope |
 | --- | --- | --- |
 | CR01 | Existing `GPUGeometryMeasures` now offers safeguarded inverse solving, adaptive edge integration and explicit invalid/exhaustion reporting on serial/cooperative paths. | f32 numerical envelopes are tested, not certified; singular or unresolved inverse roots and pole-winding polygon areas remain explicitly invalid. |
-| CR02 | Prepared regular grids, priority/bounds/nodata, inverse residual validation and optional high/low coordinate words match direct PROJ fixtures. | Grid files, acquisition, CRS databases and epoch/subgrid selection remain caller preparation, as scoped by the original backlog. |
-| CR03 | Signed vertical/combined corrections, explicit units/reference names and split height residuals; direct PROJ vertical fixture. | Named geoid/epoch acquisition and full PROJ pipeline construction are external preparation. |
-| CR04 | Nonconvex containment with holes, chart and intrinsic global Boolean overlay, complement semantics, open/closed predicates, pole/antimeridian fixtures and assembled rings. | f32 tolerance bands replace exact adaptive predicates; intrinsic overlay reports unresolved separation/junctions and bounds work to 128 input vertices / 1024 output vertices. |
-| CR05 | Exact hierarchy/neighbors and stable measures through level 30, adaptive polygon covers through level 15, uniform cap covers and geometric cross-family overlap weights for prepared convex boundaries. | Cover guarantees are tolerance-aware; automatic cross-family broad-phase/boundary acquisition and optimized CPU timing comparisons remain separate integration/performance work. |
+| CR02 | Prepared regular grids, priority/bounds/nodata, inverse residual validation and optional high/low coordinate words match direct PROJ fixtures. Constant velocity planes and bounded tile working sets extend prepared grids. | Grid files, acquisition, CRS databases, velocity preparation and working-set selection remain with the caller. |
+| CR03 | Signed vertical/combined corrections, explicit units/reference names, split height residuals and constant-rate vertical correction. The static vertical route has a direct PROJ fixture. | Named geoid/epoch acquisition and full PROJ pipeline construction are external preparation. |
+| CR04 | Nonconvex containment with holes, chart and intrinsic global Boolean overlay, and a standalone adaptive predicate for geometric orientation and proper minor-arc crossing. | Symbolic S2 `Sign` compatibility and adoption by compound operators remain open. Intrinsic overlay reports unresolved separation/junctions and bounds work to 128 input vertices / 1024 output vertices. |
+| CR05 | Exact hierarchy/neighbors and stable measures through level 30, adaptive polygon and cap covers, budgeted CPU minimization of complete S2 cell unions, and geometric cross-family overlap weights for prepared convex boundaries. | Budgeted coarsening is greedy over the supplied cell union. Automatic cross-family broad-phase/boundary acquisition and optimized CPU timing comparisons remain open. |
+
+For standalone geometric orientation and minor-arc crossing, see [adaptive S2 predicates](../geospatial.md#gpuadaptives2predicatefilter).
+For complete cap and polygon covers, see [budgeted S2 covering minimization](../geospatial.md#cpus2coveringminimizationoperation).
 
 ## Prepared datum grids
 
@@ -30,20 +33,25 @@ combined operations. The names describe provenance; the contributor does not res
 
 Each grid supplies dimensions, sample offset, origin and nonzero spacing; negative spacing is
 allowed. Coordinates use a continuous longitude branch and there is no implicit antimeridian wrap.
-Grid bounds are inclusive with a `1e-5` grid-coordinate numerical margin, clamped to the outer edge. The last grid row/column uses the final interpolation cell. All four
+Unpaged grid bounds are inclusive with a `1e-5` grid-coordinate numerical margin, clamped to the
+outer edge. The last grid row or column uses the final interpolation cell. All four
 corners must be valid and finite, even when a corner has interpolation weight zero. The first
 covering grid wins. Nodata in it fails instead of silently falling through to a lower-priority grid.
 An empty grid list returns no-coverage for every finite input.
 
 Forward horizontal transforms add interpolated shifts. Inverse horizontal transforms solve
 `target = source + shift(source)` with at most `maximumIterations` fixed-point steps and verify the
-final residual. The inverse always takes at least one step before testing the residual (the first residual is the shift itself). Default tolerance is `5e-9` degrees (about 0.56 mm; never less than four f32 spacings of the shift) and the iteration cap is 16. A combined inverse
+final residual. The inverse always takes at least one step before testing the residual (the first
+residual is the shift itself). The default tolerance is `5e-9` degrees (about 0.56 mm, with a minimum
+of four float32 spacings of the shift). The iteration budget defaults to 16 and accepts up to
+1024. A combined inverse
 samples vertical correction at the recovered source longitude/latitude. Inverse lookup starts at
 the target: if that location is outside every grid, it returns no coverage, even if a shifted source
 might exist. This matches the target-seeded direct PROJ `hgridshift` fixtures, including the case where a forward-shifted edge point cannot be inversely looked up. Priority discontinuities can also choose a different inverse grid; inverse is not promised to recover the original source across such a discontinuity. No extrapolation or identity fallback occurs.
 
 Status is 0 success, 1 invalid/nonfinite result or latitude outside ±90°, 2 no coverage, 4 nodata,
-and 8 inverse exhaustion. Failed rows contain NaNs. Optional paired `positionsLow` input/output
+8 inverse exhaustion, and 16 when the first covering paged tile is missing. Failed rows contain NaNs.
+Optional paired `positionsLow` input/output
 views represent longitude, latitude and height as the sum of high and low f32 words. The returned
 high words stay equal to the input high words; the returned low words carry displacement, and are
 not a normalized double-double representation. Grid origins are split before local interpolation.
@@ -52,6 +60,10 @@ low views, small shifts at large coordinates can still round away. Samples remai
 tolerance is a residual stopping test, not a certified geodetic accuracy bound. See the [PROJ horizontal grid semantics](https://proj.org/en/stable/operations/transformations/hgridshift.html)
 and [vertical grid semantics](https://proj.org/en/stable/operations/transformations/vgridshift.html)
 for the broader reference contracts; this prepared-grid interface does not implement every option.
+
+See [epoch-aware datum grid transforms](../geospatial.md#epoch-aware-datum-grid-transforms) for
+constant-rate velocity planes and [bounded tile residency](../geospatial.md#gpudatumgridtilecache)
+for working-set selection and the closed footprints of paged descriptors.
 
 For split readbacks, reconstruct in binary64:
 

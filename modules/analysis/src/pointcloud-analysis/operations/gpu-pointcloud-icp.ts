@@ -3,7 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureWritableStatusFields
+} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {
   GPUCommandGraph,
@@ -11,12 +14,14 @@ import type {
   GPUCommandNodeProducer,
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUSort} from '@luma.gl/graph/gpu-core';
 import {
+  validateCommandNodeBudget,
   validateGraphPorts,
   validateOption,
   validateCapacity,
   validateFiniteNumber,
+  validateMaximumCount,
   validateRequirement,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -46,7 +51,7 @@ import {
   getPointCloudAbsoluteTransform,
   getPointCloudLocalTransform
 } from './pointcloud-local-origin';
-import {POINT_CLOUD_NORM_COMPARISON_WGSL} from './pointcloud-norm-comparison-wgsl';
+import {POINT_CLOUD_ICP_CORRESPONDENCE_WGSL} from './pointcloud-icp-correspondence-wgsl';
 
 import {
   getPointCloudRuntimeKernelNodes,
@@ -56,15 +61,29 @@ import {
   getPointCloudICPMergeSource,
   POINT_CLOUD_ICP_MERGE_BLOCK_COUNT
 } from './pointcloud-icp-reduction';
-import {validateCommandNodeBudget} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  getPointCloudICPCoarseLayout,
+  getPointCloudICPCoarseNodes,
+  POINT_CLOUD_ICP_COARSE_NODE_ALLOWANCE
+} from './pointcloud-icp-coarse';
+import {
+  POINT_CLOUD_ICP_HORN_MATRIX_WGSL,
+  POINT_CLOUD_ICP_HORN_ROTATION_WGSL
+} from './pointcloud-icp-horn-wgsl';
+import {
+  getPointCloudICPTrimCheckpointNodes,
+  getPointCloudICPTrimGatedNodes,
+  POINT_CLOUD_ICP_TRIM_SORT_NODE_ALLOWANCE,
+  POINT_CLOUD_ICP_TRIM_SORT_WORKGROUP_SIZE
+} from './pointcloud-icp-trim';
 
 // A public grid sort/build uses fewer than 512 nodes at uint32 lengths.
 const POINT_CLOUD_ICP_INDEX_NODE_ALLOWANCE = 512;
 // Solver/reducer slots include three common words, two settings and up to seven offsets.
 const POINT_CLOUD_ICP_MAXIMUM_DISPATCH_WORD_COUNT = 12;
 
-// Eight sweeps cover 48 four-axis pair rotations, the previous rotation budget.
-const POINT_CLOUD_ICP_MAXIMUM_EIGEN_SWEEPS = 8;
+// Float32 history counts represent every integer up to 2^24. This cap applies only to trimming.
+const POINT_CLOUD_ICP_MAXIMUM_TRIMMED_SOURCE_COUNT = 0x1000000;
 
 /** Six scalar settings followed by the local column-major 4x4 initial transform. */
 export const GPU_POINT_CLOUD_ICP_PARAMETER_LENGTH = 22;
@@ -149,7 +168,11 @@ export function getGPUPointCloudICPParameterValues(
 export type GPUPointCloudICPOutput = {
   /** Column-major 4x4 rigid transform. */
   transform: GraphDataView<'float32'>;
-  /** One vec3 per iteration: pre-update inlier count, RMSE, translation step length. Frozen iterations repeat their residual. */
+  /**
+   * One vec3 per iteration: pre-update inlier count, RMSE, translation step length.
+   * Frozen rounds repeat their count and residual with a zero step. A rejected trimmed
+   * update reports a zero step.
+   */
   history: GraphDataView<'float32x3'>;
   /** Final-transform correspondence flags in original source order. */
   inlierMask: GraphDataView<'uint32'>;
@@ -157,7 +180,8 @@ export type GPUPointCloudICPOutput = {
    * One row holding a status code (a value, not a bit set), published after the last iteration:
    * `GPU_POINT_CLOUD_ICP_STATUS_CONVERGED` (0) both steps fell below their tolerances,
    * `..._ITERATION_LIMIT` (1) the iteration budget ran out first (the transform is still the last
-   * iterate), `..._INSUFFICIENT_MATCHES` (2) fewer than three inlier matches (six under point-to-plane),
+   * iterate), `..._INSUFFICIENT_MATCHES` (2) fewer than three inlier matches (six under point-to-plane)
+   * or fewer than requested by overlapRatio,
    * `..._DEGENERATE` (3) the solution is not unique (the two largest eigenvalues of the Horn matrix
    * agree to 1e-6, or a pivot of the point-to-plane normal matrix, scaled to a unit diagonal, is at
    * or below 1e-5), `..._EIGENSOLVE_EXHAUSTED` (4) the point-to-point Jacobi eigensolve did not
@@ -165,6 +189,13 @@ export type GPUPointCloudICPOutput = {
    * last good iterate.
    */
   status: GraphDataView<'uint32'>;
+  /** Optional diagnostics for the global initializer. Required when globalAlignment is true. */
+  globalAlignment?: {
+    status: {
+      /** One uint32 row. One when globalAlignment is enabled, zero otherwise. */
+      approximation: GraphDataView<'uint32'>;
+    };
+  };
 };
 
 export type GPUPointCloudICPProps = {
@@ -199,6 +230,19 @@ export type GPUPointCloudICPProps = {
   targetNormals?: GraphDataView<'float32x3'>;
   /** Iteratively reweighted rigid least squares; scale is in coordinate units. Default is unweighted. */
   robust?: {method: 'huber' | 'tukey'; scale: number};
+  /**
+   * Optional fixed source overlap in (0, 1]. Fit the closest ceil(source.length × overlapRatio)
+   * pairs each round. Requires unweighted point-to-point ICP and at least that many eligible
+   * pairs inside maximumDistance. The ratio sets the compile-time fit range.
+   */
+  overlapRatio?: number;
+  /**
+   * Try a bounded, descriptor-free PCA and four-point initial alignment. The caller-provided
+   * initial pose remains a candidate. Requires output.globalAlignment.status.approximation.
+   * PCA uses coordinates scaled by the largest absolute sample coordinate. Use origin-relative
+   * positions when a shared offset makes the normalized second scatter eigenvalue at most 1e-30.
+   */
+  globalAlignment?: boolean;
   /** Compile-time iteration budget, 1–100; default 20. */
   maximumIterations?: number;
   translationTolerance?: number;
@@ -211,7 +255,7 @@ export type GPUPointCloudICPProps = {
 export const GPU_POINT_CLOUD_ICP_STATUS_CONVERGED = 0;
 /** `GPUPointCloudICP` status code: the iteration budget was exhausted. */
 export const GPU_POINT_CLOUD_ICP_STATUS_ITERATION_LIMIT = 1;
-/** `GPUPointCloudICP` status code: fewer than three inlier matches. */
+/** `GPUPointCloudICP` status code: fewer than the fit's required inlier matches. */
 export const GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES = 2;
 /** `GPUPointCloudICP` status code: degenerate (non-unique) rotation. */
 export const GPU_POINT_CLOUD_ICP_STATUS_DEGENERATE = 3;
@@ -301,6 +345,8 @@ const CONSTRUCTION_FIELDS = [
   'metric',
   'targetNormals',
   'robust',
+  'overlapRatio',
+  'globalAlignment',
   'maximumIterations',
   'translationTolerance',
   'rotationTolerance',
@@ -310,7 +356,8 @@ const OUTPUT_FIELDS = [
   'transform',
   'history',
   'inlierMask',
-  'status'
+  'status',
+  'globalAlignment'
 ] as const satisfies readonly (keyof GPUPointCloudICPProps['output'])[];
 
 type GPUPointCloudICPSnapshot = Readonly<
@@ -323,10 +370,10 @@ type GPUPointCloudICPSnapshot = Readonly<
  * Bounded GPU iterative closest point registration with point-to-point and point-to-plane metrics and distance rejection.
  * Per-frame: input contents and parameters (maximumDistance, robust scale, convergence tolerances
  * and initialTransform). Compile-time: maximumIterations, metric, robust
- * method, targetGrid, origin and view shapes. Centered block moments merge through a fixed-order, bounded 256-way tree;
+ * method, targetGrid, overlapRatio, globalAlignment, origin and view shapes.
+ * Centered block moments merge through a fixed-order, bounded 256-way tree;
  * floating-point rounding may differ from a serial sum. Without parameters, numeric props
- * retain their constructor-time behavior. The total iteration budget is 1–100, default 20;
- * both spellings must agree when supplied; the budget is resolved at construction.
+ * retain their constructor-time behavior. The total iteration budget is 1–100, default 20.
  */
 export class GPUPointCloudICP implements GPUCommandNodeProducer {
   readonly props: GPUPointCloudICPSnapshot;
@@ -335,12 +382,41 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
   /** Initial transform in the local frame of `origin` (identity origin when omitted). */
   private readonly localInitialTransform: readonly number[];
+  private readonly trimmedPointCount: number | undefined;
   constructor(inputProps: GPUPointCloudICPProps) {
     const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     this.id = captured.id ?? 'gpu-pointcloud-icp';
     const grid =
       captured.targetGrid &&
       captureConstructionFields(captured.targetGrid, ['origin', 'cellSize', 'dimensions']);
+    const output = captured.output && captureConstructionFields(captured.output, OUTPUT_FIELDS);
+    const alignmentOutput = output?.globalAlignment;
+    validateRequirement(
+      this.id,
+      alignmentOutput === undefined ||
+        (alignmentOutput !== null &&
+          typeof alignmentOutput === 'object' &&
+          !Array.isArray(alignmentOutput)),
+      'output.globalAlignment must be a status container object'
+    );
+    const statusContainer =
+      alignmentOutput && captureConstructionFields(alignmentOutput, ['status']).status;
+    validateRequirement(
+      this.id,
+      statusContainer === undefined ||
+        (statusContainer !== null &&
+          typeof statusContainer === 'object' &&
+          !Array.isArray(statusContainer)),
+      'output.globalAlignment.status must be a status object'
+    );
+    const alignmentStatus =
+      statusContainer &&
+      captureWritableStatusFields(
+        this.id,
+        statusContainer,
+        ['approximation'],
+        'output.globalAlignment.status'
+      );
     const props = Object.freeze({
       ...captured,
       ...(grid && {
@@ -362,8 +438,23 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
         typeof captured.robust === 'object' && {
           robust: captureConstructionFields(captured.robust, ['method', 'scale'])
         }),
-      output: captured.output && captureConstructionFields(captured.output, OUTPUT_FIELDS)
+      output:
+        output &&
+        Object.freeze({
+          transform: output.transform,
+          history: output.history,
+          inlierMask: output.inlierMask,
+          status: output.status,
+          ...(alignmentStatus && {
+            globalAlignment: Object.freeze({status: alignmentStatus})
+          })
+        })
     });
+    validateRequirement(
+      this.id,
+      props.globalAlignment === undefined || typeof props.globalAlignment === 'boolean',
+      'globalAlignment must be a boolean'
+    );
     validateGraphPorts(this.id, props, {
       source: {required: true, viewType: 'data', formats: ['float32x3']},
       target: {required: true, viewType: 'data', formats: ['float32x3']},
@@ -372,9 +463,15 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
       'output.transform': {required: true, viewType: 'data', formats: ['float32']},
       'output.history': {required: true, viewType: 'data', formats: ['float32x3']},
       'output.inlierMask': {required: true, viewType: 'data', formats: ['uint32']},
-      'output.status': {required: true, viewType: 'data', formats: ['uint32']}
+      'output.status': {required: true, viewType: 'data', formats: ['uint32']},
+      'output.globalAlignment.status.approximation': {
+        required: props.globalAlignment === true || alignmentOutput !== undefined,
+        viewType: 'data',
+        formats: ['uint32']
+      }
     });
     this.props = props;
+    const approximation = props.output.globalAlignment?.status.approximation;
     validatePointCloudPackedViews(
       this.id,
       {
@@ -387,10 +484,11 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
         transform: props.output.transform,
         history: props.output.history,
         inlierMask: props.output.inlierMask,
-        status: props.output.status
+        status: props.output.status,
+        approximation
       },
       [
-        {outputs: {transform: props.output.transform, status: props.output.status}},
+        {outputs: {transform: props.output.transform, status: props.output.status, approximation}},
         {inputs: {parameters: props.parameters}, outputs: {history: props.output.history}},
         {
           inputs: {
@@ -408,7 +506,36 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
       1,
       GPU_POINT_CLOUD_MAXIMUM_ICP_ITERATIONS
     );
-    let partialCount = Math.ceil(props.source.length / POINT_CLOUD_ICP_MERGE_BLOCK_COUNT);
+    if (props.overlapRatio !== undefined) {
+      validateRequirement(
+        this.id,
+        Number.isFinite(props.overlapRatio) && props.overlapRatio > 0 && props.overlapRatio <= 1,
+        'overlapRatio must be in (0, 1]'
+      );
+      validateRequirement(
+        this.id,
+        props.metric === undefined || props.metric === 'point-to-point',
+        "overlapRatio requires metric 'point-to-point'"
+      );
+      validateRequirement(
+        this.id,
+        props.robust === undefined,
+        'overlapRatio requires robust to be omitted'
+      );
+      validateMaximumCount(
+        this.id,
+        'source.length for overlapRatio',
+        props.source.length,
+        POINT_CLOUD_ICP_MAXIMUM_TRIMMED_SOURCE_COUNT
+      );
+    }
+    this.trimmedPointCount =
+      props.overlapRatio === undefined
+        ? undefined
+        : Math.ceil(props.source.length * props.overlapRatio);
+    let partialCount = Math.ceil(
+      (this.trimmedPointCount ?? props.source.length) / POINT_CLOUD_ICP_MERGE_BLOCK_COUNT
+    );
     let mergeLevels = 0;
     while (partialCount > 1) {
       partialCount = Math.ceil(partialCount / POINT_CLOUD_ICP_MERGE_BLOCK_COUNT);
@@ -417,7 +544,13 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
     this.estimatedCommandNodeCount =
       4 +
       this.maximumIterations * (4 + mergeLevels * 2) +
-      (props.targetGrid ? POINT_CLOUD_ICP_INDEX_NODE_ALLOWANCE : 0);
+      (props.targetGrid ? POINT_CLOUD_ICP_INDEX_NODE_ALLOWANCE : 0) +
+      (this.trimmedPointCount !== undefined && props.source.length > 0
+        ? 7 +
+          2 * (this.maximumIterations + 1 + mergeLevels) +
+          (this.maximumIterations + 2) * POINT_CLOUD_ICP_TRIM_SORT_NODE_ALLOWANCE
+        : 0) +
+      (props.globalAlignment ? POINT_CLOUD_ICP_COARSE_NODE_ALLOWANCE : 0);
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
     validateFiniteNumber(this.id, 'maximumDistance', props.maximumDistance);
     validateRequirement(
@@ -433,6 +566,9 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
     validateViewLength(this.id, 'history', props.output.history, this.maximumIterations);
     validateViewLength(this.id, 'inlierMask', props.output.inlierMask, props.source.length);
     validateViewLength(this.id, 'status', props.output.status, 1);
+    if (approximation) {
+      validateViewLength(this.id, 'output.globalAlignment.status.approximation', approximation, 1);
+    }
     validateOption(this.id, 'metric', props.metric ?? 'point-to-point', [
       'point-to-point',
       'point-to-plane'
@@ -497,6 +633,15 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
       parameters,
       output: {transform, history, inlierMask, status}
     } = this.props;
+    const approximation = this.props.output.globalAlignment?.status.approximation;
+    const trim = this.trimmedPointCount !== undefined && source.length > 0;
+    const fitPointCount = this.trimmedPointCount ?? source.length;
+    const minimumFitCount = Math.max(3, this.trimmedPointCount ?? 3);
+    const blockCount = Math.ceil(fitPointCount / 256);
+    const coarseLayout =
+      this.props.globalAlignment && source.length >= 3 && target.length >= 3
+        ? getPointCloudICPCoarseLayout(source.length, target.length)
+        : undefined;
     validateGraphChunkBindingRanges(graph, this.id, {
       source,
       target,
@@ -504,6 +649,7 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
       history,
       inlierMask,
       status,
+      approximation,
       parameters,
       targetNormals: this.props.metric === 'point-to-plane' ? this.props.targetNormals : undefined
     });
@@ -511,10 +657,23 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
       'ICP matches': source.length * 12,
       'ICP weights and match IDs': source.length * 4,
       'ICP block moments':
-        Math.ceil(source.length / 256) *
+        blockCount *
         (this.props.metric === 'point-to-plane' ? POINT_CLOUD_PLANE_ICP_BLOCK_WORDS : 18) *
         4,
-      'ICP state': 17 * 4
+      'ICP state': 17 * 4,
+      ...(trim && {
+        'ICP trim keys and rows': source.length * 4,
+        'ICP trim sort histogram':
+          Math.ceil(source.length / POINT_CLOUD_ICP_TRIM_SORT_WORKGROUP_SIZE) * 16 * 4,
+        'ICP trim indirect dispatch slots': (POINT_CLOUD_ICP_TRIM_SORT_NODE_ALLOWANCE + 4) * 12
+      }),
+      ...(coarseLayout && {
+        'ICP coarse source samples': coarseLayout.sourceSampleCount * 12,
+        'ICP coarse target samples': coarseLayout.targetSampleCount * 12,
+        'ICP coarse target sample rows': coarseLayout.targetSampleCount * 4,
+        'ICP coarse PCA frames': 8 * 12,
+        'ICP coarse hypothesis scores and IDs': coarseLayout.hypothesisCount * 4
+      })
     });
     if (this.props.targetGrid)
       validatePointCloudGridIndexBindings(graph, this.id, target, this.props.targetGrid.dimensions);
@@ -532,8 +691,34 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
     const matchIds = pointToPlane
       ? createTransientView(graph, `${this.id}-match-ids`, 'uint32', source.length)
       : undefined;
-    const weights = createTransientView(graph, `${this.id}-weights`, 'float32', source.length);
-    const blockCount = Math.ceil(source.length / 256);
+    const ranking = trim
+      ? {
+          residualKeys: createTransientView(
+            graph,
+            `${this.id}-residual-keys`,
+            'uint32',
+            source.length
+          ),
+          sourceRows: createTransientView(graph, `${this.id}-source-rows`, 'uint32', source.length),
+          rankedKeys: createTransientView(graph, `${this.id}-ranked-keys`, 'uint32', source.length),
+          rankedRows: createTransientView(graph, `${this.id}-ranked-rows`, 'uint32', source.length)
+        }
+      : undefined;
+    const trimState = ranking
+      ? {
+          progress: createTransientView(graph, `${this.id}-trim-progress`, 'uint32', 2),
+          acceptedState: createTransientView(graph, `${this.id}-trim-accepted`, 'float32', 17),
+          frozenHistory: createTransientView(
+            graph,
+            `${this.id}-trim-frozen-history`,
+            'float32x3',
+            1
+          )
+        }
+      : undefined;
+    const weights = ranking
+      ? undefined
+      : createTransientView(graph, `${this.id}-weights`, 'float32', source.length);
     const moments = createTransientView(
       graph,
       `${this.id}-moments`,
@@ -557,11 +742,14 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
     }
     const rootMoments = momentLevels.at(-1)!;
     const initial = this.localInitialTransform;
+    const initialState = coarseLayout
+      ? createTransientView(graph, `${this.id}-caller-state`, 'float32', 17)
+      : states[0];
     const nodes = getPointCloudKernelNodes(graph, {
       id: `${this.id}-initialize`,
       length: 1,
       inputs: parameters ? {parameters} : {},
-      outputs: {state: states[0]},
+      outputs: {state: initialState},
       body: parameters
         ? 'for (var entry = 0u; entry < 16u; entry++) { writeState(entry, readParameters(entry + 6u)); } writeState(16u, 1.0);'
         : `${initial.map((value, index) => `writeState(${index}u, ${Math.fround(value)});`).join('\n')} writeState(16u, 1.0);`
@@ -578,6 +766,40 @@ let translation = vec3f(readState(12u),readState(13u),readState(14u));`;
     const maximumDistanceSquared = parameters
       ? 'readParameters(1u)'
       : getWGSLFloatLiteral(this.props.maximumDistance ** 2);
+    const robust = this.props.robust;
+    const weightExpression = !robust
+      ? '1.0'
+      : robust.method === 'huber'
+        ? `min(1.0,getScaledQuotient(${parameters ? 'readParameters(2u)' : Math.fround(robust.scale)},max(sqrt(distanceSquared),1e-30),1.0,0))`
+        : `pow(max(0.0,1.0-getScaledQuotient(distanceSquared,${parameters ? 'readParameters(3u)' : Math.fround(robust.scale ** 2)},1.0,0)),2.0)`;
+    if (coarseLayout) {
+      nodes.push(
+        ...getPointCloudICPCoarseNodes(graph, {
+          id: `${this.id}-coarse`,
+          source,
+          targetPositions: target,
+          initialState,
+          state: states[0],
+          parameters,
+          maximumDistance,
+          maximumDistanceSquared,
+          weightExpression,
+          targetNormals: pointToPlane ? this.props.targetNormals : undefined,
+          targetIndex: indexed && {sortedIndices: indexed.sortedIndices, offsets: indexed.offsets}
+        })
+      );
+    }
+    if (ranking && trimState) {
+      nodes.push(
+        ...getPointCloudKernelNodes(graph, {
+          id: `${this.id}-source-rows`,
+          length: source.length,
+          inputs: {},
+          outputs: {sourceRows: ranking.sourceRows, progress: trimState.progress},
+          body: 'writeSourceRows(index, index); if (index == 0u) { writeProgress(0u, 1u); writeProgress(1u, 0u); }'
+        })
+      );
+    }
     let candidateStart = `for (var candidate=0u;candidate<${target.length}u;candidate++){`;
     let candidateEnd = '}';
     if (indexed && this.props.targetGrid) {
@@ -592,28 +814,35 @@ let cell=(u32(depth)*${grid.dimensions[1]}u+u32(row))*${grid.dimensions[0]}u+u32
 for(var slot=readOffsets(cell);slot<readOffsets(cell+1u);slot++){let candidate=readSortedIndices(slot);`;
       candidateEnd = '}}}}';
     }
-    const robust = this.props.robust;
-    const weightExpression = !robust
-      ? '1.0'
-      : robust.method === 'huber'
-        ? `min(1.0,getScaledQuotient(${parameters ? 'readParameters(2u)' : Math.fround(robust.scale)},max(sqrt(distanceSquared),1e-30),1.0,0))`
-        : `pow(max(0.0,1.0-getScaledQuotient(distanceSquared,${parameters ? 'readParameters(3u)' : Math.fround(robust.scale ** 2)},1.0,0)),2.0)`;
-    const correspondence = (iteration: number) =>
-      getPointCloudKernelNodes(graph, {
+    const writeCorrespondence = ranking
+      ? 'writeResidualKeys(index, select(0xffffffffu, bitcast<u32>(distanceSquared) & 0x7fffffffu, nearestId != 0xffffffffu));'
+      : `let weight=select(0.0,${weightExpression},nearestId!=0xffffffffu);
+writeWeights(index,weight);`;
+    const momentLoopStart = ranking
+      ? `for(var rank=index*256u;rank<min((index+1u)*256u,${fitPointCount}u);rank++){
+ if(readRankedKeys(rank)==0xffffffffu){break;}
+ let point=readRankedRows(rank);let weight=1.0;count++;`
+      : `for(var point=index*256u;point<min((index+1u)*256u,${source.length}u);point++){
+ let weight=readWeights(point);if(weight<=0.0){continue;}count++;`;
+    const correspondence = (iteration: number | 'rollback', state: GraphDataView<'float32'>) => {
+      const matchNodes = getPointCloudKernelNodes(graph, {
         id: `${this.id}-match-${iteration}`,
         length: source.length,
         inputs: {
           source,
           ...(parameters ? {parameters} : {}),
           targetPositions: target,
-          state: states[iteration % 2],
+          state,
           ...(indexed ? {sortedIndices: indexed.sortedIndices, offsets: indexed.offsets} : {})
         },
         // Derive matched plane positions from their IDs in the moments pass. Point-to-point
         // masks are published once at the end. Both paths fit eight bindings with an index and
         // runtime parameters.
-        outputs: {weights, ...(matchIds ? {matchIds} : {matches})},
-        declarations: POINT_CLOUD_NORM_COMPARISON_WGSL,
+        outputs: {
+          ...(ranking ? {residualKeys: ranking.residualKeys} : {weights: weights!}),
+          ...(matchIds ? {matchIds} : {matches})
+        },
+        declarations: POINT_CLOUD_ICP_CORRESPONDENCE_WGSL,
         body: `${loadTransform}
 let position = rotation * readSource(index) + translation;
 let maximumDistance = ${maximumDistance};
@@ -625,34 +854,43 @@ if(all((bitcast<vec3u>(position) & vec3u(0x7f800000u)) != vec3u(0x7f800000u))){
  let difference = point - position;
  if (!all((bitcast<vec3u>(difference) & vec3u(0x7fffffffu)) < vec3u(0x7f800000u))) { continue; }
  let distance = dot(difference, difference);
- if (pointCloudNormKeysSeparated(distance, maximumDistanceSquared)) {
-   if (distance > maximumDistanceSquared) { continue; }
- } else if (comparePointCloudNorms(point, position, vec3f(maximumDistance, 0.0, 0.0), vec3f(0.0)) > 0) { continue; }
- if (nearestId != 0xffffffffu) {
-   if (pointCloudNormKeysSeparated(distance, distanceSquared)) {
-     if (distance > distanceSquared) { continue; }
-   } else {
-     let comparison = comparePointCloudNorms(point, position, nearest, position);
-     if (comparison > 0 || (comparison == 0 && candidate >= nearestId)) { continue; }
-   }
- }
+ if (!isPointCloudICPPairWithinCutoff(point, position, distance, maximumDistance, maximumDistanceSquared)) { continue; }
+ if (!isPreferredPointCloudICPPair(point, position, distance, candidate, nearest, distanceSquared, nearestId)) { continue; }
  nearestId = candidate; nearest = point; distanceSquared = distance;
  ${candidateEnd}
 }
-let weight=select(0.0,${weightExpression},nearestId!=0xffffffffu);
-writeWeights(index,weight);${matchIds ? 'writeMatchIds(index,nearestId);' : 'writeMatches(index,nearest);'}`
+${writeCorrespondence}${matchIds ? 'writeMatchIds(index,nearestId);' : 'writeMatches(index,nearest);'}`
       });
-    for (let iteration = 0; iteration < this.maximumIterations; iteration++) {
-      nodes.push(...correspondence(iteration));
-      nodes.push(
+      if (ranking) {
+        // Stable equal-residual ties retain the ascending source row order of sourceRows.
+        matchNodes.push(
+          ...new GPUSort({
+            id: `${this.id}-trim-${iteration}`,
+            keys: ranking.residualKeys,
+            values: ranking.sourceRows,
+            outputKeys: ranking.rankedKeys,
+            outputValues: ranking.rankedRows,
+            algorithm:
+              source.length <= POINT_CLOUD_ICP_TRIM_SORT_WORKGROUP_SIZE ? 'bitonic' : 'radix'
+          }).getCommandNodes(graph)
+        );
+      }
+      return matchNodes;
+    };
+    const evaluation = (iteration: number) => {
+      const proposal = states[iteration % 2];
+      const work = correspondence(iteration, proposal);
+      work.push(
         ...getPointCloudKernelNodes(graph, {
           id: `${this.id}-moments-${iteration}`,
           length: blockCount,
           inputs: {
             source,
             ...(pointToPlane ? {targetPositions: target} : {matches}),
-            weights,
-            state: states[iteration % 2],
+            ...(ranking
+              ? {rankedKeys: ranking.rankedKeys, rankedRows: ranking.rankedRows}
+              : {weights: weights!}),
+            state: proposal,
             ...(matchIds ? {matchIds, targetNormals: this.props.targetNormals!} : {})
           },
           outputs: {moments},
@@ -664,8 +902,7 @@ writeWeights(index,weight);${matchIds ? 'writeMatchIds(index,nearestId);' : 'wri
             : `${loadTransform}
 var count=0u;var weightSum=0.0;var residualSum=0.0;var sourceMean=vec3f(0.0);var targetMean=vec3f(0.0);
 var covariance=mat3x3f(vec3f(0.0),vec3f(0.0),vec3f(0.0));
-for(var point=index*256u;point<min((index+1u)*256u,${source.length}u);point++){
- let weight=readWeights(point);if(weight<=0.0){continue;}count++;
+${momentLoopStart}
  let transformed=rotation*readSource(point)+translation;let matched=readMatches(point);
  let sourceDelta=transformed-sourceMean;weightSum+=weight;sourceMean+=sourceDelta*(weight/weightSum);targetMean+=(matched-targetMean)*(weight/weightSum);
  let targetDelta=matched-targetMean;
@@ -678,7 +915,7 @@ for(var column=0u;column<3u;column++){for(var row=0u;row<3u;row++){writeMoments(
         })
       );
       for (const [level, inputCount] of mergeCounts.entries()) {
-        nodes.push(
+        work.push(
           ...getPointCloudRuntimeKernelNodes(graph, {
             id: `${this.id}-merge-${iteration}-${level}`,
             length: Math.ceil(inputCount / POINT_CLOUD_ICP_MERGE_BLOCK_COUNT),
@@ -689,6 +926,33 @@ for(var column=0u;column<3u;column++){for(var row=0u;row<3u;row++){writeMoments(
           })
         );
       }
+      if (trimState) {
+        nodes.push(
+          ...getPointCloudICPTrimGatedNodes(graph, {
+            id: `${this.id}-trim-gate-${iteration}`,
+            sourceCount: source.length,
+            sortId: `${this.id}-trim-${iteration}`,
+            trimState,
+            proposal,
+            work
+          }),
+          ...getPointCloudICPTrimCheckpointNodes(graph, {
+            id: `${this.id}-trim-checkpoint-${iteration}`,
+            iteration,
+            maximumIterations: this.maximumIterations,
+            minimumFitCount,
+            trimState,
+            proposal,
+            moments: rootMoments,
+            history
+          })
+        );
+      } else {
+        nodes.push(...work);
+      }
+    };
+    for (let iteration = 0; iteration < this.maximumIterations; iteration++) {
+      evaluation(iteration);
       nodes.push(
         ...getPointCloudRuntimeKernelNodes(graph, {
           id: `${this.id}-solve-${iteration}`,
@@ -697,7 +961,10 @@ for(var column=0u;column<3u;column++){for(var row=0u;row<3u;row++){writeMoments(
           inputs: {
             moments: rootMoments,
             state: states[iteration % 2],
-            ...(parameters ? {parameters} : {})
+            ...(parameters ? {parameters} : {}),
+            ...(trimState
+              ? {progress: trimState.progress, frozenHistory: trimState.frozenHistory}
+              : {})
           },
           outputs: {next: states[(iteration + 1) % 2], history},
           declarations: pointToPlane ? undefined : IS_FINITE_VALUE_WGSL + getSymmetricEigenWGSL(4),
@@ -709,7 +976,16 @@ for(var column=0u;column<3u;column++){for(var row=0u;row<3u;row++){writeMoments(
                 parameters ? 'readParameters(4u)' : (this.props.translationTolerance ?? 1e-5),
                 parameters ? 'readParameters(5u)' : (this.props.rotationTolerance ?? 1e-5)
               )
-            : `${loadTransform}
+            : `${
+                trimState
+                  ? `
+if (readProgress(0u) == 0u) {
+  writeHistory(readDispatchParameter(0u), readFrozenHistory(0u));
+  return;
+}
+`
+                  : ''
+              }${loadTransform}
 for (var entry = 0u; entry < 17u; entry++) { writeNext(entry, readState(entry)); }
 var count=0u;var weightSum=0.0;var residualSum=0.0;var sourceMean=vec3f(0.0);var targetMean=vec3f(0.0);
 var covariance=mat3x3f(vec3f(0.0),vec3f(0.0),vec3f(0.0));
@@ -726,30 +1002,14 @@ for(var batchIndex=0u;batchIndex<readDispatchParameter(1u);batchIndex++){
 }
 let residual=sqrt(residualSum/max(weightSum,1e-30));
 writeHistory(readDispatchParameter(0u),vec3f(f32(count),residual,0.0));
-if(readState(16u)!=1.0){return;}if(count<3u||weightSum<=0.0){writeNext(16u,${GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES}.0);return;}
+if(readState(16u)!=1.0){return;}if(count<${minimumFitCount}u||weightSum<=0.0){writeNext(16u,${GPU_POINT_CLOUD_ICP_STATUS_INSUFFICIENT_MATCHES}.0);return;}
 covariance*=1.0/weightSum;
-let trace = covariance[0][0] + covariance[1][1] + covariance[2][2];
-let difference = vec3f(covariance[2][1]-covariance[1][2], covariance[0][2]-covariance[2][0], covariance[1][0]-covariance[0][1]);
-var system = mat4x4f(vec4f(trace,difference),
- vec4f(difference.x, covariance[0][0]-covariance[1][1]-covariance[2][2], covariance[1][0]+covariance[0][1], covariance[2][0]+covariance[0][2]),
- vec4f(difference.y, covariance[1][0]+covariance[0][1], -covariance[0][0]+covariance[1][1]-covariance[2][2], covariance[2][1]+covariance[1][2]),
- vec4f(difference.z, covariance[2][0]+covariance[0][2], covariance[2][1]+covariance[1][2], -covariance[0][0]-covariance[1][1]+covariance[2][2]));
-var matrix: array<f32, 16>;
-for (var row = 0u; row < 4u; row++) {
-  for (var column = 0u; column < 4u; column++) { matrix[row * 4u + column] = system[column][row]; }
-}
-var vectors: array<f32, 16>;
-let decomposition = getSymmetricEigen_4(&matrix, &vectors, 4u, ${POINT_CLOUD_ICP_MAXIMUM_EIGEN_SWEEPS}u, 1e-6);
+${POINT_CLOUD_ICP_HORN_MATRIX_WGSL}
 if (decomposition.status != 0u) { writeNext(16u,${GPU_POINT_CLOUD_ICP_STATUS_EIGENSOLVE_EXHAUSTED}.0); return; }
 let largest = decomposition.values[3];
 let runnerUp = decomposition.values[2];
 if (!(largest - runnerUp > max(abs(largest) * 1e-6,1e-30))) { writeNext(16u,${GPU_POINT_CLOUD_ICP_STATUS_DEGENERATE}.0); return; }
-let quaternion = normalize(vec4f(vectors[3], vectors[7], vectors[11], vectors[15]));
-let scalar = quaternion.x; let first = quaternion.y; let second = quaternion.z; let third = quaternion.w;
-let deltaRotation = mat3x3f(
- vec3f(1.0-2.0*(second*second+third*third), 2.0*(first*second+scalar*third), 2.0*(first*third-scalar*second)),
- vec3f(2.0*(first*second-scalar*third), 1.0-2.0*(first*first+third*third), 2.0*(second*third+scalar*first)),
- vec3f(2.0*(first*third+scalar*second), 2.0*(second*third-scalar*first), 1.0-2.0*(first*first+second*second)));
+${POINT_CLOUD_ICP_HORN_ROTATION_WGSL}
 let deltaTranslation = targetMean - deltaRotation * sourceMean;
 let updatedRotation = deltaRotation * rotation; let updatedTranslation = deltaRotation * translation + deltaTranslation;
 for (var column = 0u; column < 3u; column++) { for (var row = 0u; row < 3u; row++) { writeNext(column*4u+row, updatedRotation[column][row]); } }
@@ -761,13 +1021,26 @@ writeHistory(readDispatchParameter(0u),vec3f(f32(count),residual,step));`
         })
       );
     }
-    nodes.push(...correspondence(this.maximumIterations));
+    if (trimState) {
+      evaluation(this.maximumIterations);
+      nodes.push(
+        ...getPointCloudICPTrimGatedNodes(graph, {
+          id: `${this.id}-trim-rollback-gate`,
+          sourceCount: source.length,
+          sortId: `${this.id}-trim-rollback`,
+          trimState,
+          work: correspondence('rollback', trimState.acceptedState)
+        })
+      );
+    } else {
+      nodes.push(...correspondence(this.maximumIterations, states[this.maximumIterations % 2]));
+    }
     if (matchIds)
       nodes.push(
         ...getPointCloudKernelNodes(graph, {
           id: `${this.id}-final-plane-mask`,
           length: source.length,
-          inputs: {weights, matchIds, targetNormals: this.props.targetNormals!},
+          inputs: {weights: weights!, matchIds, targetNormals: this.props.targetNormals!},
           outputs: {inlierMask},
           body: `var valid=false;if(readWeights(index)>0.0){let normal=safeNormal(readTargetNormals(readMatchIds(index)));valid=dot(normal,normal)>0.5;}writeInlierMask(index,u32(valid));`
         })
@@ -777,9 +1050,15 @@ writeHistory(readDispatchParameter(0u),vec3f(f32(count),residual,step));`
         ...getPointCloudKernelNodes(graph, {
           id: `${this.id}-final-mask`,
           length: source.length,
-          inputs: {weights},
+          inputs: ranking
+            ? {rankedKeys: ranking.rankedKeys, rankedRows: ranking.rankedRows}
+            : {weights: weights!},
           outputs: {inlierMask},
-          body: 'writeInlierMask(index, u32(readWeights(index) > 0.0));'
+          // The upstream sort is a permutation of all source rows, so each row is written
+          // exactly once even when its key is a missing match or its rank is outside the prefix.
+          body: ranking
+            ? `writeInlierMask(readRankedRows(index), u32(index < ${fitPointCount}u && readRankedKeys(index) != 0xffffffffu));`
+            : 'writeInlierMask(index, u32(readWeights(index) > 0.0));'
         })
       );
     }
@@ -787,9 +1066,11 @@ writeHistory(readDispatchParameter(0u),vec3f(f32(count),residual,step));`
       ...getPointCloudKernelNodes(graph, {
         id: `${this.id}-publish`,
         length: 1,
-        inputs: {state: states[this.maximumIterations % 2]},
-        outputs: {transform, status},
-        body: 'for (var entry = 0u; entry < 16u; entry++) { writeTransform(entry,readState(entry)); } writeStatus(0u,u32(readState(16u)));'
+        inputs: {state: trimState?.acceptedState ?? states[this.maximumIterations % 2]},
+        outputs: {transform, status, ...(approximation ? {approximation} : {})},
+        body:
+          'for (var entry = 0u; entry < 16u; entry++) { writeTransform(entry,readState(entry)); } writeStatus(0u,u32(readState(16u)));' +
+          (approximation ? ` writeApproximation(0u, ${this.props.globalAlignment ? 1 : 0}u);` : '')
       })
     );
     return nodes;

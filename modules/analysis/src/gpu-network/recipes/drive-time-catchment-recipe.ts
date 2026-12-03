@@ -551,7 +551,7 @@ export function addDriveTimeCatchmentRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUDriveTimeCatchmentRecipeProps
 ): GPUDriveTimeCatchmentRecipeOutput {
-  return addPreparedRecipe(graph, props, declareDriveTimeCatchmentRecipe);
+  return addPreparedRecipe(graph, props, declareDriveTimeCatchmentRecipe, 'declared');
 }
 
 function declareDriveTimeCatchmentRecipe<Parameters>(

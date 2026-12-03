@@ -4,12 +4,12 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {CPUDelaunayTessellationOperation} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/cpu-delaunay-tessellation-operation';
+import {CPUDelaunayTessellationOperation} from '../../../src/analysis-core/delaunay-tessellation/cpu-delaunay-tessellation-operation';
 import {
   GPUDelaunayTessellationOperation,
   type DelaunayTessellationOperationProps
-} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation-operation';
-import {getDelaunayStepCount} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation-operation';
+import {getDelaunayStepCount} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 

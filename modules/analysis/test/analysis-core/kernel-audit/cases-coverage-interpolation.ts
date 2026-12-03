@@ -4,7 +4,20 @@
 
 import {
   GPULocalKriging,
+  GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_CANDIDATE_COUNT,
+  GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_DENSE_MATRIX_SIZE,
+  GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_ITERATIONS,
+  GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_TARGET_COUNT,
+  GPU_KRIGING_VARIANCE_REDUCTION_PARAMETER_LENGTH,
+  GPUKrigingVarianceReduction,
   GPULocalRBF,
+  GPUGlobalRBF,
+  GPU_GLOBAL_RBF_MAXIMUM_ITERATIONS,
+  GPU_GLOBAL_RBF_MAXIMUM_SAMPLE_COUNT,
+  GPU_GLOBAL_RBF_PARAMETER_LENGTH,
+  GPU_LOCAL_KRIGING_TILED_MAXIMUM_NEIGHBOR_COUNT,
+  GPU_LOCAL_RBF_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT,
+  GPU_LOCAL_RBF_MAXIMUM_NEIGHBOR_COUNT,
   GPUNaturalNeighbor,
   GPUConditionalGaussianSimulation
 } from '../../../src/gpu-spatial-analysis/index';
@@ -13,13 +26,70 @@ import {GPUSpaceTimeKriging} from '../../../src/gpu-spatial-analysis/spatial-int
 import {getGPULocalKrigingParameterLength} from '../../../src/gpu-spatial-analysis/spatial-interpolation/prediction-covariance';
 import {GPUVariogramModelFit} from '@luma-contributors/analysis/dataframe-analysis';
 import {GAUSSIAN_RANDOM_FIELD_KERNEL_CASES} from './cases-gaussian-random-field';
-import type {KernelAuditCase} from './kernel-audit-context';
+import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
 const COVARIANCE = {model: 'exponential' as const, range: 1, sill: 1};
+function makeKrigingVarianceReductionAuditProps(
+  {view}: KernelAuditContext,
+  {
+    observationCount = GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_DENSE_MATRIX_SIZE,
+    candidateCount = GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_CANDIDATE_COUNT,
+    targetCount = GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_TARGET_COUNT,
+    maximumIterations = GPU_KRIGING_VARIANCE_REDUCTION_MAXIMUM_ITERATIONS
+  } = {}
+) {
+  return {
+    observationPositions: view('float32x2', observationCount),
+    candidatePositions: view('float32x2', candidateCount),
+    targetPositions: view('float32x2', targetCount),
+    parameters: view('float32', GPU_KRIGING_VARIANCE_REDUCTION_PARAMETER_LENGTH),
+    maximumIterations,
+    output: {
+      varianceReduction: view('float32', candidateCount),
+      selectedCandidateRows: view('uint32', maximumIterations),
+      selectedVarianceReduction: view('float32', maximumIterations),
+      validity: view('uint32', 1),
+      status: {
+        iterationCount: view('uint32', 1),
+        converged: view('uint32', 1),
+        iterationLimitReached: view('uint32', 1)
+      }
+    }
+  };
+}
 
 /** Maximal option combinations, including all optional output bindings and bounded private arrays. */
 export const COVERAGE_INTERPOLATION_KERNEL_CASES: KernelAuditCase[] = [
   ...GAUSSIAN_RANDOM_FIELD_KERNEL_CASES,
+  {
+    exportName: 'GPUKrigingVarianceReduction',
+    name: 'maximum observation, candidate, target and pick bounds',
+    build(context) {
+      context.graph.add(
+        new GPUKrigingVarianceReduction(makeKrigingVarianceReductionAuditProps(context))
+      );
+    }
+  },
+  ...(
+    [
+      ['observation count above the maximum', {observationCount: 33}],
+      ['candidate count above the maximum', {candidateCount: 129}],
+      ['target count above the maximum', {targetCount: 257}],
+      ['pick budget above the maximum', {maximumIterations: 33}]
+    ] as const
+  ).map(
+    ([name, dimensions]) =>
+      ({
+        exportName: 'GPUKrigingVarianceReduction',
+        name,
+        build(context) {
+          context.construct(
+            GPUKrigingVarianceReduction,
+            makeKrigingVarianceReductionAuditProps(context, dimensions)
+          );
+        }
+      }) satisfies KernelAuditCase
+  ),
   ...(['simple', 'ordinary', 'universal', 'external-drift', 'co-kriging'] as const).map(
     mode =>
       ({
@@ -256,6 +326,81 @@ export const COVERAGE_INTERPOLATION_KERNEL_CASES: KernelAuditCase[] = [
 ];
 
 COVERAGE_INTERPOLATION_KERNEL_CASES.push(
+  {
+    exportName: 'GPUGlobalRBF',
+    name: 'maximum dense sample and PCG budgets with all outputs',
+    build({graph, view}) {
+      const sampleCount = GPU_GLOBAL_RBF_MAXIMUM_SAMPLE_COUNT;
+      const queryCount = 128;
+      graph.add(
+        new GPUGlobalRBF({
+          positions: view('float32x2', sampleCount),
+          values: view('float32', sampleCount),
+          mask: view('uint32', sampleCount),
+          queries: view('float32x2', queryCount),
+          parameters: view('float32', GPU_GLOBAL_RBF_PARAMETER_LENGTH),
+          maximumIterations: GPU_GLOBAL_RBF_MAXIMUM_ITERATIONS,
+          output: {
+            values: view('float32', queryCount),
+            validity: view('uint32', queryCount),
+            status: {
+              code: view('uint32', 1),
+              complete: view('uint32', 1),
+              converged: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPULocalKriging',
+    name: 'tiled48-neighbor8-column-design with packed covariance',
+    build({graph, view}) {
+      const neighborCount = GPU_LOCAL_KRIGING_TILED_MAXIMUM_NEIGHBOR_COUNT;
+      graph.add(
+        new GPULocalKriging({
+          positions: view('float32x2', neighborCount),
+          observations: view('float32x4', neighborCount),
+          supports: view('float32x4', 64),
+          supportCount: 64,
+          neighborCount,
+          mode: 'external-drift',
+          solver: 'tiled',
+          driftCount: 8,
+          sampleDrift: view('float32', neighborCount * 8),
+          queryDrift: view('float32', 8),
+          covariance: COVARIANCE,
+          output: {
+            values: view('float32x4', 1),
+            status: view('uint32', 1),
+            weights: view('float32', neighborCount)
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPULocalRBF',
+    name: 'automatic grid above the scan threshold with an uneven query tile',
+    build({graph, view}) {
+      const sampleCount = GPU_LOCAL_RBF_BRUTE_FORCE_MAXIMUM_SAMPLE_COUNT + 1;
+      const queryCount = 1025;
+      graph.add(
+        new GPULocalRBF({
+          positions: view('float32x2', sampleCount),
+          values: view('float32', sampleCount),
+          sampleSmoothing: view('float32', sampleCount),
+          queries: view('float32x2', queryCount),
+          kernel: 'quintic',
+          degree: 2,
+          neighborCount: GPU_LOCAL_RBF_MAXIMUM_NEIGHBOR_COUNT,
+          output: {values: view('float32x4', queryCount), status: view('uint32', queryCount)}
+        })
+      );
+    }
+  },
   {
     exportName: 'GPULocalKriging',
     name: 'weighted64-support32-neighbor8-column-design',

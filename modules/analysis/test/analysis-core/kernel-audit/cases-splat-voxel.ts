@@ -4,10 +4,17 @@
 
 import {
   GPUSplatToVoxelGrid,
+  GPUVolumeSplatFit,
   GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS,
   GPU_SPLAT_MAXIMUM_VOXEL_REACH_CELLS,
   GPU_SPLAT_MAXIMUM_VOXEL_SCENE_ROWS,
   GPU_SPLAT_TO_VOXEL_GRID_PARAMETER_LENGTH,
+  GPU_VOLUME_SPLAT_FIT_MAXIMUM_BATCH_SIZE,
+  GPU_VOLUME_SPLAT_FIT_MAXIMUM_ITERATIONS,
+  GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS,
+  GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS,
+  GPU_VOLUME_SPLAT_FIT_PARAMETER_LENGTH,
+  GPU_VOLUME_SPLAT_FIT_TILE_SIZE,
   type GPUSplatVoxelGrid
 } from '@luma-contributors/analysis/splat-analysis';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
@@ -96,6 +103,55 @@ export const SPLAT_VOXEL_CASES: KernelAuditCase[] = [
         rowCount: GPU_SPLAT_MAXIMUM_VOXEL_SCENE_ROWS,
         countOnly: true
       })
+  },
+  {
+    exportName: 'GPUVolumeSplatFit',
+    name: 'maximum volume, splat, batch and update capacities with validity',
+    build: ({graph, view}) => {
+      const dimensions = [GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS, 16, 8] as const;
+      const voxelCount = GPU_VOLUME_SPLAT_FIT_MAXIMUM_VOXELS;
+      const splatCount = GPU_VOLUME_SPLAT_FIT_MAXIMUM_SPLATS;
+      const tileCount = dimensions.reduce(
+        (count, size) => count * Math.ceil(size / GPU_VOLUME_SPLAT_FIT_TILE_SIZE),
+        1
+      );
+      const statusWord = () => view('uint32', 1);
+      graph.add(
+        new GPUVolumeSplatFit({
+          search: 'exhaustive',
+          dimensions,
+          volume: {values: view('float32', voxelCount), validity: view('uint32', voxelCount)},
+          splatCount,
+          batchSize: GPU_VOLUME_SPLAT_FIT_MAXIMUM_BATCH_SIZE,
+          maximumIterations: GPU_VOLUME_SPLAT_FIT_MAXIMUM_ITERATIONS,
+          parameters: view('float32', GPU_VOLUME_SPLAT_FIT_PARAMETER_LENGTH),
+          output: {
+            splats: {
+              positions: view('float32x3', splatCount),
+              scales: view('float32x3', splatCount),
+              rotations: view('float32x4', splatCount),
+              opacities: view('float32', splatCount)
+            },
+            densityScale: view('float32', 1),
+            error: {
+              maximumAbsoluteError: view('float32', tileCount),
+              rootMeanSquaredError: view('float32', tileCount),
+              peakSignalToNoiseRatio: view('float32', tileCount),
+              validCount: view('uint32', tileCount),
+              precisionLimited: view('uint32', tileCount)
+            },
+            status: {
+              validity: statusWord(),
+              iterationCount: statusWord(),
+              converged: statusWord(),
+              iterationLimitReached: statusWord(),
+              invalidCount: statusWord(),
+              approximation: statusWord()
+            }
+          }
+        })
+      );
+    }
   },
   ...SPLAT_VOXEL_REJECTIONS.map(
     ({name, exportName}, index): KernelAuditCase => ({

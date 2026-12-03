@@ -1,0 +1,15 @@
+// luma.gl
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+
+export {GPUProbabilisticGeometry} from './gpu-probabilistic-geometry';
+export type {
+  GPUProbabilisticGeometryOutput,
+  GPUProbabilisticGeometryPolygon,
+  GPUProbabilisticGeometryPredicate,
+  GPUProbabilisticGeometryProps
+} from './gpu-probabilistic-geometry';
+export {
+  getGPUProbabilisticGeometryParameterValues,
+  PROBABILISTIC_GEOMETRY_PARAMETER_LENGTH
+} from './probabilistic-geometry-parameters';

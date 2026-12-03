@@ -342,6 +342,11 @@ export {
   decodeGPUMultiscaleGeographicallyWeightedRegressionStatus
 } from './gpu-multiscale-geographically-weighted-regression';
 export type {GPUMultiscaleGeographicallyWeightedRegressionProps} from './gpu-multiscale-geographically-weighted-regression';
+export {getGPUMGWRBandwidthConfidenceIntervalParameterValues} from './mgwr-bandwidth-confidence-intervals/index';
+export type {
+  GPUMGWRBandwidthConfidenceInterval,
+  GPUMGWRBandwidthConfidenceIntervalOutput
+} from './mgwr-bandwidth-confidence-intervals/index';
 export {GPUSpatialPanelRegression} from './gpu-spatial-panel-regression';
 export type {GPUSpatialPanelRegressionProps} from './gpu-spatial-panel-regression';
 export {GPUSpatialRegimeRegression} from './gpu-spatial-regime-regression';

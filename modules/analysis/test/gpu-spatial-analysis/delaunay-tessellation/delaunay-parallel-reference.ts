@@ -20,7 +20,7 @@
  * file follows the WGSL.
  */
 
-import {getDelaunayStepCount} from '../../../src/gpu-spatial-analysis/delaunay-tessellation/gpu-delaunay-tessellation';
+import {getDelaunayStepCount} from '../../../src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation';
 import {incircleExact, mulberry32, orientExact, toExactIntegers} from './delaunay-reference';
 
 const NONE = 0xffffffff;
