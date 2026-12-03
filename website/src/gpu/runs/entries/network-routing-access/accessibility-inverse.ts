@@ -135,14 +135,14 @@ export default defineOperationRun({
       radius: 7,
       color: [...theme.ink, 0.65]
     },
-    {layer: 'dots', positions: outputs.facilities, radius: 9, color: [...theme.categories[0], 1]},
+    {layer: 'dots', positions: outputs.facilities, radius: 14, color: [...theme.categories[0], 1]},
     {
       layer: 'chart',
       kind: 'line',
       values: outputs.lossHistory,
       rectangle: [0.08, 0.18, 0.92, 0.38],
       color: [...theme.categories[0], 1],
-      radius: 2
+      radius: 5
     }
   ]
 });

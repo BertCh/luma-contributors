@@ -65,12 +65,19 @@ export default defineOperationRun({
       const sum = peek(outputs.sum)?.[street];
       const mean = peek(outputs.mean)?.[street];
       const circuity = peek(outputs.circuity)?.[street];
+      const barHeight =
+        circuity !== undefined && Number.isFinite(circuity)
+          ? (Math.min(circuity, RANGE[1]) / RANGE[1]) * (PLOT[3] - PLOT[1])
+          : 0;
       const readout =
         count === 0
           ? 'empty street'
           : `circuity ${circuity?.toFixed(2) ?? '…'} · ${count ?? '…'} segments · ${sum?.toFixed(0) ?? '…'} m total · ${mean?.toFixed(1) ?? '…'} m mean`;
       return {
-        spotlight: null,
+        spotlight: {
+          at: [(left + right) / 2, PLOT[1] + barHeight / 2],
+          radius: Math.hypot(right - left, barHeight) / 2 + 0.02
+        },
         glyphs: [{shape: 'line', from: [left, PLOT[1]], to: [right, PLOT[1]]}],
         readout: `Street ${STREET_LABELS[street]} · ${readout}`
       };

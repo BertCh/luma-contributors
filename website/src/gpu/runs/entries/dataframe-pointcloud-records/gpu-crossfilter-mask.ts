@@ -110,7 +110,7 @@ export default defineOperationRun({
     }
   },
   draw: ({outputs}) => [
-    {layer: 'dots', context: true, positions: outputs.positions, radius: 2.5},
+    {layer: 'dots', context: true, positions: outputs.positions, radius: 3},
     {
       layer: 'dots',
       positions: outputs.positions,
@@ -118,7 +118,7 @@ export default defineOperationRun({
       range: [0, 1],
       ramp: 'sequential',
       fade: true,
-      radius: 4
+      radius: 8
     }
   ]
 });

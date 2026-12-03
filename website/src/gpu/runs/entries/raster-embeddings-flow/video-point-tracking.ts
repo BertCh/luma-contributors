@@ -179,7 +179,9 @@ export default defineOperationRun({
   let y = positions[positionsOffset + index * 2u + 1u];
   let frame = f32(index % ${FRAME_COUNT}u);
   let inFrame = validity[validityOffset + index] == 1u && x >= 0.0 && x < ${GRID.width}.0 && y >= 0.0 && y < ${GRID.height}.0;
-  let missing = bitcast<f32>(0x7fc00000u);
+  // WGSL rejects NaN in constant expressions.
+  var missingBits = 0x7fc00000u;
+  let missing = bitcast<f32>(missingBits);
   nodes[nodesOffset + index * 2u] = select(missing, (frame * ${GRID.width}.0 + x) * ${inputs.worldWidth.toFixed(8)} / ${COLUMNS}.0, inFrame);
   nodes[nodesOffset + index * 2u + 1u] = select(missing, 1.0 - y / ${GRID.height}.0, inFrame);
   visibility[visibilityOffset + index] = 1.0 / (1.0 + exp(occlusion[occlusionOffset + index])) / (1.0 + exp(distanceLogits[distanceLogitsOffset + index]));`
@@ -231,6 +233,7 @@ export default defineOperationRun({
       layer: 'segments',
       nodes: outputs.nodes,
       edges: outputs.edges,
+      radius: 4,
       color: [0.97, 0.89, 0.57, 0.92]
     },
     {

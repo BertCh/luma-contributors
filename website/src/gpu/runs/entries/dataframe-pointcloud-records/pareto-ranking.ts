@@ -153,12 +153,12 @@ export default defineOperationRun<ReturnType<typeof createInputs>, Outputs>({
   },
   draw: ({inputs, outputs}) => [
     {layer: 'text', context: true, ...inputs.axes.grid},
-    {layer: 'dots', context: true, positions: outputs.positions, radius: 5},
+    {layer: 'dots', context: true, positions: outputs.positions, radius: 6},
     {
       layer: 'dots',
       positions: outputs.positions,
       values: outputs.bestFraction,
-      radius: 19,
+      radius: 27,
       range: [0, 1],
       fade: true
     },
@@ -166,7 +166,7 @@ export default defineOperationRun<ReturnType<typeof createInputs>, Outputs>({
       layer: 'dots',
       positions: outputs.positions,
       values: outputs.rank,
-      radius: 7,
+      radius: 17,
       ramp: 'categorical',
       fade: true
     },

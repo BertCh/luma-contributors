@@ -25,9 +25,9 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['method', 'boxFilterSize'],
   caption: 'Swipe from resampled Sentinel-2 RGB to fusion with simulated PAN detail.',
-  createInputs() {
+  async createInputs() {
     // As in the degraded-PAN fixture, derive PAN and multispectral inputs from shared fine cells.
-    const {red, green, blue, nearInfrared} = sampleReflectance(COLUMNS, ROWS);
+    const {red, green, blue, nearInfrared} = await sampleReflectance(COLUMNS, ROWS);
     const reference = [red, green, blue, nearInfrared];
     const panchromatic = red.map(
       (value, cell) => (value + green[cell] + blue[cell] + nearInfrared[cell]) / BAND_IDS.length

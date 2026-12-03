@@ -28,8 +28,8 @@ export default defineOperationRun({
   buildCache: 2,
   caption:
     'Six Sentinel-2 bands stand in for embeddings. The box marks the covariance sample. Nearest label uses examples selected by spectral rules.',
-  createInputs({aspect, random, world}) {
-    const raster = createEmbeddingRaster(aspect);
+  async createInputs({aspect, random, world}) {
+    const raster = await createEmbeddingRaster(aspect);
     const column = Math.floor(REST[0] * raster.columns);
     const row = Math.floor(REST[1] * raster.rows);
     const referencePixel = row * raster.columns + column;

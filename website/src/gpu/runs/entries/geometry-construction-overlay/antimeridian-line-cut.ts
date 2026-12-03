@@ -3,19 +3,22 @@
 
 import {GPUAntimeridianLineCut} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
-import {bindAxes} from '../../interaction';
+import {clamp} from '../../interaction';
 import {addPackedSegments, createPackedSegments} from './shared/lines';
 import {parameters} from './antimeridian-line-cut.parameters';
 
+const POINTER_ENDPOINT = [129, -34] as const;
+
 export default defineOperationRun({
   parameters,
-  caption: 'Drag a synthetic route endpoint. Pieces from the same input line share a color.',
+  caption: 'Drag the orange route endpoint. The sliders move the blue endpoint.',
   createInputs: ({world}) => ({
     transform: {
       scale: [world.width / 400, world.height / 100] as const,
       offset: [world.width / 2, world.height / 2] as const
     },
-    offsets: Uint32Array.of(0, 3, 6)
+    offsets: Uint32Array.of(0, 3, 6),
+    endpoint: [...POINTER_ENDPOINT] as [number, number]
   }),
   build(builder, inputs) {
     const positions = builder.allocate('longitude-latitude', 'float32x2', 6);
@@ -64,8 +67,7 @@ export default defineOperationRun({
           -31,
           -151,
           -19,
-          129,
-          -34
+          ...inputs.endpoint
         );
         positions.write(coordinates);
         const {scale, offset} = inputs.transform;
@@ -76,21 +78,28 @@ export default defineOperationRun({
       }
     };
   },
-  interaction: bindAxes(parameters, {
+  interaction: {
     kind: 'drag',
-    hint: 'move the endpoint',
-    x: 'longitude',
-    y: 'latitude',
-    decorate: ({longitude, latitude}, _pointer, {world}) => ({
-      glyphs: [
-        {
-          shape: 'crosshair',
-          at: [world.width * (0.5 + longitude / 400), world.height * (0.5 + latitude / 100)]
-        }
-      ],
-      readout: `Endpoint ${longitude}°, ${latitude}°`
-    })
-  }),
+    hint: 'move orange endpoint',
+    rest: [0.5 + POINTER_ENDPOINT[0] / 400, 0.5 - POINTER_ENDPOINT[1] / 100],
+    resolve(pointer, {inputs}) {
+      const {scale, offset} = inputs.transform;
+      const longitude = Math.round(clamp((pointer.x - offset[0]) / scale[0], -180, 180));
+      const latitude = Math.round(clamp((pointer.y - offset[1]) / scale[1], -45, 45));
+      const rerun = longitude !== inputs.endpoint[0] || latitude !== inputs.endpoint[1];
+      inputs.endpoint = [longitude, latitude];
+      return {
+        rerun,
+        glyphs: [
+          {
+            shape: 'crosshair',
+            at: [longitude * scale[0] + offset[0], latitude * scale[1] + offset[1]]
+          }
+        ],
+        readout: `Endpoint ${longitude}°, ${latitude}°`
+      };
+    }
+  },
   draw: ({outputs}) => [
     {layer: 'lines', context: true, segments: outputs.inputLines, radius: 1.5},
     {
@@ -98,7 +107,7 @@ export default defineOperationRun({
       nodes: outputs.points,
       edges: outputs.edges,
       values: outputs.lineIds,
-      radius: 3.5
+      radius: 5.5
     }
   ]
 });

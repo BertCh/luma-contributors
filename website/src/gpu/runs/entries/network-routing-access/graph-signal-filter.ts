@@ -15,10 +15,12 @@ const VERTEX_COUNT = COLUMN_COUNT * ROW_COUNT;
 const FIRST_RIGHT_COLUMN = COLUMN_COUNT / 2;
 const BRIDGE_ROW = 3;
 const DEFAULT_SOURCE = BRIDGE_ROW * COLUMN_COUNT + FIRST_RIGHT_COLUMN - 2;
+// Keep the color scale fixed so weak responses can be compared across pulses and settings.
+const RESPONSE_RANGE = [-0.045, 0.045] as const;
 
 export default defineOperationRun({
   parameters,
-  caption: 'Band-pass response to a unit pulse on two weighted grids joined by one edge.',
+  caption: 'Warm and cool colors show the signed band-pass response to a unit pulse.',
   createInputs({world}) {
     const positions = new Float32Array(VERTEX_COUNT * 2);
     const offsets = new Uint32Array(VERTEX_COUNT + 1);
@@ -122,14 +124,23 @@ export default defineOperationRun({
     }
   },
   draw: ({outputs}) => [
-    {layer: 'segments', context: true, nodes: outputs.positions, edges: outputs.edges},
+    {layer: 'segments', context: true, nodes: outputs.positions, edges: outputs.edges, radius: 2},
+    {
+      layer: 'segments',
+      nodes: outputs.positions,
+      edges: outputs.edges,
+      values: outputs.filtered,
+      radius: 5,
+      ramp: 'diverging',
+      range: RESPONSE_RANGE
+    },
     {
       layer: 'dots',
       positions: outputs.positions,
       values: outputs.filtered,
-      radius: 5,
+      radius: 11,
       ramp: 'diverging',
-      range: [-0.16, 0.16]
+      range: RESPONSE_RANGE
     }
   ]
 });

@@ -118,8 +118,9 @@ export default defineOperationRun({
     {layer: 'dots', context: true, positions: outputs.start, radius: 5},
     ...(extra
       ? [
-          {layer: 'lines' as const, segments: extra.displacement},
-          {layer: 'dots' as const, positions: extra.best, radius: 7}
+          {layer: 'lines' as const, segments: extra.displacement, radius: 11, alpha: 0.38},
+          {layer: 'lines' as const, segments: extra.displacement, radius: 1.6},
+          {layer: 'dots' as const, positions: extra.best, radius: 12}
         ]
       : [])
   ],

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUSparseFacilityLocation,
   GPU_SPARSE_FACILITY_LOCATION_PARAMETER_LENGTH,
@@ -20,7 +21,7 @@ const REST_CANDIDATE = 3;
 
 export default defineOperationRun({
   parameters,
-  caption: 'Large dots mark open sites. Demand shares its site’s color or stays gray.',
+  caption: 'Large dots mark open sites. Lines connect served demand to its assigned site.',
   createInputs({world}) {
     // Spread the headless planted coverage fixture into two rows of demand for legibility.
     const scale = Math.min(world.width, 2) / 36;
@@ -104,8 +105,35 @@ export default defineOperationRun({
       flags: selected,
       count: candidates.length
     });
+    const assignmentLinks = builder.allocate('assignment-links', 'float32x4', demands.length);
+    builder.graph.add(
+      createWGSLKernelNode(builder.graph, {
+        id: 'draw-facility-assignments',
+        operation: 'display-sparse-facility-location',
+        invocationCount: demands.length,
+        bindings: [
+          {name: 'demands', view: demands.view, type: 'f32', access: 'read'},
+          {name: 'candidates', view: candidates.view, type: 'f32', access: 'read'},
+          {name: 'assignments', view: assignments.view, type: 'u32', access: 'read'},
+          {name: 'links', view: assignmentLinks.view, type: 'f32', access: 'read_write'}
+        ],
+        body: `
+  let facility = assignments[assignmentsOffset + index];
+  var segment = vec4f(-10.0);
+  if (facility < ${candidates.length}u) {
+    let site = candidatesOffset + 2u * facility;
+    let demand = demandsOffset + 2u * index;
+    segment = vec4f(demands[demand], demands[demand + 1u], candidates[site], candidates[site + 1u]);
+  }
+  let slot = linksOffset + 4u * index;
+  links[slot] = segment.x;
+  links[slot + 1u] = segment.y;
+  links[slot + 2u] = segment.z;
+  links[slot + 3u] = segment.w;`
+      })
+    );
     return {
-      outputs: {candidates, demands, assignments, selectedIds, coveredWeight},
+      outputs: {candidates, demands, assignments, assignmentLinks, selectedIds, coveredWeight},
       update(current) {
         packed.write(
           getGPUSparseFacilityLocationParameterValues({
@@ -141,15 +169,16 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({outputs}) => [
+  draw: ({outputs, theme}) => [
     {layer: 'dots', context: true, positions: outputs.demands, radius: 5},
     {layer: 'dots', context: true, positions: outputs.candidates, radius: 3.5},
-    {layer: 'dots', positions: outputs.demands, values: outputs.assignments, radius: 5, fade: true},
+    {layer: 'lines', segments: outputs.assignmentLinks, radius: 3.5, color: [...theme.ink, 0.48]},
+    {layer: 'dots', positions: outputs.demands, values: outputs.assignments, radius: 9, fade: true},
     {
       layer: 'dots',
       positions: outputs.candidates,
       values: outputs.selectedIds,
-      radius: 8,
+      radius: 14,
       fade: true
     }
   ]

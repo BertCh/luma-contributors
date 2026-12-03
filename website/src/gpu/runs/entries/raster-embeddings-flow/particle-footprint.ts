@@ -152,7 +152,8 @@ export default defineOperationRun({
       values: outputs.sensitivity,
       columns: COLUMNS,
       rows: ROWS,
-      range: [0, 0.55],
+      // Keep a fixed seconds-per-release scale across changes to the integration.
+      range: [0, 0.18],
       fade: true
     }
   ],

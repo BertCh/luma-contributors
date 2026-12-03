@@ -90,10 +90,12 @@ export default defineOperationRun({
   build(builder, inputs, values) {
     const left = uploadPolygonSet(builder, 'left', inputs.left);
     const right = uploadPolygonSet(builder, 'right', packRectangles(RIGHT));
+    // The two overlapping pairs stay separate across the shift and drag ranges.
+    // Budget for 16 input edges plus splits at their crossings and coincident endpoints.
     const result = allocateOverlayOutput(builder, 'overlay', {
-      vertices: 128,
-      rings: 8,
-      boundary: 128
+      vertices: 32,
+      rings: 2,
+      boundary: 32
     });
     const leftMembership = allocateMembership(builder, 'left-membership');
     const rightMembership = allocateMembership(builder, 'right-membership');
@@ -103,7 +105,7 @@ export default defineOperationRun({
         right: getPolygonPort(right),
         operation: OPERATIONS[values.operation],
         vertexTolerance: 1 / 64,
-        capacity: {intersections: 128, nodedSegments: 256},
+        capacity: {intersections: 16, nodedSegments: 32},
         output: {
           ...result.output,
           membership: {left: leftMembership.port, right: rightMembership.port}
@@ -138,6 +140,7 @@ export default defineOperationRun({
     };
   },
   rebuildOn: ['operation'],
+  buildCache: OPERATIONS.length,
   async afterRun({inputs, outputs, upload}) {
     const {positions, featureOffsets, polygonOffsets, ringOffsets} = outputs.polygons;
     const readMembership = (relation: ReturnType<typeof allocateMembership>) =>
@@ -190,7 +193,7 @@ export default defineOperationRun({
     hint: 'move right polygons',
     rest: [0.5, 0.5],
     resolve(pointer, {inputs, outputs, peek}) {
-      const drag: Point = [2 * (pointer.unitX - 0.5), 2 * (0.5 - pointer.unitY)];
+      const drag: Point = [1.5 * (pointer.unitX - 0.5), 2 * (0.5 - pointer.unitY)];
       const changed = drag[0] !== inputs.drag[0] || drag[1] !== inputs.drag[1];
       inputs.drag = drag;
       const leftCount = peek(outputs.leftMembership.count)?.[0];
@@ -218,7 +221,7 @@ export default defineOperationRun({
       radius: 1.25,
       color: HIGHLIGHT_COLOR
     },
-    {layer: 'lines', segments: outputs.drawing.segments, radius: 3, color: OUTPUT_COLOR},
+    {layer: 'lines', segments: outputs.drawing.segments, radius: 5, color: OUTPUT_COLOR},
     ...(extra?.leftLinks
       ? [{layer: 'lines' as const, segments: extra.leftLinks, radius: 1.6, color: OUTPUT_COLOR}]
       : []),
