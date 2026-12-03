@@ -88,7 +88,6 @@ Lens data derived from the above (all under the lens data directory listed below
 
 
 - `alps-dem`: custom terms; attribution required, confirm redistribution. Mapterhorn terrain tiles built from swisstopo swissALTI3D (OGD, free use with attribution) and Copernicus GLO-30
-- `alps-dem-wide`: custom terms; attribution required, confirm redistribution. Mapterhorn terrain tiles built from swisstopo swissALTI3D (OGD), Copernicus GLO-30 and Italian regional models (CC BY 4.0)
 - `celestrak-ground-tracks`: custom terms; attribution required, confirm redistribution. CelesTrak element sets: free to use with attribution; SGP4 propagation by this project
 - `chicago-311-rats`: custom terms; attribution required, confirm redistribution. City of Chicago Data Portal Terms of Use
 - `chicago-boundary`: custom terms; attribution required, confirm redistribution. City of Chicago Data Portal Terms of Use; public domain (Natural Earth)
@@ -103,13 +102,36 @@ Lens data derived from the above (all under the lens data directory listed below
 - `ncovr-new-jersey`: no licence asserted by the source. Source data provided as-is with no warranties; no separate license asserted
 - `northeast-pacific-sst`: custom terms; attribution required, confirm redistribution. NOAA: no constraints on data access or use; free redistribution
 - `poopdeck-ecco-currents`: custom terms; attribution required, confirm redistribution. NASA Earth science data, open and free to use
-- `sentinel-cloud-repair`: custom terms; attribution required, confirm redistribution. Copernicus Sentinel data legal notice; free, full and open access with attribution
-- `swissimage-zermatt`: custom terms; attribution required, confirm redistribution. swisstopo Open Government Data (OGD), free use with attribution
-- `wildfire-california-dem`: custom terms; attribution required, confirm redistribution. Terrain Tiles on AWS: public domain and open source data, attribution required
+
+## Live provider data (not redistributed)
+
+Since 2026-12-02 the showcase and the Gridlight website fetch their raster examples from the
+providers below at run time, or prepare compact display files from them before a page loads
+(`examples/deck/spatial-analysis-showcase/scripts/prepare-sentinel-display.mjs` into
+`.data-cache/showcase-display/`, `website/scripts/prepare-display-rasters.mjs` into
+`website/public/data/display/`; both locations are ignored by git). Nothing from these providers is
+committed except the small test fixtures listed next. Each page credits its provider.
+
+| Provider | Data | Terms | Used by |
+| --- | --- | --- | --- |
+| [Mapterhorn](https://mapterhorn.com/attribution/) | Terrarium terrain tiles (swisstopo swissALTI3D, Copernicus GLO-30, regional models) | Attribution per the Mapterhorn attribution page | `alps-dem`, `alps-dem-wide` |
+| [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) | Terrarium terrain tiles (USGS 3DEP and others per the [Tilezen list](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)) | Attribution required | `grand-canyon-dem`, `wildfire-california-dem`, `dixie-fire` terrain, Gridlight terrain runs |
+| [swisstopo SWISSIMAGE](https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10) WMTS | Orthophoto mosaics by year | Open Government Data, free use with attribution | `swissimage-zermatt` |
+| [Sentinel-2 L2A COGs on AWS](https://registry.opendata.aws/sentinel-2-l2a-cogs/) via [Earth Search](https://element84.com/earth-search/) | Surface reflectance, SCL, true colour | [Copernicus terms](https://dataspace.copernicus.eu/terms-and-conditions): free, full and open, attribution | `dixie-spectral`, `dixie-fire`, `ndvi-timeseries`, `sentinel-cloud-repair`, Gridlight raster runs |
+| [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access) via [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/dataset/esa-worldcover) | 10 m land cover | CC BY 4.0 | `dixie-fire` |
+| [OpenFreeMap](https://openfreemap.org/) | Vector basemap styles (replacing CARTO) | OpenMapTiles schema; data © OpenStreetMap contributors (ODbL), shown live, not redistributed | showcase, explorer and Kepler maps |
+
+**Test fixtures.** Small locked extracts of `alps-dem`, `dixie-fire`, `dixie-spectral`,
+`grand-canyon-dem` and `ndvi-timeseries` stay committed under `test/data/showcase/<id>/` (moved
+from the showcase's `public/data`, bytes unchanged) so tests run offline; their terms are those in
+the tables below. `scripts/data-cache/data-lock.json` records their SHA-256 and decoded-pixel
+hashes; `yarn fetch-data --refresh` rebuilds them from the providers and reports drift.
 
 ## Showcase datasets
 
-Location: `examples/deck/spatial-analysis-showcase/public/data/<id>/`. Each directory has a
+Location: `examples/deck/spatial-analysis-showcase/public/data/<id>/` (for the five test-fixture
+rasters above, the data files are in `test/data/showcase/<id>/` and only the manifest stays here;
+the four live-only rasters have a manifest and no data files). Each directory has a
 `manifest.json` carrying the same `license` and `attribution` strings as this table. Build
 scripts and per-dataset READMEs are in `examples/deck/spatial-analysis-showcase/scripts/data/<id>/`.
 
@@ -120,7 +142,7 @@ scripts and per-dataset READMEs are in `examples/deck/spatial-analysis-showcase/
 | ais-zones | https://encdirect.noaa.gov/ | NOAA Coast Survey ENC data (public domain); approximate polygons hand-drawn | NOAA Coast Survey ENCDirect; approximate zones by the showcase authors | Redistribution permitted (public domain / CC0); keep attribution as courtesy |
 | alps-context | https://www.openstreetmap.org/copyright | ODbL 1.0 (Open Database License) | © OpenStreetMap contributors (ODbL) | MUST RESOLVE BEFORE MERGE: ODbL / OpenStreetMap-derived (attribution and share-alike obligations) |
 | alps-dem | https://mapterhorn.com/ | Mapterhorn terrain tiles built from swisstopo swissALTI3D (OGD, free use with attribution) and Copernicus GLO-30 | (c) swisstopo (swissALTI3D), (c) Mapterhorn; contains modified Copernicus data | REVIEW: custom terms; attribution required, confirm redistribution |
-| alps-dem-wide | https://mapterhorn.com/attribution/ | Mapterhorn terrain tiles built from swisstopo swissALTI3D (OGD), Copernicus GLO-30 and Italian regional models (CC BY 4.0) | "(c) swisstopo (swissALTI3D), (c) Mapterhorn; contains modified Copernicus data (provided under COPERNICUS by the European Union and ESA); Regione Autonoma Valle d'Aosta and Regione Piemonte DTM (CC BY 4.0)" | REVIEW: custom terms; attribution required, confirm redistribution |
+| alps-dem-wide | https://mapterhorn.com/attribution/ | Mapterhorn terrain tiles built from swisstopo swissALTI3D (OGD), Copernicus GLO-30 and Italian regional models (CC BY 4.0) | "(c) swisstopo (swissALTI3D), (c) Mapterhorn; contains modified Copernicus data (provided under COPERNICUS by the European Union and ESA); Regione Autonoma Valle d'Aosta and Regione Piemonte DTM (CC BY 4.0)" | Not redistributed: fetched from the provider at run time |
 | bixi-flows | https://bixi.com/en/open-data/ | Creative Commons Attribution (BIXI Montreal trip history, as listed on the Montreal open data portal) | BIXI Montréal open data, trip history 2024 | Attribution required; redistribution permitted |
 | celestrak-ground-tracks | https://celestrak.org/NORAD/elements/ | CelesTrak element sets: free to use with attribution; SGP4 propagation by this project | CelesTrak (celestrak.org, Dr T.S. Kelso), GP element sets; propagation with satellite.js (SGP4) | REVIEW: custom terms; attribution required, confirm redistribution |
 | chicago-311-rats | https://data.cityofchicago.org/Service-Requests/311-Service-Requests/v6vf-nfxy | City of Chicago Data Portal Terms of Use | City of Chicago 311 | REVIEW: custom terms; attribution required, confirm redistribution |
@@ -177,16 +199,16 @@ scripts and per-dataset READMEs are in `examples/deck/spatial-analysis-showcase/
 | poopdeck-nyc-taxi-paths | https://tiles.poopdeck.gl/data/nyc-taxi-paths/manifest.json | NYC Open Data terms of use (NYC TLC trip records, no restrictions); OSRM routes on OpenStreetMap data (ODbL) | NYC Taxi & Limousine Commission trip records via NYC Open Data; poopdeck.gl nyc-taxi-paths archive; routes by OSRM on © OpenStreetMap contributors (ODbL) | MUST RESOLVE BEFORE MERGE: ODbL / OpenStreetMap-derived (attribution and share-alike obligations) |
 | poopdeck-osm-nyc | https://tiles.poopdeck.gl/data/osm-nyc-nodes/manifest.json | ODbL 1.0 (Open Database License) | © OpenStreetMap contributors | MUST RESOLVE BEFORE MERGE: ODbL / OpenStreetMap-derived (attribution and share-alike obligations) |
 | poopdeck-wildfires | https://data-nifc.opendata.arcgis.com/ | Public domain (US Government work, NIFC) | Fire perimeters: National Interagency Fire Center (NIFC) Open Data, public domain; packaged by poopdeck.gl | Redistribution permitted (public domain / CC0); keep attribution as courtesy |
-| sentinel-cloud-repair | https://element84.com/earth-search/ | Copernicus Sentinel data legal notice; free, full and open access with attribution | Contains modified Copernicus Sentinel data (2026) | REVIEW: custom terms; attribution required, confirm redistribution |
+| sentinel-cloud-repair | https://element84.com/earth-search/ | Copernicus Sentinel data legal notice; free, full and open access with attribution | Contains modified Copernicus Sentinel data (2026) | Not redistributed: fetched from the provider at run time |
 | sf-bike-parking | https://data.sfgov.org/Transportation/Bicycle-Parking-Public-/hn4x-zwk7 | DataSF Open Data (PDDL), via the deck.gl-data repository | DataSF, bicycle parking (via deck.gl-data) | UNVERIFIED |
-| swissimage-zermatt | https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10 | swisstopo Open Government Data (OGD), free use with attribution | © swisstopo | REVIEW: custom terms; attribution required, confirm redistribution |
+| swissimage-zermatt | https://www.swisstopo.admin.ch/en/orthoimage-swissimage-10 | swisstopo Open Government Data (OGD), free use with attribution | © swisstopo | Not redistributed: fetched from the provider at run time |
 | us-airline-flows | https://www.transtats.bts.gov/ | US government public domain (BTS); airport coordinates ODbL 1.0 (OpenFlights) | U.S. Bureau of Transportation Statistics On-Time Reporting Carrier data; airport positions OpenFlights.org (ODbL) | MUST RESOLVE BEFORE MERGE: ODbL / OpenStreetMap-derived (attribution and share-alike obligations) |
 | us-counties | https://www.census.gov/geographies/mapping-files/time-series/geo/cartographic-boundary.html | US Government works (Census, CDC/ATSDR, CDC PLACES, USDA ERS): public domain | US Census Bureau cartographic boundaries 2022; CDC/ATSDR Social Vulnerability Index 2022; CDC PLACES 2024 release; USDA Economic Research Service | Redistribution permitted (public domain / CC0); keep attribution as courtesy |
 | us-county-births | https://www.census.gov/programs-surveys/popest.html | US Government work (US Census Bureau): public domain | US Census Bureau, Population Estimates Program, Vintage 2023 | Redistribution permitted (public domain / CC0); keep attribution as courtesy |
 | us-county-mortality | https://www.nhtsa.gov/research-data/fatality-analysis-reporting-system-fars | US Government work (NHTSA FARS): public domain | NHTSA Fatality Analysis Reporting System 2017-2023; US Census Bureau 2020 population | Redistribution permitted (public domain / CC0); keep attribution as courtesy |
 | us-elections | https://doi.org/10.7910/DVN/VOQCHQ | CC0 1.0 (MIT Election Data and Science Lab) | MIT Election Data and Science Lab, County Presidential Election Returns 2000-2020 and 2024 precinct returns, Harvard Dataverse (CC0) | Redistribution permitted (public domain / CC0); keep attribution as courtesy |
 | us-states | https://www.census.gov/geographies/mapping-files/time-series/geo/cartographic-boundary.html | US Government work (US Census Bureau): public domain | US Census Bureau cartographic boundaries 2022 | Redistribution permitted (public domain / CC0); keep attribution as courtesy |
-| wildfire-california-dem | https://registry.opendata.aws/terrain-tiles/ | Terrain Tiles on AWS: public domain and open source data, attribution required | Terrain Tiles on AWS (Mapzen, Tilezen): USGS NED, SRTM, GMTED2010, ETOPO1 and others; see https://github.com/tilezen/joerd/blob/master/docs/attribution.md | REVIEW: custom terms; attribution required, confirm redistribution |
+| wildfire-california-dem | https://registry.opendata.aws/terrain-tiles/ | Terrain Tiles on AWS: public domain and open source data, attribution required | Terrain Tiles on AWS (Mapzen, Tilezen): USGS NED, SRTM, GMTED2010, ETOPO1 and others; see https://github.com/tilezen/joerd/blob/master/docs/attribution.md | Not redistributed: fetched from the provider at run time |
 
 `ny-taxi-trips` and `sf-bike-parking` have a dataset entry but no committed data directory (they load
 remotely from deck.gl-data), so nothing is redistributed for them.
