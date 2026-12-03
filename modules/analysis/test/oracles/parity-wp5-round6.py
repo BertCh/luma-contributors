@@ -45,12 +45,17 @@ import importlib.metadata
 import json
 import platform
 from pathlib import Path
+import sys
 import numpy
 import rasterio
 from scipy.ndimage import label, maximum_filter, minimum_filter
 from skimage.measure import find_contours
 from shapely.geometry import LineString
 from shapely.ops import polygonize
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 ROOT = Path(__file__).resolve().parents[4]
 DATA = ROOT / 'examples/deck/spatial-analysis-showcase/public/data/alps-dem'
@@ -221,12 +226,12 @@ def buildContours(name, values, source, levels, point=False, **options):
 
 
 def main():
-    with rasterio.open(DATA / 'dem.png') as dataset: channels = dataset.read().astype(float)
+    with rasterio.open(resolve_showcase_source_path(DATA / 'dem.png')) as dataset: channels = dataset.read().astype(float)
     full = roundInput(channels[0]*256 + channels[1] + channels[2]/256 - 32768)
     del channels
     source = dict(kind='Alps DEM', path=str((DATA / 'dem.png').relative_to(ROOT)),
-                  sha256=hashlib.sha256((DATA / 'dem.png').read_bytes()).hexdigest(),
-                  manifestSha256=hashlib.sha256((DATA / 'manifest.json').read_bytes()).hexdigest(), fullShape=list(full.shape))
+                  sha256=showcase_source_sha256(DATA / 'dem.png'),
+                  manifestSha256=showcase_source_sha256(DATA / 'manifest.json'), fullShape=list(full.shape))
     for connectivity in [6, 8]:
         fullClasses, fullChanges = computeCritical(full, connectivity)
         for tile in range(2):

@@ -11,6 +11,7 @@ coverage-*/
 __pycache__/
 *.pyc
 .typecheck/
+.data-cache/
 
 # Website build output
 website/dist/
@@ -25,3 +26,6 @@ examples/deck/kepler-compute/scripts/kepler-demo-cache/
 
 # Workbench acceptance script screenshots
 examples/deck/kepler-compute/workflow-screenshots/
+
+# Gridlight display rasters, generated from live sources by website/scripts/prepare-display-rasters.mjs
+website/public/data/display/

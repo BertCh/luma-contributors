@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {spawnSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {afterEach, expect, it} from 'vitest';
+import {expectShowcaseSourceHash} from 'test/utils/showcase-data';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const ORACLES = 'modules/analysis/test/oracles';
@@ -35,11 +35,7 @@ it.each([
     expect.arrayContaining(inputs.map(input => `modules/analysis/test/${input}`))
   );
   for (const source of sources) {
-    const path = join(ROOT, source.path);
-    expect(existsSync(path), source.path).toBe(true);
-    expect(createHash('sha256').update(readFileSync(path)).digest('hex'), source.path).toBe(
-      source.sha256
-    );
+    expectShowcaseSourceHash(source.path, source.sha256);
   }
 });
 

@@ -30,7 +30,12 @@ import json
 import platform
 import warnings
 from pathlib import Path
+import sys
 import numpy as np
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[3]
@@ -82,9 +87,9 @@ def write(name,cases,sources):
 
 
 paths=[DATA/f'{band}_{epoch}.bin' for epoch in ['before','after'] for band in ['B08','B12']]
-raw=np.stack([np.frombuffer(path.read_bytes(),dtype='<u2').reshape(750,750).astype(float) for path in paths])
+raw=np.stack([np.frombuffer(resolve_showcase_source_path(path).read_bytes(),dtype='<u2').reshape(750,750).astype(float) for path in paths])
 raw[raw==0]=-9999
-sources=[dict(path=str(path.relative_to(ROOT)),sha256=hashlib.sha256(path.read_bytes()).hexdigest()) for path in paths]
+sources=[dict(path=str(path.relative_to(ROOT)),sha256=hashlib.sha256(resolve_showcase_source_path(path).read_bytes()).hexdigest()) for path in paths]
 for part,(row,column) in enumerate((row,column) for row in [119,247,375,503] for column in [119,375]):
     scene=make_case(f'dixie-512-tile-part-{part}',raw[:,row:row+128,column:column+256].reshape(4,-1),[{}])
     scene.update(width=256,height=128,sourceRow=row,sourceColumn=column)

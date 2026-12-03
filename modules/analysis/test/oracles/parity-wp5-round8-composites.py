@@ -42,9 +42,14 @@ import importlib.metadata
 import json
 import platform
 from pathlib import Path
+import sys
 import numpy
 import rasterio
 from scipy.ndimage import uniform_filter, sobel, minimum_filter, gaussian_filter
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 ROOT=Path(__file__).resolve().parents[4]
 OUTPUT=Path(__file__).parent/'fixtures'
@@ -182,12 +187,12 @@ def generate(name,elevation,validity,base):
 if __name__=='__main__':
     for name in ['alps-dem','grand-canyon-dem']:
         folder=ROOT/'examples/deck/spatial-analysis-showcase/public/data'/name
-        manifest=json.loads((folder/'manifest.json').read_text())
-        with rasterio.open(folder/'dem.png') as dataset: channels=dataset.read().astype(float)
+        manifest=json.loads(resolve_showcase_source_path(folder / 'manifest.json').read_text())
+        with rasterio.open(resolve_showcase_source_path(folder / 'dem.png')) as dataset: channels=dataset.read().astype(float)
         full=channels[0]*256+channels[1]+channels[2]/256-32768
         spacing=manifest['raster']['cellSizeMercatorM'];north=manifest['raster']['boundsMercator'][3]-960*spacing
         base=dict(cellSize=float(numpy.float32(spacing)),north=north,south=north-33*spacing,
-                  source=dict(path=str(folder.relative_to(ROOT)),window=[960,960,33,33],pngSha256=hashlib.sha256((folder/'dem.png').read_bytes()).hexdigest(),manifestSha256=hashlib.sha256((folder/'manifest.json').read_bytes()).hexdigest()))
+                  source=dict(path=str(folder.relative_to(ROOT)),window=[960,960,33,33],pngSha256=showcase_source_sha256(folder / 'dem.png'),manifestSha256=showcase_source_sha256(folder / 'manifest.json')))
         generate(name,full[960:993,960:993],numpy.ones((33,33),bool),base)
     rows,columns=numpy.indices((17,17));validity=numpy.ones((17,17),bool);validity[8,8]=False
     generate('saddle',(columns**2-rows**2)/4,validity,dict(cellSize=8.,north=5780000.,south=5780000.-17*8,source=dict(synthetic='quantized saddle, centre hole')))

@@ -32,10 +32,10 @@ area bound follows perimeter*coordinate error, derived in the TS comparator.
 """
 import base64
 import gzip
-import hashlib
 import json
 import platform
 from pathlib import Path
+import sys
 import numpy as np
 import rasterio
 import shapely
@@ -44,6 +44,10 @@ from shapely.ops import polygonize, unary_union, triangulate
 from shapely.geometry.polygon import orient
 import skimage
 from skimage.measure import find_contours
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -121,7 +125,7 @@ def make_case(name, values, breaks, validity=None, first_band=0, last_band=None)
         width=width,height=height,values=pack(values),validity=pack(validity),breaks=breaks,
         firstBand=first_band,lastBand=last_band,classes=pack(classes),triangles=pack(triangles),edges=pack(edges),areas=pack(areas),components=pack(components))
 
-with rasterio.open(SOURCE) as dataset:
+with rasterio.open(resolve_showcase_source_path(SOURCE)) as dataset:
     channels=dataset.read().astype(float)
 elevation=channels[0]*256+channels[1]+channels[2]/256-32768
 real=elevation[960:1025,960:1025]
@@ -139,7 +143,7 @@ for lower,upper,label in [(-1,3,'high'),(-3,1,'low'),(-1,1,'tie')]:
 values=np.tile(np.arange(9,dtype=float),(7,1)); values[2,3]=np.nan; values[4,5]=-9999; values[5,1]=np.inf
 validity=np.ones_like(values,dtype=np.uint32); validity[3,7]=0
 cases.append(make_case('exact-breaks-nodata-and-band-window',values,[1.,3.,5.,7.],validity,1,3))
-fixture=dict(versions=VERSIONS,sources=[dict(path=str(SOURCE.relative_to(ROOT)),sha256=hashlib.sha256(SOURCE.read_bytes()).hexdigest())],cases=cases)
+fixture=dict(versions=VERSIONS,sources=[dict(path=str(SOURCE.relative_to(ROOT)),sha256=showcase_source_sha256(SOURCE))],cases=cases)
 output=HERE/'fixtures/parity-wp4-isobands.json'
 output.write_text(json.dumps(fixture,separators=(',',':'))+'\n')
 assert output.stat().st_size<1_500_000,output.stat().st_size

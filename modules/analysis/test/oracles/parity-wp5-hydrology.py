@@ -35,6 +35,7 @@ import json
 import math
 import platform
 from pathlib import Path
+import sys
 
 import networkx
 import numpy
@@ -45,6 +46,10 @@ if not hasattr(numpy, 'in1d'):
     numpy.in1d = lambda first, second: numpy.isin(numpy.ravel(first), numpy.ravel(second))
 from pysheds.grid import Grid
 from pysheds.view import Raster, ViewFinder
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 ROOT = Path(__file__).resolve().parents[4]
 OUTPUT = Path(__file__).parent / 'fixtures'
@@ -207,8 +212,8 @@ def main():
         cases.append(case)
     writeFixture('synthetic', cases)
 
-    manifest = json.loads((DATA / 'manifest.json').read_text())
-    with rasterio.open(DATA / 'dem.png') as dataset:
+    manifest = json.loads(resolve_showcase_source_path(DATA / 'manifest.json').read_text())
+    with rasterio.open(resolve_showcase_source_path(DATA / 'dem.png')) as dataset:
         channels = dataset.read().astype(float)
     full = channels[0] * 256 + channels[1] + channels[2] / 256 - 32768
     del channels
@@ -235,8 +240,8 @@ def main():
         elevation = numpy.where(localMembership, elevationRaster[window], numpy.nan)
         source = {'kind': 'complete catchment selected from full raw DEM flow graph',
                   'path': str((DATA / 'dem.png').relative_to(ROOT)),
-                  'sha256': hashlib.sha256((DATA / 'dem.png').read_bytes()).hexdigest(),
-                  'manifestSha256': hashlib.sha256((DATA / 'manifest.json').read_bytes()).hexdigest(),
+                  'sha256': showcase_source_sha256(DATA / 'dem.png'),
+                  'manifestSha256': showcase_source_sha256(DATA / 'manifest.json'),
                   'fullShape': list(full.shape), 'fullGraphCellCount': full.size,
                   'outletOriginalRowColumn': [row - 1, column - 1],
                   'windowOriginalRowColumn': [rowStart - 1, columnStart - 1],

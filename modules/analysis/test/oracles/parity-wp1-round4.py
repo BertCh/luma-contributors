@@ -47,6 +47,7 @@ import hashlib
 import json
 import platform
 from pathlib import Path
+import sys
 import warnings
 import zlib
 import numpy as numpy
@@ -59,6 +60,10 @@ import pyproj
 import pointpats
 from pointpats import centrography
 from PIL import Image
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 ROOT = Path(__file__).resolve().parents[4]
 DATA = ROOT / 'examples/deck/spatial-analysis-showcase/public/data'
@@ -85,7 +90,7 @@ def writeFixture(directory, name, payload):
 
 
 def provenance(files):
-    return {'sourceSha256': {name: hashlib.sha256((DATA / name).read_bytes()).hexdigest() for name in files}}
+    return {'sourceSha256': {name: showcase_source_sha256(DATA / name) for name in files}}
 
 
 def project(points):
@@ -192,7 +197,7 @@ def makeFocal(name, values, validity, settings, maximumRadius, metadata):
 
 
 def generateFocal(directory):
-    image = numpy.asarray(Image.open(DATA / 'grand-canyon-dem/dem.png')).astype(float)
+    image = numpy.asarray(Image.open(resolve_showcase_source_path(DATA / 'grand-canyon-dem/dem.png'))).astype(float)
     elevation = image[:, :, 0] * 256 + image[:, :, 1] + image[:, :, 2] / 256 - 32768
     parent = elevation[768:1280, 768:1280]
     metadata = {**provenance(['grand-canyon-dem/dem.png', 'grand-canyon-dem/manifest.json']), 'sourceShape': list(elevation.shape), 'crop': [768, 768, 512, 512], 'unit': 'meters', 'boundary': 'constant NaN; clipped local footprint', 'selection': 'all 262144 crop cells, eight stripes with halos; no sampling'}

@@ -2,8 +2,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 /// <reference types="vite/client" />
-/// <reference path="../../../../../website/src/gpu/data/rasters.d.ts" />
-
 import {Buffer} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';

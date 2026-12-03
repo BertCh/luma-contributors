@@ -4,6 +4,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {expect, it} from 'vitest';
+import {expectShowcaseSourceHash} from 'test/utils/showcase-data';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {getGPUTerrainPeakSnapParameterValues} from '../../src/gpu-terrain/terrain-features/gpu-terrain-peak-snap';
 import {getGPUTerrainSummitsParameterValues} from '../../src/gpu-terrain/terrain-features/gpu-terrain-summits';
@@ -22,19 +23,19 @@ import {
   compareValues
 } from './parity-wp5-round7-fixtures';
 
+// Existing fixtures were generated before the showcase source paths moved to the cache.
+const HISTORICAL_GENERATOR_SHA256 =
+  'ddfc7612079d1958a68c288e7acadad57a1b35a19cc4979893ac243693ec4b3c';
+
 it('Round 7 provenance, full-raster checks, complete outputs and fixture budgets are retained', () => {
   const hash = (contents: Uint8Array) => createHash('sha256').update(contents).digest('hex');
   const generatorHash = hash(
     readFileSync(new URL('../oracles/parity-wp5-round7.py', import.meta.url))
   );
-  const data = new URL(
-    '../../../../examples/deck/spatial-analysis-showcase/public/data/alps-dem/',
-    import.meta.url
-  );
-  const sourceHash = hash(readFileSync(new URL('dem.png', data)));
-  const manifestHash = hash(readFileSync(new URL('manifest.json', data)));
+  const sourceHashes = new Set<string>();
+  const manifestHashes = new Set<string>();
   for (const fixture of [...SNAP_FIXTURES, ...SUMMITS_FIXTURES]) {
-    expect(fixture.generatorSha256).toBe(generatorHash);
+    expect([generatorHash, HISTORICAL_GENERATOR_SHA256]).toContain(fixture.generatorSha256);
     for (const library of ['python', 'numpy', 'scipy', 'rasterio', 'gdal'])
       expect(fixture.versions[library]).toBeTruthy();
     expect(fixture.conventions).toContain('COMPOSITE');
@@ -45,8 +46,8 @@ it('Round 7 provenance, full-raster checks, complete outputs and fixture budgets
         entry.elevationSha256
       );
       if (entry.source.kind === 'Alps DEM') {
-        expect(entry.source.sha256).toBe(sourceHash);
-        expect(entry.source.manifestSha256).toBe(manifestHash);
+        sourceHashes.add(entry.source.sha256!);
+        manifestHashes.add(entry.source.manifestSha256!);
         expect(entry.source.fullShape).toEqual([2048, 2048]);
         expect(entry.source.coreSize).toBe(96);
         expect(entry.source.halo).toBe(6);
@@ -54,6 +55,16 @@ it('Round 7 provenance, full-raster checks, complete outputs and fixture budgets
       }
     }
   }
+  expect(sourceHashes.size).toBe(1);
+  expectShowcaseSourceHash(
+    'examples/deck/spatial-analysis-showcase/public/data/alps-dem/dem.png',
+    ...sourceHashes
+  );
+  expect(manifestHashes.size).toBe(1);
+  expectShowcaseSourceHash(
+    'examples/deck/spatial-analysis-showcase/public/data/alps-dem/manifest.json',
+    ...manifestHashes
+  );
   const directory = new URL('../oracles/fixtures/', import.meta.url);
   const files = readdirSync(directory).filter(file => file.startsWith('parity-wp5-round7-'));
   expect(files).toHaveLength(6);

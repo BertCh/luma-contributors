@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
+import {expectShowcaseSourceHash} from 'test/utils/showcase-data';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {getGPUIsobandsParameterValues} from '../../src/raster-analysis/isolines/index';
 import {
@@ -35,13 +34,10 @@ it('WP4 round5 independent fixtures preserve versions, hashes, size limits and c
     expect(fixture.versions.numpy).toBeTruthy();
     expect(Buffer.byteLength(JSON.stringify(fixture))).toBeLessThan(1_500_000);
     for (const source of fixture.sources)
-      expect(
-        createHash('sha256')
-          .update(
-            readFileSync(source.path.replace('modules/graph/test/', 'modules/analysis/test/'))
-          )
-          .digest('hex')
-      ).toBe(source.sha256);
+      expectShowcaseSourceHash(
+        source.path.replace('modules/graph/test/', 'modules/analysis/test/'),
+        source.sha256
+      );
   }
   expect(statisticsCases.slice(0, 8).reduce((sum, scene) => sum + scene.cellCount, 0)).toBe(
     512 * 512

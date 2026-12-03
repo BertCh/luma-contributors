@@ -13,6 +13,7 @@
     "website"
   ],
   "scripts": {
+    "fetch-data": "node scripts/data-cache/fetch-data.mjs",
     "build": "node scripts/build.mjs",
     "build:release": "node scripts/build-release.mjs",
     "verify": "node scripts/verify.mjs",

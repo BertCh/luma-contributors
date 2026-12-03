@@ -31,10 +31,15 @@ import math
 import platform
 import warnings
 from pathlib import Path
+import sys
 
 import numpy as np
 import scipy
 from scipy.stats import kendalltau, norm, theilslopes, ttest_ind
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -110,7 +115,7 @@ def make_case(name, slices, mask, before, after):
 
 
 source = DATA / 'ndvi.bin'
-encoded = np.frombuffer(source.read_bytes(), dtype=np.uint8).reshape(16, 256, 256)
+encoded = np.frombuffer(resolve_showcase_source_path(source).read_bytes(), dtype=np.uint8).reshape(16, 256, 256)
 decoded = np.where(encoded == 0, np.nan, encoded.astype(float) / 127.5 - 1)
 selected = decoded[:, ::8, ::4].transpose(1, 2, 0).reshape(-1, 16)
 cases = [make_case('sentinel-dixie-fire-full-time-axis-lattice', selected, np.ones(len(selected), dtype=int), 7, 9)]
@@ -128,9 +133,9 @@ mask = np.ones(len(synthetic), dtype=int)
 mask[-1] = 0
 cases.append(make_case('ties-missing-original-times-zero-negative-mask', synthetic, mask, 0, 15))
 fixture = dict(versions=dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__),
-    source=dict(path=str(source.relative_to(ROOT)), sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
-    manifestSha256=hashlib.sha256((DATA/'manifest.json').read_bytes()).hexdigest(),
-    daysSha256=hashlib.sha256((DATA/'days.bin').read_bytes()).hexdigest(),
+    source=dict(path=str(source.relative_to(ROOT)), sha256=hashlib.sha256(resolve_showcase_source_path(source).read_bytes()).hexdigest(),
+    manifestSha256=hashlib.sha256(resolve_showcase_source_path(DATA / 'manifest.json').read_bytes()).hexdigest(),
+    daysSha256=hashlib.sha256(resolve_showcase_source_path(DATA / 'days.bin').read_bytes()).hexdigest(),
     originalShape=[16, 256, 256], selection='all times, rows 0::8, columns 0::4', crs='EPSG:32610',
     timeUnits='original ordinal slice index', nodata='byte 0 -> NaN', inputPrecision='float32'),
     reference='scipy.stats.theilslopes / kendalltau + norm (continuity correction) / ttest_ind; numpy ufuncs',

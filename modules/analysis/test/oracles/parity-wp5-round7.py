@@ -42,12 +42,17 @@ import importlib.metadata
 import json
 import platform
 from pathlib import Path
+import sys
 
 import numpy
 import rasterio
 from scipy.ndimage import binary_erosion, maximum_filter
 from scipy.interpolate import RegularGridInterpolator
 from scipy.spatial import cKDTree
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 ROOT = Path(__file__).resolve().parents[4]
 DATA = ROOT / 'examples/deck/spatial-analysis-showcase/public/data/alps-dem'
@@ -210,7 +215,7 @@ def buildSnap(name, values, source, candidates, radius=3.25, maximumMove=20, max
 
 
 def main():
-    with rasterio.open(DATA/'dem.png') as dataset:
+    with rasterio.open(resolve_showcase_source_path(DATA / 'dem.png')) as dataset:
         channels = dataset.read().astype(float)
     terrain = roundInput(channels[0]*256+channels[1]+channels[2]/256-32768)
     cellSize = roundInput([6.6390088, 6.6390088])
@@ -221,8 +226,8 @@ def main():
         origin = numpy.array([coreColumn-6, 954])
         values = terrain[954:1062, origin[0]:origin[0]+108]
         source = dict(kind='Alps DEM', path=str((DATA/'dem.png').relative_to(ROOT)),
-                      sha256=hashlib.sha256((DATA/'dem.png').read_bytes()).hexdigest(),
-                      manifestSha256=hashlib.sha256((DATA/'manifest.json').read_bytes()).hexdigest(),
+                      sha256=showcase_source_sha256(DATA / 'dem.png'),
+                      manifestSha256=showcase_source_sha256(DATA / 'manifest.json'),
                       fullShape=list(terrain.shape), coreSize=96, halo=6, origin=origin, fullReferenceVerified=True)
         summitCases = []
         for policy in ['reject', 'ignore']:

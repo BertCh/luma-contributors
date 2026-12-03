@@ -41,12 +41,17 @@ import math
 import platform
 import warnings
 from pathlib import Path
+import sys
 
 import numpy
 import rasterio
 import scipy
 from scipy.ndimage import convolve, minimum_filter
 import xdem
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 ROOT = Path(__file__).resolve().parents[4]
 OUTPUT = Path(__file__).parent / 'fixtures'
@@ -206,14 +211,14 @@ def writeFixture(name, cases):
 
 def main():
     dataset = ROOT / 'examples/deck/spatial-analysis-showcase/public/data/alps-dem'
-    manifest = json.loads((dataset / 'manifest.json').read_text())
+    manifest = json.loads(resolve_showcase_source_path(dataset / 'manifest.json').read_text())
     imagePath = dataset / 'dem.png'
-    with rasterio.open(imagePath) as image:
+    with rasterio.open(resolve_showcase_source_path(imagePath)) as image:
         channels = image.read().astype(numpy.float64)
     elevation = (channels[0] * 256 + channels[1] + channels[2] / 256 - 32768).astype(numpy.float32)
     source = {'path': str(imagePath.relative_to(ROOT)),
-              'sha256': hashlib.sha256(imagePath.read_bytes()).hexdigest(),
-              'manifestSha256': hashlib.sha256((dataset / 'manifest.json').read_bytes()).hexdigest(),
+              'sha256': showcase_source_sha256(imagePath),
+              'manifestSha256': showcase_source_sha256(dataset / 'manifest.json'),
               'sourceShape': list(elevation.shape), 'sourceCrs': 'EPSG:3857',
               'computationCrs': 'local Cartesian metres; uniform manifest cellSizeGroundM',
               'encoding': 'Terrarium', 'nodata': 'none', 'halo': 2, 'coreSize': [96, 96]}

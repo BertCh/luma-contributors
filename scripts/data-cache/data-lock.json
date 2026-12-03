@@ -1,0 +1,301 @@
+{
+  "showcase": {
+    "alps-dem": {
+      "dem.png": {
+        "sha256": "7f986b42d650bc9dc3c1929e395068d78fdd004a0f35ad6cf4ce2a4422e3e3cb",
+        "bytes": 3375696,
+        "pixels": {
+          "width": 2048,
+          "height": 2048,
+          "mode": "RGB",
+          "sha256": "e655c3105a1e72f9df2d7498543766cc88bc66b14704baf77dfd5a48921a608e"
+        }
+      }
+    },
+    "alps-dem-wide": {
+      "dem.png": {
+        "sha256": "21799f1dcf8f75fdf97ea0f9e2999ea8ae0a6a15b2aef9bfe335331c6cf61d71",
+        "bytes": 4198061,
+        "pixels": {
+          "width": 2331,
+          "height": 2181,
+          "mode": "RGB",
+          "sha256": "2c23ea2c02940f01e2f9d0b85d93165dd3305f236bd920a76f9a66097bfbde3a"
+        }
+      }
+    },
+    "grand-canyon-dem": {
+      "dem.png": {
+        "sha256": "bc5b7bb49925ec538e4fe6e21fd35d556cd5eb98521c1166a6fe1741863a7541",
+        "bytes": 3249641,
+        "pixels": {
+          "width": 2048,
+          "height": 2048,
+          "mode": "RGB",
+          "sha256": "a48aa917e69bf92cc0e386f3bc317f8d9447be8cd0fb8beefd58886a0d866971"
+        }
+      }
+    },
+    "wildfire-california-dem": {
+      "dem.png": {
+        "sha256": "e1996f0b3d1c70082acab413c52840f2b8b5a16d26fa4f9a24e097e390aee4cc",
+        "bytes": 2380151,
+        "pixels": {
+          "width": 1166,
+          "height": 2148,
+          "mode": "RGB",
+          "sha256": "5c75b6a106f0f6a673b11aa997f4419a0a872de8ea9b3ad548af0404f8223fb6"
+        }
+      }
+    },
+    "swissimage-zermatt": {
+      "2018.png": {
+        "sha256": "dae5073559a2839b6053d537936ca2ff953f066eb8f02ee1fea72f4c16d76e98",
+        "bytes": 572974,
+        "pixels": {
+          "width": 512,
+          "height": 512,
+          "mode": "RGB",
+          "sha256": "a83eb30ed76368cac6845d06891e6eb4ba0c6c4494c83f6744d6979cedab2afb"
+        }
+      },
+      "2024.png": {
+        "sha256": "c64039386ef59989e6e2640b5bf8d26555502e367a0c2efe8501700ab4349343",
+        "bytes": 583715,
+        "pixels": {
+          "width": 512,
+          "height": 512,
+          "mode": "RGB",
+          "sha256": "8a18fd0c20e4621e4ba7d50a363b8549969155ecc79a0dbe715548843b17a0b2"
+        }
+      }
+    },
+    "sentinel-cloud-repair": {
+      "pilbara-cloudy.png": {
+        "sha256": "56a637fe5af4488f3bd634a81526582a0b60a9693196810a1298391aba597e4c",
+        "bytes": 3517558,
+        "pixels": {
+          "width": 1536,
+          "height": 1536,
+          "mode": "RGB",
+          "sha256": "cb00094158dc140776ea9cf20fe75272a67a294d342e92571c5da4f7a744b640"
+        }
+      },
+      "pilbara-mask.png": {
+        "sha256": "721bd4150a1c965d1f046ba8447fb93462215f6cc449acc791fe62c82813187a",
+        "bytes": 41756,
+        "pixels": {
+          "width": 1536,
+          "height": 1536,
+          "mode": "RGB",
+          "sha256": "e287dc560501e18b75f5d34c59fb662005e321abd1746540d304f09270444005"
+        }
+      },
+      "pilbara-prior.png": {
+        "sha256": "0d692082e958276df8b13830a2bf1f96263f7d225d6e68b049af8b5c3159e783",
+        "bytes": 3601651,
+        "pixels": {
+          "width": 1536,
+          "height": 1536,
+          "mode": "RGB",
+          "sha256": "e0a3798c7fc3827b43caeffbe2cc7da1f52ab15a7bf840a7cef87b3fad529406"
+        }
+      },
+      "plateau-cloudy.png": {
+        "sha256": "d20ba4c9131e55caf33a5f873122fd47ed7354598dca645070701f3bc5682bb6",
+        "bytes": 4146001,
+        "pixels": {
+          "width": 1536,
+          "height": 1536,
+          "mode": "RGB",
+          "sha256": "a4692438eb5969c7f00ceea25e88864fa18d43eed702d656d04814fe5d9f3e34"
+        }
+      },
+      "plateau-mask.png": {
+        "sha256": "848f7146e2e608d19fb977e5565c9dc5e84d6fa749a3640aac1fa72cd81015d3",
+        "bytes": 32318,
+        "pixels": {
+          "width": 1536,
+          "height": 1536,
+          "mode": "RGB",
+          "sha256": "17b66c08d6401a2e3b5d7e8fd8ecca3455607ffcc89dd8f60ac66668979ef7c0"
+        }
+      },
+      "plateau-prior.png": {
+        "sha256": "cad9ddc09777a9688cba883f18aced9cb669c7031b3b102b18c27ca66a412b6a",
+        "bytes": 4969606,
+        "pixels": {
+          "width": 1536,
+          "height": 1536,
+          "mode": "RGB",
+          "sha256": "523d2602eda685d9ac672118a4a706d65d21491268061bada7a8b342b25db773"
+        }
+      }
+    },
+    "dixie-spectral": {
+      "after-source.json": {
+        "sha256": "17f345666fe981305e71f30ebd2c94a8471e0266a530d0c04ad2bd41492c958d",
+        "bytes": 21340
+      },
+      "before-source.json": {
+        "sha256": "cc2d3fb64143348fb18f371b837bdc8104e29a96101685a9e106f2ef7606f55d",
+        "bytes": 21349
+      },
+      "blue_after.bin": {
+        "sha256": "4645a486f84a77afb4226690ac76d2ad0e917d0d66911560f80443831a9c341a",
+        "bytes": 250000
+      },
+      "blue_before.bin": {
+        "sha256": "db55926360fddf5ee0222cd36f6d09a927fb3aa1fa4b45211a8d54032e7ebd92",
+        "bytes": 250000
+      },
+      "green_after.bin": {
+        "sha256": "eb3ce5fefd05e5333db4b50a921767b63c14ab5e173e0e3cac0f2671db1c7999",
+        "bytes": 250000
+      },
+      "green_before.bin": {
+        "sha256": "53a83547379654b407cdb6d430ab02f4d029a74f6c42b2a70cc164ede68d345f",
+        "bytes": 250000
+      },
+      "land_valid_after.bin": {
+        "sha256": "a7c4d962acdaa930107ff0dace9858f662295a4c361d6a1588150154bd48f76a",
+        "bytes": 62500
+      },
+      "land_valid_before.bin": {
+        "sha256": "1739bce520c72b7e07b3cd15a5a9085b4c598f4faba5eff8eb02a9feae5da737",
+        "bytes": 62500
+      },
+      "nir_after.bin": {
+        "sha256": "a2626f7aa051290a4b204ae7d6fac4f86aabbb8b22882401297042ac869f1efe",
+        "bytes": 250000
+      },
+      "nir_before.bin": {
+        "sha256": "489f3e4f92956bef5c84f2b13c0b6b45afc63d0e834ae24e2e2b11727899a6ff",
+        "bytes": 250000
+      },
+      "red_after.bin": {
+        "sha256": "b498d63ff2b48e854f61641bb114abec3c6a6b076d038c4c955fa2081f83d681",
+        "bytes": 250000
+      },
+      "red_before.bin": {
+        "sha256": "4e201a7f2c59297df8de70b8f9bde720bae2c9f948fe74fea70251c8a214c0de",
+        "bytes": 250000
+      },
+      "swir16_after.bin": {
+        "sha256": "199d92f8e649e07df2206f933a96e264830043e7a1a25b2fd20dac835685d9c1",
+        "bytes": 250000
+      },
+      "swir16_before.bin": {
+        "sha256": "ba26739982786445063de1d685dad46db2cade78eb5943c091cb780354667711",
+        "bytes": 250000
+      },
+      "swir22_after.bin": {
+        "sha256": "04ca561168c3090d977a12a6737fa98e15dd640622e43dfbbe95e1f49c8647d3",
+        "bytes": 250000
+      },
+      "swir22_before.bin": {
+        "sha256": "dc03da24c2eb4b5d1c998cbc76e982bcd5ddd5620ad8e8fe14051de2e1073e7b",
+        "bytes": 250000
+      },
+      "validity_after.bin": {
+        "sha256": "b1de911c8e70b208aa4ce46c6b008c13331c1011fba14fbf7aefebf8a9c9b27a",
+        "bytes": 62500
+      },
+      "validity_before.bin": {
+        "sha256": "79e4c8e609ecdcd1712b233de98531e302fedfa420919d60db9aa150194d8094",
+        "bytes": 62500
+      }
+    },
+    "dixie-fire": {
+      "B04_after.bin": {
+        "sha256": "3cad583944cb5b907d88e670c1d45986aadc3b25000a3539ad8d1ced84a15472",
+        "bytes": 1125000
+      },
+      "B04_before.bin": {
+        "sha256": "e566e2a6cfbb6a0eaa40aa9a343604a41df721ae2b619c8acb864c4944228f66",
+        "bytes": 1125000
+      },
+      "B08_after.bin": {
+        "sha256": "3015a4a2d95ed7b65f1b4cadcc6fc1eef2d9c63b331af8319aff192de30b2844",
+        "bytes": 1125000
+      },
+      "B08_before.bin": {
+        "sha256": "36ec430244858f95b01c87ca805e4e3f22956eab19feb3524c2f8a46b77d5f7d",
+        "bytes": 1125000
+      },
+      "B12_after.bin": {
+        "sha256": "97544c29169a668fb993dfdf5b446756ac19184a35c052d0d3fc44bffe6592cd",
+        "bytes": 1125000
+      },
+      "B12_before.bin": {
+        "sha256": "120b6f52ca840b931e6a923fb23e194665b368821ed5bf47755fc250628370bc",
+        "bytes": 1125000
+      },
+      "dem.png": {
+        "sha256": "8d1d495becbf8dfd1a2d9bd5c508282d2c0238013fbbbbb6e3b3e7f440aea557",
+        "bytes": 364146,
+        "pixels": {
+          "width": 750,
+          "height": 750,
+          "mode": "RGB",
+          "sha256": "912f0a03c080dacd3852f469a7e87327b5795a82d64c508f74727c58704db395"
+        }
+      },
+      "scl_after.png": {
+        "sha256": "4a3bd3b38a88ef6717a8f97b5307f1fd256003880d1aa2e07452e13043f57d4d",
+        "bytes": 84540,
+        "pixels": {
+          "width": 750,
+          "height": 750,
+          "mode": "RGB",
+          "sha256": "2f34cc3d1bcb936de3b670bfae4a5bc4b9f1b71756b076955b23e97596433fdb"
+        }
+      },
+      "scl_before.png": {
+        "sha256": "da107e8c6bb7723c09c224b368e5401a177427f874620837c1d0f9bee396e2c8",
+        "bytes": 31528,
+        "pixels": {
+          "width": 750,
+          "height": 750,
+          "mode": "RGB",
+          "sha256": "e9f8e3cbf5e8d5b5ab49ed9398c3b20f8453507f3f391b0aa558db84804c2dfe"
+        }
+      },
+      "worldcover.png": {
+        "sha256": "1dba4db0d5a39130a9690007f72feb114a9561b3fa2c80d1a2f7e0182752e56e",
+        "bytes": 16484,
+        "pixels": {
+          "width": 750,
+          "height": 750,
+          "mode": "RGB",
+          "sha256": "9e80ad668b3c695887df9c0ffc565f2a40d99efeb7e9a458dabbc695fae8e412"
+        }
+      }
+    },
+    "ndvi-timeseries": {
+      "days.bin": {
+        "sha256": "075d5d51f9d930d162cd9ae23c373fed2f6b150e50704c392019536847cf5dc8",
+        "bytes": 32
+      },
+      "ndvi.bin": {
+        "sha256": "874b382ec26e39d728dbfebc4d06601fc40f9459d0b5d6e3157d2bb07b245a33",
+        "bytes": 1048576
+      }
+    }
+  },
+  "notes": {
+    "swissimage-zermatt/2018.png": {
+      "date": "2026-12-02",
+      "reason": "Accepted the live swisstopo rebuild after republication of the 2018 layer.",
+      "previousPixelSha256": "fd4073e6e8db15062991dff1cad064c323db6a964978e365ad959ce08a29db86",
+      "pixelSha256": "a83eb30ed76368cac6845d06891e6eb4ba0c6c4494c83f6744d6979cedab2afb"
+    }
+  },
+  "testFixtures": [
+    "alps-dem",
+    "grand-canyon-dem",
+    "dixie-spectral",
+    "dixie-fire",
+    "ndvi-timeseries"
+  ]
+}

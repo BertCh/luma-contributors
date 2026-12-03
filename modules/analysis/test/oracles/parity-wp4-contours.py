@@ -44,6 +44,7 @@ import hashlib
 import json
 import platform
 from pathlib import Path
+import sys
 import numpy as np
 import shapely
 import skimage
@@ -52,12 +53,16 @@ from shapely.ops import polygonize, unary_union, triangulate
 from shapely.geometry.polygon import orient
 from skimage.measure import find_contours
 
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import matches_showcase_source_hash
+
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[3]
 SOURCE=HERE/'fixtures/parity-wp4-isobands.json'
 original=json.loads(SOURCE.read_text())
 for source in original['sources']:
-    assert hashlib.sha256((ROOT/source['path']).read_bytes()).hexdigest()==source['sha256']
+    assert matches_showcase_source_hash(ROOT / source['path'], source['sha256'])
 VERSIONS=dict(python=platform.python_version(),numpy=np.__version__,shapely=shapely.__version__,skimage=skimage.__version__)
 
 

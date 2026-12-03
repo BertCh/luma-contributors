@@ -29,12 +29,16 @@ representable calibrated inputs. No tolerance widening.
 """
 import base64
 import gzip
-import hashlib
 import json
 import platform
 from pathlib import Path
+import sys
 import numpy as np
 import rasterio
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[3]
@@ -54,7 +58,7 @@ def pack(value):
 
 
 def source(path):
-    return dict(path=str(path.relative_to(ROOT)),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    return dict(path=str(path.relative_to(ROOT)),sha256=showcase_source_sha256(path))
 
 
 def write(name,cases,sources):
@@ -94,8 +98,8 @@ def arithmetic(name,first,second,settings):
 
 
 first_path=DATA/'dixie-fire/B08_after.bin'; second_path=DATA/'dixie-fire/B12_after.bin'
-first=np.frombuffer(first_path.read_bytes(),dtype='<u2').reshape(750,750).astype(float)
-second=np.frombuffer(second_path.read_bytes(),dtype='<u2').reshape(750,750).astype(float)
+first=np.frombuffer(resolve_showcase_source_path(first_path).read_bytes(),dtype='<u2').reshape(750,750).astype(float)
+second=np.frombuffer(resolve_showcase_source_path(second_path).read_bytes(),dtype='<u2').reshape(750,750).astype(float)
 first[first==0]=-9999; second[second==0]=-9999
 for part,(row,column) in enumerate([(119,119),(119,375),(375,119),(375,375)]):
     case=arithmetic(f'dixie-512-tile-quarter-{part}',first[row:row+256,column:column+256],second[row:row+256,column:column+256],dict(operation='normalizedDifference'))
@@ -143,7 +147,7 @@ def pyramid(name,values,validity,first_block,footprint):
 
 
 path=DATA/'grand-canyon-dem/dem.png'
-with rasterio.open(path) as dataset: channels=dataset.read().astype(float)
+with rasterio.open(resolve_showcase_source_path(path)) as dataset: channels=dataset.read().astype(float)
 elevation=channels[0]*256+channels[1]+channels[2]/256-32768
 values=elevation[768:1280,768:1280]
 for footprint in ['cell','bilinear']:

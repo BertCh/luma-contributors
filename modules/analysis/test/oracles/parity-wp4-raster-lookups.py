@@ -43,10 +43,10 @@ https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.CubicHerm
 """
 import base64
 import gzip
-import hashlib
 import json
 import platform
 from pathlib import Path
+import sys
 import numpy as np
 import scipy
 from scipy.ndimage import map_coordinates
@@ -61,6 +61,10 @@ from shapely.geometry import shape, box
 from shapely.affinity import affine_transform
 import skimage
 from skimage.measure import regionprops_table
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import matches_showcase_source_hash, resolve_showcase_source_path, showcase_source_sha256
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -80,14 +84,14 @@ def unpack(value):
 
 
 def source(path):
-    return dict(path=str(path.relative_to(ROOT)), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    return dict(path=str(path.relative_to(ROOT)), sha256=showcase_source_sha256(path))
 
 
 def read_parent(name):
     path = HERE / f'fixtures/parity-wp4-{name}.json'
     parent = json.loads(path.read_text())
     for entry in parent['sources']:
-        assert hashlib.sha256((ROOT/entry['path']).read_bytes()).hexdigest() == entry['sha256']
+        assert matches_showcase_source_hash(ROOT / entry['path'], entry['sha256'])
     return parent, [source(path), *parent['sources']]
 
 
@@ -295,7 +299,7 @@ def sampling_case(name, values, validity, coordinates, metadata, localOrigin, ex
 
 
 path = ROOT/'examples/deck/spatial-analysis-showcase/public/data/dixie-fire/B08_after.bin'
-raw = np.frombuffer(path.read_bytes(), dtype='<u2').reshape(750, 750).astype(float)
+raw = np.frombuffer(resolve_showcase_source_path(path).read_bytes(), dtype='<u2').reshape(750, 750).astype(float)
 values = raw[119:631, 119:631].copy()
 values[values == 0] = -9999
 coordinates = [[column+.125, row+.375] for row in range(0, 512, 8) for column in range(0, 512, 8)]

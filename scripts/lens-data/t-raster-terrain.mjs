@@ -5,9 +5,9 @@
 import {appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {PNG} from 'pngjs';
+import {resolveShowcaseDataPath} from '../../test/utils/showcase-fixtures.mjs';
 
 const REPOSITORY = resolve(dirname(decodeURIComponent(new URL(import.meta.url).pathname)), '../..');
-const SOURCE_DIRECTORY = resolve(REPOSITORY, 'examples/deck/spatial-analysis-showcase/public/data');
 const OUTPUT_DIRECTORY = resolve(REPOSITORY, 'modules/lenses/src/computation-lenses/data');
 const SCRIPT = 'scripts/lens-data/t-raster-terrain.mjs';
 const WINDOW_START = 366;
@@ -22,7 +22,7 @@ function checkCondition(condition, message) {
 }
 
 function readJson(dataset, file = 'manifest.json') {
-  return JSON.parse(readFileSync(resolve(SOURCE_DIRECTORY, dataset, file), 'utf8'));
+  return JSON.parse(readFileSync(resolveShowcaseDataPath(dataset, file), 'utf8'));
 }
 
 // Read all manifests before opening their datasets.
@@ -38,7 +38,7 @@ const origin = [minimumEasting + WINDOW_START * 20, maximumNorthing - WINDOW_STA
 const windowBounds = [origin[0], origin[1] - 384 * 20, origin[0] + 384 * 20, origin[1]];
 
 function readRaster(dataset, file, width, height) {
-  const bytes = readFileSync(resolve(SOURCE_DIRECTORY, dataset, file));
+  const bytes = readFileSync(resolveShowcaseDataPath(dataset, file));
   const raster = PNG.sync.read(bytes);
   checkCondition(
     raster.width === width && raster.height === height,
@@ -139,7 +139,7 @@ for (const [name, file] of Object.entries({
   nirAfter: 'B08_after.bin',
   swirAfter: 'B12_after.bin'
 })) {
-  const bytes = readFileSync(resolve(SOURCE_DIRECTORY, 'dixie-fire', file));
+  const bytes = readFileSync(resolveShowcaseDataPath('dixie-fire', file));
   checkCondition(bytes.length === 750 * 750 * 2, `Unexpected band size: ${file}`);
   bands.bands[name] = aggregateBlocks(
     index => bytes.readUInt16LE(index * 2),
@@ -592,19 +592,20 @@ const descriptions = [
   '64 x 48 decoded 10 m wind vectors',
   '32 x 32 raw Terrarium RGBA at 20 m'
 ];
+const dixieFixtureDirectory = 'test/data/showcase/dixie-fire/';
 const datasetDirectories = [
-  'dixie-fire',
-  'dixie-fire',
-  'dixie-fire',
-  'dixie-perimeter',
-  'gfs-wind',
-  'dixie-fire'
+  dixieFixtureDirectory,
+  dixieFixtureDirectory,
+  dixieFixtureDirectory,
+  'examples/deck/spatial-analysis-showcase/public/data/dixie-perimeter/',
+  'examples/deck/spatial-analysis-showcase/public/data/gfs-wind/',
+  dixieFixtureDirectory
 ];
 const newRows = outputs.flatMap((output, index) =>
   existingReadme.includes(`| ${output.id}.json |`)
     ? []
     : [
-        `| ${output.id}.json | ${descriptions[index]} | examples/deck/spatial-analysis-showcase/public/data/${datasetDirectories[index]}/ | ${output.licence} | ${SCRIPT} |`
+        `| ${output.id}.json | ${descriptions[index]} | ${datasetDirectories[index]} | ${output.licence} | ${SCRIPT} |`
       ]
 );
 if (newRows.length)

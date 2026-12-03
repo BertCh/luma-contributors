@@ -89,7 +89,7 @@ it.each([
     '../../../../../website/src/gpu/runs/entries/terrain-hydrology-flow/raster-travel-time'
   );
   const specification = scene as unknown as OperationRunSpec<{centers: Float32Array}, unknown>;
-  const inputs = specification.createInputs({
+  const inputs = await specification.createInputs({
     seed: 0,
     random: () => 0.5,
     world: {width: aspect, height: 1},

@@ -88,7 +88,7 @@ beforeAll(async () => {
       const url = String(input);
       // Only the stock comparison store runs tasks. Replace its basemap-style I/O;
       // reference construction must not fetch sample data or any remote tile service.
-      if (/mapbox|cartocdn/.test(url))
+      if (/mapbox|tiles\.openfreemap\.org\/styles\/|\/style\.json(?:\?|$)/.test(url))
         return new Response(JSON.stringify({version: 8, sources: {}, layers: []}));
       throw new Error(`Unexpected reference/test service request: ${url}`);
     }

@@ -38,15 +38,19 @@ https://numpy.org/doc/stable/reference/generated/numpy.sum.html
 import argparse
 import base64
 import gzip
-import hashlib
 import json
 import platform
 from pathlib import Path
+import sys
 import numpy as np
 import rasterio
 from rasterio.features import sieve
 import skimage
 from skimage.morphology import remove_small_objects
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import matches_showcase_source_hash, resolve_showcase_source_path, showcase_source_sha256
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -67,7 +71,7 @@ def unpack(value):
 
 
 def source(path):
-    return dict(path=str(path.relative_to(ROOT)), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    return dict(path=str(path.relative_to(ROOT)), sha256=showcase_source_sha256(path))
 
 
 def write(name, cases, sources):
@@ -99,7 +103,7 @@ for connectivity in [4, 8]:
     path = HERE/f'fixtures/parity-wp4-patches-real-{connectivity}.json'
     parent = json.loads(path.read_text())
     for entry in parent['sources']:
-        assert source(ROOT/entry['path'])['sha256'] == entry['sha256']
+        assert matches_showcase_source_hash(ROOT / entry['path'], entry['sha256'])
     scene = parent['cases'][0]
     labels = unpack(scene['labels']).reshape(750, 750).astype(np.int32)
     write(f'sieve-real-{connectivity}', [sieve_case(f'dixie-global-{connectivity}', labels, scene['capacity'], 'remove', connectivity, [1, 2, 10, 100, 2])], [source(path), *parent['sources']])
@@ -117,7 +121,7 @@ merge_cases += [sieve_case(f'diagonal-target-{connectivity}', diagonal, 4, 'merg
 write('sieve-synthetic', merge_cases, [])
 
 paths = [ROOT/f'examples/deck/spatial-analysis-showcase/public/data/dixie-fire/{band}_{epoch}.bin' for epoch in ['before', 'after'] for band in ['B08', 'B12']]
-raw = np.stack([np.frombuffer(path.read_bytes(), dtype='<u2').reshape(750,750).astype(float) for path in paths])
+raw = np.stack([np.frombuffer(resolve_showcase_source_path(path).read_bytes(), dtype='<u2').reshape(750,750).astype(float) for path in paths])
 raw[raw == 0] = -9999
 sources = [source(path) for path in paths]
 

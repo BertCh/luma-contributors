@@ -50,7 +50,15 @@ it.each([
     join(directory, 'node_modules/@vis.gl/dev-tools/index.js'),
     'export const getVitestConfig = options => options;'
   );
-  mkdirSync(join(directory, 'test'));
+  mkdirSync(join(directory, 'test/utils'), {recursive: true});
+  const showcaseFixturesUrl = new URL(
+    '../../../../test/utils/vite-showcase-fixtures.mjs',
+    import.meta.url
+  );
+  writeFileSync(
+    join(directory, 'test/utils/vite-showcase-fixtures.mjs'),
+    `export {serveShowcaseFixtures} from ${JSON.stringify(showcaseFixturesUrl.href)};`
+  );
   writeFileSync(
     join(directory, 'test/kepler-compute-example-specs.json'),
     '{"excludedFromRuns":{}}'

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {decodeSavedLICSettings} from './flow-texture/saved-flow-parameters';
 import {expect, it} from 'vitest';
+import {expectShowcaseSourceHash} from 'test/utils/showcase-data';
 import {convolveLineIntegralOnCPU} from '../oracles/line-integral-convolution-cpu';
 import {getGPULineIntegralConvolutionParameterValues} from '../../src/raster-analysis/flow-texture/index';
 import licJSON from '../oracles/fixtures/parity-wp4-lic.json';
@@ -25,11 +25,7 @@ it('WP4 round2 independent fixture provenance, versions and byte limits', () => 
     expect(fixture.versions.scipy).toBeTruthy();
     const sources = 'sources' in fixture ? fixture.sources : [fixture.source];
     for (const source of sources) {
-      expect(
-        createHash('sha256')
-          .update(readFileSync(resolve(source.path)))
-          .digest('hex')
-      ).toBe(source.sha256);
+      expectShowcaseSourceHash(source.path, source.sha256);
     }
   }
   expect(licJSON.versions.randomgen).toBeTruthy();

@@ -5,6 +5,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
+import {expectShowcaseSourceHash} from 'test/utils/showcase-data';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {getGPUIsobandsParameterValues} from '../../src/raster-analysis/isolines/index';
 import {getGPURasterArithmeticParameterValues} from '../../src/raster-analysis/raster-algebra/index';
@@ -24,19 +25,16 @@ import {arithmeticOnCPU} from './raster-algebra/raster-algebra-oracle';
 import {computeRasterExtremaPyramid} from './raster-pyramid/raster-pyramid-oracle';
 import {makeContourTestGrid} from './isolines/isolines-oracle';
 
-it('WP4 round4 independent references retain versions, raw-source hashes and byte limits', () => {
+it('WP4 round4 independent references retain versions, source hashes and byte limits', () => {
   for (const fixture of roundFourFixtures) {
     expect(fixture.versions.python).toBeTruthy();
     expect(fixture.versions.numpy).toBeTruthy();
     expect(Buffer.byteLength(JSON.stringify(fixture))).toBeLessThanOrEqual(1_500_000);
     for (const source of fixture.sources)
-      expect(
-        createHash('sha256')
-          .update(
-            readFileSync(source.path.replace('modules/graph/test/', 'modules/analysis/test/'))
-          )
-          .digest('hex')
-      ).toBe(source.sha256);
+      expectShowcaseSourceHash(
+        source.path.replace('modules/graph/test/', 'modules/analysis/test/'),
+        source.sha256
+      );
   }
   expect(arithmeticCases.slice(0, 4).reduce((sum, scene) => sum + scene.length, 0)).toBe(512 * 512);
   expect(pyramidCases.slice(0, 2).map(scene => scene.width * scene.height)).toEqual([

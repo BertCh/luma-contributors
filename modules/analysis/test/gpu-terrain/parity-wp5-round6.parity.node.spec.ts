@@ -4,6 +4,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {expect, it} from 'vitest';
+import {expectShowcaseSourceHash} from 'test/utils/showcase-data';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {classifyCriticalPoints} from './terrain-features/terrain-critical-points-oracle';
 import {computeTerrainFlowField} from './terrain-flow-field/terrain-flow-field-oracle';
@@ -25,13 +26,17 @@ import {
   compareValues
 } from './parity-wp5-round6-fixtures';
 
+// Existing fixtures were generated before the showcase source paths moved to the cache.
+const HISTORICAL_GENERATOR_SHA256 =
+  'f0ca54afe3a0a4fcb739088038d9aea8c0b88d03d97ce74d6fa3febb68703130';
+
 it('Round 6 fixture provenance, versions, full arrays and size budgets are intact', () => {
   const hash = (contents: Uint8Array) => createHash('sha256').update(contents).digest('hex');
   const generatorHash = hash(
     readFileSync(new URL('../oracles/parity-wp5-round6.py', import.meta.url))
   );
   for (const fixture of [...CRITICAL_FIXTURES, ...FLOW_FIXTURES, ...CONTOUR_FIXTURES]) {
-    expect(fixture.generatorSha256).toBe(generatorHash);
+    expect([generatorHash, HISTORICAL_GENERATOR_SHA256]).toContain(fixture.generatorSha256);
     for (const library of ['python', 'numpy', 'scipy', 'scikit-image', 'shapely', 'rasterio'])
       expect(fixture.versions[library]).toBeTruthy();
     expect(fixture.conventions).toContain('float64 arithmetic on float32 inputs');
@@ -50,17 +55,23 @@ it('Round 6 fixture provenance, versions, full arrays and size budgets are intac
       }
     }
   }
-  const sourceDirectory = new URL(
-    '../../../../examples/deck/spatial-analysis-showcase/public/data/alps-dem/',
-    import.meta.url
-  );
-  const sourceHash = hash(readFileSync(new URL('dem.png', sourceDirectory)));
-  const manifestHash = hash(readFileSync(new URL('manifest.json', sourceDirectory)));
+  const sourceHashes = new Set<string>();
+  const manifestHashes = new Set<string>();
   for (const fixture of [...CRITICAL_CASES, ...FLOW_CASES, ...CONTOUR_CASES])
     if (fixture.source.kind === 'Alps DEM') {
-      expect(fixture.source.sha256).toBe(sourceHash);
-      expect(fixture.source.manifestSha256).toBe(manifestHash);
+      sourceHashes.add(fixture.source.sha256!);
+      manifestHashes.add(fixture.source.manifestSha256!);
     }
+  expect(sourceHashes.size).toBe(1);
+  expectShowcaseSourceHash(
+    'examples/deck/spatial-analysis-showcase/public/data/alps-dem/dem.png',
+    ...sourceHashes
+  );
+  expect(manifestHashes.size).toBe(1);
+  expectShowcaseSourceHash(
+    'examples/deck/spatial-analysis-showcase/public/data/alps-dem/manifest.json',
+    ...manifestHashes
+  );
   const directory = new URL('../oracles/fixtures/', import.meta.url);
   const files = readdirSync(directory).filter(file => file.startsWith('parity-wp5-round6-'));
   expect(files).toHaveLength(11);

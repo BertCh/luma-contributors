@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {expect, it} from 'vitest';
+import {expectShowcaseSourceHash} from 'test/utils/showcase-data';
 import {generateStreamlinesOnCPU} from '../oracles/streamlines-cpu';
 import {
   getGPUStreamlinesParameterValues,
@@ -33,11 +33,7 @@ it('WP4 round3 fixture provenance, versions and byte limits', () => {
     expect(fixture.versions.numpy).toBeTruthy();
     expect(fixture.versions.scipy).toBeTruthy();
     for (const source of fixture.sources) {
-      expect(
-        createHash('sha256')
-          .update(readFileSync(resolve(source.path)))
-          .digest('hex')
-      ).toBe(source.sha256);
+      expectShowcaseSourceHash(source.path, source.sha256);
     }
   }
   for (const name of [

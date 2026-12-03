@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
+import {expectShowcaseSourceHash} from 'test/utils/showcase-data';
 import {getGPUWeightedOverlayParameterValues} from '../../src/raster-analysis/raster-algebra/index';
 import {
   roundSevenFixtures,
@@ -26,13 +25,10 @@ it('WP4 final fixtures preserve versions, source hashes and complete declared sc
     expect(Buffer.byteLength(JSON.stringify(fixture))).toBeLessThan(1_500_000);
     for (const version of Object.values(fixture.versions)) expect(version).toBeTruthy();
     for (const source of fixture.sources)
-      expect(
-        createHash('sha256')
-          .update(
-            readFileSync(source.path.replace('modules/graph/test/', 'modules/analysis/test/'))
-          )
-          .digest('hex')
-      ).toBe(source.sha256);
+      expectShowcaseSourceHash(
+        source.path.replace('modules/graph/test/', 'modules/analysis/test/'),
+        source.sha256
+      );
   }
   expect(sieveCases.slice(0, 2).every(scene => scene.width === 750 && scene.height === 750)).toBe(
     true

@@ -37,6 +37,7 @@ import importlib.metadata
 import json
 import os
 from pathlib import Path
+import sys
 import platform
 import shlex
 import subprocess
@@ -44,6 +45,10 @@ import tempfile
 import numpy
 import rasterio
 from rasterio.transform import from_origin
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 ROOT = Path(__file__).resolve().parents[4]
 EVAL = Path('/private/tmp/claude-501/-Users-robertchristie-Documents-GitHub-deck-gl-master/82c646e8-3e98-44d4-84b8-212745483f4a/scratchpad/eval')
@@ -206,13 +211,13 @@ def generate(name, elevation, cellSize, source):
 if __name__ == '__main__':
     for name in ['alps-dem','grand-canyon-dem']:
         folder = ROOT/'examples/deck/spatial-analysis-showcase/public/data'/name
-        manifest = json.loads((folder/'manifest.json').read_text())
-        with rasterio.open(folder/'dem.png') as dataset:
+        manifest = json.loads(resolve_showcase_source_path(folder / 'manifest.json').read_text())
+        with rasterio.open(resolve_showcase_source_path(folder / 'dem.png')) as dataset:
             channels = dataset.read().astype(float)
         full = channels[0]*256+channels[1]+channels[2]/256-32768
         source = dict(path=str(folder.relative_to(ROOT)),window=[960,960,33,33],
-                      pngSha256=hashlib.sha256((folder/'dem.png').read_bytes()).hexdigest(),
-                      manifestSha256=hashlib.sha256((folder/'manifest.json').read_bytes()).hexdigest())
+                      pngSha256=showcase_source_sha256(folder / 'dem.png'),
+                      manifestSha256=showcase_source_sha256(folder / 'manifest.json'))
         generate(name,full[960:993,960:993],float(numpy.float32(manifest['raster']['cellSizeGroundM'])),source)
     rows,columns = numpy.indices((33,33))
     generate('ridge',numpy.where(columns==16,40.,10.),8.,dict(synthetic='40 m north-south wall over 10 m ground'))

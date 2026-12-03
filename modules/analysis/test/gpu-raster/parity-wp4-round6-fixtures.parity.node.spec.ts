@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
+import {expectShowcaseSourceHash} from 'test/utils/showcase-data';
 import {getGPUPolygonRasterizationParameterValues} from '../../src/raster-analysis/polygon-rasterization/index';
 import {getGPURasterSamplingParameterValues} from '../../src/raster-analysis/raster-sampling/index';
 import {
@@ -27,13 +26,10 @@ it('WP4 round6 fixtures preserve sources, versions, full extents and exact-sum c
     expect(Buffer.byteLength(JSON.stringify(fixture))).toBeLessThan(1_500_000);
     for (const version of Object.values(fixture.versions)) expect(version).toBeTruthy();
     for (const source of fixture.sources)
-      expect(
-        createHash('sha256')
-          .update(
-            readFileSync(source.path.replace('modules/graph/test/', 'modules/analysis/test/'))
-          )
-          .digest('hex')
-      ).toBe(source.sha256);
+      expectShowcaseSourceHash(
+        source.path.replace('modules/graph/test/', 'modules/analysis/test/'),
+        source.sha256
+      );
   }
   expect(joinCases[0].pointCount).toBe(43557);
   for (const scene of joinCases) {

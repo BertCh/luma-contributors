@@ -5,6 +5,7 @@
 import {_GlobeViewport as GlobeViewport, WebMercatorViewport} from '@deck.gl/core';
 import {MVTLayer, Tileset2D} from '@deck.gl/geo-layers';
 import {GeoJsonLayer, TextLayer} from '@deck.gl/layers';
+import {OPEN_FREE_MAP_TILEJSON_URL} from '../../../examples/deck/openfreemap';
 import {GlobeBasemapPolygonLayer} from '../../../examples/deck/kepler-compute/src/globe-basemap-polygon-layer';
 import {expect, test, vi} from 'vitest';
 import {VectorTileLiveController} from '../../../examples/deck/kepler-compute/src/vector-tile-live-controller';
@@ -13,7 +14,7 @@ import {
   renderGlobeBasemapTile
 } from '../../../examples/deck/kepler-compute/src/globe-basemap-tiles';
 
-test('globe basemap keeps native tile coordinates, accessors, clipping and country labels', () => {
+test('globe basemap loads OpenFreeMap tiles and keeps native coordinates, accessors and labels', async () => {
   const data = [
     {
       type: 'Feature',
@@ -54,6 +55,7 @@ test('globe basemap keeps native tile coordinates, accessors, clipping and count
   ];
   const getFillColor = vi.fn(() => [20, 40, 100, 255]);
   const getLineWidth = vi.fn(() => 0.75);
+  const loadTile = vi.fn().mockResolvedValue(data);
   const admitTile = vi.fn();
   const controller = new VectorTileLiveController({
     getReserveMemory: () => null,
@@ -63,6 +65,7 @@ test('globe basemap keeps native tile coordinates, accessors, clipping and count
   const original = new MVTLayer({
     id: 'globe-basemap-mvt-layer-carto-compute-background',
     data: 'https://example.invalid/{z}/{x}/{y}.pbf',
+    fetch: loadTile,
     binary: false,
     getFillColor,
     getLineWidth,
@@ -70,6 +73,25 @@ test('globe basemap keeps native tile coordinates, accessors, clipping and count
     parameters: {depthCompare: 'less-equal', depthWriteEnabled: false, cullMode: 'none'}
   } as never);
   const wrapped = controller.wrapLayer(original);
+  expect(wrapped.props.data).toBe(OPEN_FREE_MAP_TILEJSON_URL);
+  const template = 'https://example.invalid/{z}/{x}/{y}.pbf';
+  const tileMetadata = {tilejson: '3.0.0', tiles: [template], maxzoom: 14};
+  const requestSignal = new AbortController().signal;
+  const requestOptions = {propName: 'data', layer: wrapped, signal: requestSignal};
+  const fetchMetadata = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(new Response(JSON.stringify(tileMetadata)));
+  try {
+    expect(await wrapped.props.fetch?.(OPEN_FREE_MAP_TILEJSON_URL, requestOptions)).toEqual(
+      tileMetadata
+    );
+    expect(fetchMetadata).toHaveBeenCalledWith(OPEN_FREE_MAP_TILEJSON_URL, {signal: requestSignal});
+  } finally {
+    fetchMetadata.mockRestore();
+  }
+  const tileUrl = 'https://example.invalid/0/0/0.pbf';
+  expect(await wrapped.props.fetch?.(tileUrl, requestOptions)).toBe(data);
+  expect(loadTile).toHaveBeenCalledWith(tileUrl, requestOptions);
   // Exercise the actual public MVT render method: it installs the local CRS/matrix/ClipExtension
   // before calling the replacement renderer. Resident lng/lat geometry must never see this data.
   Object.assign(wrapped, {state: {binary: false}});

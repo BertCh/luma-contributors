@@ -32,11 +32,16 @@ import json
 import math
 import platform
 from pathlib import Path
+import sys
 
 import numpy
 import rasterio
 import rvt.vis
 from scipy.ndimage import uniform_filter
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 ROOT = Path(__file__).resolve().parents[4]
 OUTPUT = Path(__file__).parent / 'fixtures'
@@ -165,14 +170,14 @@ def main():
     numpy.testing.assert_allclose(cases[0]['expected']['dominance'], 1, atol=1e-6)
     numpy.testing.assert_array_equal(cases[0]['expected']['relief'], 0)
     writeFixture('synthetic', cases)
-    with rasterio.open(DATA / 'dem.png') as dataset:
+    with rasterio.open(resolve_showcase_source_path(DATA / 'dem.png')) as dataset:
         channels = dataset.read().astype(float)
     full = (channels[0] * 256 + channels[1] + channels[2] / 256 - 32768).astype(numpy.float32).astype(float)
     del channels
-    manifest = json.loads((DATA / 'manifest.json').read_text())
+    manifest = json.loads(resolve_showcase_source_path(DATA / 'manifest.json').read_text())
     source = {'kind': 'Alps adjacent halo tiles', 'path': str((DATA / 'dem.png').relative_to(ROOT)),
-              'sha256': hashlib.sha256((DATA / 'dem.png').read_bytes()).hexdigest(),
-              'manifestSha256': hashlib.sha256((DATA / 'manifest.json').read_bytes()).hexdigest(),
+              'sha256': showcase_source_sha256(DATA / 'dem.png'),
+              'manifestSha256': showcase_source_sha256(DATA / 'manifest.json'),
               'fullShape': list(full.shape), 'coreSize': 96, 'halo': 9,
               'groundCellSize': float(numpy.float32(manifest['raster']['cellSizeGroundM']))}
     # Full reference filters use the real ground resolution in the unchanged

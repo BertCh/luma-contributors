@@ -21,10 +21,10 @@ is distinct from invalid zero output. Capacity truncates components by dense ID;
 background retains validity. The synthetic snake includes a missing connector,
 diagonal-only contact, extreme uint32 nodata, and unequal adjacent values.
 """
-import hashlib
 import json
 import platform
 from pathlib import Path
+import sys
 
 import numpy as np
 import scipy
@@ -32,6 +32,10 @@ import skimage
 import rasterio
 from scipy.ndimage import label, generate_binary_structure
 from skimage.measure import label as skimage_label
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -83,10 +87,10 @@ sources = []
 
 def read_source(name):
     path = DATA / name
-    sources.append(dict(path=str(path.relative_to(ROOT)), sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+    sources.append(dict(path=str(path.relative_to(ROOT)), sha256=showcase_source_sha256(path)))
     if path.suffix == '.bin':
-        return np.frombuffer(path.read_bytes(), dtype='<u2').reshape(750, 750).astype(np.float32).astype(float)
-    with rasterio.open(path) as dataset:
+        return np.frombuffer(resolve_showcase_source_path(path).read_bytes(), dtype='<u2').reshape(750, 750).astype(np.float32).astype(float)
+    with rasterio.open(resolve_showcase_source_path(path)) as dataset:
         return dataset.read(1)
 
 

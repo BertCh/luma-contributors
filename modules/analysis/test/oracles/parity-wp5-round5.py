@@ -64,6 +64,10 @@ if not hasattr(matplotlib.cm, 'get_cmap'):
     matplotlib.cm.get_cmap = matplotlib.colormaps.get_cmap
 import rvt.blend_func
 
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
+
 ROOT = Path(__file__).resolve().parents[4]
 OUTPUT = Path(__file__).parent / 'fixtures'
 DATA = ROOT / 'examples/deck/spatial-analysis-showcase/public/data/alps-dem'
@@ -259,13 +263,13 @@ def buildPeaks(name, profiles, window, suppressionRadius, minimumProminence, sou
 
 
 def main():
-    with rasterio.open(DATA / 'dem.png') as raster:
+    with rasterio.open(resolve_showcase_source_path(DATA / 'dem.png')) as raster:
         channels = raster.read().astype(float)
     full = roundInput(channels[0] * 256 + channels[1] + channels[2] / 256 - 32768)
     del channels
     source = {'kind': 'Alps DEM', 'path': str((DATA / 'dem.png').relative_to(ROOT)),
-              'sha256': hashlib.sha256((DATA / 'dem.png').read_bytes()).hexdigest(),
-              'manifestSha256': hashlib.sha256((DATA / 'manifest.json').read_bytes()).hexdigest(),
+              'sha256': showcase_source_sha256(DATA / 'dem.png'),
+              'manifestSha256': showcase_source_sha256(DATA / 'manifest.json'),
               'fullShape': list(full.shape)}
     for radius in [10, 20]:
         fullRelief = computeRelief(full, radius, 1)

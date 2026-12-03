@@ -4,6 +4,7 @@
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {getVitestConfig} from '@vis.gl/dev-tools';
+import {serveShowcaseFixtures} from './test/utils/vite-showcase-fixtures.mjs';
 import {
   BENCHMARK_PATTERNS,
   getOptInBrowserDefines,
@@ -44,6 +45,7 @@ const browserExcludePatterns = [
 const browserConfiguration = getVerificationBrowserConfiguration();
 
 const browserProject = {
+  plugins: [serveShowcaseFixtures()],
   define: getOptInBrowserDefines(),
   // Declared up front so the first run that reaches DuckDB does not make Vite re-optimise
   // dependencies and reload mid-test, which can leave two apache-arrow module instances.

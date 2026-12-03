@@ -49,6 +49,7 @@ import json
 import math
 import platform
 from pathlib import Path
+import sys
 
 import numpy
 import pandas
@@ -57,6 +58,10 @@ import rasterio
 import scipy
 from scipy.integrate import quad
 from scipy.stats import semicircular
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 ROOT = Path(__file__).resolve().parents[4]
 OUTPUT = Path(__file__).parent / 'fixtures'
@@ -211,7 +216,7 @@ def makeSunTable():
 
 
 def makeRealGeometry(manifest):
-    with rasterio.open(DATA / 'dem.png') as dataset:
+    with rasterio.open(resolve_showcase_source_path(DATA / 'dem.png')) as dataset:
         channels = dataset.read().astype(numpy.float64)
     elevation = roundFloat32(channels[0] * 256 + channels[1] + channels[2] / 256 - 32768)
     cellSize = float(roundFloat32(manifest['raster']['cellSizeGroundM']))
@@ -219,8 +224,8 @@ def makeRealGeometry(manifest):
     source = {
         'kind': 'showcase DEM geometry with controlled synthetic horizon',
         'path': str((DATA / 'dem.png').relative_to(ROOT)),
-        'sha256': hashlib.sha256((DATA / 'dem.png').read_bytes()).hexdigest(),
-        'manifestSha256': hashlib.sha256((DATA / 'manifest.json').read_bytes()).hexdigest(),
+        'sha256': showcase_source_sha256(DATA / 'dem.png'),
+        'manifestSha256': showcase_source_sha256(DATA / 'manifest.json'),
         'crs': 'uniform local ground metres; north-up pixel centres', 'cellSize': cellSize,
         'fullDecodedShape': list(elevation.shape), 'coreSize': [64, 64], 'halo': 1,
         'seamCheck': 'both tile gradient cores equal full-DEM gradient, including shared seam',
@@ -307,7 +312,7 @@ def makePositionCases(manifest):
                       'parameters': [whole, fraction, float(roundFloat32(-0.833)), 0],
                       'positions': positions.ravel(), 'expected': {**expected, 'daylight': daylight},
                       'source': {'kind': 'all three Alps observer sites + deterministic global grid + edge cases',
-                                 'manifestSha256': hashlib.sha256((DATA / 'manifest.json').read_bytes()).hexdigest()},
+                                 'manifestSha256': showcase_source_sha256(DATA / 'manifest.json')},
                       'tolerance': {'profile': 'D', 'absolute': 1e-4, 'relative': 0},
                       'reference': 'pvlib.solarposition.spa_python (pressure=0, altitude=0, delta_t=67)'})
     return cases
@@ -318,7 +323,7 @@ def main():
         integral = quad(lambda vertical: 2 * math.sqrt(max(0, 1 - vertical ** 2)) / math.pi,
                         -1, coordinate, epsabs=1e-12)[0]
         numpy.testing.assert_allclose(semicircular.cdf(coordinate), integral, atol=1e-10, rtol=0)
-    manifest = json.loads((DATA / 'manifest.json').read_text())
+    manifest = json.loads(resolve_showcase_source_path(DATA / 'manifest.json').read_text())
     table = makeSunTable()
     for index, geometry in enumerate(makeRealGeometry(manifest)):
         writeFixture(f'irradiance-alps-{index}', [makeIrradianceCase(

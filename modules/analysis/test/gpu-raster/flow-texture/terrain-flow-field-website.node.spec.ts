@@ -73,7 +73,8 @@ it('traces a 45-degree wind toward the northeast in north-first image rows', () 
       grid: makeGPURasterMetadata({width: 2, height: 2, cellSize: 1, rowDirection: 'north'}),
       elevation: Float32Array.of(0, 1, 2, 3),
       elevationRange: [0, 3],
-      pitCells: new Uint32Array()
+      pitCells: new Uint32Array(),
+      detail: {columns: 2, rows: 2, elevation: Float32Array.of(0, 1, 2, 3)}
     };
     const controls = {windDirection: 45, verticalExaggeration: 0};
     const {update} = specification.build(builder, terrain, controls);

@@ -1095,8 +1095,8 @@ In the historical mapping, these scripts either wrote outside `fixtures/` (for e
 - Distinct declared output paths: **348**; existing: **348**; missing: **0**.
 - Configured output paths: **337**; existing: **337**; missing: **0**.
 - Fixture JSON files with no configured producer: **454**.
-- Generator hashes: **168** recorded; verified: **106**; mismatching: **4**; unattributed: **58**.
-- Recorded source path hashes: **170**; verified: **136**; mismatching: **0**; unattributed: **34**.
+- Generator hashes: **168** recorded; verified: **26**; mismatching: **84**; unattributed: **58**.
+- Recorded source path hashes: **170**; verified: **10**; mismatching: **0**; unattributed: **160**.
 - Run evidence: **0** identified runs; no outputs are certified as regenerated and compared.
 - Distinct outputs regenerated and compared: **0**; matching: **0**; differing: **0**; existing configured outputs without comparison evidence: **337**.
 <!-- oracle-census:end -->

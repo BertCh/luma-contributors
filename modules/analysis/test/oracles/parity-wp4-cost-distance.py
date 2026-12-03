@@ -29,16 +29,20 @@ https://scikit-image.org/docs/stable/api/skimage.graph.html#skimage.graph.MCP_Ge
 Profile L: elementwise atol=1e-6*scale/rtol=1e-4 and scaled residual <=1e-4.
 Unreachable masks, convergence, predecessor membership and path structure exact.
 """
-import hashlib
 import json
 import math
 import platform
 from pathlib import Path
+import sys
 
 import numpy as np
 import rasterio
 import skimage
 from skimage.graph import MCP_Geometric, route_through_array
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle_support.showcase_data import resolve_showcase_source_path, showcase_source_sha256
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
@@ -100,7 +104,7 @@ def make_case(name, friction, spacing, sources, targets):
                 predecessorMasks=predecessor_masks.ravel(), paths=paths)
 
 
-with rasterio.open(SOURCE) as dataset:
+with rasterio.open(resolve_showcase_source_path(SOURCE)) as dataset:
     pixels = dataset.read()[:3].astype(float)
 elevations = pixels[0] * 256 + pixels[1] + pixels[2] / 256 - 32768
 row_gradient, column_gradient = np.gradient(elevations, 15.440107977971211)
@@ -121,7 +125,7 @@ plateau[1:4, 1:6] = 0
 cases.append(make_case('zero-cost-plateau', plateau, [3, 4], [16], [34, 8, 18]))
 cases.append(make_case('unique-corridor', np.arange(1, 18)[None, :], [3, 4], [0], [16, 8, 0]))
 fixture = dict(versions=dict(python=platform.python_version(), numpy=np.__version__, rasterio=rasterio.__version__, skimage=skimage.__version__),
-    source=dict(path=str(SOURCE.relative_to(ROOT)), sha256=hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
+    source=dict(path=str(SOURCE.relative_to(ROOT)), sha256=showcase_source_sha256(SOURCE),
                 originalShape=[2048, 2048], window=[960, 1088, 960, 1088],
                 sourceCRS='EPSG:3857', crs='local planar metres; explicit 12x16 spacing',
                 friction='1+round(10*hypot(numpy.gradient(elevation,15.440107977971211)))',

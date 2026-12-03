@@ -2,9 +2,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {gzipSync} from 'node:zlib';
 import {afterEach, expect, test, vi} from 'vitest';
 import {renderRun} from '../../../../website/scripts/snapshot-runs.mjs';
 import {verifyRun} from '../../../../website/scripts/verify-runs.mjs';
+import {fetchDisplayRaster} from '../../../../website/src/gpu/data/display-raster-fetch';
+import {averageTerrainGrid} from '../../../../website/src/gpu/data/sample-grid';
 import {DemoLayer, GraphRunner} from '../../../../website/src/gpu/demos/kit';
 import {createGpuDevice} from '../../../../website/src/gpu/device';
 import {
@@ -13,6 +16,7 @@ import {
   RUN_SETTLEMENT_FRAME_LIMIT
 } from '../../../../website/src/gpu/runs/define-run';
 import {getRunScene} from '../../../../website/src/gpu/runs/registry';
+import {getDisplayRasterRows} from '../../../../website/src/gpu/runs/inputs';
 import {loadFontPixels} from '../../../../website/src/gpu/runs/text/font';
 import type {GpuSceneContext} from '../../../../website/src/gpu/types';
 
@@ -88,6 +92,75 @@ function stubAnimationFrames(): (frame: number) => Promise<void> {
     await yieldToMicrotasks();
   };
 }
+
+test('awaits raster inputs before building and preserves provider failures', async () => {
+  const input = createDeferred<Float32Array>();
+  const build = vi.fn(() => ({outputs: null}));
+  const reportStartupStage = vi.fn();
+  const createInputs = vi.fn(() => input.promise);
+  const scene = defineOperationRun({createInputs, build, draw: []});
+  const context: GpuSceneContext = {
+    device: createDevice(),
+    canvas: {} as HTMLCanvasElement,
+    width: 320,
+    height: 200,
+    theme: 'light',
+    reducedMotion: true,
+    seed: 1,
+    parameters: {},
+    reportStartupStage
+  };
+
+  const ready = scene(context);
+  expect(reportStartupStage).toHaveBeenLastCalledWith('inputs');
+  expect(build).not.toHaveBeenCalled();
+  const raster = Float32Array.of(1200, 1350);
+  input.resolve(raster);
+  const instance = await ready;
+  expect(build).toHaveBeenCalledWith(expect.anything(), raster, {});
+  instance.destroy();
+
+  build.mockClear();
+  const failure = new Error('AWS Terrain Tiles https://example.test/tile.png: HTTP 503');
+  createInputs.mockRejectedValueOnce(failure);
+  await expect(scene(context)).rejects.toBe(failure);
+  expect(reportStartupStage).toHaveBeenLastCalledWith('inputs');
+  expect(build).not.toHaveBeenCalled();
+});
+
+test('averages the wider terrain window before applying the interactive grid budget', () => {
+  const elevation = Float32Array.of(2, 4, 40, 60, 6, 8, 60, 80);
+  expect(averageTerrainGrid(elevation, 4, 2, 2, 1)).toEqual(Float32Array.of(5, 60));
+  const reportInputNote = vi.fn();
+  const context = {
+    seed: 1,
+    random: () => 0.5,
+    world: {width: 2, height: 1},
+    aspect: 2,
+    pixelRows: 512,
+    reportInputNote
+  };
+  expect(getDisplayRasterRows(context, 32768)).toBe(128);
+  expect(reportInputNote).toHaveBeenCalledWith('Interactive analysis uses a 256 × 128 grid.');
+});
+
+test('shares a compressed raster request and retries after an invalid response', async () => {
+  vi.stubGlobal('location', {href: 'https://gridlight.example/fn/temporal-composite'});
+  const payload = Uint8Array.of(1, 2, 3, 4);
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(Uint8Array.of(1)))
+    .mockResolvedValueOnce(new Response(Uint8Array.from(gzipSync(payload))));
+  vi.stubGlobal('fetch', fetch);
+  await expect(fetchDisplayRaster('sample-test.bin.gz', payload.length)).rejects.toThrow(
+    'expected 4 decoded bytes'
+  );
+  const first = fetchDisplayRaster('sample-test.bin.gz', payload.length);
+  const second = fetchDisplayRaster('sample-test.bin.gz', payload.length);
+  expect(first).toBe(second);
+  expect(new Uint8Array(await second)).toEqual(payload);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
 
 test.each([
   false,
