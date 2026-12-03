@@ -131,6 +131,7 @@ values usually belong in a renderer or shader module instead.
 - [Raster model tensor I/O](./model-tensor.md)
 - [Image skyline detection](./image-skyline.md)
 - [Sky segmentation and guided filtering](./sky-segmentation.md)
+- [Depth-guided image dehazing](./image-haze-fit.md)
 
 ### Raster analysis: Analyze time and transport
 

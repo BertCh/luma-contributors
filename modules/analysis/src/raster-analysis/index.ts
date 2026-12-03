@@ -719,6 +719,24 @@ export type {
   XFeatWeightLayout
 } from './image-feature-match/index';
 export {
+  ALIKED_DESCRIPTOR_DIMENSIONS,
+  getGPUImageFeatureMatchLightGlueParameterValues,
+  GPUImageFeatureMatchLightGlue,
+  GPUImageFeatureMatchLightGlueOperation,
+  LIGHTGLUE_LAYER_COUNT,
+  LIGHTGLUE_PARAMETER_COUNT,
+  readGPUImageFeatureMatchLightGlueSafetensors
+} from './image-feature-match-lightglue/index';
+export type {
+  GPUImageFeatureMatchLightGlueKeypoints,
+  GPUImageFeatureMatchLightGlueOutput,
+  GPUImageFeatureMatchLightGlueParameters,
+  GPUImageFeatureMatchLightGlueProps,
+  GPUImageFeatureMatchLightGlueWeights,
+  GPUImageFeatureMatchLightGlueWeightValues,
+  ImageFeatureMatchLightGlueOperationProps
+} from './image-feature-match-lightglue/index';
+export {
   getImageGeometryWeightLayout,
   GPUImageGeometryEstimate,
   GPUImageGeometryEstimateOperation,
@@ -870,6 +888,18 @@ export type {
   GPURasterGuidedFilterOutput,
   GPURasterGuidedFilterProps
 } from './sky-segmentation/index';
+
+export {
+  getGPUImageHazeFitParameterValues,
+  GPU_IMAGE_HAZE_FIT_PARAMETER_LENGTH,
+  GPUImageHazeFit
+} from './image-haze-fit/index';
+export type {
+  GPUImageHazeFitOutput,
+  GPUImageHazeFitParameterOptions,
+  GPUImageHazeFitProps,
+  GPUImageHazeFitStatus
+} from './image-haze-fit/index';
 
 export * from './raster-embeddings/index';
 export {

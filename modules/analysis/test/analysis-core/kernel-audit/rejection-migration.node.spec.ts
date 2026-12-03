@@ -84,6 +84,8 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPURasterSimilarityRegistration grid width above the maximum',
     'GPURasterSimilarityRegistration tile width is not a power of two',
     'GPURasterSimilarityRegistration tile count above the maximum',
+    'GPUImageHazeFit sample scratch above the core binding limit',
+    'GPUImageHazeFit robust rounds above the iteration limit',
     'GPURepresentationErrorReport tile side above the maximum',
     'GPURepresentationErrorReport tile count above the maximum',
     'GPUScalarFieldPersistence grid cell count above the maximum',

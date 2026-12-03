@@ -295,7 +295,8 @@
               "api/gpu-raster/image-dense-features",
               "api/gpu-raster/model-tensor",
               "api/gpu-raster/image-skyline",
-              "api/gpu-raster/sky-segmentation"
+              "api/gpu-raster/sky-segmentation",
+              "api/gpu-raster/image-haze-fit"
             ]
           },
           {

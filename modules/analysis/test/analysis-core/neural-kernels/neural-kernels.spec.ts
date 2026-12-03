@@ -3,7 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {createFillNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   GPUNeuralActivation,
   GPUNeuralConvolution,
@@ -18,7 +20,7 @@ import {
   getGPUNeuralLayerNormParameterValues,
   getGPUNeuralRotaryParameterValues,
   packNeuralQuantizedWeights
-} from '../../../src/analysis-core/neural-kernels';
+} from '../../../src/analysis-core/neural-kernels/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {makeSpatialFixture, readFloats, readIntegers} from '../../spatial-test-utils';
 import {
@@ -280,6 +282,48 @@ it('samples grouped NCHW input implicitly and handles a direct depthwise channel
   }
 });
 
+it('sums a 5000 by 5000 depthwise filter of ones exactly', async () => {
+  const device = await getWebGPUTestDevice('core');
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const width = 5000;
+    const {graph} = fixture;
+    const ones = createTransientView(graph, 'depthwise-ones', 'float32', width * width);
+    graph.add(
+      createFillNode(graph, {
+        id: 'fill-depthwise-ones',
+        operation: 'depthwise-ones',
+        view: ones,
+        type: 'f32',
+        value: '1.0'
+      })
+    );
+    const result = makeResult(fixture, 1);
+    graph.add(
+      new GPUNeuralDepthwiseConvolution({
+        device,
+        shape: {
+          batchSize: 1,
+          inputChannels: 1,
+          outputChannels: 1,
+          inputHeight: width,
+          inputWidth: width,
+          kernelHeight: width,
+          kernelWidth: width
+        },
+        input: ones,
+        weights: {format: 'float32', values: ones},
+        output: result.output
+      })
+    );
+    await fixture.run();
+    expect(await readResult(result)).toEqual([25_000_000]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
 it('uses DCNv2 fractional offsets and distinct weight and offset groups with zero extension', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -484,6 +528,77 @@ it('rotates interleaved pairs and runs standalone bias, sigmoid and residual in 
       2e-6,
       2e-6
     );
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('retains normal negative GELU and SiLU tails in standalone and fused activation', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const unit = fixture.view('float32', Float32Array.of(1)).view;
+    const cases = [
+      {activation: 'gelu', value: -5.25, expected: -3.9584638217617174e-8},
+      {activation: 'silu', value: -89, expected: -1.982353569998212e-37}
+    ] as const;
+    const results = cases.map(({activation, value, expected}) => {
+      const input = fixture.view('float32', Float32Array.of(value)).view;
+      const standalone = makeResult(fixture, 1);
+      const matrix = makeResult(fixture, 1);
+      const convolution = makeResult(fixture, 1);
+      fixture.graph.add(
+        new GPUNeuralActivation({
+          id: `standalone-${activation}-tail`,
+          device,
+          rowCount: 1,
+          width: 1,
+          input,
+          activation,
+          output: standalone.output
+        })
+      );
+      fixture.graph.add(
+        new GPUNeuralMatMul({
+          id: `matrix-${activation}-tail`,
+          device,
+          rowCount: 1,
+          innerWidth: 1,
+          columnCount: 1,
+          left: input,
+          right: {format: 'float32', values: unit},
+          activation,
+          output: matrix.output
+        })
+      );
+      fixture.graph.add(
+        new GPUNeuralDepthwiseConvolution({
+          id: `convolution-${activation}-tail`,
+          device,
+          shape: {
+            batchSize: 1,
+            inputChannels: 1,
+            outputChannels: 1,
+            inputHeight: 1,
+            inputWidth: 1,
+            kernelHeight: 1,
+            kernelWidth: 1
+          },
+          input,
+          weights: {format: 'float32', values: unit},
+          activation,
+          output: convolution.output
+        })
+      );
+      return {expected, outputs: [standalone, matrix, convolution]};
+    });
+    await fixture.run();
+    for (const {expected, outputs} of results) {
+      for (const output of outputs) {
+        expectNear(await readResult(output), [expected], 0, 2e-5);
+      }
+    }
   } finally {
     fixture.destroy();
   }
@@ -713,19 +828,129 @@ it('keeps scaled logits and normalized attention values in range at float32 extr
   }
 });
 
-it('executes the aligned attention cache and a 1024-channel fallback on fixed shapes', async () => {
+it('cancels finite key-broadcast mask shifts on replay and honors nonfinite masks', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
   try {
+    const mask = fixture.view('float32', Float32Array.of(0));
+    const result = makeResult(fixture, 1);
+    fixture.graph.add(
+      new GPUNeuralFlashAttention({
+        device,
+        batchSize: 1,
+        headCount: 1,
+        queryCount: 1,
+        keyCount: 2,
+        queryWidth: 1,
+        valueWidth: 1,
+        query: fixture.view('float32', Float32Array.of(1)).view,
+        key: fixture.view('float32', Float32Array.of(0, 1)).view,
+        inputValues: fixture.view('float32', Float32Array.of(0, 1)).view,
+        mask: {shape: [1, 1, 1, 1], values: mask.view},
+        output: result.output
+      })
+    );
+    await fixture.run();
+    const baseline = await readResult(result);
+    expectNear(baseline, [0.7310585786300049], 2e-7, 0);
+    mask.buffer.write(Float32Array.of(2 ** 25));
+    await fixture.run();
+    expect(await readResult(result)).toEqual(baseline);
+    mask.buffer.write(Float32Array.of(-Infinity));
+    await fixture.run();
+    expect(await readResult(result)).toEqual([0]);
+    for (const invalid of [Infinity, NaN]) {
+      mask.buffer.write(Float32Array.of(invalid));
+      await fixture.run();
+      expect((await readFloats(result.values.buffer))[0]).toBeNaN();
+      expect(await readIntegers(result.complete.buffer, 12)).toEqual([0]);
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('retains a normal weighted value when its relative probability underflows in a tile or merge', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const query = fixture.view('float32', Float32Array.of(1)).view;
+    const cases = [2, 17].map(keyCount => {
+      const logits = new Float32Array(keyCount).fill(-256);
+      logits[0] = 0;
+      logits[keyCount - 1] = -104;
+      const key = fixture.view('float32', logits);
+      const values = new Float32Array(keyCount);
+      values[keyCount - 1] = 2 ** 127;
+      const result = makeResult(fixture, 1);
+      fixture.graph.add(
+        new GPUNeuralFlashAttention({
+          id: `underflowing-probability-${keyCount}`,
+          device,
+          batchSize: 1,
+          headCount: 1,
+          queryCount: 1,
+          queryWidth: 1,
+          valueWidth: 1,
+          keyCount,
+          query,
+          key: key.view,
+          inputValues: fixture.view('float32', values).view,
+          output: result.output
+        })
+      );
+      return {key, logits, result};
+    });
+    for (const logit of [-104, -90]) {
+      for (const {key, logits} of cases) {
+        logits[logits.length - 1] = logit;
+        key.buffer.write(logits);
+      }
+      await fixture.run();
+      const expected = Math.exp(logit) * 2 ** 127;
+      for (const {result} of cases) {
+        expectNear(await readResult(result), [expected], 0, 2e-5);
+      }
+    }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('executes the aligned attention cache and a 1024-channel fallback on fixed shapes', async () => {
+  const device = await getWebGPUTestDevice('core');
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const wideQueryWidth = 1024;
+    // Two rows of keys and values need at least this limit before fixed tile state.
+    const wideValueWidth = Math.max(
+      wideQueryWidth,
+      Math.ceil(
+        device.limits.maxComputeWorkgroupStorageSize / (2 * Float32Array.BYTES_PER_ELEMENT)
+      ) - wideQueryWidth
+    );
     const fixtures = [
       {queryWidth: 682, valueWidth: 683, keyCount: 3},
-      {queryWidth: 1024, valueWidth: 1024, keyCount: 1}
+      {queryWidth: wideQueryWidth, valueWidth: wideValueWidth, keyCount: 2}
     ].map(({queryWidth, valueWidth, keyCount}, index) => {
       const shape = {batchSize: 1, headCount: 1, queryCount: 1, queryWidth, valueWidth, keyCount};
-      const query = sampleNeuralValues(queryWidth, 39);
-      const key = sampleNeuralValues(keyCount * queryWidth, 71);
-      const inputValues = sampleNeuralValues(keyCount * valueWidth, 47);
+      const wide = queryWidth === wideQueryWidth;
+      const query = wide ? new Float32Array(queryWidth) : sampleNeuralValues(queryWidth, 39);
+      const key = wide
+        ? new Float32Array(keyCount * queryWidth)
+        : sampleNeuralValues(keyCount * queryWidth, 71);
+      const inputValues = wide
+        ? new Float32Array(keyCount * valueWidth)
+        : sampleNeuralValues(keyCount * valueWidth, 47);
+      if (wide) {
+        // The last channel alone makes the scaled logits [0, 1] at scale 1/32.
+        query[queryWidth - 1] = 32;
+        key[key.length - 1] = 1;
+        inputValues.fill(1, valueWidth);
+      }
       const result = makeResult(fixture, valueWidth);
       fixture.graph.add(
         new GPUNeuralFlashAttention({
@@ -738,7 +963,10 @@ it('executes the aligned attention cache and a 1024-channel fallback on fixed sh
           output: result.output
         })
       );
-      return {result, expected: referenceAttention(query, key, inputValues, shape)};
+      const expected = wide
+        ? new Float64Array(valueWidth).fill(1 / (1 + Math.exp(-1)))
+        : referenceAttention(query, key, inputValues, shape);
+      return {result, expected};
     });
     await fixture.run();
     for (const {result, expected} of fixtures) {
@@ -814,12 +1042,12 @@ it('updates standalone and fused rotary offsets on one compiled graph and guards
   }
 });
 
-it('normalizes high-range population variance with and without a residual', async () => {
+it('scales opposite-sign LayerNorm inputs before an overflowing anchor subtraction', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
   try {
-    const components = Float32Array.of(-(2 ** 63), 2 ** 63, -(2 ** 63), 2 ** 63);
+    const components = Float32Array.of(-(2 ** 127), 2 ** 127, 2 ** 127, 2 ** 127 + 2 ** 104);
     const half = components.map(value => value / 2);
     const parameters = fixture.view('float32', getGPUNeuralLayerNormParameterValues(1)).view;
     const withResidual = makeResult(fixture, 4);
@@ -828,8 +1056,8 @@ it('normalizes high-range population variance with and without a residual', asyn
       new GPUNeuralResidualLayerNorm({
         id: 'large-variance-plain',
         device,
-        rowCount: 1,
-        width: 4,
+        rowCount: 2,
+        width: 2,
         parameters,
         input: fixture.view('float32', components).view,
         output: withoutResidual.output
@@ -840,8 +1068,8 @@ it('normalizes high-range population variance with and without a residual', asyn
       new GPUNeuralResidualLayerNorm({
         id: 'large-variance-residual',
         device,
-        rowCount: 1,
-        width: 4,
+        rowCount: 2,
+        width: 2,
         parameters,
         input: halfView,
         residual: halfView,
@@ -852,6 +1080,29 @@ it('normalizes high-range population variance with and without a residual', asyn
     for (const result of [withResidual, withoutResidual]) {
       expectNear(await readResult(result), [-1, 1, -1, 1], 2e-7, 0);
     }
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('keeps the variance of a tiny normal LayerNorm row in range', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const result = makeResult(fixture, 2);
+    fixture.graph.add(
+      new GPUNeuralResidualLayerNorm({
+        device,
+        rowCount: 1,
+        width: 2,
+        input: fixture.view('float32', Float32Array.of(-(2 ** -64), 2 ** -64)).view,
+        parameters: fixture.view('float32', getGPUNeuralLayerNormParameterValues(2 ** -126)).view,
+        output: result.output
+      })
+    );
+    await fixture.run();
+    expectNear(await readResult(result), [-0.4472135955, 0.4472135955], 2e-7, 0);
   } finally {
     fixture.destroy();
   }

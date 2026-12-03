@@ -11,7 +11,6 @@ import {
   validateMaximumCount,
   validateRequirement
 } from '../kernels/gpu-contributor-utils';
-import {SCALED_PLANAR_DISTANCE_WGSL} from '../kernels/scaled-planar-distance-wgsl';
 import {createWGSLKernelNode, getWGSLKernelBinding} from '../kernels/wgsl-kernel-nodes';
 import {GET_NAN_WGSL, IS_FINITE_VALUE_WGSL} from '../kernels/wgsl-common';
 import {
@@ -227,7 +226,6 @@ function getNeuralAttentionTileShader(
     declarations: `
 ${IS_FINITE_VALUE_WGSL}
 ${GET_NAN_WGSL}
-${SCALED_PLANAR_DISTANCE_WGSL}
 ${ATTENTION_VALUE_RANGE_WGSL}
 ${rotary?.declarations ?? ''}
 const EXCLUDED_SCORE: u32 = 0xff800000u;
@@ -331,7 +329,8 @@ var<workgroup> valueTile: array<f32, ${keys * valueWidth}>;`
       status = 2u;
       if (partials[lane].invalid == 0u && isFiniteValue(adjustment)) {
         let scaled = multiplyPlanarDistanceValues(partials[lane].value, getPlanarDistanceValue(scale, 0));
-        let adjusted = addPlanarDistanceValues(scaled, getPlanarDistanceValue(adjustment, 0));
+        // The finite mask term cancels when it is the same for every key in the row.
+        let adjusted = ${keyStride ? 'addPlanarDistanceValues(scaled, getPlanarDistanceValue(adjustment, 0))' : 'scaled'};
         if (adjusted.exponent <= 128) {
           score = convertPlanarDistanceValue(adjusted);
           if (isFiniteValue(score)) { status = 1u; }
@@ -357,20 +356,19 @@ var<workgroup> valueTile: array<f32, ${keys * valueWidth}>;`
     }
     for (var slot = 0u; slot < tileLength; slot++) {
       let score = tileScores[slot];
-      var probability = 0.0;
-      if (score.y == 1u) { probability = relativeWeight(bitcast<f32>(score.x), maximum); }
-      probabilities[slot] = probability;
-      tileScores[slot] = vec2u(bitcast<u32>(probability), 0u);
+      var weight = PlanarDistanceValue(0.0, 0);
+      if (score.y == 1u) { weight = relativeWeight(bitcast<f32>(score.x), maximum); }
+      probabilities[slot] = attentionWeightMass(weight);
+      tileScores[slot] = vec2u(bitcast<u32>(weight.significand), bitcast<u32>(weight.exponent));
     }
-    // Reuse the score slots for a pairwise sum. Small weights can join each other
-    // before encountering the tile's maximum weight of one.
+    // Small probability masses can join each other before encountering the maximum
+    // weight of one. Keep the decomposed weights for the numerator.
     for (var stride = 1u; stride < tileLength; stride *= 2u) {
       for (var slot = 0u; slot + stride < tileLength; slot += stride * 2u) {
-        let combined = bitcast<f32>(tileScores[slot].x) + bitcast<f32>(tileScores[slot + stride].x);
-        tileScores[slot] = vec2u(bitcast<u32>(combined), 0u);
+        probabilities[slot] += probabilities[slot + stride];
       }
     }
-    let mass = bitcast<f32>(tileScores[0].x);
+    let mass = probabilities[0];
     summary = vec4f(maximum, mass, select(0.0, 1.0, failed), 0.0);
     ${
       tileCount > 1
@@ -388,24 +386,23 @@ var<workgroup> valueTile: array<f32, ${keys * valueWidth}>;`
     } else if (summary.y > 0.0) {
       var magnitude = 0.0;
       var finiteValues = true;
+      var weighted = PlanarDistanceValue(0.0, 0);
       for (var slot = 0u; slot < tileLength; slot++) {
-        if (probabilities[slot] > 0.0) {
+        let bits = tileScores[slot];
+        let weight = PlanarDistanceValue(bitcast<f32>(bits.x), bitcast<i32>(bits.y));
+        if (weight.significand > 0.0) {
           let value = ${loadValue};
-          if (isFiniteValue(value)) { magnitude = max(magnitude, abs(value)); }
-          else { finiteValues = false; }
+          if (isFiniteValue(value)) {
+            magnitude = max(magnitude, abs(value));
+            let contribution = multiplyPlanarDistanceValues(weight, getPlanarDistanceValue(value, 0));
+            weighted = addPlanarDistanceValues(weighted, contribution);
+          } else if (attentionWeightMass(weight) > 0.0) {
+            finiteValues = false;
+          }
         }
       }
       if (finiteValues) {
-        let exponent = valueScaleExponent(magnitude);
-        var weighted = 0.0;
-        for (var slot = 0u; slot < tileLength; slot++) {
-          let probability = probabilities[slot];
-          if (probability > 0.0) {
-            let value = ${loadValue};
-            weighted += shrinkNeuralValue(value, exponent) * probability;
-          }
-        }
-        result = restoreAttentionValue(weighted / summary.y, magnitude, exponent);
+        result = normalizeAttentionValue(weighted, summary.y, magnitude);
       } else {
         result = getNaN();
       }

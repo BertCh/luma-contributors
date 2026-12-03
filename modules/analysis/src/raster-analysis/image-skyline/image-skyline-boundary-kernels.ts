@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 // SPDX-FileCopyrightText: Copyright (c) 2026 Robert Christie and Rigi contributors
 
+import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
 import {SKYLINE_BACKTRACK_COLUMNS} from './image-skyline-parameters';
 
 export const SKYLINE_PREFIX_DECLARATIONS = /* wgsl */ `
@@ -49,11 +50,40 @@ export const SKYLINE_UNARY_COST = /* wgsl */ `
   let nonSkyBefore = row * PROBABILITY_SCALE - skyBefore;
   let nonSkyFarAbove = aboveRow * PROBABILITY_SCALE - prefix[prefixStart + aboveRow];
   let aboveCost = f32(nonSkyBefore - nonSkyFarAbove) + 0.2 * f32(nonSkyFarAbove);
-  // A constant per column cancels for every path. Subtract in edge units so
-  // equal strongest edges retain their sky-band evidence even at high weights.
+  // A constant per column cancels for every path. Keep the band and edge terms separate
+  // so the recurrence can add each with its own rounding correction.
   let edgeDeficit = peakEdges[peakEdgesOffset + column] - cappedEdges[cappedEdgesOffset + index];
-  unary[unaryOffset + index] = (aboveCost + f32(skyBelow)) / f32(PROBABILITY_SCALE) +
-    parameters[parametersOffset + EDGE_WEIGHT] * edgeDeficit;
+  unary[unaryOffset + 2u * index] = parameters[parametersOffset + EDGE_WEIGHT] * edgeDeficit;
+  unary[unaryOffset + 2u * index + 1u] = (aboveCost + f32(skyBelow)) / f32(PROBABILITY_SCALE);
+`;
+
+export const SKYLINE_COMPARE_COST = /* wgsl */ `${ADDITION_ROUNDING_ERROR_WGSL}
+// Renormalize the leading cost and its signed correction after each scalar addition.
+// Normalized pairs can be ordered by the leading word and then the correction.
+fn addSkylineCost(cost: vec2<f32>, value: f32) -> vec2<f32> {
+  let sum = cost.x + value;
+  let correction = cost.y + getAdditionRoundingError(cost.x, value, sum);
+  let head = sum + correction;
+  return vec2<f32>(head, getAdditionRoundingError(sum, correction, head));
+}
+
+fn isCheaper(first: vec2<f32>, second: vec2<f32>) -> bool {
+  return first.x < second.x || (first.x == second.x && first.y < second.y);
+}
+
+fn previousCost(row: u32) -> vec2<f32> {
+  let offset = previousOffset + 2u * row;
+  return vec2<f32>(previous[offset], previous[offset + 1u]);
+}
+`;
+
+export const SKYLINE_STORE_COST = /* wgsl */ `
+fn storeCost(row: u32, columnState: u32, priorCost: vec2<f32>) {
+  let offset = unaryOffset + 2u * columnState;
+  let cost = addSkylineCost(addSkylineCost(priorCost, unary[offset]), unary[offset + 1u]);
+  current[currentOffset + 2u * row] = cost.x;
+  current[currentOffset + 2u * row + 1u] = cost.y;
+}
 `;
 
 export const SKYLINE_ADVANCE_DECLARATIONS = /* wgsl */ `
@@ -65,43 +95,41 @@ override MAXIMUM_ROW_STEP: u32;
 /** Solve one whole column in parallel. Strict comparisons prefer same row, then nearer, then above. */
 export const SKYLINE_ADVANCE_COLUMN = /* wgsl */ `
   let columnState = COLUMN * STATES_PER_COLUMN + index;
-  let ownCost = unary[unaryOffset + columnState];
   if (COLUMN == 0u) {
-    current[currentOffset + index] = ownCost;
+    storeCost(index, columnState, vec2<f32>(0.0));
     return;
   }
   let jumpCost = parameters[parametersOffset + JUMP_COST];
   let jumpCap = parameters[parametersOffset + JUMP_CAP];
-  var best = previous[previousOffset + index];
+  var best = previousCost(index);
   var predecessor = index;
   let above = min(index, MAXIMUM_ROW_STEP);
   let below = min(STATES_PER_COLUMN - 1u - index, MAXIMUM_ROW_STEP);
   for (var distance = 1u; distance <= max(above, below); distance++) {
     let penalty = min(jumpCap, jumpCost * f32(distance));
     if (distance <= above) {
-      let candidate = previous[previousOffset + index - distance] + penalty;
-      if (candidate < best) { best = candidate; predecessor = index - distance; }
+      let candidate = addSkylineCost(previousCost(index - distance), penalty);
+      if (isCheaper(candidate, best)) { best = candidate; predecessor = index - distance; }
     }
     if (distance <= below) {
-      let candidate = previous[previousOffset + index + distance] + penalty;
-      if (candidate < best) { best = candidate; predecessor = index + distance; }
+      let candidate = addSkylineCost(previousCost(index + distance), penalty);
+      if (isCheaper(candidate, best)) { best = candidate; predecessor = index + distance; }
     }
   }
-  current[currentOffset + index] = best + ownCost;
+  storeCost(index, columnState, best);
   backpointers[backpointersOffset + columnState] = predecessor;
 `;
 
 export const SKYLINE_RANGE_MINIMUM_DECLARATIONS = /* wgsl */ `
-// The rows are on the same side of the eventual destination. Compare the
-// difference in transition cost directly, with neither absolute row offsets
-// nor accumulated additions to the directional scores.
+// The rows are on the same side of the eventual destination. Only the farther
+// row pays for the difference in distance when comparing directional scores.
 fn preferredRangeRow(first: u32, second: u32, slope: f32, preferLargerRow: bool) -> u32 {
   let lower = min(first, second);
   let upper = max(first, second);
   let nearer = select(lower, upper, preferLargerRow);
   let farther = select(upper, lower, preferLargerRow);
-  let saving = previous[previousOffset + nearer] - previous[previousOffset + farther];
-  return select(nearer, farther, saving > slope * f32(upper - lower));
+  let fartherCost = addSkylineCost(previousCost(farther), slope * f32(upper - lower));
+  return select(nearer, farther, isCheaper(fartherCost, previousCost(nearer)));
 }
 
 // Each record holds tilted and untilted minima for ranges ending and starting at a row.
@@ -124,21 +152,21 @@ export const SKYLINE_ADVANCE_WIDE_COLUMN = /* wgsl */ `
   let jumpCost = parameters[parametersOffset + JUMP_COST];
   let jumpCap = parameters[parametersOffset + JUMP_CAP];
   let candidates = joinRanges(index, FINAL_SHIFT, STATES_PER_COLUMN, jumpCost);
-  var best = previous[previousOffset + index];
+  var best = previousCost(index);
   var predecessor = index;
   var bestDistance = 0u;
   for (var option = 0u; option < 4u; option++) {
     let candidate = candidates[option];
     let distance = max(index, candidate) - min(index, candidate);
-    let cost = previous[previousOffset + candidate] + min(jumpCap, jumpCost * f32(distance));
+    let cost = addSkylineCost(previousCost(candidate), min(jumpCap, jumpCost * f32(distance)));
     let earlierTie = distance < bestDistance || (distance == bestDistance && candidate < predecessor);
-    if (cost < best || (cost == best && earlierTie)) {
+    if (isCheaper(cost, best) || (all(cost == best) && earlierTie)) {
       best = cost;
       predecessor = candidate;
       bestDistance = distance;
     }
   }
-  current[currentOffset + index] = best + unary[unaryOffset + columnState];
+  storeCost(index, columnState, best);
   backpointers[backpointersOffset + columnState] = predecessor;
 `;
 

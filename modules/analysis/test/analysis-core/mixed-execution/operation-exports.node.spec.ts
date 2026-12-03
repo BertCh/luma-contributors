@@ -126,6 +126,7 @@ const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
     'CrowdSimulation',
     'ImageDenseFeatures',
     'ImageFeatureMatch',
+    'ImageFeatureMatchLightGlue',
     'ImageGeometryEstimate',
     'ImageObjectDetection',
     'ImageMultiviewDepth',

@@ -69,7 +69,7 @@ export function computeSkylineFeatures(
           );
         gradient[pixel] = Math.hypot(component(1), component(width));
       }
-      if (row >= 3 && row + 3 < height) {
+      if (row >= 3 && row + 2 < height) {
         const difference = wideColour.map(plane => {
           let above = 0;
           let below = 0;
@@ -487,7 +487,11 @@ export function finishSkylineColumns(
   const confidentRows = (first: number, end: number) => {
     const values: number[] = [];
     for (let column = first; column < end; column++) {
-      if (Number.isFinite(rows[column]) && confidence[column] >= minimumConfidence) {
+      if (
+        Number.isFinite(rows[column]) &&
+        confidence[column] > 0 &&
+        confidence[column] >= minimumConfidence
+      ) {
         values.push(rows[column]);
       }
     }
@@ -495,7 +499,7 @@ export function finishSkylineColumns(
   };
   const global = confidentRows(0, width);
   const globalMedian = global[Math.floor(global.length / 2)];
-  const radius = Math.round(0.1 * width);
+  const radius = Math.min(64, Math.round(0.1 * width));
   const trend = rows.map((_, column) => {
     const local = confidentRows(Math.max(0, column - radius), Math.min(width, column + radius + 1));
     return local.length > radius / 2 ? local[Math.floor(local.length / 2)] : globalMedian;
@@ -503,7 +507,7 @@ export function finishSkylineColumns(
   for (let column = 0; column < width; column++) {
     const rise = (trend[column] - rows[column]) / height;
     if (rise > 0) confidence[column] *= 1 - smoothstep(0.05, 0.12, rise);
-    if (confidence[column] < minimumConfidence) rows[column] = NaN;
+    if (confidence[column] <= 0 || confidence[column] < minimumConfidence) rows[column] = NaN;
     if (Number.isNaN(rows[column])) confidence[column] = 0;
   }
 }
@@ -511,8 +515,8 @@ export function finishSkylineColumns(
 /** CPU port of Rigi's refine/skyline-clean narrow-excursion rule. */
 export function rejectSkylineSpikes(rows: Float32Array, confidence: Float32Array, height: number) {
   const width = rows.length;
-  const maximumWidth = Math.max(2, Math.round(0.02 * width));
-  const radius = Math.max(maximumWidth * 2, Math.round(0.04 * width));
+  const maximumWidth = Math.min(32, Math.max(2, Math.round(0.02 * width)));
+  const radius = Math.min(64, Math.max(maximumWidth * 2, Math.round(0.04 * width)));
   const rise = Math.max(3, 0.01 * height);
   const flags = Uint8Array.from(rows, (row, column) => {
     if (!Number.isFinite(row) || confidence[column] <= 0.05) return 0;

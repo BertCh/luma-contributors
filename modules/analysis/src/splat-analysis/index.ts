@@ -87,6 +87,17 @@ export type {
   GPUSplatMeasurementStatus
 } from './measurement/index';
 export {
+  GPUDepthTerrainAnchor,
+  GPU_DEPTH_TERRAIN_ANCHOR_PARAMETER_LENGTH,
+  GPU_DEPTH_TERRAIN_PIXEL_CLASS,
+  getGPUDepthTerrainAnchorParameterValues
+} from './depth-terrain-anchor/index';
+export type {
+  GPUDepthTerrainAnchorOutput,
+  GPUDepthTerrainAnchorProps,
+  GPUDepthTerrainAnchorSettings
+} from './depth-terrain-anchor/index';
+export {
   GPUSplatSHRotation,
   GPUSplatViewColor,
   GPU_SPLAT_SH_ROTATION_PARAMETER_LENGTH,

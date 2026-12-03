@@ -12,6 +12,8 @@ import {
   getGPUImageSkylineParameterValues,
   type GPUImageSkylineProps
 } from '../../../src/raster-analysis/image-skyline';
+import {addImageSkylineColumnNodes} from '../../../src/raster-analysis/image-skyline/image-skyline-confidence';
+import {createImageSkylineNodeBuilder} from '../../../src/raster-analysis/image-skyline/image-skyline-nodes';
 import {
   createKernelAuditContext,
   getAuditResourceCounts
@@ -29,8 +31,11 @@ import {
 } from './image-skyline-cpu';
 import {
   createColumnConfidenceFixture,
+  createEqualEdgeRewardPhoto,
   createRidgePhoto,
-  createSkylineFallbackPhoto
+  createSixRowEdgePhoto,
+  createSkylineFallbackPhoto,
+  createZeroConfidenceFixture
 } from './image-skyline-fixtures';
 
 const devices: GPUImageSkylineProps['device'][] = [];
@@ -415,6 +420,36 @@ it('finds the known noisy skyline through cloud and dark terrain with both robus
   expect(result.converged).toBe(0);
 });
 
+function runBoundaryKernel(
+  kernel: ReturnType<typeof getGPUCommandNodeKernelSources>[number],
+  invocationCount: number,
+  bindings: Record<number, Float32Array | Uint32Array>,
+  constants = kernel.constants
+) {
+  // Run one logical index per workgroup. WgslExec does not implement void early return
+  // in padded lanes or the ldexp builtin used by the addition-rounding helper.
+  const source =
+    kernel.source
+      .replace(/^\s*_\s*=[^;]*;/gm, '')
+      .replace('@workgroup_size(64)', '@workgroup_size(1)')
+      .replace(
+        'let index = workgroupIndex * 64u + localInvocationIndex;',
+        'let index = workgroupId.x;'
+      )
+      .replace('ldexp(', 'testLdexp(') +
+    `
+fn testLdexp(value: f32, exponent: i32) -> f32 {
+  return value * pow(2.0, f32(exponent));
+}
+`;
+  new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups(
+    kernel.entryPoint,
+    [invocationCount, 1, 1],
+    {0: bindings},
+    {constants}
+  );
+}
+
 function executeSimpleTransition(
   unary: Float32Array,
   maximumRowStep: number,
@@ -427,21 +462,24 @@ function executeSimpleTransition(
     nodes.filter(node => node.id.endsWith('-seed-viterbi-1'))
   );
   const stateCount = unary.length / 2;
-  const previous = unary.slice(0, stateCount);
-  const current = new Float32Array(stateCount);
+  const unaryWords = new Float32Array(2 * unary.length);
+  unary.forEach((cost, index) => {
+    unaryWords[2 * index] = cost;
+  });
+  const previous = unaryWords.slice(0, 2 * stateCount);
+  const current = new Float32Array(2 * stateCount);
   const previousRows = new Uint32Array(unary.length);
   const parameters = getGPUImageSkylineParameterValues(props.grid, {jumpCost, jumpCap});
-  // Emulate just the logical lanes in workgroup zero, where this annotation preserves indices.
-  const source = kernel.source
-    .replace(/^\s*_\s*=[^;]*;/gm, '')
-    .replace('@workgroup_size(64)', `@workgroup_size(${stateCount})`);
-  new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups(
-    kernel.entryPoint,
-    [1, 1, 1],
-    {0: {0: unary, 1: parameters, 2: previous, 3: current, 4: previousRows}},
-    {constants: {...kernel.constants, STATES_PER_COLUMN: stateCount, INVOCATION_COUNT: stateCount}}
+  runBoundaryKernel(
+    kernel,
+    stateCount,
+    {0: unaryWords, 1: parameters, 2: previous, 3: current, 4: previousRows},
+    {...kernel.constants, STATES_PER_COLUMN: stateCount, INVOCATION_COUNT: stateCount}
   );
-  return {current, previousRows: previousRows.subarray(stateCount)};
+  return {
+    current: current.filter((_, index) => index % 2 === 0),
+    previousRows: previousRows.subarray(stateCount)
+  };
 }
 
 it('executes the emitted Viterbi transition on a bounded step and a predecessor tie', () => {
@@ -475,9 +513,9 @@ it('declares logarithmic range minima for a fully admissible 65,537-state column
   });
   const nodes = contributor.getCommandNodes(graph);
   expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
-  expect(nodes.filter(node => /-viterbi-range-1-merge-/.test(node.id))).toHaveLength(32);
+  expect(nodes.filter(node => /-viterbi-range-1-merge-/.test(node.id))).toHaveLength(16);
   const [transition] = getGPUCommandNodeKernelSources(
-    nodes.filter(node => node.id.endsWith('-seed-viterbi-1'))
+    nodes.filter(node => node.id.endsWith('-prior-viterbi-1'))
   );
   expect(transition.constants['FINAL_SHIFT']).toBe(1);
   expect(transition.source).toContain('option < 4u');
@@ -495,16 +533,20 @@ it('matches exhaustive wide-window predecessor order, including ties at range jo
   }).getCommandNodes(graph);
   const kernels = getGPUCommandNodeKernelSources(
     nodes.filter(
-      node => node.id.includes('-seed-viterbi-range-1-') || node.id.endsWith('-seed-viterbi-1')
+      node => node.id.includes('-prior-viterbi-range-1-') || node.id.endsWith('-prior-viterbi-1')
     )
   );
   const previous = Float32Array.from({length: stateCount}, (_, row) => 20 + ((row * 7) % 11));
   for (const row of [0, 4, 66]) previous[row] = 0;
   previous[1] = 2;
   previous[69] = 2;
-  const unary = new Float32Array(2 * stateCount);
-  const current = new Float32Array(stateCount);
-  const backpointers = new Uint32Array(unary.length);
+  const previousWords = new Float32Array(2 * stateCount);
+  previous.forEach((cost, row) => {
+    previousWords[2 * row] = cost;
+  });
+  const unary = new Float32Array(4 * stateCount);
+  const current = new Float32Array(2 * stateCount);
+  const backpointers = new Uint32Array(2 * stateCount);
   for (const jumpCap of [3, 1000]) {
     const jumpCost = 2;
     const parameters = getGPUImageSkylineParameterValues(props.grid, {jumpCost, jumpCap});
@@ -513,26 +555,12 @@ it('matches exhaustive wide-window predecessor order, including ties at range jo
     for (const kernel of kernels) {
       const isInitialization = kernel.id.endsWith('-init');
       const isMerge = kernel.id.includes('-merge-');
-      const bindings = isInitialization
+      const bindings: Record<number, Float32Array | Uint32Array> = isInitialization
         ? {0: minima}
         : isMerge
-          ? {0: previous, 1: parameters, 2: minima, 3: destination}
-          : {0: unary, 1: parameters, 2: previous, 3: minima, 4: current, 5: backpointers};
-      // Execute one logical row per workgroup. This avoids out-of-range lanes in WgslExec,
-      // which does not implement the kernel builder's void early return.
-      const source = kernel.source
-        .replace(/^\s*_\s*=[^;]*;/gm, '')
-        .replace('@workgroup_size(64)', '@workgroup_size(1)')
-        .replace(
-          'let index = workgroupIndex * 64u + localInvocationIndex;',
-          'let index = workgroupId.x;'
-        );
-      new WgslExec(new WgslParser().parse(source)).dispatchWorkgroups(
-        kernel.entryPoint,
-        [stateCount, 1, 1],
-        {0: bindings},
-        {constants: kernel.constants}
-      );
+          ? {0: previousWords, 1: parameters, 2: minima, 3: destination}
+          : {0: unary, 1: parameters, 2: previousWords, 3: minima, 4: current, 5: backpointers};
+      runBoundaryKernel(kernel, stateCount, bindings);
       if (isMerge) [minima, destination] = [destination, minima];
     }
     for (let row = 0; row < stateCount; row++) {
@@ -548,7 +576,7 @@ it('matches exhaustive wide-window predecessor order, including ties at range jo
             left.distance - right.distance ||
             left.predecessor - right.predecessor
         );
-      expect(current[row], `cost for row ${row} and cap ${jumpCap}`).toBe(expected.total);
+      expect(current[2 * row], `cost for row ${row} and cap ${jumpCap}`).toBe(expected.total);
       expect(backpointers[stateCount + row], `predecessor for row ${row} and cap ${jumpCap}`).toBe(
         expected.predecessor
       );
@@ -569,6 +597,100 @@ it('uses float64 evidence to discriminate a capped-edge tie in float32', () => {
   expect([...reference.boundary]).toEqual([20]);
 });
 
+it('resolves equal accumulated edge rewards by the sky-band evidence', () => {
+  const photo = createEqualEdgeRewardPhoto();
+  const {pixels, width, height} = photo;
+  const edgeWeight = 2 ** 32;
+  const parameters = getGPUImageSkylineParameterValues(photo, {edgeWeight});
+  const reference = computeImageSkylineOnCPU(pixels, width, height, parameters, 0, 0);
+  expect([...reference.boundary]).toEqual(new Array(width).fill(16));
+  expect(reference.skyMask).toEqual(
+    Uint32Array.from(pixels, (_, index) => Number(index < 16 * width))
+  );
+  const {graph, props} = fixture(width, height);
+  const nodes = new GPUImageSkyline({
+    ...props,
+    maximumIterations: 0,
+    maximumRowStep: 0
+  }).getCommandNodes(graph);
+  const kernels = getGPUCommandNodeKernelSources(nodes);
+  const getKernel = (suffix: string) => kernels.find(kernel => kernel.id.endsWith(suffix))!;
+  const statesPerColumn = height + 1;
+  const stateCount = width * statesPerColumn;
+  const unaryKernel = getKernel('-prior-unary');
+  const scale = unaryKernel.constants['PROBABILITY_SCALE'];
+  const {edge} = computeSkylineFeatures(pixels, width, height);
+  const prefix = new Uint32Array(stateCount);
+  const cappedEdges = new Float32Array(stateCount);
+  const peaks = new Float32Array(width);
+  for (let column = 0; column < width; column++) {
+    const start = column * statesPerColumn;
+    for (let row = 0; row < height; row++) {
+      const pixel = row * width + column;
+      prefix[start + row + 1] = prefix[start + row] + Math.round(reference.sky[pixel] * scale);
+      cappedEdges[start + row] = row > 2 ? Math.min(0.35, edge[pixel]) : 0;
+      peaks[column] = Math.max(peaks[column], cappedEdges[start + row]);
+    }
+  }
+  const unary = new Float32Array(2 * stateCount);
+  runBoundaryKernel(unaryKernel, stateCount, {
+    0: prefix,
+    1: cappedEdges,
+    2: peaks,
+    3: parameters,
+    4: unary
+  });
+
+  // Replay the original one-word path costs with the same unary terms.
+  const replayFloat32Cost = (row: number) =>
+    Array.from({length: width}, (_, column) => 2 * (column * statesPerColumn + row)).reduce(
+      (cost, offset) => Math.fround(cost + Math.fround(unary[offset] + unary[offset + 1])),
+      0
+    );
+  expect(replayFloat32Cost(32)).toBeLessThan(replayFloat32Cost(16));
+
+  const backpointers = new Uint32Array(stateCount);
+  let previous = new Float32Array(2 * statesPerColumn);
+  let current = new Float32Array(2 * statesPerColumn);
+  for (let column = 0; column < width; column++) {
+    runBoundaryKernel(getKernel(`-prior-viterbi-${column}`), statesPerColumn, {
+      0: unary,
+      1: parameters,
+      2: previous,
+      3: current,
+      4: backpointers
+    });
+    [previous, current] = [current, previous];
+  }
+  const words = new Float32Array(statesPerColumn);
+  runBoundaryKernel(getKernel('-prior-terminal-heads'), statesPerColumn, {0: previous, 1: words});
+  const minimumHead = Float32Array.of(Math.min(...words));
+  runBoundaryKernel(getKernel('-prior-terminal-corrections'), statesPerColumn, {
+    0: previous,
+    1: minimumHead,
+    2: words
+  });
+  const minimumCorrection = Float32Array.of(Math.min(...words));
+  const candidates = new Uint32Array(statesPerColumn);
+  runBoundaryKernel(getKernel('-prior-terminal-candidates'), statesPerColumn, {
+    0: previous,
+    1: minimumHead,
+    2: minimumCorrection,
+    3: candidates
+  });
+  const boundary = new Uint32Array(width);
+  runBoundaryKernel(getKernel(`-prior-backtrack-${width - 1}`), 1, {
+    0: Uint32Array.of(Math.min(...candidates)),
+    1: backpointers,
+    2: boundary
+  });
+  expect(
+    Uint32Array.from(pixels, (_, index) =>
+      Number(Math.floor(index / width) < boundary[index % width])
+    )
+  ).toEqual(Uint32Array.from(pixels, (_, index) => Number(index < 16 * width)));
+});
+
 it('ports the Rigi continuity and trend weights before narrow-spike cleanup', () => {
   const {height, rows, confidence, expectedRows, expectedConfidence} =
     createColumnConfidenceFixture();
@@ -576,6 +698,72 @@ it('ports the Rigi continuity and trend weights before narrow-spike cleanup', ()
   expect(rows).toEqual(expectedRows);
   expect(confidence).toEqual(expectedConfidence);
   expect(rejectSkylineSpikes(rows, confidence, height)).toEqual(expectedConfidence);
+});
+
+it('retains the same six confident observations with a zero cutoff', () => {
+  const {height, rows, confidence, expectedRows, expectedConfidence} =
+    createZeroConfidenceFixture();
+  for (const cutoff of [0.1, 0]) {
+    const filteredRows = rows.slice();
+    const filteredConfidence = confidence.slice();
+    finishSkylineColumns(filteredRows, filteredConfidence, height, cutoff);
+    expect(filteredRows).toEqual(expectedRows);
+    expect(filteredConfidence).toEqual(expectedConfidence);
+  }
+});
+
+it('detects the last fully supported edge while withholding the subpixel observation', () => {
+  const photo = createSixRowEdgePhoto();
+  const parameters = getGPUImageSkylineParameterValues(photo, {aboveBand: 0, belowBand: 0});
+  const response = computeImageSkylineOnCPU(
+    photo.pixels,
+    photo.width,
+    photo.height,
+    parameters,
+    0,
+    0
+  );
+  expect([...response.skyMask]).toEqual([1, 1, 1, 0, 0, 0]);
+  expect([...response.rows]).toEqual([NaN]);
+  expect([...response.validity]).toEqual([0]);
+});
+
+it('bounds both confidence median windows and the spike run scan on a wide panorama', () => {
+  const width = 12000;
+  const height = 64;
+  const {graph, props, view} = fixture(width, height);
+  const builder = createImageSkylineNodeBuilder(graph, props.id);
+  addImageSkylineColumnNodes(builder, {
+    id: props.id,
+    width,
+    height,
+    rawColumns: view('float32', 2 * width),
+    parameters: props.parameters,
+    state: view('uint32', 6),
+    output: props.output
+  });
+  const kernels = getGPUCommandNodeKernelSources(builder.nodes);
+  expect(
+    kernels.find(kernel => kernel.id.endsWith('-weigh-trend'))?.constants['TREND_RADIUS']
+  ).toBe(64);
+  expect(
+    kernels.find(kernel => kernel.id.endsWith('-flag-spikes'))?.constants['MEDIAN_RADIUS']
+  ).toBe(64);
+  expect(
+    kernels.find(kernel => kernel.id.endsWith('-publish-columns'))?.constants['MAXIMUM_SPIKE_WIDTH']
+  ).toBe(32);
+});
+
+it('fits a heuristic-only panorama in the command budget and emits only one trace', () => {
+  const {graph, props} = fixture(16384, 64);
+  const contributor = new GPUImageSkyline({...props, maximumIterations: 0});
+  expect(contributor.estimatedCommandNodeCount).toBeLessThanOrEqual(32768);
+  const nodes = contributor.getCommandNodes(graph);
+  expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+  expect(nodes.filter(node => /-viterbi-\d+$/.test(node.id))).toHaveLength(props.grid.width);
+  expect(
+    nodes.filter(node => /-(fit-dispatch-template|begin-fit|probability)$/.test(node.id))
+  ).toEqual([]);
 });
 
 it('retains the integer row on a nearly linear edge and refines a resolved peak', () => {

@@ -101,8 +101,8 @@ const MAXIMUM_REDUCTION_NODES = 6;
 // Tap fill, unpack, three feature kernels, seven direct convolutions, five border corrections.
 const FEATURE_NODE_COUNT = 17;
 // Reset, capped-edge preparation and reduction, subpixel columns, spike flags,
-// the fit dispatch template, two result writers and up to one status writer.
-const FIXED_DETECTOR_NODE_COUNT = 9;
+// two result writers and up to one status writer.
+const FIXED_DETECTOR_NODE_COUNT = 8;
 const MAXIMUM_UINT32 = 0xffffffff;
 
 /**
@@ -167,7 +167,7 @@ function resolveImageSkylineProps(props: GPUImageSkylineProps) {
   const stateCount = width * statesPerColumn;
   // Planar RGB indexes three consecutive image planes in a single WGSL storage array.
   validateMaximumCount(id, 'grid RGB element count', 3 * pixelCount, MAXIMUM_UINT32);
-  validateMaximumCount(id, 'grid Viterbi state count', stateCount, MAXIMUM_UINT32);
+  validateMaximumCount(id, 'grid Viterbi cost word count', 2 * stateCount, MAXIMUM_UINT32);
   const maximumRowStep = fields.maximumRowStep ?? Math.min(40, height);
   validateCapacity(id, 'maximumRowStep', maximumRowStep, 0, height);
   const rangeMinimumLevels =
@@ -178,7 +178,9 @@ function resolveImageSkylineProps(props: GPUImageSkylineProps) {
   validateCapacity(id, 'maximumIterations', maximumIterations, 0, MAXIMUM_UINT32);
   const sampleColumns = Math.ceil(width / SKYLINE_FIT_SAMPLE_STEP);
   const sampleCount = sampleColumns * Math.ceil(height / SKYLINE_FIT_SAMPLE_STEP);
-  const fitLevelLengths = [Math.ceil(sampleCount / SKYLINE_FIT_WORKGROUP_SIZE)];
+  const fitLevelLengths = maximumIterations
+    ? [Math.ceil(sampleCount / SKYLINE_FIT_WORKGROUP_SIZE)]
+    : [];
   while (fitLevelLengths[fitLevelLengths.length - 1] > 1) {
     fitLevelLengths.push(
       Math.ceil(fitLevelLengths[fitLevelLengths.length - 1] / SKYLINE_FIT_WORKGROUP_SIZE)
@@ -278,6 +280,16 @@ function resolveImageSkylineProps(props: GPUImageSkylineProps) {
   // Public bitonic sort uses one local pass through 256 rows. Larger networks have two
   // wrapper passes plus one pass per compare-exchange stage.
   const confidenceSortNodes = width <= 256 ? 1 : 2 + (columnLevels * (columnLevels + 1)) / 2;
+  const traceNodeCount =
+    5 + // prefix input, unary costs and three terminal preparation passes
+    MAXIMUM_SCAN_NODES +
+    width +
+    (rangeMinimumLevels ? (width - 1) * (1 + rangeMinimumLevels) : 0) +
+    3 * MAXIMUM_REDUCTION_NODES +
+    Math.ceil(width / SKYLINE_BACKTRACK_COLUMNS);
+  const boundaryNodeCount = maximumIterations
+    ? 1 + 2 * (traceNodeCount + 2 + maximumIterations * (fitLevelLengths.length + 1))
+    : traceNodeCount;
   const estimatedCommandNodeCount =
     FEATURE_NODE_COUNT +
     FIXED_DETECTOR_NODE_COUNT +
@@ -285,17 +297,9 @@ function resolveImageSkylineProps(props: GPUImageSkylineProps) {
     columnLevels +
     confidenceSortNodes +
     Number(Boolean(image.validity)) * (1 + MAXIMUM_REDUCTION_NODES) +
-    2 *
-      (5 +
-        MAXIMUM_SCAN_NODES +
-        width +
-        (rangeMinimumLevels ? (width - 1) * (1 + rangeMinimumLevels) : 0) +
-        2 * MAXIMUM_REDUCTION_NODES +
-        Math.ceil(width / SKYLINE_BACKTRACK_COLUMNS) +
-        maximumIterations * (fitLevelLengths.length + 1));
+    boundaryNodeCount;
   validateCommandNodeBudget(id, estimatedCommandNodeCount);
-  const dispatchTableLength =
-    Math.max(1, Math.ceil(maximumIterations / 2)) * SKYLINE_FIT_DISPATCH_STRIDE_WORDS;
+  const dispatchTableLength = Math.ceil(maximumIterations / 2) * SKYLINE_FIT_DISPATCH_STRIDE_WORDS;
   const requiredScratchBindingBytes = preflightImageSkyline(
     id,
     device,
@@ -303,8 +307,8 @@ function resolveImageSkylineProps(props: GPUImageSkylineProps) {
     height,
     [
       ['grid RGB scratch', 3 * pixelCount],
-      ['grid Viterbi scratch', stateCount],
-      ['grid fit partials', fitLevelLengths[0] * SKYLINE_FIT_STATISTIC_COUNT],
+      ['grid Viterbi scratch', 2 * stateCount],
+      ['grid fit partials', (fitLevelLengths[0] ?? 0) * SKYLINE_FIT_STATISTIC_COUNT],
       ['grid Viterbi range minima', rangeMinimumLevels ? 4 * statesPerColumn : 0],
       ['fit indirect arguments', dispatchTableLength],
       ['detector fixed scratch', 32]
@@ -395,8 +399,9 @@ function preflightImageSkyline(
   );
   validateRequirement(
     id,
-    limits.maxComputeWorkgroupStorageSize >=
-      SKYLINE_FIT_WORKGROUP_SIZE * SKYLINE_FIT_STATISTIC_COUNT * 4,
+    dispatchTableLength === 0 ||
+      limits.maxComputeWorkgroupStorageSize >=
+        SKYLINE_FIT_WORKGROUP_SIZE * SKYLINE_FIT_STATISTIC_COUNT * 4,
     `device.limits.maxComputeWorkgroupStorageSize must be at least ${SKYLINE_FIT_WORKGROUP_SIZE * SKYLINE_FIT_STATISTIC_COUNT * 4}`
   );
   let requiredScratchBindingBytes = 0;

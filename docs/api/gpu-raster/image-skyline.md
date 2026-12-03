@@ -20,14 +20,17 @@ Central luminance gradients and vertical color steps measure image texture and e
 eight-term polynomial color model uses stride-four samples, ridge regularization and Cauchy
 reweighting. The seed fit prioritizes likely sky near the top. A second fit uses samples above the
 first boundary. An unsuccessful fit keeps the previous sky probability plane, starting with the
-heuristic prior. `maximumIterations` allows four attempted solves per fit by default. Zero uses
-the heuristic alone. GPU dispatches for later fit rounds stay inactive after a fit stops.
+heuristic prior. `maximumIterations` allows four attempted solves per fit by default. Zero traces
+the heuristic sky probability once and skips both fits. GPU dispatches for later fit rounds stay
+inactive after a fit stops.
 
 The detector combines asymmetric sky and non-sky band costs with capped edge rewards. It subtracts
 each candidate edge reward from the column's largest capped reward before multiplying by
-`edgeWeight`. This preserves the relative path costs and retains the band costs among equally
-strong edges. A segmented scan sums bounded fixed-point probabilities. Viterbi considers integer
-boundary rows from zero through `height`. A row change within `maximumRowStep` costs the lesser of
+`edgeWeight`. The recurrence adds edge, band and transition costs separately and tracks a float32
+rounding correction alongside each path cost. It compares the leading cost and then the correction
+so large edge deficits do not erase the band evidence in tied paths. A segmented scan sums bounded
+fixed-point probabilities. Viterbi considers integer boundary rows from zero through `height`.
+A row change within `maximumRowStep` costs the lesser of
 `jumpCap` and `jumpCost` times the vertical distance. The default hard step is the lesser of 40 and
 the image height. Zero restricts the path to a constant integer row, and `height` admits every
 transition. Steps above 64 use parallel directional range minima. Ties between predecessors favor
@@ -36,11 +39,14 @@ the same row, then the closer row, then the smaller row. A terminal tie favors t
 An edge parabola refines the published row by up to half a pixel. Concavity within eight float32
 epsilons of the local edge scale retains the integer row. Confidence incorporates edge contrast,
 darkening polarity and the separation of model probabilities on either side of the boundary.
-Continuity weighting downweights short runs and
-rejects short upward runs above both neighbors. Local upper-median trend weighting attenuates upward
-excursions, using the global upper median when local support is sparse. The minimum-confidence
-cutoff and narrow upward-spike cleanup follow. The mask retains the integer segmentation where
-a column lacks a usable subpixel observation.
+Continuity weighting downweights short runs and rejects short upward runs above both neighbors.
+Local upper-median trend weighting attenuates upward excursions, using the global upper median when
+local support is sparse. Both trend medians use only observations with positive confidence at or
+above the cutoff. The local trend radius is `min(64, round(0.10 * width))` columns. The maximum
+rejected spike width is `min(32, max(2, round(0.02 * width)))` columns, and the spike median radius
+is `min(64, max(2 * maximumSpikeWidth, round(0.04 * width)))`. Each local median therefore inspects a
+neighborhood of at most 129 columns. The mask retains the integer segmentation where a column lacks
+a usable subpixel observation.
 
 ### Output views
 
@@ -78,9 +84,10 @@ and the confidence and tolerance between zero and one.
 Use packed output views of exactly the documented lengths. Writable bindings must be aligned and
 disjoint, with backing buffers separate from the inputs. The contributor declares the commands,
 and the caller submits them and reads results. Construction checks storage bindings, buffer and
-workgroup storage sizes, storage slots, dispatch dimensions and command count. The largest image
-scratch binding holds three float32 planes. Image dimensions also respect 32-bit indexing and
-the float32 half-pixel limit of 8,388,607 rows. The graph uses batches of up to 64 dependent
+workgroup storage sizes, storage slots, dispatch dimensions and command count. Scratch bindings
+include three float32 image planes and two float32 words per Viterbi state. Image dimensions also
+respect 32-bit indexing and the float32 half-pixel limit of 8,388,607 rows. The graph uses batches
+of up to 64 dependent
 backtracking links per command. Increasing width raises graph compilation cost even for a
 shallow photograph.
 

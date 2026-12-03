@@ -547,8 +547,9 @@ it('keeps the distance-field content edit focused on its importers', () => {
   const path = 'modules/analysis/src/raster-analysis/distance-field/index.ts';
   const result = plan(path, 'focused', false);
   expect(result.tier).toBe('focused');
-  // 72 after the release pass of 2026-12-01 added importers (explorer contour seed, recipe stages).
-  expect(result.node.length).toBeLessThanOrEqual(72);
+  // 72 after the release pass of 2026-12-01 added importers (explorer contour seed, recipe stages);
+  // 73 after GN tranche 2 of 2026-12-03.
+  expect(result.node.length).toBeLessThanOrEqual(73);
   expect(result.node).toContain(`${ontology}/catalog-status-source.node.spec.ts`);
   expect(result.headless).toEqual(
     expect.arrayContaining([
@@ -575,7 +576,7 @@ it('keeps the distance-field content edit focused on its importers', () => {
   ];
   expect([...result.node, ...result.headless]).toEqual(expect.arrayContaining(directSpecs));
   expect(result.headless.length).toBeLessThanOrEqual(11);
-  expect(result.typecheckRoots.length).toBeLessThanOrEqual(91);
+  expect(result.typecheckRoots.length).toBeLessThanOrEqual(92);
   expect(result.checks).toEqual([]);
   expect(result.typecheckRoots.some(root => /^(scripts|website)\//.test(root))).toBe(false);
   expect(

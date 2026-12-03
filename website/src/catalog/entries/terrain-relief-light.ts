@@ -1533,6 +1533,342 @@ parameters.write(getGPUTerrainLineOfSightParameterValues(
     maturity: 'stable'
   },
   {
+    id: 'terrain-camera-range-image',
+    symbol: 'GPUTerrainCameraRangeImage',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Terrain camera range image',
+    summary: 'Measures the distance to the first terrain hit in each camera pixel.',
+    explanation:
+      'Use a posed camera and an elevation raster to predict how far away the visible terrain is. Each ray finds the first contact with the continuous terrain surface within a ground-distance limit. Pixels with no published hit are marked as sky.',
+    dataTypes: {input: ['terrain'], output: ['raster', 'table']},
+    useCases: ['measure', 'relate'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'DEM dimensions and affine in a local east/north meter frame.'
+      },
+      {
+        name: 'elevation',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Calibrated DEM in meters in the same vertical datum as the camera.'
+      },
+      {
+        name: 'imageWidth',
+        type: 'number',
+        required: true,
+        description: 'Camera image width before striding.'
+      },
+      {
+        name: 'imageHeight',
+        type: 'number',
+        required: true,
+        description: 'Camera image height before striding.'
+      },
+      {
+        name: 'stride',
+        type: 'number',
+        default: '1',
+        description: 'One sample per full stride-by-stride camera pixel block.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '16384',
+        description: 'Per-ray budget for visits to blocks and returns to parent blocks.'
+      },
+      {
+        ...parametersParameter,
+        description: '28 float32 words for camera pose, intrinsics, affine and distance settings.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainCameraRangeImageOutput',
+        required: true,
+        description: 'Strided image bands and one-row traversal status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'range',
+        type: 'GraphDataView<"float32">',
+        description: 'Straight-line range in meters. Positive infinity if no hit is published.'
+      },
+      {
+        name: 'zDepth',
+        type: 'GraphDataView<"float32">',
+        description: 'Depth along the optical axis in meters. NaN if no hit is published.'
+      },
+      {
+        name: 'hitEast',
+        type: 'GraphDataView<"float32">',
+        description: 'East component of the eye-relative hit in meters.'
+      },
+      {
+        name: 'hitNorth',
+        type: 'GraphDataView<"float32">',
+        description: 'North component of the eye-relative hit in meters.'
+      },
+      {
+        name: 'hitUp',
+        type: 'GraphDataView<"float32">',
+        description: 'Up component of the eye-relative hit in meters.'
+      },
+      {
+        name: 'sky',
+        type: 'GraphDataView<"uint32">',
+        description: 'One where no hit was published. Check status for completeness.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainCameraRangeImageStatus',
+        description: 'Completeness, convergence, traversal budget and unresolved ray count.'
+      }
+    ],
+    example: `import {
+  GPUTerrainCameraRangeImage,
+  getGPUTerrainCameraRangeImageParameterValues
+} from '${IMPORT_PATH}';
+
+${SETUP_NOTE}
+// Allocate one row per image pixel in each image band and one per status view.
+parameters.write(getGPUTerrainCameraRangeImageParameterValues({
+  intrinsics: [400, 0, 160, 0, 400, 90, 0, 0, 1],
+  cameraToEnu: [1, 0, 0, 0, -1, 0, 0, 0, -1],
+  eye: [100, 100, 220],
+  earthCurvature: false
+}, grid));
+graph.add(new GPUTerrainCameraRangeImage(graph, {
+  grid, elevation, imageWidth: 320, imageHeight: 180,
+  parameters: parameters.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'raster',
+      caption: 'Color shows range to synthetic ridges. Blank pixels have no hit.',
+      seed: 417
+    },
+    related: ['line-of-sight', 'viewshed', 'point-horizon-profile'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'photo-terrain-drape',
+    symbol: 'GPUPhotoTerrainDrape',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Photo terrain drape',
+    summary:
+      'Projects posed photos onto an elevation raster and balances their color in overlapping views.',
+    explanation:
+      'Use posed photos and matching camera range images in a local meter frame. The GPU selects a visible photo per cell and fits exposure and white balance from mutually visible terrain.',
+    dataTypes: {input: ['raster', 'terrain'], output: ['raster', 'terrain', 'table']},
+    useCases: ['transform', 'relate'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        ...gridParameter,
+        description: 'DEM dimensions and affine in a local east/north meter frame.'
+      },
+      {
+        ...elevationParameter,
+        description: 'Calibrated DEM in meters in the same vertical datum as the photos.'
+      },
+      {
+        name: 'photos',
+        type: 'readonly GPUPhotoTerrainDrapePhoto[]',
+        required: true,
+        description: 'Linear RGBA, camera parameters, and matching slant ranges for each photo.'
+      },
+      {
+        name: 'overlapPairs',
+        type: "'all' | readonly (readonly [number, number])[]",
+        required: true,
+        description: 'Pairs of ascending photo indices, all pairs, or an empty list for unit gains.'
+      },
+      {
+        name: 'visibility',
+        type: "'nearest' | 'percentage-closer'",
+        default: "'nearest'",
+        description: 'Compare one range sample or vote across four range samples.'
+      },
+      {
+        ...parametersParameter,
+        description: '11 float32 words for the affine, depth bias, visibility and gain fit.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPhotoTerrainDrapeOutput',
+        required: true,
+        description: 'Caller-owned DEM-aligned rasters, per-photo gains and scalar status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'color',
+        type: 'GraphDataView<"float32x4">',
+        description: 'Corrected linear RGBA aligned to the DEM; transparent when uncovered.'
+      },
+      {
+        name: 'photoIndex',
+        type: 'GraphDataView<"uint32">',
+        description: 'Winning photo index, or 0xffffffff when uncovered.'
+      },
+      {
+        name: 'viewAngle',
+        type: 'GraphDataView<"float32">',
+        description: 'Angle from the upward surface normal to the camera ray, in radians.'
+      },
+      {
+        name: 'groundSamplingDistance',
+        type: 'GraphDataView<"float32">',
+        description: 'Area-equivalent meters per photo pixel, or NaN when uncovered.'
+      },
+      {...validityOutput, description: 'One where a photo contributes, zero elsewhere.'},
+      {
+        name: 'exposureGain',
+        type: 'GraphDataView<"float32">',
+        description: 'Per-photo geometric mean of the three RGB gains.'
+      },
+      {
+        name: 'whiteBalanceGain',
+        type: 'GraphDataView<"float32x3">',
+        description: 'Per-photo RGB gains divided by the exposure gain.'
+      },
+      {
+        name: 'status',
+        type: 'GPUPhotoTerrainDrapeStatus',
+        description: 'Scalar completeness and sampled-visibility approximation flags.'
+      }
+    ],
+    example: `import {
+  GPUPhotoTerrainDrape, getGPUPhotoTerrainDrapeParameterValues
+} from '${IMPORT_PATH}';
+
+// Supply two posed photos with matching slant ranges and caller-owned output views.
+parameters.write(getGPUPhotoTerrainDrapeParameterValues({
+  depthBias: 0.15, minimumVisibility: 0.5, gainRegularization: 0.1
+}, grid));
+graph.add(new GPUPhotoTerrainDrape(graph, {
+  grid, elevation, photos, overlapPairs: [[0, 1]],
+  visibility: 'percentage-closer', parameters: parameters.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'raster',
+      caption: 'Two synthetic photos of the same terrain with different color casts.',
+      seed: 431
+    },
+    related: ['terrain-camera-range-image', 'skyline-camera-pose', 'splat-orthomosaic'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'skyline-camera-pose',
+    symbol: 'GPUSkylineCameraPose',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Skyline camera pose',
+    summary:
+      'Estimates camera orientation and field of view by matching a photo skyline to a terrain horizon.',
+    explanation:
+      'Use a photo skyline and a terrain horizon from a known observer. The GPU ranks candidate poses by clipped image-row error. An optional CPU refinement estimates yaw, pitch, roll and horizontal field of view, with a confidence score.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['measure', 'relate'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'grid',
+        type: 'GPUSkylineCameraPoseGrid',
+        required: true,
+        description: 'Sample counts for yaw, pitch, roll and horizontal field of view.'
+      },
+      {
+        name: 'skylineRows',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'One photo skyline row per image column, measured from the top.'
+      },
+      {
+        name: 'horizonAngles',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'One observer’s DEM horizon elevations in degrees.'
+      },
+      {
+        name: 'azimuthCount',
+        type: 'number',
+        required: true,
+        description: 'Number of equal azimuth bins in one full turn.'
+      },
+      {
+        ...parametersParameter,
+        description: '12 float32 values including pose axes, thresholds and firstAzimuthIndex.'
+      },
+      {
+        name: 'maximumCandidates',
+        type: 'number',
+        required: true,
+        description: 'Requested shortlist size before applying destination capacity.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSkylineCameraPoseOutput',
+        required: true,
+        description: 'Yaw costs, candidates, and optional grid scores and yaw minima.'
+      }
+    ],
+    moreRequired: ['device'],
+    outputs: [
+      {
+        name: 'yawCosts',
+        type: 'GraphDataView<"float32">',
+        description: 'Lowest pixel error per yaw. NaN when no candidate is usable.'
+      },
+      {
+        name: 'yawBestIds',
+        type: 'GraphDataView<"uint32">',
+        description: 'Optional lowest grid ID at each yaw minimum, or 0xffffffff.'
+      },
+      {
+        name: 'scores',
+        type: 'GraphDataView<"float32">',
+        description: 'Optional mean truncated pixel error per grid cell, yaw fastest.'
+      },
+      {
+        name: 'candidates',
+        type: 'GPUSkylineCameraPoseOutput["candidates"]',
+        description: 'Ranked grid IDs and count, requiredCount and overflow views.'
+      }
+    ],
+    example: `import {
+  GPUSkylineCameraPose, getGPUSkylineCameraPoseParameterValues
+} from '${IMPORT_PATH}';
+
+// Supply packed skyline and horizon views, a 12-row parameter buffer and output views.
+const grid = {yawCount: 41, pitchCount: 5, rollCount: 3, fieldOfViewCount: 5};
+const azimuthCount = 720;
+parameters.write(getGPUSkylineCameraPoseParameterValues(grid, {
+  imageHeight: 480, yaw: {start: 300, step: 3}, pitch: {start: -5, step: 2.5},
+  roll: {start: -4, step: 4}, horizontalFieldOfView: {start: 44, step: 6},
+  firstAzimuthIndex: 0
+}, azimuthCount));
+graph.add(new GPUSkylineCameraPose({
+  device: graph.device, grid, skylineRows, horizonAngles, azimuthCount,
+  parameters: parameters.importToGraph(graph), maximumCandidates: 4, output
+}));`,
+    preview: {
+      kind: 'time-series',
+      caption: 'A noisy synthetic skyline, its terrain fit, and the GPU error by yaw.',
+      seed: 419
+    },
+    related: ['image-skyline', 'point-horizon-profile', 'terrain-camera-range-image'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
+  {
     id: 'point-horizon-profile',
     symbol: 'GPUPointHorizonProfile',
     kind: 'class',

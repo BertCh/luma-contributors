@@ -2,27 +2,43 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {NEURAL_POWER_OF_TWO_SCALE_WGSL} from './neural-kernel';
+import {SCALED_PLANAR_DISTANCE_WGSL} from '../kernels/scaled-planar-distance-wgsl';
 
 /** [maximum logit, local normalizer, invalid-row flag], followed by normalized value channels. */
 export const ATTENTION_SUMMARY_WORDS = 3;
 
-/** Shared by the tile and merge passes. Leave exponent headroom for up to uint32 key counts. */
+/** Carry the relative weight's exponent until after it multiplies the value. */
 export const ATTENTION_VALUE_RANGE_WGSL = /* wgsl */ `
-${NEURAL_POWER_OF_TWO_SCALE_WGSL}
-fn relativeWeight(score: f32, maximum: f32) -> f32 {
-  if (score < 0.0 && maximum > 0.0 && (score < -0x1p127f || maximum > 0x1p127f)) {
-    return 0.0;
+${SCALED_PLANAR_DISTANCE_WGSL}
+fn relativeWeight(score: f32, maximum: f32) -> PlanarDistanceValue {
+  if (score < 0.0 && maximum > 0.0 && (score <= -0x1p127f || maximum >= 0x1p127f)) {
+    return PlanarDistanceValue(0.0, 0);
   }
-  return exp(score - maximum);
+  let difference = score - maximum;
+  if (difference >= -70.0) { return getPlanarDistanceValue(exp(difference), 0); }
+  // Even the largest float32 value times a uint32 mass cannot contribute here.
+  if (difference <= -256.0) { return PlanarDistanceValue(0.0, 0); }
+  let exponent = floor(difference * 1.4426950408889634);
+  let significand = exp(fma(-exponent, 0.6931471805599453, difference));
+  return getPlanarDistanceValue(significand, i32(exponent));
 }
-fn valueScaleExponent(magnitude: f32) -> i32 {
-  if (magnitude == 0.0) { return 0; }
-  return max(0, frexp(magnitude).exp - 90);
+
+fn attentionWeightMass(weight: PlanarDistanceValue) -> f32 {
+  return ldexp(weight.significand, weight.exponent);
 }
-fn restoreAttentionValue(scaled: f32, magnitude: f32, exponent: i32) -> f32 {
-  let bound = shrinkNeuralValue(magnitude, exponent);
-  return ldexp(clamp(scaled, -bound, bound), exponent);
+
+fn normalizeAttentionValue(weighted: PlanarDistanceValue, mass: f32, magnitude: f32) -> f32 {
+  let value = getPlanarDistanceValue(weighted.significand / mass, weighted.exponent);
+  if (value.significand == 0.0 || value.exponent < -149) { return 0.0; }
+  // Roundoff in the weights and sums can put the average above its largest input.
+  // Clamp before converting to float32, where such an overshoot could overflow.
+  let bound = frexp(magnitude);
+  if (value.exponent > bound.exp ||
+      (value.exponent == bound.exp && abs(value.significand) > bound.fract)) {
+    return sign(value.significand) * magnitude;
+  }
+  let firstExponent = min(value.exponent, PLANAR_MAXIMUM_CONVERSION_EXPONENT);
+  return ldexp(ldexp(value.significand, firstExponent), value.exponent - firstExponent);
 }
 `;
 
@@ -57,10 +73,12 @@ export function getNeuralAttentionMergeShader(
     }
     failed = failed || summaries[right + 2u] != 0.0;
   }
-  var leftWeight = 0.0;
-  var rightWeight = 0.0;
-  if (leftMass > 0.0) { leftWeight = leftMass * relativeWeight(summaries[left], maximum); }
-  if (rightMass > 0.0) { rightWeight = rightMass * relativeWeight(summaries[right], maximum); }
+  var leftRelative = PlanarDistanceValue(0.0, 0);
+  var rightRelative = PlanarDistanceValue(0.0, 0);
+  if (leftMass > 0.0) { leftRelative = relativeWeight(summaries[left], maximum); }
+  if (rightMass > 0.0) { rightRelative = relativeWeight(summaries[right], maximum); }
+  let leftWeight = leftMass * attentionWeightMass(leftRelative);
+  let rightWeight = rightMass * attentionWeightMass(rightRelative);
   let mass = leftWeight + rightWeight;
   ${
     final
@@ -79,15 +97,24 @@ export function getNeuralAttentionMergeShader(
   } else if (mass > 0.0) {
     var leftValue = 0.0;
     var rightValue = 0.0;
-    if (leftWeight > 0.0) { leftValue = summaries[left + ${ATTENTION_SUMMARY_WORDS}u + channel]; }
-    if (rightWeight > 0.0) { rightValue = summaries[right + ${ATTENTION_SUMMARY_WORDS}u + channel]; }
+    if (leftRelative.significand > 0.0) {
+      leftValue = summaries[left + ${ATTENTION_SUMMARY_WORDS}u + channel];
+      if (leftWeight == 0.0 && !isFiniteValue(leftValue)) { leftValue = 0.0; }
+    }
+    if (rightRelative.significand > 0.0) {
+      rightValue = summaries[right + ${ATTENTION_SUMMARY_WORDS}u + channel];
+      if (rightWeight == 0.0 && !isFiniteValue(rightValue)) { rightValue = 0.0; }
+    }
     if (isFiniteValue(leftValue) && isFiniteValue(rightValue)) {
       let magnitude = max(abs(leftValue), abs(rightValue));
-      let exponent = valueScaleExponent(magnitude);
-      let weighted =
-        shrinkNeuralValue(leftValue, exponent) * leftWeight +
-        shrinkNeuralValue(rightValue, exponent) * rightWeight;
-      result = restoreAttentionValue(weighted / mass, magnitude, exponent);
+      let leftContribution = multiplyPlanarDistanceValues(
+        leftRelative, getPlanarDistanceValue(leftValue, 0));
+      let rightContribution = multiplyPlanarDistanceValues(
+        rightRelative, getPlanarDistanceValue(rightValue, 0));
+      let weighted = addPlanarDistanceValues(
+        multiplyPlanarDistanceValues(leftContribution, getPlanarDistanceValue(leftMass, 0)),
+        multiplyPlanarDistanceValues(rightContribution, getPlanarDistanceValue(rightMass, 0)));
+      result = normalizeAttentionValue(weighted, mass, magnitude);
     } else {
       result = getNaN();
     }

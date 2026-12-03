@@ -5025,6 +5025,127 @@ device.submit();`,
     maturity: 'stable'
   },
   {
+    id: 'absolute-pose-consensus',
+    symbol: 'GPUAbsolutePoseConsensus',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Absolute pose consensus',
+    summary: 'Fits camera pose or a proper rigid transform from paired points with outliers.',
+    explanation:
+      'Use it when each 3D point has a corresponding pixel or another 3D point. The GPU samples poses, ranks them by truncated residual cost and refines the best consensus. P3P uses known intrinsics, while DLT can estimate a common focal multiplier.',
+    dataTypes: {input: ['points'], output: ['table']},
+    useCases: ['relate', 'transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'mode',
+        type: "'p3p' | 'dlt' | 'rigid'",
+        required: true,
+        description: 'Known intrinsics, estimated focal scale, or 3D rigid alignment.'
+      },
+      {
+        name: 'source',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Source positions in a local right-handed Cartesian frame.'
+      },
+      {
+        name: 'target',
+        type: "GraphDataView<'float32x2'> | GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Corresponding pixels for cameras or points for rigid fitting.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'One word per pair. Nonzero includes the pair.'
+      },
+      {
+        name: 'hypothesisCount',
+        type: 'number',
+        required: true,
+        description: 'Fixed number of draws. Use more when outliers are common.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '24',
+        description: 'Total local and final refinement attempts. Zero skips refinement.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Packed inlierThreshold, camera intrinsics, random key and tolerances.'
+      },
+      {
+        name: 'output',
+        type: 'GPUAbsolutePoseConsensusOutput',
+        required: true,
+        description: 'Caller-owned transform, inlier flags, counts, cost, validity and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'transform',
+        type: "GraphDataView<'float32'>",
+        description: '13 words for rotation rows, translation and a common focal scale.'
+      },
+      {
+        name: 'inliers',
+        type: "GraphDataView<'uint32'>",
+        description: 'One flag per correspondence.'
+      },
+      {
+        name: 'inlierCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Exact count of inlier correspondences.'
+      },
+      {
+        name: 'truncatedCost',
+        type: "GraphDataView<'float32'>",
+        description: 'Sum of squared residuals truncated at the squared inlier threshold.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a usable pose, zero if the solve failed.'
+      },
+      {
+        name: 'status',
+        type: 'GPUAbsolutePoseConsensusOutput["status"]',
+        description: 'Refinement attempts, convergence and budget exhaustion.'
+      },
+      {
+        name: 'hypotheses',
+        type: 'GPUAbsolutePoseHypothesisOutput',
+        description: 'Optional raw transforms, scores and sampled row IDs.'
+      }
+    ],
+    example: `import {
+  GPUAbsolutePoseConsensus, getGPUAbsolutePoseConsensusParameterValues
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+// source, target and output fields are views on graph.
+// parameters is an 11-word uint32 GPUParameterBuffer.
+parameters.write(getGPUAbsolutePoseConsensusParameterValues('p3p', {
+  camera: {focalLengthX: 660, focalLengthY: 720, principalPointX: 317, principalPointY: 191},
+  inlierThreshold: 3, correspondenceCount: source.length, seed: 416
+}));
+graph.add(new GPUAbsolutePoseConsensus({
+  mode: 'p3p', source, target, parameters: parameters.importToGraph(graph),
+  hypothesisCount: 96, output
+}));`,
+    preview: {
+      kind: 'points',
+      seed: 416,
+      caption: 'Synthetic camera matches. Blue marks the fit, orange marks rejected pixels.'
+    },
+    related: ['pointcloud-icp', 'skyline-camera-pose', 'image-feature-match'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
     id: 'pointcloud-change',
     symbol: 'GPUPointCloudChange',
     kind: 'class',

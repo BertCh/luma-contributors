@@ -10,7 +10,7 @@ import {
   getNeuralSafetensorsQuantizedWeight,
   packNeuralQuantizedWeights,
   parseNeuralSafetensors
-} from '../../../src/analysis-core/neural-kernels';
+} from '../../../src/analysis-core/neural-kernels/index';
 
 function writeSafetensors(header: string, data: Uint8Array) {
   const encoded = new TextEncoder().encode(header);
@@ -194,6 +194,26 @@ it('packs int4 nibbles and FP16 scales independently at odd word and row boundar
   ).toThrow(/^neural-quantized-weights scales bytes must have 4 rows/);
 });
 
+it('packs a rank-one Rigi int8 tensor as one column per row', () => {
+  const parsed = parseNeuralSafetensors(
+    makeFile(
+      {
+        __metadata__: {quant: JSON.stringify({layer: {bits: 8, group: 1, shape: [2]}})},
+        'layer.qweight': {dtype: 'U8', shape: [2], data_offsets: [0, 2]},
+        'layer.qscale': {dtype: 'F16', shape: [2, 1], data_offsets: [2, 6]}
+      },
+      [0x81, 0x02, 0x00, 0x3c, 0x00, 0x40]
+    )
+  );
+  expect(getNeuralSafetensorsQuantizedWeight(parsed, 'layer')).toEqual({
+    bits: 8,
+    groupSize: 1,
+    format: 'int8',
+    shape: [2],
+    words: Uint32Array.of(0x00000281, 0x40003c00)
+  });
+});
+
 const realWeights = process.env['LUMA_NEURAL_SAFETENSORS'];
 it.runIf(Boolean(realWeights))(
   'loads one real caller-supplied Rigi weight without expanding it',
@@ -204,8 +224,12 @@ it.runIf(Boolean(realWeights))(
     const packed = getNeuralSafetensorsQuantizedWeight(parsed, name);
     const values = parsed.tensors.get(`${name}.qweight`)!.data;
     const scales = parsed.tensors.get(`${name}.qscale`)!.data;
-    expect(packed.shape.length).toBeGreaterThanOrEqual(2);
-    expect(packed.words[0]).toBe(values.getUint32(0, true));
+    expect(packed.shape.length).toBeGreaterThanOrEqual(1);
+    let firstWord = 0;
+    for (let byte = 0; byte < Math.min(values.byteLength, 4); byte++) {
+      firstWord |= values.getUint8(byte) << (byte * 8);
+    }
+    expect(packed.words[0]).toBe(firstWord >>> 0);
     expect(packed.words[Math.ceil(values.byteLength / 4)] & 0xffff).toBe(scales.getUint16(0, true));
     expect(packed.words.byteLength).toBe(
       4 * Math.ceil(values.byteLength / 4) + 4 * Math.ceil(scales.byteLength / 4)

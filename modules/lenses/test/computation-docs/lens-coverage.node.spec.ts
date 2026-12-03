@@ -97,6 +97,8 @@ const GPU_SPATIAL_ANALYSIS_PENDING: Readonly<Record<string, string>> = {
     'lenses: pack operator, formula, balanced-panel scenario, directives and records (ST03 follow-up)',
   GPUAccessibilityInverse:
     'lenses: pack operator, formula, twin experiment scenario, directives and records (GN-DIFF-01 follow-up)',
+  GPUAbsolutePoseConsensus:
+    'lenses: pack operator, formula, scenario, directives and records (GN-RIGI-05 follow-up)',
   GPUFiniteSizeLyapunovExponent:
     'lenses: pack operator, formula, scenario, directives and records (GN-LAG-02 follow-up)',
   GPUWindingNumber:
@@ -365,6 +367,8 @@ const GPU_RASTER_PENDING: Readonly<Record<string, string>> = {
     'lenses: pack recipe, tile-seam scenario, directives and records (GN-GCV-02 follow-up)',
   GPUImageFeatureMatch:
     'lenses: pack operator, formula, image-pair scenario, directives and records (GN-NN-13 follow-up)',
+  GPUImageFeatureMatchLightGlue:
+    'lenses: pack operator, formula, image-pair scenario, directives and records (GN-RIGI-06 follow-up)',
   GPUImageGeometryEstimate:
     'lenses: pack operator, formula, image and camera scenario, directives and records (GN-NN-14 follow-up)',
   GPUImageHeightSurface:
@@ -387,6 +391,8 @@ const GPU_RASTER_PENDING: Readonly<Record<string, string>> = {
     'lenses: pack operator, formula, photo scenario, directives and records (GN-RIGI-02 follow-up)',
   GPURasterGuidedFilter:
     'lenses: pack operator, formula, filter scenario, directives and records (GN-RIGI-02 follow-up)',
+  GPUImageHazeFit:
+    'lenses: pack operator, formula, aligned color and range scenario, directives and records (GN-RIGI-09 follow-up)',
   GPUTesseraNanoEncoder:
     'lenses: pack operator, formula, scenario, directives and records (GN-NN-06 follow-up)',
   GPURasterPrithviEncoder:
@@ -463,16 +469,22 @@ const GPU_TERRAIN_PENDING: Readonly<Record<string, string>> = {
     'lenses: pack operator, formula, scenario, directives and records (GN-SENS-02 follow-up)',
   addViewshedCoverageMasksRecipe:
     'lenses: pack operator, scenario, directives and records (GN-SENS-02 follow-up)',
+  GPUPhotoTerrainDrape:
+    'lenses: pack operator, formula, scenario, directives and records (GN-RIGI-07 follow-up)',
   GPURasterInfiltration:
     'lenses: pack operator, formula, scenario, directives and records (GN-SIM-06 follow-up)',
   GPURasterInundationRecord:
     'lenses: pack operator, formula, scenario, directives and records (GN-ENV-03 follow-up)',
   GPURasterTracerTransport:
     'lenses: pack operator, formula, scenario, directives and records (GN-ENV-02 follow-up)',
+  GPUSkylineCameraPose:
+    'lenses: pack operator, formula, scenario, directives and records (GN-RIGI-04 follow-up)',
   GPUSkyVisibilityDilution:
     'lenses: pack operator, formula, scenario, directives and records (GN-RF-03 follow-up)',
   GPUTerrainAdaptiveMesh:
     'lenses: pack operator, formula, scenario, directives and records (GN-FLD-11 follow-up)',
+  GPUTerrainCameraRangeImage:
+    'lenses: pack operator, formula, scenario, directives and records (GN-RIGI-03 follow-up)',
   GPUTerrainHydraulicErosion:
     'lenses: pack operator, formula, scenario, directives and records (GN-PROC-01 follow-up)',
   GPUTerrainNoisePropagation:

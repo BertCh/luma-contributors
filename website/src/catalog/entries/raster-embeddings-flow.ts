@@ -2287,6 +2287,90 @@ function addDepth(
     maturity: 'experimental'
   },
   {
+    id: 'image-feature-match-lightglue',
+    symbol: 'GPUImageFeatureMatchLightGlue',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'LightGlue image feature matching',
+    summary: 'Finds sparse correspondences between two images with ALIKED-n16 and LightGlue.',
+    explanation:
+      'Adaptive LightGlue matches ALIKED keypoints across native pixel grids. The preview uses illustrative weights. Supply real weights for real output.',
+    dataTypes: {input: ['raster'], output: ['points', 'table']},
+    useCases: ['model', 'transform'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('first', 'GPUImageFeatureMatchImage', 'First grid with grayscale or RGB bands.', {
+        required: true
+      }),
+      makeParam('second', 'GPUImageFeatureMatchImage', 'Second grid with grayscale or RGB bands.', {
+        required: true
+      }),
+      makeParam(
+        'weights',
+        'GPUImageFeatureMatchLightGlueWeights',
+        'Caller-supplied packed model weights.',
+        {
+          required: true
+        }
+      ),
+      makeParam('parameters', FLOAT, 'Packed detection, match, depth and width thresholds.', {
+        required: true
+      }),
+      makeParam('keypointCount', 'number', 'Retained detection capacity per image.', {
+        default: '1024'
+      }),
+      makeParam('maximumIterations', 'number', 'Transformer layer budget, from 1 to 9.', {
+        default: '9'
+      }),
+      makeParam(
+        'output',
+        'GPUImageFeatureMatchLightGlueOutput',
+        'Caller-owned feature and match views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'first',
+        'GPUImageFeatureMatchLightGlueKeypoints',
+        'First-image pixel centers, scores, unit descriptors and validity.'
+      ),
+      makeOutput(
+        'second',
+        'GPUImageFeatureMatchLightGlueKeypoints',
+        'Second-image pixel centers, scores, unit descriptors and validity.'
+      ),
+      makeOutput(
+        'matches',
+        "GPUImageFeatureMatchLightGlueOutput['matches']",
+        'Mutual pair indices, confidences, counts and layer status.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPUImageFeatureMatchLightGlue, getGPUImageFeatureMatchLightGlueParameterValues, type GPUImageFeatureMatchLightGlueProps} from '${IMPORT_PATH}';`,
+      '',
+      'function addMatches(graph: GPUCommandGraph, ports: Omit<GPUImageFeatureMatchLightGlueProps, "parameters">) {',
+      '  const values = getGPUImageFeatureMatchLightGlueParameterValues({matchThreshold: 0.1});',
+      "  const thresholds = new GPUParameterBuffer(graph.device, {id: 'lightglue-thresholds', format: 'float32', length: values.length});",
+      '  thresholds.write(values);',
+      '  graph.add(new GPUImageFeatureMatchLightGlue({...ports, parameters: thresholds.importToGraph(graph)}));',
+      '  return {matches: ports.output.matches, thresholds};',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Filter the detected keypoints and their mutual match links.',
+      seed: 1106
+    },
+    related: ['image-feature-match', 'raster-registration', 'raster-optical-flow'],
+    reference: 'api/gpu-raster/image-feature-match',
+    maturity: 'experimental'
+  },
+  {
     id: 'image-geometry-estimate',
     symbol: 'GPUImageGeometryEstimate',
     kind: 'class',
@@ -2996,6 +3080,91 @@ function addSkySegmentation(graph: GPUCommandGraph, source: Source) {
     },
     related: ['image-segment-anything', 'monocular-depth'],
     reference: 'api/gpu-raster/sky-segmentation',
+    maturity: 'experimental'
+  },
+  {
+    id: 'image-haze-fit',
+    symbol: 'GPUImageHazeFit',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Depth-guided image dehazing',
+    summary:
+      'Estimates atmospheric haze from aligned RGB and range rasters and recovers linear RGB.',
+    explanation:
+      'Use an aligned range raster to separate atmospheric haze from terrain color. The fit estimates sky airlight and how quickly each color fades with distance. Swipe across the synthetic ridge to compare the hazy input with the recovery.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['transform', 'model'],
+    domains: ['remote-sensing'],
+    params: [
+      makeParam('device', 'Device', 'WebGPU device of the target graph.', {required: true}),
+      makeParam('grid', 'GPURasterMetadata', 'Common pixel grid and affine.', {required: true}),
+      makeParam('image', 'GPUImageHazeFitProps["image"]', 'Three calibrated linear RGB bands.', {
+        required: true
+      }),
+      makeParam(
+        'range',
+        'GPURasterBufferBand<"float32">',
+        'Aligned range band. Zero denotes sky.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'parameters',
+        FLOAT,
+        'Packed settings including transmission and extinction bounds.',
+        {
+          required: true
+        }
+      ),
+      makeParam('skyMask', UINT, 'Optional preference among eligible sky pixels.'),
+      makeParam('maximumIterations', 'number', 'Budget of 1–32 robust fit rounds.', {default: '4'}),
+      makeParam('output', 'GPUImageHazeFitOutput', 'Caller-owned image and model views.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput('airlight', FLOAT, 'Three fitted airlight values in RGB order.'),
+      makeOutput('extinction', FLOAT, 'Three RGB extinction values in inverse range units.'),
+      makeOutput(
+        'dehazed',
+        'GraphDataView<"float32x3">',
+        'Unclipped recovered RGB in source pixel order.'
+      ),
+      makeOutput('validity', UINT, 'One word per pixel. Zero marks an unavailable recovery.'),
+      makeOutput('darkRadiance', FLOAT, 'Optional three fitted dark radiances in RGB order.'),
+      makeOutput('skySampleCount', UINT, 'Optional count of bright sky samples used for airlight.'),
+      makeOutput('bandCount', UINT, 'Optional count of distance bands with usable dark tails.'),
+      makeOutput(
+        'status',
+        'GPUImageHazeFitStatus',
+        'Optional scalar fit progress and validity counters.'
+      )
+    ],
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUImageHazeFit, type GPUImageHazeFitProps} from '${IMPORT_PATH}';
+
+type Source = Pick<GPUImageHazeFitProps, 'grid' | 'image' | 'range' | 'parameters'>;
+
+// Import the bands and the packed parameter buffer into this graph first.
+function addHazeFit(graph: GPUCommandGraph, source: Source) {
+  const pixelCount = source.grid.width * source.grid.height;
+  const output = {
+    airlight: createTransientView(graph, 'airlight', 'float32', 3),
+    extinction: createTransientView(graph, 'extinction', 'float32', 3),
+    dehazed: createTransientView(graph, 'dehazed', 'float32x3', pixelCount),
+    validity: createTransientView(graph, 'validity', 'uint32', pixelCount)
+  };
+  graph.add(new GPUImageHazeFit({...source, device: graph.device, output}));
+  return output;
+}`,
+    preview: {
+      kind: 'raster',
+      seed: 2173,
+      caption: 'Swipe to compare a hazy synthetic ridge with recovered color.'
+    },
+    related: ['image-skyline', 'terrain-camera-range-image'],
+    reference: 'api/gpu-raster/image-haze-fit',
     maturity: 'experimental'
   },
 

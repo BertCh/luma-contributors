@@ -1435,6 +1435,48 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: 'docs/api/gpu-terrain/operators.md',
     dimensionality: '2d'
   },
+  GPUTerrainCameraRangeImage: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary:
+      'Finds first contact with a continuous bilinear DEM for each strided pinhole camera pixel, producing range, optical-axis depth, eye-relative hits, a sky mask and scalar traversal status.',
+    tests: 'modules/analysis/test/gpu-terrain/camera-range-image/camera-range-image.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-terrain/camera-range-image/camera-range-image.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/operators.md',
+    dimensionality: '3d',
+    cardinality: 'fixed-sized',
+    status: ['complete', 'converged', 'iterationCount', 'iterationLimitReached', 'unresolvedCount'],
+    readback: 'none'
+  },
+  GPUPhotoTerrainDrape: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary:
+      'Selects a visible photo per DEM cell, writes gain-corrected linear RGBA with view diagnostics, and fits per-photo RGB gains from declared overlaps.',
+    tests: 'modules/analysis/test/gpu-terrain/photo-terrain-drape/photo-terrain-drape.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-terrain/photo-terrain-drape/photo-terrain-drape.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/operators.md',
+    dimensionality: '3d',
+    cardinality: 'fixed-sized',
+    status: ['complete', 'approximation'],
+    readback: 'none'
+  },
+  GPUSkylineCameraPose: {
+    package: `${PACKAGE}/gpu-terrain`,
+    summary:
+      'Scores a centered pinhole camera grid against a photo skyline and a fixed observer’s DEM horizon. Publishes ranked grid IDs, optional cell scores, and minimum cost per yaw for optional host refinement.',
+    tests: 'modules/analysis/test/gpu-terrain/skyline-camera-pose/skyline-camera-pose.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-terrain/skyline-camera-pose/skyline-camera-pose.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-terrain/operators.md',
+    dimensionality: '3d',
+    cardinality: 'mixed',
+    status: ['count', 'requiredCount', 'overflow'],
+    readback: 'none'
+  },
   GPUPointHorizonProfile: {
     package: `${PACKAGE}/gpu-terrain`,
     summary:
@@ -3273,6 +3315,32 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['complete'],
     readback: 'none'
   },
+  GPUImageFeatureMatchLightGlue: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Extracts ALIKED-n16 keypoints and descriptors and finds bounded mutual LightGlue matches with adaptive layer depth and token pruning.',
+    tests:
+      'modules/analysis/test/gpu-raster/image-feature-match-lightglue/gpu-image-feature-match-lightglue.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/image-feature-match-lightglue/gpu-image-feature-match-lightglue.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/image-feature-match.md',
+    contract: 'GPUImageFeatureMatchLightGlueOutput',
+    dimensionality: '2d',
+    cardinality: 'capacity-bounded',
+    topology: 'dynamic-parameters',
+    status: [
+      'complete',
+      'count',
+      'requiredCount',
+      'overflow',
+      'invalidCount',
+      'iterationCount',
+      'converged',
+      'iterationLimitReached'
+    ],
+    readback: 'none'
+  },
   GPUVideoSegmentAnything: {
     package: `${PACKAGE}/raster-analysis`,
     summary:
@@ -3569,6 +3637,30 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     cardinality: 'fixed-sized',
     topology: 'fixed',
     status: ['complete'],
+    readback: 'none'
+  },
+  GPUImageHazeFit: {
+    package: `${PACKAGE}/raster-analysis`,
+    summary:
+      'Fits RGB airlight and extinction from aligned linear RGB and range rasters, then inverts the aerial-perspective model to recover an image on the input grid.',
+    tests: 'modules/analysis/test/gpu-raster/image-haze-fit/gpu-image-haze-fit.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-raster/image-haze-fit/gpu-image-haze-fit.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-raster/image-haze-fit.md',
+    contract: 'GPUImageHazeFitOutput',
+    dimensionality: '2d',
+    cardinality: 'fixed-sized',
+    topology: 'fixed',
+    deterministic: true,
+    status: [
+      'approximation',
+      'complete',
+      'converged',
+      'invalidCount',
+      'iterationCount',
+      'iterationLimitReached'
+    ],
     readback: 'none'
   },
   GPURasterExtremaPyramid: {
@@ -4636,6 +4728,25 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     status: ['complete'],
     readback: 'none'
   },
+  GPUAbsolutePoseConsensus: {
+    package: `${PACKAGE}/gpu-spatial-analysis`,
+    summary:
+      'Fits world-to-camera pose or a proper rigid transform from paired observations, with bounded consensus sampling and refinement.',
+    tests:
+      'modules/analysis/test/gpu-spatial-analysis/absolute-pose-consensus/absolute-pose-consensus.spec.ts',
+    additionalTests: [
+      'modules/analysis/test/gpu-spatial-analysis/absolute-pose-consensus/absolute-pose-consensus.node.spec.ts'
+    ],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-geometry.md',
+    contract: 'GPUAbsolutePoseConsensusProps',
+    dimensionality: '3d',
+    cardinality: 'mixed',
+    topology: 'fixed',
+    semantics: 'stochastic',
+    deterministic: true,
+    status: ['converged', 'iterationCount', 'iterationLimitReached', 'validity'],
+    readback: 'none'
+  },
   GPUPointCloudICP: {
     package: `${PACKAGE}/pointcloud-analysis`,
     summary:
@@ -4825,6 +4936,20 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     documentation: SPLAT_DOCUMENTATION,
     dimensionality: '3d',
     status: ['candidateOverflow', 'count', 'invalidDepthCount', 'overflow', 'requiredCount'],
+    readback: 'none'
+  },
+  GPUDepthTerrainAnchor: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Fits a monotone calibration from monocular camera depth to same-camera DEM range, corrects local residuals, classifies pixels and lifts foreground into masked ENU splats.',
+    tests: `${SPLAT_TEST_DIRECTORY}/depth-terrain-anchor/gpu-depth-terrain-anchor.spec.ts`,
+    additionalTests: [
+      `${SPLAT_TEST_DIRECTORY}/depth-terrain-anchor/gpu-depth-terrain-anchor.node.spec.ts`
+    ],
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    cardinality: 'fixed-sized',
+    status: ['approximation', 'complete'],
     readback: 'none'
   },
   GPUSplatDepthVariance: {

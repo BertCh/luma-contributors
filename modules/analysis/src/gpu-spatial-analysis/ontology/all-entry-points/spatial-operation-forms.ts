@@ -3441,6 +3441,12 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       exportName: 'GPUImageFeatureMatchOperation'
     }
   },
+  '@luma-contributors/analysis/raster-analysis:GPUImageFeatureMatchLightGlue': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUImageFeatureMatchLightGlueOperation'
+    }
+  },
   '@luma-contributors/analysis/raster-analysis:GPUImageGeometryEstimate': {
     gpu: {
       package: '@luma-contributors/analysis/raster-analysis',

@@ -21,6 +21,8 @@ import {
   GPUConvexStraightSkeleton
 } from '../../../src/gpu-spatial-analysis/geometry-refinement/index';
 import {
+  ABSOLUTE_POSE_PARAMETER_LENGTH,
+  ABSOLUTE_POSE_TRANSFORM_LENGTH,
   DEFAULT_FLOW_CARTOGRAM_EDGE_SUBDIVISION_COUNT,
   getMeshDifferentialEntryCapacity,
   GPUMeshDifferentialOperators,
@@ -30,6 +32,7 @@ import {
   MESH_DIFFERENTIAL_PARAMETER_LENGTH,
   GPUAntimeridianLineCut,
   GPUPolygonOverlayWithMembership,
+  GPUAbsolutePoseConsensus,
   GPUCartogramQualityReport,
   GPUFeatureConflation,
   GPU_CARTOGRAM_QUALITY_PARAMETER_LENGTH,
@@ -1283,6 +1286,46 @@ add(
         positions: context.view('float32x2', 257, 'positions'),
         lineOffsets: context.view('uint32', 8, 'line-offsets'),
         output: makeCutOutput(allocate, 64, 128)
+      })
+    );
+  }
+);
+
+add(
+  'GPUAbsolutePoseConsensus',
+  'batched P3P with tiled scores, refinement and audit views',
+  context => {
+    const rowCount = 257;
+    const hypothesisCount = 16;
+    const slotCount = hypothesisCount * 4;
+    context.graph.add(
+      new GPUAbsolutePoseConsensus({
+        mode: 'p3p',
+        source: context.view('float32x3', rowCount),
+        target: context.view('float32x2', rowCount),
+        mask: context.view('uint32', rowCount),
+        parameters: context.view('uint32', ABSOLUTE_POSE_PARAMETER_LENGTH),
+        hypothesisCount,
+        hypothesisBatchSize: 8,
+        maximumIterations: 4,
+        output: {
+          transform: context.view('float32', ABSOLUTE_POSE_TRANSFORM_LENGTH),
+          inliers: context.view('uint32', rowCount),
+          inlierCount: context.view('uint32', 1),
+          truncatedCost: context.view('float32', 1),
+          validity: context.view('uint32', 1),
+          status: {
+            iterationCount: context.view('uint32', 1),
+            converged: context.view('uint32', 1),
+            iterationLimitReached: context.view('uint32', 1)
+          },
+          hypotheses: {
+            transforms: context.view('float32', slotCount * ABSOLUTE_POSE_TRANSFORM_LENGTH),
+            inlierCount: context.view('uint32', slotCount),
+            truncatedCost: context.view('float32', slotCount),
+            sampleRows: context.view('uint32', hypothesisCount * 3)
+          }
+        }
       })
     );
   }

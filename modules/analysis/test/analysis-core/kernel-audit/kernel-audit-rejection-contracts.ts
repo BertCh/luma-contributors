@@ -646,6 +646,32 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'image-skyline'
     }
   },
+  'GPUImageHazeFit sample scratch above the core binding limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid sample scratch',
+      received: 134225920,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'use a device with a larger limit or reduce grid dimensions'
+      },
+      id: 'image-haze-fit',
+      contributor: 'image-haze-fit'
+    }
+  },
+  'GPUImageHazeFit robust rounds above the iteration limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 33,
+      expected: {minimum: 1, maximum: 32},
+      id: 'image-haze-fit',
+      contributor: 'image-haze-fit'
+    }
+  },
   'GPURepresentationErrorReport tile side above the maximum': {
     phase: 'construction',
     validation: {

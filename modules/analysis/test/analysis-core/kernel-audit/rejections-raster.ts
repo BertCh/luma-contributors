@@ -276,6 +276,21 @@ export const RASTER_REJECTIONS: readonly KernelAuditRejection[] = [
       /^Error: GPURasterSimilarityRegistration tiles\.length must be an integer in \[1, 16\]$/
   },
   {
+    exportName: 'GPUImageHazeFit',
+    name: 'sample scratch above the core binding limit',
+    kind: 'binding',
+    limit: 134217728,
+    rejects:
+      /^Error: image-haze-fit grid sample scratch needs 134225920 bytes in one binding \(limit 134217728\); use a device with a larger limit or reduce grid dimensions$/
+  },
+  {
+    exportName: 'GPUImageHazeFit',
+    name: 'robust rounds above the iteration limit',
+    kind: 'dispatch',
+    limit: 32,
+    rejects: /^Error: image-haze-fit maximumIterations must be an integer in \[1, 32\]$/
+  },
+  {
     exportName: 'GPUScalarFieldPersistence',
     name: 'grid cell count above the maximum',
     kind: 'binding',

@@ -531,7 +531,7 @@ Parameter-buffer settings packed by `getGPULocalSpatialHeteroscedasticityParamet
 
 | Field | Type | Description |
 |---|---|---|
-| `residualPower` (optional) | `1 \| 2` | Absolute-deviation power: 1 for absolute deviation, 2 for variance. Defaults to 2. |
+| `residualPower` (optional) | `2 \| 1` | Absolute-deviation power: 1 for absolute deviation, 2 for variance. Defaults to 2. |
 
 {/* /parameters */}
 

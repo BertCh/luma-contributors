@@ -69,3 +69,37 @@ export function createSkylineFallbackPhoto() {
   );
   return {width, height, pixels};
 }
+
+export function createEqualEdgeRewardPhoto() {
+  const width = 8;
+  const height = 60;
+  const pixels = Uint32Array.from({length: width * height}, (_, index) => {
+    const column = index % width;
+    const row = Math.floor(index / width);
+    return (column < 2 && row < 16) || (column >= 6 && row < 32)
+      ? packPhotoPixel(255, 255, 255)
+      : packPhotoPixel(0, 0, 0);
+  });
+  return {width, height, pixels};
+}
+
+export function createZeroConfidenceFixture() {
+  const width = 100;
+  const height = 100;
+  const rows = new Float32Array(width).fill(60);
+  const confidence = new Float32Array(width);
+  rows.fill(30, 40, 44);
+  rows.fill(40, 44, 50);
+  confidence.fill(1, 44, 50);
+  const expectedRows = new Float32Array(width).fill(NaN).fill(40, 44, 50);
+  return {width, height, rows, confidence, expectedRows, expectedConfidence: confidence.slice()};
+}
+
+export function createSixRowEdgePhoto() {
+  const width = 1;
+  const height = 6;
+  const pixels = Uint32Array.from({length: height}, (_, row) =>
+    row < 3 ? packPhotoPixel(255, 255, 255) : packPhotoPixel(0, 0, 0)
+  );
+  return {width, height, pixels};
+}

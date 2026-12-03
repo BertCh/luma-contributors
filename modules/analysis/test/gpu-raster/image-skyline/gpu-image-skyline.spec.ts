@@ -27,8 +27,11 @@ import {createRasterTimeSeriesHarness} from '../raster-time-series/raster-time-s
 import {computeImageSkylineOnCPU} from './image-skyline-cpu';
 import {
   createColumnConfidenceFixture,
+  createEqualEdgeRewardPhoto,
   createRidgePhoto,
+  createSixRowEdgePhoto,
   createSkylineFallbackPhoto,
+  createZeroConfidenceFixture,
   packPhotoPixel
 } from './image-skyline-fixtures';
 
@@ -274,8 +277,65 @@ it('keeps a zero-step path constant across a split ridge with zero fit budget', 
     const results = await harness.submit();
     const boundary = compareOutputs(results, reference, grid.width, grid.height, 0.02, 0.001);
     expect(new Set(boundary).size).toBe(1);
+    expect(results['complete']).toEqual([1]);
+    expect(results['converged']).toEqual([0]);
     expect(results['iterationCount']).toEqual([0]);
     expect(results['iterationLimitReached']).toEqual([1]);
+    expect(results['approximation']).toEqual([1]);
+    expect(results['invalidCount']).toEqual([0]);
+
+    harness.validity[0] = 0;
+    harness.validityBuffer.write(harness.validity);
+    const invalid = await harness.submit();
+    for (const name of [
+      'complete',
+      'converged',
+      'iterationCount',
+      'iterationLimitReached',
+      'approximation'
+    ]) {
+      expect(invalid[name]).toEqual([0]);
+    }
+    expect(invalid['invalidCount']).toEqual([1]);
+    expect(invalid['skyMask']).toEqual(new Array(pixels.length).fill(0));
+    expect(invalid['sky']).toEqual(new Array(pixels.length).fill(0));
+    expect(invalid['rows']).toEqual(new Array(grid.width).fill(NaN));
+
+    harness.validity[0] = 1;
+    harness.validityBuffer.write(harness.validity);
+    expect(await harness.submit()).toEqual(results);
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('uses band costs to resolve equal accumulated edge rewards at high edge weights', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const photo = createEqualEdgeRewardPhoto();
+  const parameters = getGPUImageSkylineParameterValues(photo, {edgeWeight: 2 ** 32});
+  const harness = setupSkyline(device, photo, photo.pixels, parameters, 0, 0);
+  try {
+    const result = await harness.submit();
+    expect(result['skyMask']).toEqual(
+      Array.from(photo.pixels, (_, index) => Number(index < 16 * photo.width))
+    );
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('uses the last fully supported edge for the mask of a six-row photo', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const photo = createSixRowEdgePhoto();
+  const parameters = getGPUImageSkylineParameterValues(photo, {aboveBand: 0, belowBand: 0});
+  const harness = setupSkyline(device, photo, photo.pixels, parameters, 0, 0);
+  try {
+    const result = await harness.submit();
+    expect(result['skyMask']).toEqual([1, 1, 1, 0, 0, 0]);
+    expect(result['rows']).toEqual([NaN]);
+    expect(result['validity']).toEqual([0]);
   } finally {
     harness.destroy();
   }
@@ -314,10 +374,17 @@ it('keeps the prior and stops both GPU fits after one attempt with insufficient 
   }
 });
 
-it('applies run and trend weighting to raw columns before publishing the skyline', async () => {
+it.each([
+  {minimumConfidence: 0.1, createFixture: createColumnConfidenceFixture},
+  {minimumConfidence: 0.1, createFixture: createZeroConfidenceFixture},
+  {minimumConfidence: 0, createFixture: createZeroConfidenceFixture}
+])('applies run and trend weighting with cutoff $minimumConfidence ($createFixture.name)', async ({
+  minimumConfidence,
+  createFixture
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const fixture = createColumnConfidenceFixture();
+  const fixture = createFixture();
   const {width, height, rows, confidence, expectedRows, expectedConfidence} = fixture;
   const harness = createRasterTimeSeriesHarness(device);
   const rawColumns = harness.floats(
@@ -325,7 +392,9 @@ it('applies run and trend weighting to raw columns before publishing the skyline
       index % 2 === 0 ? rows[index / 2] : confidence[(index - 1) / 2]
     )
   );
-  const parameters = harness.floats(getGPUImageSkylineParameterValues(fixture));
+  const parameters = harness.floats(
+    getGPUImageSkylineParameterValues(fixture, {minimumConfidence})
+  );
   const state = harness.integers(new Uint32Array(6));
   const output = {
     skylineRow: harness.output('rows', 'float32', width),
