@@ -58,6 +58,7 @@ for (const kind of [
   'louvain-sparse',
   'facility-optimization',
   'time-routing',
+  'time-routing-timetable',
   'rational-access'
 ] as const satisfies readonly NetworkOptimizationKind[]) {
   it(`network ${kind} lens builds a valid executable graph description`, async () => {

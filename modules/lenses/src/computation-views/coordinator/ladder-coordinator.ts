@@ -12,6 +12,10 @@ import type {
   ViewCoupling
 } from '../types';
 import {KeyRelationGraph, type KeyMappingResult, type KeyRelation} from './key-relations';
+import type {
+  GPUSelectionMaskResolutionResult,
+  GPUSelectionMaskResolver
+} from './mask-resolution/mask-resolution-types';
 import {CPUSelectionBackend, type SelectionBackend} from './selection-backend';
 
 /** Single-valued navigation variables stored independently of selection sets. */
@@ -60,6 +64,9 @@ export type CoordinatorChangeOptions = {
 /** An empty selection is distinct from an active selection of zero keys. */
 export type SelectionResolutionResult = KeyMappingResult | {status: 'empty'};
 
+/** Destination row count and optional client view whose own clause is excluded. */
+export type SelectionResolutionOptions = {viewId?: string; keyCount: number};
+
 /** Mark coverage and an explicit count of selected keys that this view cannot show. */
 export type HighlightResult =
   | {status: 'ok'; marks: Map<number, {covered: number; total: number}>; offView: {count: number}}
@@ -70,7 +77,7 @@ type KeySpaceMetadata = {
   fieldValues?: (field: string) => ArrayLike<number> | undefined;
 };
 
-/** Synchronous CPU coordinator. GPU masks are a separate, deferred backend contract. */
+/** Coordinates client-specific selections and navigation across linked views. */
 export class LadderCoordinator {
   readonly id: string;
   private relations: KeyRelationGraph;
@@ -83,6 +90,7 @@ export class LadderCoordinator {
     {base?: KeySpaceMetadata; owners: Map<symbol, KeySpaceMetadata>}
   >();
   private backends: SelectionBackend[];
+  private readonly maskBackend?: GPUSelectionMaskResolver;
   private now: () => number;
   private decoupleThresholdMs: number;
   private params = new Map<string, unknown>();
@@ -105,6 +113,8 @@ export class LadderCoordinator {
       id?: string;
       relations?: KeyRelationGraph;
       backends?: SelectionBackend[];
+      /** Borrowed resident resolver. Its owner handles GPU resource destruction. */
+      maskBackend?: GPUSelectionMaskResolver;
       now?: () => number;
       decoupleThresholdMs?: number;
     } = {}
@@ -112,6 +122,7 @@ export class LadderCoordinator {
     this.id = props.id ?? 'ladder';
     this.relations = props.relations ?? new KeyRelationGraph();
     this.backends = props.backends ?? [new CPUSelectionBackend()];
+    this.maskBackend = props.maskBackend;
     this.now = props.now ?? Date.now;
     this.decoupleThresholdMs = props.decoupleThresholdMs ?? 100;
     this.defineSelection('hover', 'single');
@@ -326,16 +337,10 @@ export class LadderCoordinator {
   resolve(
     selectionId: string,
     keySpace: KeySpaceId,
-    options: {viewId?: string; keyCount: number}
+    options: SelectionResolutionOptions
   ): SelectionResolutionResult {
     this.assertAvailable();
-    const selection = this.getSelection(selectionId);
-    let clauses = selection.clauses.filter(
-      clause =>
-        clause.source !== options.viewId &&
-        (!clause.clients || options.viewId === undefined || clause.clients.includes(options.viewId))
-    );
-    if (selection.resolution === 'single') clauses = clauses.slice(-1);
+    const {selection, clauses} = this.getApplicableClauses(selectionId, options.viewId);
     if (!clauses.length) return {status: 'empty'};
     let result: Set<number> | undefined;
     for (const clause of clauses) {
@@ -371,6 +376,50 @@ export class LadderCoordinator {
       else result = new Set([...result].filter(key => mapped.keys.has(key)));
     }
     return {status: 'ok', keys: result ?? new Set()};
+  }
+
+  /** Resolves the same applicable clauses into persistent GPU storage without reading keys. */
+  resolveMask(
+    selectionId: string,
+    keySpace: KeySpaceId,
+    options: SelectionResolutionOptions
+  ): GPUSelectionMaskResolutionResult {
+    this.assertAvailable();
+    const {selection, clauses} = this.getApplicableClauses(selectionId, options.viewId);
+    if (!clauses.length) return {status: 'empty'};
+    if (!this.maskBackend) return {status: 'unknown', reason: 'GPU selection backend unavailable'};
+    const targetKeyCount = this.keySpaces.get(keySpace)?.keyCount;
+    if (targetKeyCount !== undefined && targetKeyCount !== options.keyCount) {
+      return {
+        status: 'unknown',
+        reason: `GPU selection keyCount for "${keySpace}" must match its registered count ${targetKeyCount}`
+      };
+    }
+    return this.maskBackend.resolveSelectionMask({
+      selectionId,
+      keySpace,
+      viewId: options.viewId,
+      keyCount: options.keyCount,
+      resolution: selection.resolution,
+      clauses: clauses.map(clause => ({
+        clause: cloneClause(clause),
+        keyCount: this.keySpaces.get(clause.keySpace)?.keyCount,
+        path: this.relations.findPath(clause.keySpace, keySpace)?.map(({relation, direction}) => {
+          const [from, to] =
+            direction === 'forward' ? [relation.from, relation.to] : [relation.to, relation.from];
+          return {
+            relation,
+            from,
+            to,
+            fromKeyCount: this.keySpaces.get(from)?.keyCount,
+            toKeyCount: this.keySpaces.get(to)?.keyCount,
+            unavailableReason: relation.available
+              ? undefined
+              : (relation.reason ?? `Relation ${relation.id} was not captured`)
+          };
+        })
+      }))
+    });
   }
 
   /** Highlights the image of selected keys, retaining partial coverage and off-view counts. */
@@ -580,6 +629,19 @@ export class LadderCoordinator {
     // Custom selections must declare their resolution before use.
     assert(selection);
     return selection;
+  }
+
+  private getApplicableClauses(selectionId: string, viewId?: string) {
+    const selection = this.getSelection(selectionId);
+    const applicable = selection.clauses.filter(
+      clause =>
+        clause.source !== viewId &&
+        (!clause.clients || viewId === undefined || clause.clients.includes(viewId))
+    );
+    return {
+      selection,
+      clauses: selection.resolution === 'single' ? applicable.slice(-1) : applicable
+    };
   }
 
   private acceptWriter(options: CoordinatorChangeOptions): boolean {

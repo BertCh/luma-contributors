@@ -73,9 +73,40 @@ test('the point-cloud filter identifies every upstream kernel without recorded f
       }
     })
   );
+  graph.add(
+    new GPUPointCloudStatisticalFilter({
+      id: 'partitioned-statistical-filter',
+      squaredDistances: distances,
+      counts,
+      capacity: 4,
+      partitionedThreshold: {
+        threshold: createTransientView(graph, 'shared-threshold', 'float32', 1),
+        status: {complete: createTransientView(graph, 'shared-certificate', 'uint32', 1)}
+      },
+      output: {
+        meanDistances: createTransientView(graph, 'partition-means', 'float32', 5),
+        validity: createTransientView(graph, 'partition-validity', 'uint32', 5),
+        thresholdComplete: createTransientView(graph, 'partition-complete', 'uint32', 1)
+      }
+    })
+  );
   const compiled = graph.compile();
   try {
     const {graph: described} = describeGPUCommandGraph(compiled, {graph});
+    const classify = described.nodes.find(
+      node => node.id === 'partitioned-statistical-filter-classify'
+    );
+    const complete = described.nodes.find(
+      node => node.id === 'partitioned-statistical-filter-complete'
+    );
+    expect(classify?.source).toBeDefined();
+    expect(complete?.source).toBeDefined();
+    expect(classify?.bindings?.map(binding => binding.resource)).toEqual(
+      expect.arrayContaining(['shared-threshold', 'shared-certificate', 'partition-validity'])
+    );
+    expect(complete?.bindings?.map(binding => binding.resource)).toEqual(
+      expect.arrayContaining(['shared-threshold', 'shared-certificate', 'partition-complete'])
+    );
     const missing = described.nodes
       .filter(node => node.kind === 'compute' && !node.source)
       .map(node => `${node.op ?? node.workload?.operation ?? 'unnamed'}:${node.id}`);

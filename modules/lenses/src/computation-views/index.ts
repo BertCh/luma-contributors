@@ -14,6 +14,17 @@ export {createDefaultViewRegistry} from './registry/default-registry';
 // Coordinator (CPU backend + GPU backend interface)
 
 export {LadderCoordinator} from './coordinator/ladder-coordinator';
+export type {SelectionResolutionOptions} from './coordinator/ladder-coordinator';
+export {GPUCrossfilterMaskBackend} from './coordinator/mask-resolution/index';
+export type {
+  GPUCrossfilterMaskBackendProps,
+  GPUSelectionClauseBinding,
+  GPUSelectionMaskRequest,
+  GPUSelectionMaskResolutionResult,
+  GPUSelectionMaskResolver,
+  GPUSelectionTransferBinding,
+  GPUSelectionViewBinding
+} from './coordinator/mask-resolution/index';
 
 // Static twins and the one description generator
 

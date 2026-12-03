@@ -33,6 +33,10 @@ valid rows publish only the count-reported prefix. Row-domain annotations live o
 - `./computation-lenses`: `DecodedLensFile`, `LensScenarioDescriptor`, `LensScenarioResult`, `LensUserInputRoleError`, `RecordedLensFile`, `applyLensUserInput`, `captureLensScenarioRecord`, `fromRecordedLensFile`, `getLensScenario`, `getLensUserInputDatasetId`, `listLensScenarios`, `listLensUserInputRoles`, `registerLensScenario`, `registerLensScenarios`, `runLensScenarioWithUserInput`, `toRecordedLensFile`.
 
 - `./computation-views`: `LadderCoordinator`, `LensController`, `LensControllerOptions`, `buildDecodedLensTwin`, `buildLensTwin`, `createDefaultViewRegistry`, `defineLadderLensElement`, `mountLadderLens`.
+  Resident selections add `GPUCrossfilterMaskBackend`, `GPUCrossfilterMaskBackendProps`,
+  `GPUSelectionClauseBinding`, `GPUSelectionMaskRequest`, `GPUSelectionMaskResolutionResult`,
+  `GPUSelectionMaskResolver`, `GPUSelectionTransferBinding`, `GPUSelectionViewBinding` and
+  `SelectionResolutionOptions`.
 
 - `./computation-lenses/registry`: `fromRecordedLensFile`, `registerLensScenario`, `toRecordedLensFile`.
 

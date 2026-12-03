@@ -62,7 +62,9 @@ const ELEMENT_KERNEL_SOURCES: Record<GeometryElement, string[]> = {
     `${SOURCE_ROOT}/polygon-triangulation/polygon-triangulation-monotone.ts`,
     `${SOURCE_ROOT}/polygon-triangulation/polygon-triangulation-monotone-wgsl.ts`
   ],
-  GPUDelaunayTessellation: [`${SOURCE_ROOT}/delaunay-tessellation/gpu-delaunay-tessellation.ts`],
+  GPUDelaunayTessellation: [
+    'modules/analysis/src/analysis-core/delaunay-tessellation/gpu-delaunay-tessellation.ts'
+  ],
   GPUVoronoiDiagram: [`${SOURCE_ROOT}/delaunay-tessellation/gpu-voronoi-diagram.ts`],
   GPULabelPoint: [`${SOURCE_ROOT}/label-point/gpu-label-point.ts`],
   GPUShapeDescriptors: [
@@ -88,7 +90,7 @@ const ELEMENT_KERNEL_SOURCES: Record<GeometryElement, string[]> = {
   ],
   GPUHilbertKeys: [
     `${SOURCE_ROOT}/hilbert-keys/gpu-hilbert-keys.ts`,
-    `${SOURCE_ROOT}/hilbert-keys/bounds-reduction.ts`
+    'modules/analysis/src/analysis-core/graph-support/bounds-reduction.ts'
   ],
   GPULonLatPolygonPreparation: [
     `${SOURCE_ROOT}/lon-lat-polygons/lon-lat-polygon-preparation-kernels.ts`,

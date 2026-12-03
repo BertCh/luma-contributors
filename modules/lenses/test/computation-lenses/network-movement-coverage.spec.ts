@@ -16,6 +16,7 @@ for (const kind of [
   'louvain-sparse',
   'facility-optimization',
   'time-routing',
+  'time-routing-timetable',
   'rational-access'
 ] as const) {
   it(`network ${kind} lens executes and captures actual results`, async () => {
@@ -23,6 +24,14 @@ for (const kind of [
     requireTestDevice(device);
     const result = await runNetworkOptimizationCoverage(device, kind);
     expect(result.captures?.snapshots.length).toBeGreaterThan(0);
+    if (kind === 'time-routing-timetable') {
+      const snapshots = result.captures?.snapshots ?? [];
+      const values = (name: string) =>
+        Array.from(snapshots.find(capture => capture.name === name)!.values);
+      expect(values('arrivals')).toEqual([3, 7, 9]);
+      expect(values('predecessorTransitions')).toEqual([0xffffffff, 2, 0]);
+      expect(values('summary')).toEqual([1, 1, 2, 0x41100000]);
+    }
     if (kind === 'facility-optimization' || kind === 'rational-access') {
       const snapshots = result.captures?.snapshots ?? [];
       const values = (name: string) =>

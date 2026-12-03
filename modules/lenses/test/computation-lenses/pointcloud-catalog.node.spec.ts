@@ -12,6 +12,7 @@ import {
   GPUPointCloudSMRF,
   GPUPointCloudVoxelMerge,
   GPUPointCloudGround,
+  GPUPointCloudRasterize,
   GPUPointCloudHeight
 } from '@luma-contributors/analysis/pointcloud-analysis';
 import {constructPointCloudShowcaseSnippet} from '../../../analysis/test/gpu-pointcloud/pointcloud-showcase-snippets';
@@ -148,6 +149,7 @@ test('final1 catalog-docs:F9 authored point-cloud examples typecheck against the
   const ids = [
     'pointcloud-neighborhoods',
     'pointcloud-features',
+    'pointcloud-voxel-centroids',
     'pointcloud-voxel-merge',
     'pointcloud-ground',
     'pointcloud-statistical-filter',
@@ -158,7 +160,7 @@ test('final1 catalog-docs:F9 authored point-cloud examples typecheck against the
     'pointcloud-change'
   ];
   const selected = entries.filter(entry => ids.includes(entry.id));
-  expect(selected).toHaveLength(10);
+  expect(selected).toHaveLength(11);
   const prelude = `import type {Device} from '@luma.gl/core';
     import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
     import type {GPUPointCloudVoxelMergeProps} from '@luma-contributors/analysis/pointcloud-analysis';
@@ -166,6 +168,7 @@ test('final1 catalog-docs:F9 authored point-cloud examples typecheck against the
     declare const positions: GraphDataView<'float32x3'>;
     declare const normals: GraphDataView<'float32x3'>, eigenvalues: GraphDataView<'float32x3'>, shapes: GraphDataView<'float32x3'>, centroids: GraphDataView<'float32x3'>;
     declare const indices: GraphDataView<'uint32'>, counts: GraphDataView<'uint32'>, status: GraphDataView<'uint32'>, representatives: GraphDataView<'uint32'>;
+    declare const complete: GraphDataView<'uint32'>;
     declare const classes: GraphDataView<'uint32'>, coverage: GraphDataView<'uint32'>, groundMask: GraphDataView<'uint32'>, outputClasses: GraphDataView<'uint32'>;
     declare const squaredDistances: GraphDataView<'float32'>, minimum: GraphDataView<'float32'>;
     declare const terrain: GraphDataView<'float32'>, surface: GraphDataView<'float32'>, canopy: GraphDataView<'float32'>, heights: GraphDataView<'float32'>, groundSurface: GraphDataView<'float32'>, meanDistances: GraphDataView<'float32'>, transform: GraphDataView<'float32'>;
@@ -229,7 +232,10 @@ test('final1 catalog-docs:F9 authored point-cloud examples typecheck against the
       throw new Error(`${entry.id}: expected nested output object`);
     expect(output.initializer.properties.length, entry.id).toBeGreaterThan(0);
     expect(entry.params.length, entry.id).toBeLessThanOrEqual(8);
-    const writable = entry.outputs?.map(output => output.name) ?? [];
+    // ICP has a boolean input and a nested diagnostic with the same name.
+    const writable = entry.outputs
+      .map(output => output.name)
+      .filter(name => entry.id !== 'pointcloud-icp' || name !== 'globalAlignment');
     expect(
       props.properties.filter(
         property => property.name && writable.includes(property.name.getText(source))
@@ -238,5 +244,38 @@ test('final1 catalog-docs:F9 authored point-cloud examples typecheck against the
     ).toEqual([]);
     expect(entry.params?.filter(parameter => writable.includes(parameter.name))).toEqual([]);
     expect(entry.moreRequired?.filter(name => writable.includes(name)) ?? []).toEqual([]);
+  }
+});
+
+test('the point-cloud rasterization example declares every raster destination', () => {
+  const entry = entries.find(candidate => candidate.id === 'pointcloud-rasterize')!;
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const float = (name: string) => createTransientView(graph, name, 'float32', 64 * 48);
+  const unsigned = (name: string) => createTransientView(graph, name, 'uint32', 64 * 48);
+  const producers: GPUPointCloudRasterize[] = [];
+  const bindings = {
+    GPUPointCloudRasterize,
+    graph: {
+      add(producer: GPUPointCloudRasterize) {
+        graph.add(producer);
+        producers.push(producer);
+      }
+    },
+    positions: createTransientView(graph, 'positions', 'float32x3', 2),
+    pointCount: unsigned('point-count'),
+    minimum: float('minimum'),
+    maximum: float('maximum'),
+    mean: float('mean'),
+    standardDeviation: float('standard-deviation'),
+    idw: float('idw'),
+    validity: unsigned('validity')
+  };
+  try {
+    const code = entry.example.replace(/^import .*\n/m, '');
+    new Function(...Object.keys(bindings), code)(...Object.values(bindings));
+    expect(producers).toHaveLength(1);
+  } finally {
+    device.destroy();
   }
 });

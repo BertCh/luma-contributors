@@ -25,6 +25,11 @@ const scenarios: readonly [NetworkOptimizationKind, string, string][] = [
   ],
   ['time-routing', 'GPUNetworkTimeRouting', 'FIFO travel costs evaluated at each arrival'],
   [
+    'time-routing-timetable',
+    'GPUNetworkTimeRouting',
+    'Wait for an overtaking express and catch a same-time connection'
+  ],
+  [
     'rational-access',
     'GPUNetworkRationalAccess',
     'Congestion balancing with explicitly unserved demand'
@@ -35,7 +40,9 @@ for (const [kind, element, title] of scenarios) {
     id:
       kind === 'louvain-sparse'
         ? 'gpu-network.network-louvain.sparse'
-        : `gpu-network.network-${kind}`,
+        : kind === 'time-routing-timetable'
+          ? 'gpu-network.network-time-routing.timetable'
+          : `gpu-network.network-${kind}`,
     entry: 'gpu-network',
     element,
     title,

@@ -13,6 +13,89 @@ import {runExample as runCatchmentSummary} from './terrain-catchment-summary.exa
 import {runExample as runDEMCoregistration} from './terrain-dem-coregistration.example';
 import {runExample as runTiledFlow} from './terrain-tiled-flow.example';
 
+/** Captures the horizontal route on a sheared grid with a missing moving tap. */
+export async function runHorizontalDEMRegistration(device: Device) {
+  const grid: GPURasterMetadata = {
+    width: 7,
+    height: 7,
+    affine: [2, 1, 1024, -1, -3, -2048],
+    pixelInterpretation: 'area'
+  };
+  const cellCount = grid.width * grid.height;
+  const center = (grid.width - 1) / 2;
+  const reference = new Float32Array(cellCount);
+  const moving = new Float32Array(cellCount);
+  const stableMask = new Uint32Array(cellCount);
+  const validity = new Uint32Array(cellCount).fill(1);
+  const differenceVariance = new Float32Array(cellCount).fill(4);
+  validity[0] = 0;
+  for (let cell = 0; cell < cellCount; cell++) {
+    const column = (cell % grid.width) - center;
+    const row = Math.floor(cell / grid.width) - center;
+    reference[cell] = column * row;
+    moving[cell] = (column - 0.5) * (row + 0.5) + 5;
+    stableMask[cell] = Number(Math.abs(column) <= 1 && Math.abs(row) <= 1);
+  }
+
+  return runRasterLens({
+    device,
+    scenarioId: 'gpu-terrain.terrain-dem-coregistration.horizontal',
+    domain: 'gpu-terrain',
+    label: 'GPUTerrainDEMCoregistration',
+    grid,
+    coordinateModel: 'projected',
+    unit: 'm',
+    dataset: {id: 'terrain-dem-coregistration-horizontal', version: '1'},
+    build: async session => {
+      await runDEMCoregistration(session.graph, {
+        grid,
+        reference: session.input('reference', 'float32', reference),
+        moving: session.input('moving', 'float32', moving),
+        stableMask: session.input('stableMask', 'uint32', stableMask),
+        validity: session.input('inputValidity', 'uint32', validity),
+        differenceVariance: session.input('differenceVariance', 'float32', differenceVariance),
+        registration: {model: 'horizontal'},
+        output: {
+          fit: session.output(
+            'fit',
+            'float32',
+            {role: 'output', meaning: 'Median shift, residual NMAD, stable count and bias error'},
+            4
+          ),
+          differences: session.output(
+            'differences',
+            'float32',
+            {
+              role: 'output',
+              geometry: 'raster',
+              components: 2,
+              meaning: 'Aligned elevation difference and modeled standard deviation'
+            },
+            2 * cellCount
+          ),
+          validity: session.output('validity', 'uint32', {
+            role: 'output',
+            geometry: 'raster',
+            meaning: 'Valid destination differences after the bilinear pull'
+          }),
+          volume: session.output(
+            'volume',
+            'float32',
+            {role: 'output', meaning: 'Integrated change, standard deviation and valid area'},
+            3
+          ),
+          transform: session.output(
+            'transform',
+            'float32',
+            {role: 'output', meaning: 'World shift X and Y, vertical correction and tilt X and Y'},
+            5
+          )
+        }
+      });
+    }
+  });
+}
+
 const GRID: GPURasterMetadata = {
   width: 3,
   height: 3,

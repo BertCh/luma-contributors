@@ -24,6 +24,7 @@ export type NetworkOptimizationKind =
   | 'louvain-sparse'
   | 'facility-optimization'
   | 'time-routing'
+  | 'time-routing-timetable'
   | 'rational-access';
 
 /** Builds the network scenario, including its retained outputs and capture checks. @internal */
@@ -34,7 +35,9 @@ export function createNetworkOptimizationScenario(
     id:
       kind === 'louvain-sparse'
         ? 'gpu-network.network-louvain.sparse'
-        : `gpu-network.network-${kind}`,
+        : kind === 'time-routing-timetable'
+          ? 'gpu-network.network-time-routing.timetable'
+          : `gpu-network.network-${kind}`,
     weights: 'lengthMeters',
     withoutRoads: true,
     roadContext: false,
@@ -47,7 +50,7 @@ export function createNetworkOptimizationScenario(
           ? ['costs', 'status', 'predecessorEdges']
           : kind === 'louvain' || kind === 'louvain-sparse'
             ? ['communities', 'objectiveTrace', 'summary']
-            : kind === 'time-routing'
+            : kind === 'time-routing' || kind === 'time-routing-timetable'
               ? ['arrivals', 'predecessorTransitions', 'summary']
               : kind === 'facility-optimization'
                 ? ['selectedFacilities', 'assignments', 'objective', 'summary']
@@ -168,6 +171,28 @@ export function createNetworkOptimizationScenario(
             summary: output('summary', 'uint32', 4)
           }
         });
+      } else if (kind === 'time-routing-timetable') {
+        await runNetworkTimeRouting(graph, {
+          schedule: {
+            kind: 'transit-timetable',
+            temporalContext: {
+              unit: 'second',
+              encoding: 'float32-relative',
+              epoch: 0n,
+              axis: {kind: 'irregular'}
+            }
+          },
+          stateVertices: integers('stateVertices', [0, 1, 2]),
+          transitions: integerPairs('transitions', [1, 2, 0, 1, 0, 1, 0, 2]),
+          costs: floatPairs('edgeCosts', [7, 9, 3, 12, 5, 7, 4, 11]),
+          endpoints: integers('endpoints', [0, 2]),
+          departure: floats('departure', [3]),
+          output: {
+            arrivals: output('arrivals', 'float32', 3),
+            predecessorTransitions: output('predecessorTransitions', 'uint32', 3),
+            summary: output('summary', 'uint32', 4)
+          }
+        });
       } else if (kind === 'facility-optimization') {
         await runNetworkFacilityOptimization(graph, {
           operation: 'capacitated-p-median',
@@ -210,7 +235,8 @@ export function createNetworkOptimizationScenario(
         kind === 'flow' ||
         kind === 'louvain' ||
         kind === 'louvain-sparse' ||
-        kind === 'time-routing'
+        kind === 'time-routing' ||
+        kind === 'time-routing-timetable'
       ) {
         if (final('summary').values[0] !== 1 || final('summary').values[1] !== 1)
           throw new Error('Network example did not converge');

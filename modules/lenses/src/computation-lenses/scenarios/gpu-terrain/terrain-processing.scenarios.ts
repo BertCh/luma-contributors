@@ -4,6 +4,25 @@
 
 import {defineLensScenario} from '../../define-lens-scenarios';
 
+defineLensScenario({
+  id: 'gpu-terrain.terrain-dem-coregistration.horizontal',
+  element: 'GPUTerrainDEMCoregistration',
+  title: 'Align a shifted DEM and inspect missing source taps',
+  rungs: ['result', 'graph', 'table', 'kernel'],
+  example: {path: 'scenarios/gpu-terrain/terrain-dem-coregistration.example.ts'},
+  dataset: {
+    id: 'terrain-dem-coregistration-horizontal/1',
+    licence: 'MIT (repository-authored synthetic inputs)',
+    source: 'A translated bilinear saddle on a sheared grid with one masked sample.'
+  },
+  load: async () => ({
+    run: device =>
+      import('./terrain-processing-runner').then(module =>
+        module.runHorizontalDEMRegistration(device)
+      )
+  })
+});
+
 /** Executable, repository-authored bounded examples for terrain processing. */
 export const TERRAIN_PROCESSING_SCENARIOS = [
   {
