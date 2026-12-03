@@ -55,13 +55,18 @@ export default defineOperationRun({
   parameters,
   caption:
     'Synthetic green-up wave moving east on measured Dixie NDVI levels; reference is the picked pixel. Regular slots.',
-  createInputs: ({aspect, random}) => {
-    const stack = createSeasonalStack(aspect, random, {
-      sliceCount: SLICE_COUNT,
-      yearCount: 4,
-      jitter: 0,
-      phaseDrift: 0.35
-    });
+  createInputs: async ({aspect, random, reportInputProgress}) => {
+    const stack = await createSeasonalStack(
+      aspect,
+      random,
+      {
+        sliceCount: SLICE_COUNT,
+        yearCount: 4,
+        jitter: 0,
+        phaseDrift: 0.35
+      },
+      reportInputProgress
+    );
     const observed = stack.observe(0.05, 0.1);
     const column = Math.floor(REST[0] * stack.grid.columns);
     const row = Math.floor(REST[1] * stack.grid.rows);

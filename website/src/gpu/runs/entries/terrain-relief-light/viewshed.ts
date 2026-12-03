@@ -9,6 +9,7 @@ import {
   getGPUTerrainViewshedParameterValues,
   GPUTerrainViewshed
 } from '@luma-contributors/analysis/gpu-terrain';
+import {getDisplayRasterRows} from '../../inputs';
 import {defineOperationRun} from '../../define-run';
 import {createLegend} from '../../text';
 import {clamp} from '../../interaction';
@@ -25,8 +26,10 @@ import {parameters} from './viewshed.parameters';
 
 export default defineOperationRun({
   parameters,
-  caption: 'Elevation and an observer in; what the observer can see, hide from or not reach, out.',
-  createInputs: ({world}) => createTerrainInput(world),
+  caption:
+    'See which parts of the inner Grand Canyon are visible from the observer and which are hidden or out of range.',
+  createInputs: context =>
+    createTerrainInput(context.world, getDisplayRasterRows(context, 65536, 180), 'local'),
   build(builder, terrain) {
     const {grid, band, elevation, cellCount} = uploadTerrain(builder, terrain);
     const parameterBuffer = builder.allocate('parameters', 'float32', 10);

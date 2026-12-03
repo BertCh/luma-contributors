@@ -18,8 +18,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['method', 'maximumDistance'],
   caption: 'A raster with gaps in; the gaps interpolated from nearby valid cells out.',
-  createInputs: ({random, world}) => {
-    const raster = createElevationRaster(world, 64);
+  createInputs: async ({random, world}) => {
+    const raster = await createElevationRaster(world, 64);
     const gapField = createSmoothField(random, 4, 5);
     const gap = Float32Array.from(raster.values, (_, index) =>
       gapField(

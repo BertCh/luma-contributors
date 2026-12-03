@@ -6,11 +6,12 @@
 // unused rows hold the "none" marker and cells that reach no pour point stay unlabelled.
 
 import {GPU_TERRAIN_FLOW_NONE, GPUTerrainWatersheds} from '@luma-contributors/analysis/gpu-terrain';
+import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
 import {defineOperationRun} from '../../define-run';
 import {parameters} from './terrain-watersheds.parameters';
 import {
   addTerrainFlow,
-  createTerrainInputs,
+  createTerrainInputsWithDetail,
   findValleyCell,
   getTerrainCell,
   getTerrainCellCenter,
@@ -25,8 +26,8 @@ const REST: readonly [number, number] = [0.62, 0.5];
 export default defineOperationRun({
   parameters,
   caption: 'Each color is the area draining to one pour point; the pointer adds one.',
-  createInputs: context => {
-    const terrain = createTerrainInputs(context);
+  createInputs: async context => {
+    const terrain = await createTerrainInputsWithDetail(context);
     // Pour points along the trunk valley, which drains toward the west edge: the area upstream of each
     // is its basin, and the westernmost takes what is left.
     const pourPoints = new Uint32Array(POUR_POINT_CAPACITY);
@@ -56,7 +57,7 @@ export default defineOperationRun({
     );
     return {
       outputs: {
-        filledElevation: flow.filledElevation,
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
         accumulation: flow.accumulation,
         labels,
         pourDots,
@@ -116,15 +117,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs, values}) => [
-    {
-      layer: 'raster',
-      context: true,
-      values: outputs.filledElevation,
-      columns: inputs.columns,
-      rows: inputs.rows,
-      hillshade: 0.8,
-      elevation: 30
-    },
+    outputs.terrainContext,
     {
       layer: 'raster',
       values: outputs.labels,

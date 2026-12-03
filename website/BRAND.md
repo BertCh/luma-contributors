@@ -77,7 +77,7 @@ these ideas combine what was verified with well-known patterns of each site.
    one accent, hairline borders, tight display type. Borrowed: 1px borders, one accent plus one signal.
 8. **Mapbox GL docs** (https://docs.mapbox.com/mapbox-gl-js/): example gallery with tiny map
    thumbnails and tags. Borrowed: thumbnails with count and facet chips.
-9. **CARTO / Felt** (https://carto.com, https://felt.com): dark basemaps with glowing data, light UI
+9. **OpenFreeMap / Felt** (https://openfreemap.org, https://felt.com): dark basemaps with glowing data, light UI
    chrome around them. Borrowed: "light on dark map" palette.
 10. **cuSpatial / Turf.js** (https://docs.rapids.ai/api/cuspatial/stable/, https://turfjs.org): function
    lists organized by what the data is. Borrowed: facets by data type first, with function counts.

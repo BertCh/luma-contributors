@@ -10,6 +10,7 @@ import {
   GPUTextureShading
 } from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {bindAxes} from '../../interaction';
 import {drawRelief} from './support/relief';
 import {createTerrainInput, uploadTerrain} from './support/terrain';
@@ -19,7 +20,7 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['levelCount'],
   caption: 'Elevation in; texture shading (sunless relief) out.',
-  createInputs: ({world}) => createTerrainInput(world, 96),
+  createInputs: context => createTerrainInput(context.world, getDisplayRasterRows(context, 131072)),
   build(builder, terrain, values) {
     const {grid, band, cellCount} = uploadTerrain(builder, terrain);
     const parameterBuffer = builder.allocate('parameters', 'float32', 12);

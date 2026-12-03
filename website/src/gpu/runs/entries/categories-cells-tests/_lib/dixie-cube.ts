@@ -6,7 +6,7 @@
 // 2021-07-13 and 2021-09-11 (slice 8). The display grid is wider than the data so the map sits on the
 // left and a chart fits on the right. Scene dates are irregular and are drawn at their true spacing.
 
-import {sampleNdviSeries} from '../../../../data/ndvi';
+import {sampleNdviSeries, type SceneProgress} from '../../../../data/ndvi';
 
 export const CUBE_COLUMNS = 48;
 export const CUBE_ROWS = 30;
@@ -36,11 +36,15 @@ export const SERIES_RECTANGLE = [0.66, 0.16, 0.97, 0.84] as const;
 export const NDVI_RANGE = [-0.2, 1] as const;
 
 /** Cell-major NDVI of the first `sliceCount` scenes; NaN where a scene has no valid pixel. */
-export function createDixieCube(sliceCount: number): Float32Array {
+export function createDixieCube(
+  sliceCount: number,
+  reportInputProgress?: SceneProgress
+): Promise<Float32Array> {
   return sampleNdviSeries(
     CUBE_COLUMNS,
     CUBE_ROWS,
-    Array.from({length: sliceCount}, (_, scene) => scene)
+    Array.from({length: sliceCount}, (_, scene) => scene),
+    reportInputProgress
   );
 }
 

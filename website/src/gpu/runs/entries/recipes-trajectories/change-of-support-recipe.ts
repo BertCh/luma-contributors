@@ -8,6 +8,7 @@
 import {addChangeOfSupportRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
 import type {RunGlyph} from '../../interaction';
+import {prepareLandCover} from './lib/land-cover';
 import {createBuiltUpZones} from './lib/built-up-zones';
 import {createQuadZones, getPolygonPort, getQuadFill, uploadQuadZones} from './lib/quads';
 import {createWorldGrid} from './lib/rasterize';
@@ -17,8 +18,8 @@ import {parameters} from './change-of-support-recipe.parameters';
 export default defineOperationRun({
   parameters,
   caption: 'Source zone values redistributed to target zones by overlapping area.',
-  createInputs: ({random, world}) => ({
-    source: createBuiltUpZones(random, world, 5, 3),
+  createInputs: async ({random, world}) => ({
+    source: createBuiltUpZones((await prepareLandCover()).getBuiltFraction, random, world, 5, 3),
     target: createQuadZones(random, world, 9, 5, 0.14),
     grid: createWorldGrid(world)
   }),

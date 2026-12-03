@@ -10,7 +10,7 @@ import {
   type GPURasterComparison
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createImageryBands} from '../../inputs';
+import {createImageryBands, getDisplayRasterRows} from '../../inputs';
 import {bindAxes, formatNumber} from '../../interaction';
 import {parameters} from './raster-conditional.parameters';
 import {drawRaster} from './support/bands';
@@ -32,8 +32,8 @@ const PAD = bindAxes(parameters, {
 export default defineOperationRun({
   parameters,
   caption: 'Where NDVI meets the threshold show NIR reflectance, elsewhere red.',
-  createInputs: ({world}) => {
-    const imagery = createImageryBands(world);
+  createInputs: async context => {
+    const imagery = await createImageryBands(context.world, getDisplayRasterRows(context, 262144));
     const ndvi = imagery.nearInfrared.map(
       (nir, index) => (nir - imagery.red[index]) / Math.max(0.001, nir + imagery.red[index])
     );

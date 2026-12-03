@@ -26,8 +26,8 @@ export default defineOperationRun({
   rebuildOn: ['resultCount'],
   caption:
     'Pick a pixel: the most similar pixels in the scene, ranked; ties order by pixel index. Six Sentinel-2 bands stand in for a learned embedding.',
-  createInputs: ({aspect}) => {
-    const raster = createEmbeddingRaster(aspect);
+  createInputs: async ({aspect}) => {
+    const raster = await createEmbeddingRaster(aspect);
     const queryPixel =
       Math.floor(REST[1] * raster.rows) * raster.columns + Math.floor(REST[0] * raster.columns);
     return {...raster, queryPixel};

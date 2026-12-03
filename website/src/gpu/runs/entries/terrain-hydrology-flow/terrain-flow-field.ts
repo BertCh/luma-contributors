@@ -17,18 +17,19 @@ import {
   makeGPURasterBand,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
+import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
 import {defineOperationRun} from '../../define-run';
 import {aimAround} from '../../interaction';
 import {parameters} from './terrain-flow-field.parameters';
-import {createTerrainInputs, getTerrainContextLayer} from './shared/terrain';
+import {createTerrainInputsWithDetail} from './shared/terrain';
 
 const OUTPUT_SCALE = 2;
 
 export default defineOperationRun({
   parameters,
   caption: 'Wind bends around ridges and speeds over summits; noise is streaked along the vectors.',
-  createInputs: context => {
-    const terrain = createTerrainInputs(context);
+  createInputs: async context => {
+    const terrain = await createTerrainInputsWithDetail(context);
     // The terrain producer and LIC share raster-local axes: east and increasing image rows.
     const grid = makeGPURasterMetadata({
       width: terrain.columns,
@@ -83,7 +84,7 @@ export default defineOperationRun({
       })
     );
     return {
-      outputs: {elevation, values, speeds},
+      outputs: {terrainContext: uploadTerrainContext(builder, terrain.detail), values, speeds},
       update: current => {
         const angle = (current['windDirection'] * Math.PI) / 180;
         flowFieldParameters.write(
@@ -116,7 +117,7 @@ export default defineOperationRun({
       `wind ${values['windDirection']} deg · verticalExaggeration ${values['verticalExaggeration']}`
   }),
   draw: ({inputs, outputs}) => [
-    getTerrainContextLayer(inputs, outputs.elevation),
+    outputs.terrainContext,
     {
       // Speed relative to the free-stream wind (1): blue slows, red speeds up.
       layer: 'raster',

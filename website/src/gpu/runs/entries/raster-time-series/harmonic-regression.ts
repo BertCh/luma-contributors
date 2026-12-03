@@ -12,6 +12,7 @@ import {
   GPURasterHarmonicRegression
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {formatNumber} from '../../interaction';
 import {uploadDateAxis} from './_lib/axis';
 import {
@@ -28,7 +29,7 @@ import {
   writeDots
 } from './_lib/charts';
 import {formatCell, getCellOutline, getProbeCell} from './_lib/probe';
-import {createSeasonalStack} from './_lib/stacks';
+import {createFocusedSeasonalStack} from './_lib/stacks';
 import {parameters} from './harmonic-regression.parameters';
 
 const SLICE_COUNT = 64;
@@ -43,8 +44,17 @@ export default defineOperationRun({
   buildCache: 3,
   caption:
     'Synthetic seasonal cycle on measured Dixie NDVI levels, 64 irregular dates with cloud dips and gaps.',
-  createInputs: ({aspect, random}) => {
-    const stack = createSeasonalStack(aspect, random, {sliceCount: SLICE_COUNT, yearCount: 3});
+  createInputs: async context => {
+    const stack = await createFocusedSeasonalStack(
+      context.aspect,
+      getDisplayRasterRows(context, 65536, 180),
+      context.random,
+      {
+        sliceCount: SLICE_COUNT,
+        yearCount: 3
+      },
+      context.reportInputProgress
+    );
     return {...stack, observed: stack.observe(0.14, GAP_FRACTION)};
   },
   build(builder, stack, values) {

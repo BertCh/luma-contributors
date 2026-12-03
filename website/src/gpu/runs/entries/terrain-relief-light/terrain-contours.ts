@@ -10,16 +10,15 @@ import {defineOperationRun} from '../../define-run';
 import {findParameter, snapToParameter} from '../../interaction';
 import {addPixelToWorld} from './support/pixel-to-world';
 import {
-  createTerrainInput,
-  drawElevationContext,
+  createTerrainInputWithDetail,
   getCellOfWorldPosition,
   getCellWorldPosition,
-  uploadTerrain
+  uploadTerrain,
+  uploadTerrainContext
 } from './support/terrain';
 import {parameters} from './terrain-contours.parameters';
 
 const LEVEL_COUNT = 10;
-const SEGMENT_CAPACITY = 2400;
 
 /** The first level that puts one of the levels exactly through `height`. */
 function getFirstLevelThrough(height: number, interval: number): number {
@@ -31,13 +30,14 @@ function getFirstLevelThrough(height: number, interval: number): number {
 export default defineOperationRun({
   parameters,
   caption: 'Elevation in; one contour line set per level out, written straight to GPU buffers.',
-  createInputs: ({world}) => ({...createTerrainInput(world), world}),
+  createInputs: context => createTerrainInputWithDetail(context),
   build(builder, terrain) {
-    const {grid, band, elevation} = uploadTerrain(builder, terrain);
+    const {grid, band} = uploadTerrain(builder, terrain);
+    const segmentCapacity = 2 * (terrain.columns - 1) * (terrain.rows - 1);
     const levelBuffer = builder.allocate('levels', 'float32', LEVEL_COUNT);
     const overflow = builder.allocate('overflow', 'uint32', 1);
     const levels = Array.from({length: LEVEL_COUNT}, (_, index) => {
-      const pixels = builder.allocate(`pixels-${index}`, 'float32x4', SEGMENT_CAPACITY);
+      const pixels = builder.allocate(`pixels-${index}`, 'float32x4', segmentCapacity);
       const count = builder.allocate(`count-${index}`, 'uint32', 1);
       const requiredCount = builder.allocate(`required-${index}`, 'uint32', 1);
       return {
@@ -51,7 +51,7 @@ export default defineOperationRun({
           }),
           vertices: builder.graph.createDataView(pixels.view.buffer, {
             format: 'float32x2',
-            length: SEGMENT_CAPACITY * 2
+            length: segmentCapacity * 2
           }),
           status: {count: count.view, requiredCount: requiredCount.view}
         }
@@ -71,7 +71,7 @@ export default defineOperationRun({
       count: level.count
     }));
     return {
-      outputs: {elevation, levels: drawn},
+      outputs: {terrainContext: uploadTerrainContext(builder, terrain.detail), levels: drawn},
       update: current =>
         levelBuffer.write(
           Float32Array.from(
@@ -119,8 +119,8 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({inputs, outputs, interaction}) => [
-    drawElevationContext(inputs, outputs.elevation),
+  draw: ({outputs, interaction}) => [
+    outputs.terrainContext,
     ...outputs.levels.map((level, index) => ({
       layer: 'lines' as const,
       segments: level.vertices,

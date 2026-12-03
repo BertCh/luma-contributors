@@ -16,8 +16,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['radius', 'quantile'],
   caption: 'A speckled raster in; each cell replaced by a quantile of its neighborhood.',
-  createInputs: ({random, world}) => {
-    const raster = createElevationRaster(world, 64);
+  createInputs: async ({random, world}) => {
+    const raster = await createElevationRaster(world, 64);
     const draws = Float32Array.from(raster.values, () => random());
     const flips = Float32Array.from(raster.values, () => (random() < 0.5 ? 0 : 1));
     return {...raster, draws, flips};

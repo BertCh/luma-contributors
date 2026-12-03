@@ -15,23 +15,36 @@ import {
   GPURasterStreamingAccumulator,
   getGPURasterStreamingAccumulatorParameterValues
 } from '@luma-contributors/analysis/raster-analysis';
-import {defineOperationRun} from '../../define-run';
+import {defineOperationRun, type RunInputContext} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {bindAxes, formatNumber} from '../../interaction';
 import {parameters} from './climate-anomaly.parameters';
-import {
-  ACQUISITION_DATES,
-  createAcquisitionStack,
-  type AcquisitionStack
-} from './support/acquisitions';
+import {ACQUISITION_DATES, createFocusedObservations} from './support/acquisitions';
 import {createPanelData, getPanelLayers, getThemeColor, uploadPanel} from './support/panel';
 
 const PANEL = [0.03, 0.03, 0.97, 0.22] as const;
 const STRIP = [0.06, 0.06, 0.94, 0.2] as const;
 const STRIP_RANGE = [-0.5, 0.1] as const;
 
+async function createInputs(context: RunInputContext) {
+  return {
+    ...(await createFocusedObservations(
+      context.aspect,
+      getDisplayRasterRows(context, 65536, 180),
+      context.reportInputProgress
+    )),
+    panel: createPanelData(context.world, [PANEL]),
+    meansByBaseline: new Map<number, Float32Array>()
+  };
+}
+
+type Inputs = Awaited<ReturnType<typeof createInputs>>;
+
 /** Mean over cells of each scene minus the mean of its first `baselineCount` scenes (CPU). */
-function getMeanAnomalies(stack: AcquisitionStack, baselineCount: number): Float32Array {
-  const {cellCount, sliceCount, observations} = stack;
+function getMeanAnomalies(stack: Inputs, baselineCount: number): Float32Array {
+  const {cellCount, sliceCount, observations, meansByBaseline} = stack;
+  const cached = meansByBaseline.get(baselineCount);
+  if (cached) return cached;
   const totals = new Float64Array(sliceCount);
   const counts = new Float64Array(sliceCount);
   for (let cell = 0; cell < cellCount; cell++) {
@@ -53,7 +66,11 @@ function getMeanAnomalies(stack: AcquisitionStack, baselineCount: number): Float
       }
     }
   }
-  return Float32Array.from(totals, (total, slice) => (counts[slice] ? total / counts[slice] : 0));
+  const means = Float32Array.from(totals, (total, slice) =>
+    counts[slice] ? total / counts[slice] : 0
+  );
+  meansByBaseline.set(baselineCount, means);
+  return means;
 }
 
 export default defineOperationRun({
@@ -61,10 +78,7 @@ export default defineOperationRun({
   rebuildOn: ['standardized'],
   buildCache: 2,
   caption: 'Real Dixie NDVI scenes in; one scene against the pre-fire baseline out.',
-  createInputs: ({aspect, world}) => ({
-    ...createAcquisitionStack(aspect, 24),
-    panel: createPanelData(world, [PANEL])
-  }),
+  createInputs,
   build(builder, stack, values) {
     const {cellCount, sliceCount} = stack;
     const state = {
@@ -127,7 +141,7 @@ export default defineOperationRun({
       }
     };
   },
-  interaction: bindAxes<AcquisitionStack>(parameters, {
+  interaction: bindAxes<Inputs>(parameters, {
     kind: 'time',
     hint: 'scrub the scene',
     x: 'scene',

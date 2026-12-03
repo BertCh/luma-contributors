@@ -53,9 +53,14 @@ const scene: GpuScene = async context => {
   const theme = getDemoTheme(context.theme);
   const values = readParameterValues(parameters, context.parameters);
   const columns = Math.max(48, Math.min(256, Math.round((ROWS * context.width) / context.height)));
+  context.reportInputNote?.(
+    `Hillshade and drainage share a ${columns} × ${ROWS} grid for interactive flow accumulation.`
+  );
   const worldWidth = columns / ROWS;
   const view: DemoView = {worldWidth, worldHeight: 1, width: context.width, height: context.height};
-  const {elevation, cellSize} = sampleElevation(columns, ROWS);
+  context.reportStartupStage?.('inputs');
+  const {elevation, cellSize} = await sampleElevation(columns, ROWS);
+  context.reportStartupStage?.('build');
   const grid = makeGPURasterMetadata({
     width: columns,
     height: ROWS,

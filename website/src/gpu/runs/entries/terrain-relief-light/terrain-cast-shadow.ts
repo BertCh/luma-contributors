@@ -10,6 +10,7 @@ import {
   GPUTerrainCastShadow
 } from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun, type RunBuffer} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {aimAround} from '../../interaction';
 import {drawRelief} from './support/relief';
 import {createTerrainInput, uploadTerrain} from './support/terrain';
@@ -25,7 +26,8 @@ const aim = aimAround<unknown, {sunVisibility: RunBuffer}>(parameters, {
 export default defineOperationRun({
   parameters,
   caption: 'Elevation and a low sun in; the shadow terrain casts, with penumbra, out.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context =>
+    createTerrainInput(context.world, getDisplayRasterRows(context, 65536, 180)),
   build(builder, terrain) {
     const {grid, band, cellCount} = uploadTerrain(builder, terrain);
     const parameterBuffer = builder.allocate('parameters', 'float32', 16);

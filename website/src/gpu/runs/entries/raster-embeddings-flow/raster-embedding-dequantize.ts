@@ -52,8 +52,8 @@ export default defineOperationRun({
   parameters,
   caption:
     "Signed bytes decode through a signed square (inset: the curve, dots are one pixel's codes); NoData pixels drop out (10% injected by default). Six Sentinel-2 bands stand in for a learned embedding.",
-  createInputs: ({aspect, random}) => {
-    const raster = createEmbeddingRaster(aspect);
+  createInputs: async ({aspect, random}) => {
+    const raster = await createEmbeddingRaster(aspect);
     const bytes = Int8Array.from(raster.vectors, quantizeComponent);
     const order = Float32Array.from({length: raster.pixelCount}, () => random());
     return {...raster, bytes, order, current: new Int8Array(bytes.length)};

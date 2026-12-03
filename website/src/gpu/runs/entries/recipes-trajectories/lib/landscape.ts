@@ -3,7 +3,7 @@
 
 // A categorical landscape raster with its connected patches, for the landscape recipes.
 
-import {getCoverClass} from './land-cover';
+import type {LandCoverSampler} from './land-cover';
 
 export type Landscape = {
   columns: number;
@@ -21,6 +21,7 @@ export type Landscape = {
 
 /** Four-connected components of a generalized WorldCover land-cover map. */
 export function createLandscape(
+  getCoverClass: LandCoverSampler,
   columns: number,
   rows: number,
   grain: number,

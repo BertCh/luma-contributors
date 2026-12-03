@@ -34,9 +34,20 @@ export default defineOperationRun({
   parameters,
   caption:
     'Dixie fire NDVI, 16 real Sentinel-2 scenes (2017-2024). Rank test per cell, uncorrected.',
-  createInputs: () => ({focus: {cell: 0}, centered: false}),
+  createInputs: async ({reportInputProgress}) => ({
+    focus: {cell: 0},
+    centered: false,
+    fullCube: await createDixieCube(SCENE_DATES.length, reportInputProgress)
+  }),
   build(builder, inputs, values) {
-    const cube = createDixieCube(values.sliceCount);
+    const cube = new Float32Array(CUBE_CELL_COUNT * values.sliceCount);
+    for (let cell = 0; cell < CUBE_CELL_COUNT; cell++) {
+      const start = cell * SCENE_DATES.length;
+      cube.set(
+        inputs.fullCube.subarray(start, start + values.sliceCount),
+        cell * values.sliceCount
+      );
+    }
     const statistic = builder.allocate('statistic', 'uint32', CUBE_CELL_COUNT);
     const changeSlice = builder.allocate('change-slice', 'uint32', CUBE_CELL_COUNT);
     const pValues = builder.allocate('p-values', 'float32', CUBE_CELL_COUNT);

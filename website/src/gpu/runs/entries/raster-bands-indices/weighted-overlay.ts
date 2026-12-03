@@ -12,7 +12,7 @@ import {
 } from '@luma-contributors/analysis/raster-analysis';
 import {bindAxes} from '../../interaction';
 import {defineOperationRun} from '../../define-run';
-import {createImageryBands} from '../../inputs';
+import {createImageryBands, getDisplayRasterRows} from '../../inputs';
 import {parameters} from './weighted-overlay.parameters';
 import {drawRaster} from './support/bands';
 
@@ -34,8 +34,8 @@ const PAD = bindAxes(parameters, {
 export default defineOperationRun({
   parameters,
   caption: 'Three layers in; the weighted suitability score out.',
-  createInputs: ({world}) => {
-    const imagery = createImageryBands(world);
+  createInputs: async context => {
+    const imagery = await createImageryBands(context.world, getDisplayRasterRows(context, 65536));
     return {
       ...imagery,
       spreads: [

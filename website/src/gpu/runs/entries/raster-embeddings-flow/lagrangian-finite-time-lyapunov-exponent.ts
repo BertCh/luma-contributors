@@ -30,8 +30,8 @@ export default defineOperationRun({
   parameters,
   caption:
     'FTLE of the Helene wind: left of centre integrates backward (attracting ridges), right forward (repelling). Steady wind; time units are uncalibrated (1 m/s = 0.01 field heights per unit).',
-  createInputs: ({aspect}) => {
-    const field = createWind(aspect);
+  createInputs: async ({aspect}) => {
+    const field = await createWind(aspect);
     const width = field.columns * field.cellSize;
     const seedColumns = Math.round(SEED_ROWS * width);
     const seeds = Float32Array.from({length: seedColumns * SEED_ROWS * 2}, (_, item) => {

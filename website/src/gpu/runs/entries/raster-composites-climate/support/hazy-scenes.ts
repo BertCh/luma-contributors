@@ -3,8 +3,8 @@
 
 // Scenario for the multi-band composites: eight acquisitions of the same ground, built from the six
 // Sentinel-2 L2A reflectance bands of the Feather River watershed (July 13, 2021). The ground is
-// real; the eight scenes are a synthetic stand-in, because the checked-in imagery has one date with
-// all six bands. Each scene gets a seeded smooth field: where it is high the scene is thick cloud
+// real, with eight modeled cloud and haze scenarios sharing the same clear reference. Each scene
+// gets a seeded smooth field: where it is high the scene is thick cloud
 // (bright in every band, and flagged by the QA mask), and below that threshold it carries thin haze
 // that the QA mask misses (added reflectance, strongest in the visible bands).
 
@@ -31,10 +31,14 @@ export type HazyScenes = {
   noise: Float32Array;
 };
 
-export function createHazyScenes(random: Random, aspect: number, rows: number): HazyScenes {
+export async function createHazyScenes(
+  random: Random,
+  aspect: number,
+  rows: number
+): Promise<HazyScenes> {
   const columns = Math.max(8, Math.round(rows * aspect));
   const cellCount = columns * rows;
-  const bands = sampleReflectance(columns, rows);
+  const bands = await sampleReflectance(columns, rows);
   const ground = new Float32Array(cellCount * BAND_COUNT);
   const names = [
     'blue',

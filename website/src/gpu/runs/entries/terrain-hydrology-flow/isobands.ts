@@ -22,8 +22,8 @@ import {
 export default defineOperationRun({
   parameters,
   caption: 'Filled bands between breaks, one color each.',
-  createInputs: context => ({
-    ...createIsoInputs(context),
+  createInputs: async context => ({
+    ...(await createIsoInputs(context)),
     /** The field value under the pointer: the break the bands are anchored on. */
     cursorValue: null as number | null
   }),

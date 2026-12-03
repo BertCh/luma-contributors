@@ -22,8 +22,8 @@ export default defineOperationRun({
   parameters,
   caption:
     'Corrected difference between two epochs: the constant bias is removed, the simulated elevation change stays.',
-  createInputs: context => {
-    const terrain = createTerrainInputs(context, 36);
+  createInputs: async context => {
+    const terrain = await createTerrainInputs(context, 36);
     const unstable = new Uint32Array(terrain.cellCount);
     const glacierChange = new Float32Array(terrain.cellCount);
     const noise = new Float32Array(terrain.cellCount);

@@ -10,6 +10,7 @@ import {
   GPUReliefShading
 } from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {aimAround} from '../../interaction';
 import {addTerrainHorizon} from './support/horizon';
 import {createTerrainInput, uploadTerrain} from './support/terrain';
@@ -20,7 +21,8 @@ export default defineOperationRun({
   parameters,
   caption:
     'Elevation and a sky view factor in; a lit relief out, darkened in hollows by the sky view factor.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context =>
+    createTerrainInput(context.world, getDisplayRasterRows(context, 65536, 180)),
   build(builder, terrain) {
     const uploaded = uploadTerrain(builder, terrain);
     const {grid, band, elevation, cellCount} = uploaded;

@@ -13,7 +13,7 @@ import {
   type GPURasterReprojectionSourceTile
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun, type RunBuffer} from '../../define-run';
-import {createElevationRaster} from '../../inputs';
+import {createElevationRaster, getDisplayRasterRows} from '../../inputs';
 import {parameters} from './tile-mosaic-reprojection.parameters';
 import {drawRaster, makeGridOfRaster} from './support/bands';
 import {makeRotatedGrid} from './support/reproject';
@@ -27,7 +27,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['rotation', 'missingTile'],
   caption: 'Separate tiles in; one reprojected mosaic out. A missing tile leaves a hole.',
-  createInputs: ({world}) => createElevationRaster(world, 48),
+  createInputs: context =>
+    createElevationRaster(context.world, getDisplayRasterRows(context, 65536, 180)),
   build(builder, inputs, values) {
     const cellCount = inputs.values.length;
     const sourceGrid = makeGridOfRaster(inputs);

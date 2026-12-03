@@ -11,13 +11,13 @@ import {createLegend} from '../../text';
 import {createMaskState, drawClassDimmer, writeClassMask} from './support/class-highlight';
 import {
   addTerrainNoise,
-  createTerrainInput,
-  drawElevationContext,
+  createTerrainInputWithDetail,
   drawGrid,
   getCellOfWorldPosition,
   getCellWorldPosition,
   getWorldPerCell,
-  uploadTerrain
+  uploadTerrain,
+  uploadTerrainContext
 } from './support/terrain';
 import {parameters} from './terrain-critical-points.parameters';
 
@@ -39,8 +39,9 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['connectivity'],
   caption: 'Noisy elevation in; peaks, pits and saddles per cell, and their counts, out.',
-  createInputs: ({random, world}) => {
-    const terrain = createTerrainInput(world, 48);
+  createInputs: async context => {
+    const {random} = context;
+    const terrain = await createTerrainInputWithDetail(context, 48);
     return {
       ...terrain,
       noise: Float32Array.from(terrain.elevation, () => random()),
@@ -62,7 +63,13 @@ export default defineOperationRun({
       })
     );
     return {
-      outputs: {elevation, classes, counts, signChanges, highlight},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        classes,
+        counts,
+        signChanges,
+        highlight
+      },
       update: current => elevation.write(addTerrainNoise(terrain, terrain.noise, current.noise))
     };
   },
@@ -72,7 +79,7 @@ export default defineOperationRun({
     return new Uint32Array(bytes.slice().buffer);
   },
   // The pointer is a cell: the nearest peak or pit (or, failing that, saddle) within a few cells is picked, its 3x3
-  // neighborhood is boxed, and every cell of that class stays lit.
+  // neighborhood is boxed. The spotlight follows the picked feature within its class.
   interaction: {
     kind: 'probe',
     hint: 'hover a peak or pit',
@@ -130,7 +137,7 @@ export default defineOperationRun({
       const signChanges = peek(outputs.signChanges);
       const half = 1.5 * worldPerCell;
       return {
-        spotlight: null,
+        spotlight: {at: center, radius: 6 * worldPerCell},
         glyphs: [
           {
             shape: 'box',
@@ -146,7 +153,7 @@ export default defineOperationRun({
   },
   // The cells outside the picked class fade into the background, so its cells stand alone.
   draw: ({inputs, outputs, theme, extra}) => [
-    drawElevationContext(inputs, outputs.elevation),
+    outputs.terrainContext,
     drawGrid(inputs, outputs.classes, {ramp: 'categorical', categories: CLASS_COLORS}),
     drawClassDimmer(inputs, outputs.highlight, [
       theme.background[0],

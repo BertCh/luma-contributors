@@ -15,7 +15,13 @@ import {
   GPU_RASTER_SECONDS_PER_YEAR,
   GPURasterTemporalResample
 } from '@luma-contributors/analysis/raster-analysis';
-import {defineOperationRun, type ParameterValues, type RunBuilder} from '../../define-run';
+import {
+  defineOperationRun,
+  type RunInputContext,
+  type ParameterValues,
+  type RunBuilder
+} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {bindAxes, formatNumber} from '../../interaction';
 import {formatDate, uploadDateAxis} from './_lib/axis';
 import {
@@ -30,7 +36,7 @@ import {
   getYearTicks,
   writeDots
 } from './_lib/charts';
-import {createDixieStack, getSliceMap} from './_lib/stacks';
+import {createFocusedDixieStack, getSliceMap} from './_lib/stacks';
 import {parameters} from './temporal-resample.parameters';
 
 const [FRAME] = getChartRectangles(1);
@@ -51,12 +57,16 @@ function getSceneMeans(observed: Float32Array, cellCount: number, sliceCount: nu
   });
 }
 
-function createInputs(aspect: number) {
-  const stack = createDixieStack(aspect);
+async function createInputs(context: RunInputContext) {
+  const stack = await createFocusedDixieStack(
+    context.aspect,
+    getDisplayRasterRows(context, 65536, 180),
+    context.reportInputProgress
+  );
   return {...stack, means: getSceneMeans(stack.observed, stack.grid.cellCount, stack.sliceCount)};
 }
 
-type Inputs = ReturnType<typeof createInputs>;
+type Inputs = Awaited<ReturnType<typeof createInputs>>;
 
 function build(builder: RunBuilder, stack: Inputs) {
   const {grid, sliceCount} = stack;
@@ -102,7 +112,7 @@ export default defineOperationRun({
   parameters,
   caption:
     'Measured Dixie NDVI, 16 irregular Sentinel-2 scenes, resampled linearly between scenes onto a one-point grid.',
-  createInputs: ({aspect}) => createInputs(aspect),
+  createInputs,
   build: (builder, stack) => build(builder, stack),
   interaction: bindAxes<Inputs, Outputs>(parameters, {
     kind: 'time',

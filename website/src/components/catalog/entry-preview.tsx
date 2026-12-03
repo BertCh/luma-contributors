@@ -4,6 +4,8 @@
 import {lazy, Suspense} from 'react';
 import type {CatalogEntryReference} from '../../catalog';
 import {getEntrySeed} from '../../catalog/entry-seed';
+import {DISPLAY_RASTER_PATH, DISPLAY_RASTERS} from '../../gpu/data/display-raster-assets';
+import {getDemoData} from '../../gpu/data/provenance';
 import {GpuCanvas} from '../../gpu/gpu-canvas';
 import {getDemo} from '../../gpu/demos';
 import {getRunParameters, getRunScene, hasRun} from '../../gpu/runs/registry';
@@ -64,17 +66,30 @@ export function EntryPreview({
     );
   }
   const fallback = <RunSnapshot entry={entry} />;
-  if (!live) {
+  const {fetchesRaster, sources} = getDemoData(entry.id);
+  if (!live || (!controls && fetchesRaster)) {
     return (
       <div className="entry-preview" style={{aspectRatio, position: 'relative'}}>
         {fallback}
       </div>
     );
   }
+  const previewSource = controls
+    ? sources
+        .map(({id}) => id)
+        .find(
+          (id): id is 'canyon' | 'reflectance' | 'ndvi' | 'wind' =>
+            id === 'canyon' || id === 'reflectance' || id === 'ndvi' || id === 'wind'
+        )
+    : undefined;
+  const inputPreview = previewSource
+    ? getPublicUrl(`${DISPLAY_RASTER_PATH}/${DISPLAY_RASTERS[previewSource].preview}`)
+    : undefined;
   return (
     <GpuCanvas
       scene={scene}
       fallback={fallback}
+      inputPreview={inputPreview}
       seed={getEntrySeed(entry)}
       label={`${entry.title}: ${entry.summary}`}
       aspectRatio={aspectRatio}

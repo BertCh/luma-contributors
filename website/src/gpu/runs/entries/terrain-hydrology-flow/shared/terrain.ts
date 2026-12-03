@@ -17,6 +17,7 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import type {RunBuffer, RunBuilder, RunInputContext} from '../../../define-run';
+import {getDisplayRasterRows} from '../../../inputs';
 import {getRasterCell, type RasterCell} from '../../../pick';
 import {sampleElevation, normalizeElevation} from '../../../../data/elevation';
 
@@ -38,35 +39,52 @@ export type TerrainInputs = {
 };
 
 /** Grand Canyon terrain scaled into the flow graph’s local coordinate system. */
-export function createTerrainInputs(
+export async function createTerrainInputs(
   context: RunInputContext,
   rows = 48,
   fixedColumns?: number
-): TerrainInputs {
+): Promise<TerrainInputs> {
   const {world} = context;
   const columns = fixedColumns ?? Math.max(24, Math.round(rows * world.width));
+  context.reportInputNote?.(
+    `Terrain flow uses a ${columns} × ${rows} grid to keep routing and accumulation interactive.`
+  );
   const cellSize = world.height / rows;
-  const measured = sampleElevation(columns, rows);
+  const measured = await sampleElevation(columns, rows);
   const elevation = measured.elevation.map(value => (value * cellSize) / measured.cellSize);
   return assembleTerrainInputs(columns, rows, cellSize, elevation);
+}
+
+/** Keep routing on the interactive grid and sample the same terrain for the canvas. */
+export async function createTerrainInputsWithDetail(context: RunInputContext) {
+  const terrain = await createTerrainInputs(context);
+  const rows = getDisplayRasterRows({...context, reportInputNote: undefined}, 262144, 270);
+  const columns = Math.max(24, Math.round(rows * context.aspect));
+  return {
+    ...terrain,
+    detail: {columns, rows, elevation: (await sampleElevation(columns, rows)).elevation}
+  };
 }
 
 /**
  * A gentle slope dotted with craters: each is a closed pit ringed by a raised rim, so draining it
  * takes a real cut through the rim (breaching) or a fill up to the spill level.
  */
-export function createCraterTerrainInputs(
+export async function createCraterTerrainInputs(
   context: RunInputContext,
   rows = 40,
   craterColumns = 5,
   craterRows = 3,
   tilt = 0.4,
   noise = 0.015
-): TerrainInputs {
+): Promise<TerrainInputs> {
   const {random, world} = context;
   const columns = Math.max(24, Math.round(rows * world.width));
+  context.reportInputNote?.(
+    `The crater experiment uses a ${columns} × ${rows} grid for iterative breaching.`
+  );
   const cellSize = world.height / rows;
-  const relief = normalizeElevation(sampleElevation(columns, rows).elevation);
+  const relief = normalizeElevation((await sampleElevation(columns, rows)).elevation);
   const elevation = new Float32Array(columns * rows);
   for (let row = 0; row < rows; row++) {
     for (let column = 0; column < columns; column++) {

@@ -10,10 +10,10 @@ import {EntryPreview} from './entry-preview';
 import {useLiveSlot} from './use-live-slot';
 import './catalog.css';
 
-/** A visual card: static thumbnail that becomes a live canvas on hover or keyboard focus. */
+/** A visual card. Runs with downloaded rasters use their poster on hover and focus. */
 export function EntryCard({entry}: {entry: CatalogEntryReference}) {
   const {live, ref, handlers} = useLiveSlot();
-  const {sources} = getDemoData(entry.id);
+  const {sources, fetchesRaster} = getDemoData(entry.id);
   // When a coastline accompanies observations, name the observations on the card.
   const observations = sources.filter(source => source.id !== 'natural-earth');
   const labels = (observations.length ? observations : sources).map(source => source.label);
@@ -39,8 +39,14 @@ export function EntryCard({entry}: {entry: CatalogEntryReference}) {
           <Link
             to="/fn/$id"
             params={{id: entry.id}}
-            aria-description="Focus for a live preview. Use the arrow keys to explore it; Home returns it to its start."
-            aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home"
+            aria-description={
+              fetchesRaster
+                ? undefined
+                : 'Focus for a live preview. Use the arrow keys to explore it; Home returns it to its start.'
+            }
+            aria-keyshortcuts={
+              fetchesRaster ? undefined : 'ArrowLeft ArrowRight ArrowUp ArrowDown Home'
+            }
           >
             {entry.title}
           </Link>

@@ -13,12 +13,12 @@ import {defineOperationRun} from '../../define-run';
 import type {RunLabel} from '../../text';
 import {getObserverRest, getObserverUnderPointer} from './support/pointer';
 import {
-  createTerrainInput,
-  drawElevationContext,
+  createTerrainInputWithDetail,
   getCellOfPercentage,
   getCellWorldPosition,
   getWorldPerMeter,
-  uploadTerrain
+  uploadTerrain,
+  uploadTerrainContext
 } from './support/terrain';
 import {parameters} from './point-horizon-profile.parameters';
 
@@ -30,9 +30,9 @@ const CHART_RANGE = [-20, 40] as const;
 export default defineOperationRun({
   parameters,
   caption: 'Elevation and an observer in; the skyline angle in every direction out.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context => createTerrainInputWithDetail(context),
   build(builder, terrain) {
-    const {grid, band, elevation} = uploadTerrain(builder, terrain);
+    const {grid, band} = uploadTerrain(builder, terrain);
     const observers = builder.allocate('observers', 'float32x4', 1);
     const parameterBuffer = builder.allocate('parameters', 'float32', 8);
     const skylineAngle = builder.allocate('skyline-angle', 'float32', AZIMUTH_COUNT);
@@ -71,7 +71,12 @@ export default defineOperationRun({
       })
     );
     return {
-      outputs: {elevation, skylineAngle, observerDot, guides},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        skylineAngle,
+        observerDot,
+        guides
+      },
       update: current => {
         const [column, row] = getCellOfPercentage(
           terrain,
@@ -120,7 +125,7 @@ export default defineOperationRun({
     }
   },
   draw: ({outputs, inputs, world}) => [
-    drawElevationContext(inputs, outputs.elevation),
+    outputs.terrainContext,
     {layer: 'dots', positions: outputs.observerDot, radius: 7, color: [1, 1, 1, 1]},
     {layer: 'lines', segments: outputs.guides, radius: 0.8, color: [0.7, 0.7, 0.7, 0.8]},
     {

@@ -6,7 +6,7 @@
 // and row 0 has the smallest y. Winds are scaled to world units per time unit (1 m/s = 0.01).
 // One snapshot only, so both time slices of the flow map hold the same (steady) field.
 
-import {sampleHeleneWind} from '../../../../data/wind';
+import {getHeleneLongitudeScale, sampleHeleneWind} from '../../../../data/wind';
 
 export type WindField = {
   columns: number;
@@ -18,14 +18,14 @@ export type WindField = {
   speeds: Float32Array;
 };
 
-export function createWind(aspect: number, rows = 40): WindField {
+export async function createWind(aspect: number, rows = 40): Promise<WindField> {
   const columns = Math.max(24, Math.round(rows * aspect));
   const cellSize = 1 / rows;
-  const {east, north} = sampleHeleneWind(columns, rows);
+  const {east, north} = await sampleHeleneWind(columns, rows);
   const velocities = new Float32Array(columns * rows * 2);
   const speeds = new Float32Array(columns * rows);
-  const longitudeScale = 1 / Math.cos((28 * Math.PI) / 180);
   for (let row = 0; row < rows; row++) {
+    const longitudeScale = getHeleneLongitudeScale(row, rows) * aspect;
     for (let column = 0; column < columns; column++) {
       const source = row * columns + column;
       const destination = (rows - row - 1) * columns + column;

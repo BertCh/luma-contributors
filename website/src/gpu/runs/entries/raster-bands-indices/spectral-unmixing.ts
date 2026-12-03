@@ -70,10 +70,10 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['constraint'],
   caption: 'Four-band spectra in; material fractions and the misfit of each cell out.',
-  createInputs: ({random, aspect}) => {
+  createInputs: async ({random, aspect}) => {
     const rows = 36;
     const columns = Math.max(8, Math.round((rows * aspect) / MEMBER_COUNT));
-    const bands = sampleReflectance(columns, rows);
+    const bands = await sampleReflectance(columns, rows);
     const spectra = [bands.green, bands.red, bands.nearInfrared, bands.shortwaveInfrared];
     const noise = Float32Array.from({length: columns * rows * BAND_COUNT}, () => random() - 0.5);
     return {

@@ -10,8 +10,15 @@ import {
   makeGPURasterBand,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
-import type {ParameterValues, RunBuffer, RunBuilder, RunInputContext} from '../../../define-run';
-import {createElevationRaster} from '../../../inputs';
+import type {
+  ParameterValues,
+  RasterRunLayer,
+  RunBuffer,
+  RunBuilder,
+  RunInputContext
+} from '../../../define-run';
+import {getDisplayRasterRows} from '../../../inputs';
+import {normalizeElevation, prepareElevation} from '../../../../data/elevation';
 import {getRasterCell} from '../../../pick';
 
 type RasterGrid = ReturnType<typeof makeGPURasterMetadata>;
@@ -26,6 +33,7 @@ export type CostInputs = {
   grid: RasterGrid;
   /** Cost per world unit for a contrast (1 plus contrast times roughness); NaN is the wall. */
   getFriction(contrast: number): Float32Array;
+  detail: {columns: number; rows: number; roughness: Float32Array};
   /** Source cell indices, the first one in the middle of the left edge. Runs may overwrite entries. */
   sources: Uint32Array;
   /** The cells of the initial sources, to restore the poster. */
@@ -38,10 +46,15 @@ export type CostInputs = {
   cellCenters: Float32Array;
 };
 
-export function createCostInputs(context: RunInputContext, rows = 48): CostInputs {
+export async function createCostInputs(context: RunInputContext, rows = 48): Promise<CostInputs> {
   const {world} = context;
-  const field = createElevationRaster(world, rows);
-  const {columns, cellSize} = field;
+  const sample = await prepareElevation();
+  const columns = Math.max(16, Math.round(rows * context.aspect));
+  const cellSize = world.height / rows;
+  const values = normalizeElevation(sample(columns, rows).elevation);
+  const detailRows = getDisplayRasterRows(context, 131072, 270);
+  const detailColumns = Math.max(16, Math.round(detailRows * context.aspect));
+  const detailValues = normalizeElevation(sample(detailColumns, detailRows).elevation);
   const cellCount = columns * rows;
   const roughness = new Float32Array(cellCount);
   const isWallCell = new Uint8Array(cellCount);
@@ -58,11 +71,16 @@ export function createCostInputs(context: RunInputContext, rows = 48): CostInput
         !(rowFraction > 0.2 && rowFraction < 0.3) &&
         !(rowFraction > 0.72 && rowFraction < 0.8);
       isWallCell[cell] = isWall ? 1 : 0;
-      roughness[cell] = field.values[cell] ** 2;
+      roughness[cell] = values[cell] ** 2;
       cellCenters[cell * 2] = (column + 0.5) * cellSize;
       cellCenters[cell * 2 + 1] = world.height - (row + 0.5) * cellSize;
     }
   }
+  const detailRoughness = detailValues.map((value, cell) => {
+    const column = Math.floor((((cell % detailColumns) + 0.5) * columns) / detailColumns);
+    const row = Math.floor(((Math.floor(cell / detailColumns) + 0.5) * rows) / detailRows);
+    return isWallCell[row * columns + column] ? Number.NaN : value ** 2;
+  });
   const sources = Uint32Array.from(
     [0.5, 0.2, 0.8, 0.35]
       .slice(0, SOURCE_CAPACITY)
@@ -87,6 +105,7 @@ export function createCostInputs(context: RunInputContext, rows = 48): CostInput
       Float32Array.from(roughness, (value, cell) =>
         isWallCell[cell] ? Number.NaN : 1 + contrast * value
       ),
+    detail: {columns: detailColumns, rows: detailRows, roughness: detailRoughness},
     sources,
     defaultSources: Uint32Array.from(sources),
     isWallCell,
@@ -101,7 +120,7 @@ export function getCostCell(inputs: CostInputs, x: number, y: number) {
 }
 
 export type CostDistanceBuffers = {
-  friction: RunBuffer<'float32'>;
+  context: RasterRunLayer;
   costs: RunBuffer<'float32'>;
   backLinks: RunBuffer<'uint32'>;
   sources: RunBuffer<'float32x2'>;
@@ -113,6 +132,13 @@ export type CostDistanceBuffers = {
 export function addCostDistance(builder: RunBuilder, inputs: CostInputs): CostDistanceBuffers {
   const {grid, cellCount} = inputs;
   const friction = builder.upload('friction', 'float32', inputs.getFriction(7));
+  const {columns, rows, roughness} = inputs.detail;
+  const display = builder.upload(
+    'friction-detail',
+    'float32',
+    roughness.map(value => 1 + 7 * value)
+  );
+  let contrast = 7;
   const frictionParameters = builder.allocate('friction-parameters', 'float32', 2);
   const parameters = builder.allocate('parameters', 'float32', 8);
   const sources = builder.upload('sources', 'uint32', inputs.sources);
@@ -136,7 +162,17 @@ export function addCostDistance(builder: RunBuilder, inputs: CostInputs): CostDi
   );
   const sourcePositions = builder.allocate('source-positions', 'float32x2', SOURCE_CAPACITY);
   return {
-    friction,
+    context: {
+      layer: 'raster',
+      values: display,
+      columns,
+      rows,
+      context: true,
+      smoothing: true,
+      hillshade: 0.75,
+      elevation: 65,
+      range: [1, 12]
+    },
     costs,
     backLinks,
     sources: sourcePositions,
@@ -149,7 +185,11 @@ export function addCostDistance(builder: RunBuilder, inputs: CostInputs): CostDi
           return inputs.cellCenters[cell * 2 + (index & 1)];
         })
       );
-      if (values.contrast !== undefined) friction.write(inputs.getFriction(values.contrast));
+      if (values.contrast !== undefined && values.contrast !== contrast) {
+        contrast = values.contrast;
+        friction.write(inputs.getFriction(contrast));
+        display.write(roughness.map(value => 1 + contrast * value));
+      }
       frictionParameters.write(Float32Array.of(values.frictionScale ?? 1, 0));
       parameters.write(
         getGPUCostDistanceParameterValues({costLimit: values.costLimit ?? Infinity}, grid)

@@ -9,7 +9,7 @@
 import {addSparseResistanceConnectivityRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
 import {clamp} from '../../interaction';
-import {getBuiltFraction} from './lib/land-cover';
+import {prepareLandCover} from './lib/land-cover';
 import {addReadout} from './lib/readout';
 import {parameters} from './sparse-resistance-connectivity-recipe.parameters';
 
@@ -23,7 +23,8 @@ const ITERATIONS = [16, 64, 1024];
 export default defineOperationRun({
   parameters,
   caption: 'Current finds the gap in a wall across a 1,536-vertex lattice.',
-  createInputs: ({world}) => {
+  createInputs: async ({world}) => {
+    const {getBuiltFraction} = await prepareLandCover();
     const positions = new Float32Array(COLUMNS * ROWS * 2);
     for (let node = 0; node < COLUMNS * ROWS; node++) {
       positions[node * 2] = (0.06 + 0.88 * ((node % COLUMNS) / (COLUMNS - 1))) * world.width;

@@ -7,6 +7,7 @@
 import {addPatchProximityRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
 import {clamp} from '../../interaction';
+import {prepareLandCover} from './lib/land-cover';
 import {createLandscape} from './lib/landscape';
 import {addReadout} from './lib/readout';
 import {parameters} from './patch-proximity-recipe.parameters';
@@ -18,9 +19,9 @@ export default defineOperationRun({
   parameters,
   buildCache: 5,
   caption: 'Patch core area: cells deeper than edgeDepth inside their patch.',
-  createInputs: () => ({}),
-  build(builder, _inputs, values) {
-    const landscape = createLandscape(COLUMNS, ROWS, values.grain, 4);
+  createInputs: prepareLandCover,
+  build(builder, {getCoverClass}, values) {
+    const landscape = createLandscape(getCoverClass, COLUMNS, ROWS, values.grain, 4);
     const recipe = addPatchProximityRecipe(builder.graph, {
       patches: builder.upload('patches', 'uint32', landscape.patches).view,
       patchClasses: builder.upload('patch-classes', 'uint32', landscape.patchClasses).view,

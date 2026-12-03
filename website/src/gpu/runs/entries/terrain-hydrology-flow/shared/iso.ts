@@ -24,10 +24,13 @@ export type IsoInputs = {
   values: Float32Array;
 };
 
-export function createIsoInputs(context: RunInputContext, rows = 40): IsoInputs {
+export async function createIsoInputs(context: RunInputContext, rows = 40): Promise<IsoInputs> {
   const {world} = context;
   const columns = Math.max(24, Math.round(rows * world.width));
-  const elevation = normalizeElevation(sampleElevation(columns, rows).elevation);
+  context.reportInputNote?.(
+    `Contour geometry uses a ${columns} × ${rows} grid for interactive updates.`
+  );
+  const elevation = normalizeElevation((await sampleElevation(columns, rows)).elevation);
   const cellCount = columns * rows;
   const values = elevation.map(value => FIELD_MAXIMUM * value);
   return {

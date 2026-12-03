@@ -15,6 +15,7 @@ export type DemoDataSource = {
 
 export type DemoData = {
   sources: readonly DemoDataSource[];
+  fetchesRaster: boolean;
   scenario?: string;
   caption?: string;
 };
@@ -23,9 +24,10 @@ export type DemoData = {
 export function getDemoData(entryId: string): DemoData {
   const demo = getDemo(entryId);
   const entry = inventory.entries[demo ? `demos/${demo.id}` : `runs/${entryId}`];
-  if (!entry) return {sources: [], scenario: 'Illustrative scene.'};
+  if (!entry) return {sources: [], fetchesRaster: false, scenario: 'Illustrative scene.'};
   return {
     sources: entry.sources.map(id => inventory.sources[id]),
+    fetchesRaster: entry.fetchesRaster,
     scenario: entry.scenario,
     caption: demo?.caption ?? entry.caption
   };

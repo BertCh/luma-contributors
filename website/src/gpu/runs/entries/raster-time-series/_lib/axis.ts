@@ -11,7 +11,7 @@ import {
 import type {GPUTemporalContext} from '@luma-contributors/analysis/analysis-core';
 import type {RunBuilder} from '../../../define-run';
 
-/** Acquisition dates of the 16 scenes of `data/rasters/dixie-ndvi.bin`, in scene order. */
+/** Acquisition dates of the 16 pinned Sentinel-2 scenes, in scene order. */
 export const DIXIE_SCENE_DATES = [
   '2017-09-02',
   '2018-07-29',

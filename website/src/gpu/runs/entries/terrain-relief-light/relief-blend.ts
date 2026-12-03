@@ -14,6 +14,7 @@ import {
   type GPUReliefBlendMode
 } from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {bindAxes} from '../../interaction';
 import {addTerrainHorizon} from './support/horizon';
 import {drawRelief} from './support/relief';
@@ -25,7 +26,8 @@ const BLEND_MODES: GPUReliefBlendMode[] = ['normal', 'multiply', 'luminosity', '
 export default defineOperationRun({
   parameters,
   caption: 'Hillshade, slope, openness and sky view layers in; one blended relief image out.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context =>
+    createTerrainInput(context.world, getDisplayRasterRows(context, 65536, 180)),
   build(builder, terrain) {
     const uploaded = uploadTerrain(builder, terrain);
     const {grid, band, cellCount} = uploaded;

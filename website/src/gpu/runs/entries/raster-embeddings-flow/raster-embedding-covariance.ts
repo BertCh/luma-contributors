@@ -29,8 +29,8 @@ export default defineOperationRun({
   parameters,
   caption:
     'Covariance of the vectors inside the box; the panel is the 6 x 6 matrix, bands blue to SWIR2 down and across. Six Sentinel-2 bands stand in for a learned embedding.',
-  createInputs: ({aspect, random}) => {
-    const raster = createEmbeddingRaster(aspect);
+  createInputs: async ({aspect, random}) => {
+    const raster = await createEmbeddingRaster(aspect);
     const noise = Float32Array.from({length: raster.vectors.length}, () => random() * 2 - 1);
     const worldWidth = raster.columns / raster.rows;
     const panelWidth = (PANEL[2] - PANEL[0]) * worldWidth;

@@ -12,14 +12,14 @@ import {
 } from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun} from '../../define-run';
 import {
-  createTerrainInput,
-  drawElevationContext,
+  createTerrainInputWithDetail,
   drawGrid,
   findSpreadLocalMaxima,
   getCellOfWorldPosition,
   getCellWorldPosition,
   getWorldPerMeter,
-  uploadTerrain
+  uploadTerrain,
+  uploadTerrainContext
 } from './support/terrain';
 
 import {parameters} from './cumulative-viewshed.parameters';
@@ -41,8 +41,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['observerCount'],
   caption: 'Elevation and several towers in; how many towers see each cell out.',
-  createInputs: ({world}) => {
-    const terrain = createTerrainInput(world);
+  createInputs: async context => {
+    const terrain = await createTerrainInputWithDetail(context);
     const towers = findSpreadLocalMaxima(terrain, 8, 9).map(
       index => [index % terrain.columns, Math.floor(index / terrain.columns)] as [number, number]
     );
@@ -50,7 +50,7 @@ export default defineOperationRun({
     return {...terrain, home: towers.map(tower => [...tower]), towers};
   },
   build(builder, terrain, values) {
-    const {grid, band, elevation, cellCount} = uploadTerrain(builder, terrain);
+    const {grid, band, cellCount} = uploadTerrain(builder, terrain);
     const observerCount = Math.min(values.observerCount, terrain.towers.length);
     const observers = builder.allocate('observers', 'float32x2', observerCount);
     const towers = builder.allocate('towers', 'float32x2', observerCount);
@@ -66,7 +66,11 @@ export default defineOperationRun({
       })
     );
     return {
-      outputs: {elevation, visibleCount, towers},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        visibleCount,
+        towers
+      },
       update: current => {
         const cells = terrain.towers.slice(0, observerCount);
         observers.write(Float32Array.from(cells.flat()));
@@ -123,7 +127,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs, values}) => [
-    drawElevationContext(inputs, outputs.elevation),
+    outputs.terrainContext,
     drawGrid(inputs, outputs.visibleCount, {
       ramp: 'categorical',
       categories: COUNT_COLORS,

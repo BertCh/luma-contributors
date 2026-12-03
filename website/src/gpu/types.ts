@@ -9,6 +9,14 @@ import type {Device} from '@luma.gl/core';
 
 export type GpuTheme = 'light' | 'dark';
 
+export type RunStartupStage =
+  | 'inputs'
+  | 'build'
+  | 'afterRun'
+  | 'peek readback'
+  | 'font atlas'
+  | 'range readback';
+
 export type GpuSceneContext = {
   device: Device;
   canvas: HTMLCanvasElement;
@@ -31,6 +39,12 @@ export type GpuSceneContext = {
   reportReadout?(text: string | null): void;
   /** The scene calls this with parameter values its pointer gesture wrote, so sliders can follow. */
   reportParameters?(values: Record<string, number>): void;
+  /** Reports asynchronous startup work before the scene has mounted. */
+  reportStartupStage?(stage: RunStartupStage): void;
+  /** Reports completed and requested acquisition counts during data preparation. */
+  reportInputProgress?(completed: number, total: number): void;
+  /** Explains resolution limits applied to an interactive grid. */
+  reportInputNote?(note: string): void;
 };
 
 /**

@@ -10,16 +10,16 @@ import {
   GPUTerrainCatchmentSummary,
   GPUTerrainWatersheds
 } from '@luma-contributors/analysis/gpu-terrain';
+import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
 import {defineOperationRun} from '../../define-run';
 import {getChartPosition} from '../../pick';
 import {parameters} from './terrain-catchment-summary.parameters';
 import {
   addTerrainFlow,
-  createTerrainInputs,
+  createTerrainInputsWithDetail,
   findValleyCell,
   getTerrainCell,
-  getTerrainCellCenter,
-  getTerrainContextLayer
+  getTerrainCellCenter
 } from './shared/terrain';
 
 const BASIN_CAPACITY = 8;
@@ -49,8 +49,8 @@ function getMedian(values: number[]): number {
 export default defineOperationRun({
   parameters,
   caption: 'Hypsometric histogram of every basin: how much of its area lies at each elevation.',
-  createInputs: context => {
-    const terrain = createTerrainInputs(context);
+  createInputs: async context => {
+    const terrain = await createTerrainInputsWithDetail(context);
     const pourPoints = new Uint32Array(BASIN_CAPACITY);
     for (let index = 0; index < BASIN_CAPACITY; index++) {
       pourPoints[index] = findValleyCell(terrain, 0.05 + 0.125 * index);
@@ -102,7 +102,13 @@ export default defineOperationRun({
       )
     );
     return {
-      outputs: {filledElevation: flow.filledElevation, basins, hypsometry, focusMask, baseline},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        basins,
+        hypsometry,
+        focusMask,
+        baseline
+      },
       update: current => {
         const active = new Uint32Array(BASIN_CAPACITY).fill(GPU_TERRAIN_FLOW_NONE);
         active.set(terrain.pourPoints.subarray(0, Math.round(current.pourPointCount)));
@@ -182,7 +188,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs, extra, interaction}) => [
-    getTerrainContextLayer(inputs, outputs.filledElevation),
+    outputs.terrainContext,
     {
       layer: 'raster',
       values: outputs.basins,

@@ -12,6 +12,7 @@ import {
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {defineOperationRun} from '../../define-run';
+import {prepareLandCover} from './lib/land-cover';
 import {createBuiltUpZones} from './lib/built-up-zones';
 import {getPolygonPort, getQuadFill, uploadQuadZones} from './lib/quads';
 import {
@@ -36,8 +37,8 @@ const QUADRANT_COLORS = [
 export default defineOperationRun({
   parameters,
   caption: 'Significant high and low rate clusters (local Moran quadrants).',
-  createInputs: ({random, world}) => {
-    const zones = createBuiltUpZones(random, world);
+  createInputs: async ({random, world}) => {
+    const zones = createBuiltUpZones((await prepareLandCover()).getBuiltFraction, random, world);
     return {
       zones,
       neighbors: getZoneNeighbors(zones),

@@ -38,8 +38,8 @@ export default defineOperationRun({
   parameters,
   caption:
     "Point at a pixel: its similarity between years becomes the threshold, and everything that changed as much is marked. The later year is modelled: a clearing scaled by each pixel's vegetation. Six Sentinel-2 bands stand in for a learned embedding.",
-  createInputs: ({aspect, random}) => {
-    const raster = createEmbeddingRaster(aspect);
+  createInputs: async ({aspect, random}) => {
+    const raster = await createEmbeddingRaster(aspect);
     const world = {width: raster.columns / raster.rows, height: 1};
     let barest = 0;
     let lowest = Number.POSITIVE_INFINITY;

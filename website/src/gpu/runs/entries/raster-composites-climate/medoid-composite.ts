@@ -40,9 +40,9 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['sliceCount'],
   caption: 'Eight synthetic scenes from one July image in; one real observation per cell out.',
-  createInputs: ({random, aspect, world}) => ({
+  createInputs: async ({random, aspect, world}) => ({
     panel: createPanelData(world, [getPanelRectangle(INSET)]),
-    scenes: createHazyScenes(random, aspect, 20),
+    scenes: await createHazyScenes(random, aspect, 20),
     composed: null as ComposedScenes | null
   }),
   build(builder, inputs, values) {

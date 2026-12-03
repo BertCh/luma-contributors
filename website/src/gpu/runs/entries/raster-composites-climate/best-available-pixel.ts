@@ -30,8 +30,8 @@ const PANEL = [0.03, 0.03, 0.57, 0.3] as const;
 export default defineOperationRun({
   parameters,
   caption: 'Sixteen dated scenes in (cloud distance on the CPU); the best scene per cell out.',
-  createInputs: ({aspect, world}) => ({
-    ...createAcquisitionStack(aspect, 24),
+  createInputs: async ({aspect, world, reportInputProgress}) => ({
+    ...(await createAcquisitionStack(aspect, 24, reportInputProgress)),
     panel: createPanelData(world, [PANEL])
   }),
   build(builder, inputs) {

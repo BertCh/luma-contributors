@@ -14,7 +14,13 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
-import type {GpuScene, GpuSceneContext, GpuSceneInstance, GpuSceneParameter} from '../types';
+import type {
+  GpuScene,
+  GpuSceneContext,
+  GpuSceneInstance,
+  GpuSceneParameter,
+  RunStartupStage
+} from '../types';
 import {readParameterValues} from '../demos/parameters';
 import {
   assertWebGPU,
@@ -344,6 +350,10 @@ export type RunInputContext = {
   /** Drawing world: width = canvas aspect ratio, height = 1. Generate data inside it. */
   world: {width: number; height: number};
   aspect: number;
+  /** Canvas height in device pixels at the time inputs are prepared. */
+  pixelRows?: number;
+  reportInputProgress?: GpuSceneContext['reportInputProgress'];
+  reportInputNote?: GpuSceneContext['reportInputNote'];
 };
 
 export type RunBuild<Outputs> = {
@@ -393,8 +403,8 @@ export type OperationRunSpec<Inputs, Outputs, Extra = undefined> = {
   parameters?: readonly GpuSceneParameter[];
   /** Draw geographic analysis output directly, in [west, south, east, north] degrees. */
   geographicWindow?: readonly [number, number, number, number];
-  /** Seeded CPU inputs, at most ~20k elements. */
-  createInputs(context: RunInputContext): Inputs;
+  /** Seeded CPU inputs, at most ~20k elements. May load data before building the graph. */
+  createInputs(context: RunInputContext): Inputs | Promise<Inputs>;
   /** Uploads inputs, allocates outputs and adds the real operation: `builder.graph.add(...)`. */
   build(builder: RunBuilder, inputs: Inputs, values: ParameterValues): RunBuild<Outputs>;
   /**
@@ -438,17 +448,7 @@ export type RunScene = GpuScene & {
   caption?: string;
 };
 
-export type RunStartupStage =
-  | 'build'
-  | 'afterRun'
-  | 'peek readback'
-  | 'font atlas'
-  | 'range readback';
-
-/** The harness can name startup work before the scene's debug handle is available. */
-export type RunSceneContext = GpuSceneContext & {
-  reportStartupStage?(stage: RunStartupStage): void;
-};
+export type RunSceneContext = GpuSceneContext;
 
 type RunPendingWork = RunStartupStage | 'rebuild' | 'run' | 'pointer settlement';
 
@@ -574,12 +574,17 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
       view.worldHeight = north - south;
       view.longitudeScale = Math.cos(((north + south) * Math.PI) / 360);
     }
-    const inputs = spec.createInputs({
+    const prepared = spec.createInputs({
       seed: context.seed,
       random: makeRandom(context.seed),
       world,
-      aspect
+      aspect,
+      pixelRows: context.height,
+      reportInputProgress: context.reportInputProgress,
+      reportInputNote: context.reportInputNote
     });
+    if (prepared instanceof Promise) context.reportStartupStage?.('inputs');
+    const inputs = await prepared;
 
     type Built = {
       runner: GraphRunner;

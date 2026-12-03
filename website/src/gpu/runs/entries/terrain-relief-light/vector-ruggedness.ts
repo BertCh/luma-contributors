@@ -9,6 +9,7 @@ import {
   GPUTerrainVectorRuggedness
 } from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {findParameter, getFractionOf, getParameterAt} from '../../interaction';
 import {getCellWindow} from './support/pointer';
 import {
@@ -25,7 +26,8 @@ import {parameters} from './vector-ruggedness.parameters';
 export default defineOperationRun({
   parameters,
   caption: 'Elevation in; the vector ruggedness measure out: orientation scatter, not height.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context =>
+    createTerrainInput(context.world, getDisplayRasterRows(context, 65536, 180)),
   build(builder, terrain) {
     const {grid, band, elevation, cellCount} = uploadTerrain(builder, terrain);
     const parameterBuffer = builder.allocate('parameters', 'float32', 8);

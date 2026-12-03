@@ -50,12 +50,17 @@ export default defineOperationRun({
   buildCache: 4,
   caption:
     'Synthetic series on measured Dixie NDVI levels and fire ratio, 96 irregular dates; one band.',
-  createInputs: ({aspect, random}) => {
-    const stack = createSeasonalStack(aspect, random, {
-      sliceCount: SLICE_COUNT,
-      yearCount: 6,
-      breakSlice: BREAK_SLICE
-    });
+  createInputs: async ({aspect, random, reportInputProgress}) => {
+    const stack = await createSeasonalStack(
+      aspect,
+      random,
+      {
+        sliceCount: SLICE_COUNT,
+        yearCount: 6,
+        breakSlice: BREAK_SLICE
+      },
+      reportInputProgress
+    );
     return {...stack, observed: stack.observe(0.03, 0.05)};
   },
   build(builder, stack, values) {

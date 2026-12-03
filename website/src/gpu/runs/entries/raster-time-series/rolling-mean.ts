@@ -15,6 +15,7 @@ import {
   GPURasterRollingMean
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {formatNumber} from '../../interaction';
 import {
   allocateDots,
@@ -28,7 +29,7 @@ import {
 } from './_lib/charts';
 import {formatCell, getCellOutline, getProbeCell} from './_lib/probe';
 import {createBlankMap, readFloat32} from './_lib/readback';
-import {createSeasonalStack} from './_lib/stacks';
+import {createFocusedSeasonalStack} from './_lib/stacks';
 import {parameters} from './rolling-mean.parameters';
 
 const CHUNK_SLICE_COUNT = 8;
@@ -56,12 +57,18 @@ export default defineOperationRun({
   buildCache: 6,
   caption:
     'Synthetic seasonal series on measured Dixie NDVI levels, streamed as 8 chunks of 8 slices.',
-  createInputs: ({aspect, random}) => {
-    const stack = createSeasonalStack(aspect, random, {
-      sliceCount: SLICE_COUNT,
-      yearCount: 4,
-      jitter: 0
-    });
+  createInputs: async context => {
+    const stack = await createFocusedSeasonalStack(
+      context.aspect,
+      getDisplayRasterRows(context, 65536, 180),
+      context.random,
+      {
+        sliceCount: SLICE_COUNT,
+        yearCount: 4,
+        jitter: 0
+      },
+      context.reportInputProgress
+    );
     return {...stack, observed: stack.observe(0.1, 0.03)};
   },
   build(builder, stack, values) {

@@ -8,7 +8,7 @@
 
 import {addDasymetricRedistributionRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {getGPURasterFractionalCoverageParameterValues} from '@luma-contributors/analysis/raster-analysis';
-import {getBuiltFraction} from './lib/land-cover';
+import {prepareLandCover, type LandCoverSampler} from './lib/land-cover';
 import {defineOperationRun} from '../../define-run';
 import {createLegend, formatTick, mergeText, type RunLabel} from '../../text';
 import {createBuiltUpZones} from './lib/built-up-zones';
@@ -17,7 +17,10 @@ import {createWorldGrid, getCellCenter, rasterizeZones} from './lib/rasterize';
 import {parameters} from './dasymetric-redistribution-recipe.parameters';
 
 /** The most built-up point of the map: the default center of the ancillary surface. */
-function findBuiltUpPeak(world: {width: number; height: number}): [number, number] {
+function findBuiltUpPeak(
+  getBuiltFraction: LandCoverSampler,
+  world: {width: number; height: number}
+): [number, number] {
   let best: [number, number] = [world.width / 2, 0.5];
   let bestValue = -1;
   for (let row = 0; row < 32; row++) {
@@ -40,21 +43,23 @@ const BUMP_RADIUS = 0.16;
 export default defineOperationRun({
   parameters,
   caption: 'Zone totals pushed down to target zones where the ancillary raster is bright.',
-  createInputs: ({random, world}) => {
+  createInputs: async ({random, world}) => {
+    const {getBuiltFraction} = await prepareLandCover();
     const grid = createWorldGrid(world);
-    const source = createBuiltUpZones(random, world, 4, 3);
+    const source = createBuiltUpZones(getBuiltFraction, random, world, 4, 3);
     const target = createQuadZones(random, world, 9, 5, 0.16);
     return {
+      getBuiltFraction,
       world,
       grid,
       source,
       target,
-      peak: findBuiltUpPeak(world),
+      peak: findBuiltUpPeak(getBuiltFraction, world),
       targetZones: rasterizeZones(target.positions, target.count, 4, grid)
     };
   },
   build(builder, inputs, values) {
-    const {grid, source, target, targetZones, world} = inputs;
+    const {getBuiltFraction, grid, source, target, targetZones, world} = inputs;
     const cellCount = grid.width * grid.height;
     const sourceMesh = uploadQuadZones(builder, source, 'source');
     const targetMesh = uploadQuadZones(builder, target, 'target');

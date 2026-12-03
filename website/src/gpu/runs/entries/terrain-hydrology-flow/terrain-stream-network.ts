@@ -6,26 +6,27 @@
 // per reach.
 
 import {GPUTerrainStreamNetwork} from '@luma-contributors/analysis/gpu-terrain';
+import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
 import {defineOperationRun} from '../../define-run';
 import type {RunGlyph} from '../../interaction';
 import {findNearestOnPolyline} from '../../pick';
 import {parameters} from './terrain-stream-network.parameters';
-import {addTerrainFlow, createTerrainInputs, getTerrainContextLayer} from './shared/terrain';
-
-const REACH_CAPACITY = 1024;
-const VERTEX_CAPACITY = 16384;
+import {addTerrainFlow, createTerrainInputsWithDetail} from './shared/terrain';
 
 export default defineOperationRun({
   parameters,
   caption: 'Reach polylines extracted from the stream mask; they split at every confluence.',
-  createInputs: context => createTerrainInputs(context),
+  createInputs: context => createTerrainInputsWithDetail(context),
   build(builder, terrain) {
     const flow = addTerrainFlow(builder, terrain);
-    const sourceCells = builder.allocate('source-cells', 'uint32', REACH_CAPACITY);
-    const targetCells = builder.allocate('target-cells', 'uint32', REACH_CAPACITY);
-    const vertexOffsets = builder.allocate('vertex-offsets', 'uint32', REACH_CAPACITY + 1);
-    const positions = builder.allocate('positions', 'float32x2', VERTEX_CAPACITY);
-    const lengths = builder.allocate('lengths', 'float32', REACH_CAPACITY);
+    // D8 has at most one outgoing edge per cell. Splitting reaches duplicates their join vertices.
+    const reachCapacity = terrain.cellCount;
+    const vertexCapacity = terrain.cellCount * 2;
+    const sourceCells = builder.allocate('source-cells', 'uint32', reachCapacity);
+    const targetCells = builder.allocate('target-cells', 'uint32', reachCapacity);
+    const vertexOffsets = builder.allocate('vertex-offsets', 'uint32', reachCapacity + 1);
+    const positions = builder.allocate('positions', 'float32x2', vertexCapacity);
+    const lengths = builder.allocate('lengths', 'float32', reachCapacity);
     const reachCount = builder.allocate('reach-count', 'uint32', 1);
     const vertexCount = builder.allocate('vertex-count', 'uint32', 1);
     const overflow = builder.allocate('overflow', 'uint32', 1);
@@ -50,7 +51,7 @@ export default defineOperationRun({
     );
     return {
       outputs: {
-        filledElevation: flow.filledElevation,
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
         positions,
         vertexOffsets,
         reachCount,
@@ -59,7 +60,7 @@ export default defineOperationRun({
       update: values => {
         flow.writeStreamThreshold(values.streamThreshold);
         // Rows past the vertex count are never written; keep them out of the picture.
-        positions.write(new Float32Array(VERTEX_CAPACITY * 2).fill(Number.NaN));
+        positions.write(new Float32Array(vertexCapacity * 2).fill(Number.NaN));
       }
     };
   },
@@ -76,10 +77,10 @@ export default defineOperationRun({
     );
     const reachCount = Math.min(
       new Uint32Array(countBytes.buffer, countBytes.byteOffset, 1)[0],
-      REACH_CAPACITY
+      offsets.length - 1
     );
     const edges: number[] = [];
-    const reachOfVertex = new Uint32Array(VERTEX_CAPACITY);
+    const reachOfVertex = new Uint32Array(outputs.positions.length);
     for (let reach = 0; reach < reachCount; reach++) {
       for (let vertex = offsets[reach]; vertex < offsets[reach + 1]; vertex++) {
         reachOfVertex[vertex] = reach;
@@ -103,7 +104,7 @@ export default defineOperationRun({
       const counts = peek(outputs.reachCount) as Uint32Array | null;
       const lengths = peek(outputs.lengths) as Float32Array | null;
       if (!positions || !offsets || !counts || !lengths) return {};
-      const reachCount = Math.min(counts[0], REACH_CAPACITY);
+      const reachCount = Math.min(counts[0], offsets.length - 1);
       let best = -1;
       let bestDistance = inputs.cellSize * 8;
       for (let reach = 0; reach < reachCount; reach++) {
@@ -161,8 +162,8 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({inputs, outputs, extra}) => [
-    getTerrainContextLayer(inputs, outputs.filledElevation),
+  draw: ({outputs, extra}) => [
+    outputs.terrainContext,
     {
       layer: 'segments',
       nodes: outputs.positions,

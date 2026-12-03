@@ -30,8 +30,8 @@ const STATUS_COLORS = [
 export default defineOperationRun({
   parameters,
   caption: 'Cut depth along the channel from each pit (dots) to its outlet.',
-  createInputs: context => {
-    const terrain = createCraterTerrainInputs(context);
+  createInputs: async context => {
+    const terrain = await createCraterTerrainInputs(context);
     // Spread the pits over the whole map, then place their dots in drawing coordinates.
     const stride = Math.max(1, Math.floor(terrain.pitCells.length / PIT_LIMIT));
     const pitCells = terrain.pitCells

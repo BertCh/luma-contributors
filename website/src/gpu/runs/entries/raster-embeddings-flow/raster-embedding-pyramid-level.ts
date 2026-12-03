@@ -22,8 +22,8 @@ export default defineOperationRun({
   buildCache: 5,
   caption:
     'Overview pixels average the valid vectors under them, then renormalize; dark marks a mixed footprint. 10% of source pixels are set invalid by default. Six Sentinel-2 bands stand in for a learned embedding.',
-  createInputs: ({aspect, random}) => {
-    const raster = createEmbeddingRaster(aspect, 48, 8);
+  createInputs: async ({aspect, random}) => {
+    const raster = await createEmbeddingRaster(aspect, 48, 8);
     return {...raster, order: Float32Array.from({length: raster.pixelCount}, () => random())};
   },
   build(builder, raster, values) {

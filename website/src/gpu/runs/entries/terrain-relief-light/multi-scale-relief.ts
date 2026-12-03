@@ -10,6 +10,7 @@ import {
   GPUMultiScaleRelief
 } from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {createTerrainInput, drawGrid, uploadTerrain} from './support/terrain';
 import {parameters} from './multi-scale-relief.parameters';
 
@@ -17,7 +18,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['featureMaximum', 'scalingFactor'],
   caption: 'Elevation in; relief averaged over many window sizes out.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context =>
+    createTerrainInput(context.world, getDisplayRasterRows(context, 65536, 180)),
   build(builder, terrain, values) {
     const {grid, band, elevation, cellCount} = uploadTerrain(builder, terrain);
     const parameterBuffer = builder.allocate('parameters', 'float32', 4);

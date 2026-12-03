@@ -3,11 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite dev",
+    "prepare-display-rasters": "node scripts/prepare-display-rasters.mjs",
+    "dev": "node scripts/prepare-display-rasters.mjs && vite dev",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check-catalog": "node --experimental-strip-types scripts/check-catalog.ts",
+    "check-raster-data": "python3 scripts/sample-raster-data.py",
     "verify-runs": "node scripts/verify-runs.mjs",
     "snapshot-runs": "node scripts/snapshot-runs.mjs",
     "check-pages": "node scripts/check-all-pages.mjs"

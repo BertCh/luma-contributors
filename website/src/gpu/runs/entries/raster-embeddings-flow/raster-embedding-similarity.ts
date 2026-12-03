@@ -28,7 +28,7 @@ export default defineOperationRun({
   parameters,
   caption:
     'Pick a pixel: places like it light up (cosine similarity 0.5 to 1). Six Sentinel-2 bands stand in for a learned embedding.',
-  createInputs: ({aspect}) => ({...createEmbeddingRaster(aspect), queryPixel: -1}),
+  createInputs: async ({aspect}) => ({...(await createEmbeddingRaster(aspect)), queryPixel: -1}),
   build(builder, raster) {
     const vectors = builder.upload('vectors', 'float32', raster.vectors);
     const nearInfrared = builder.upload('near-infrared', 'float32', raster.nearInfrared);

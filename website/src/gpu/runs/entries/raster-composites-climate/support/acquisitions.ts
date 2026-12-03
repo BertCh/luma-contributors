@@ -5,7 +5,7 @@
 // cell-major NDVI stack, with the day of year and year of every scene and the distance in cells
 // from each observation to the nearest cloud, shadow or no-data cell of its scene (the QA mask).
 
-import {sampleNdviSeries} from '../../../../data/ndvi';
+import {sampleFocusedNdviSeries, sampleNdviSeries, type SceneProgress} from '../../../../data/ndvi';
 
 export const ACQUISITION_DATES = [
   '2017-09-02',
@@ -53,12 +53,17 @@ export type AcquisitionStack = {
   cloudDistance: Float32Array;
 };
 
-export function createAcquisitionStack(aspect: number, rows: number): AcquisitionStack {
-  const columns = Math.max(8, Math.round(rows * aspect));
-  const cellCount = columns * rows;
-  const sliceCount = ACQUISITION_DATES.length;
-  const dateIndices = Array.from({length: sliceCount}, (_, index) => index);
-  const observations = sampleNdviSeries(columns, rows, dateIndices);
+export async function createAcquisitionStack(
+  aspect: number,
+  rows: number,
+  reportInputProgress?: SceneProgress
+): Promise<AcquisitionStack> {
+  const {columns, cellCount, sliceCount, observations} = await createObservations(
+    aspect,
+    rows,
+    sampleNdviSeries,
+    reportInputProgress
+  );
   const validity = Uint32Array.from(observations, value => (Number.isFinite(value) ? 1 : 0));
   const cloudDistance = new Float32Array(cellCount * sliceCount).fill(Number.POSITIVE_INFINITY);
   for (let slice = 0; slice < sliceCount; slice++) {
@@ -80,4 +85,27 @@ export function createAcquisitionStack(aspect: number, rows: number): Acquisitio
     }
   }
   return {columns, rows, cellCount, sliceCount, observations, validity, cloudDistance};
+}
+
+/** Focused acquisition values for operations that do not require the cloud-distance field. */
+export function createFocusedObservations(
+  aspect: number,
+  rows: number,
+  reportInputProgress?: SceneProgress
+) {
+  return createObservations(aspect, rows, sampleFocusedNdviSeries, reportInputProgress);
+}
+
+async function createObservations(
+  aspect: number,
+  rows: number,
+  sample: typeof sampleFocusedNdviSeries,
+  reportInputProgress?: SceneProgress
+) {
+  const columns = Math.max(8, Math.round(rows * aspect));
+  const cellCount = columns * rows;
+  const sliceCount = ACQUISITION_DATES.length;
+  const dateIndices = Array.from({length: sliceCount}, (_, index) => index);
+  const observations = await sample(columns, rows, dateIndices, reportInputProgress);
+  return {columns, rows, cellCount, sliceCount, observations};
 }

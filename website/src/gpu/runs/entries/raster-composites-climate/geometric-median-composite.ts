@@ -49,9 +49,9 @@ export default defineOperationRun({
   rebuildOn: ['iterationCount'],
   buildCache: 6,
   caption: 'Eight synthetic scenes from one July image in; the geometric median per cell out.',
-  createInputs: ({random, aspect, world}) => ({
+  createInputs: async ({random, aspect, world}) => ({
     panel: createPanelData(world, [getPanelRectangle(INSET)]),
-    scenes: createHazyScenes(random, aspect, 20),
+    scenes: await createHazyScenes(random, aspect, 20),
     composed: null as ComposedScenes | null
   }),
   build(builder, inputs, values) {

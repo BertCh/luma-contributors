@@ -24,8 +24,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['method', 'connectivity'],
   caption: 'A surface and basin markers in; the basin of every cell out.',
-  createInputs: ({world}) => {
-    const raster = createElevationRaster(world, 54);
+  createInputs: async ({world}) => {
+    const raster = await createElevationRaster(world, 54);
     // The pointer adds one more marker, a pointer-owned input; it starts at the rest position.
     return {
       ...raster,

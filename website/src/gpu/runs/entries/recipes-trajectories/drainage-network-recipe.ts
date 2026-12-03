@@ -11,7 +11,10 @@ import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis
 import {defineOperationRun} from '../../define-run';
 import {findParameter, snapToParameter} from '../../interaction';
 import {getRasterCell} from '../../pick';
-import {sampleElevation} from '../../../data/elevation';
+import {
+  createTerrainInputWithDetail,
+  uploadTerrainContext
+} from '../terrain-relief-light/support/terrain';
 import {addReadout} from './lib/readout';
 import {parameters} from './drainage-network-recipe.parameters';
 
@@ -78,12 +81,15 @@ function getFlowAccumulation(elevation: ArrayLike<number>, columns: number): Flo
 export default defineOperationRun({
   parameters,
   caption: 'Drainage network from terrain: accumulation and stream order.',
-  createInputs: ({world}) => {
-    const columns = Math.round((ROWS * world.width) / world.height);
-    const {elevation, cellSize} = sampleElevation(columns, ROWS);
+  createInputs: async context => {
+    const {columns, elevation, cellSize, detail} = await createTerrainInputWithDetail(
+      context,
+      ROWS
+    );
     return {
       columns,
       source: elevation,
+      detail,
       accumulation: getFlowAccumulation(elevation, columns),
       grid: makeGPURasterMetadata({
         width: columns,
@@ -93,7 +99,7 @@ export default defineOperationRun({
       })
     };
   },
-  build(builder, {columns, grid, source}) {
+  build(builder, {columns, grid, source, detail}) {
     const cellCount = columns * ROWS;
     const elevation = builder.allocate('elevation', 'float32', cellCount);
     const parameterBuffer = builder.allocate('flow-parameters', 'float32', 8);
@@ -114,6 +120,7 @@ export default defineOperationRun({
     });
     return {
       outputs: {
+        terrainContext: uploadTerrainContext(builder, detail),
         accumulation: addReadout(builder, 'accumulation', recipe.outputs.accumulation),
         order: addReadout(builder, 'order', recipe.outputs.streamOrder)
       },
@@ -180,6 +187,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs}) => [
+    outputs.terrainContext,
     {
       layer: 'raster',
       context: true,
@@ -188,7 +196,8 @@ export default defineOperationRun({
       rows: ROWS,
       logarithmic: true,
       range: [1, 4000],
-      alpha: 1
+      alpha: 0.65,
+      smoothing: true
     },
     {
       layer: 'raster',

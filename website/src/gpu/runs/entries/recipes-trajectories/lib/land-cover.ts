@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import cover from '../../../../data/recipes/hyde-park-cover.json';
+import {
+  DISPLAY_RASTERS,
+  WORLDCOVER_FRACTION_SIZE,
+  WORLDCOVER_HEIGHT,
+  WORLDCOVER_WIDTH
+} from '../../../../data/display-raster-assets';
+import {fetchDisplayRaster} from '../../../../data/display-raster-fetch';
 
-const classes = Uint8Array.from(atob(cover.classes), character => character.charCodeAt(0));
-const built = Uint8Array.from(atob(cover.builtFraction), character => character.charCodeAt(0));
+export type LandCoverSampler = (x: number, y: number) => number;
 
 function sample(values: Uint8Array, width: number, height: number, x: number, y: number): number {
   const column = Math.max(0, Math.min(width - 1, Math.floor(x * width)));
@@ -12,10 +17,19 @@ function sample(values: Uint8Array, width: number, height: number, x: number, y:
   return values[row * width + column];
 }
 
-export function getCoverClass(x: number, y: number): number {
-  return sample(classes, cover.width, cover.height, x, y);
-}
-
-export function getBuiltFraction(x: number, y: number): number {
-  return sample(built, 64, 64, x, y) / 255;
+export async function prepareLandCover() {
+  const classCount = WORLDCOVER_WIDTH * WORLDCOVER_HEIGHT;
+  const fractionSize = WORLDCOVER_FRACTION_SIZE;
+  const data = await fetchDisplayRaster(
+    DISPLAY_RASTERS.worldcover.data,
+    classCount + fractionSize ** 2
+  );
+  const classes = new Uint8Array(data, 0, classCount);
+  const built = new Uint8Array(data, classCount);
+  return {
+    getCoverClass: (x: number, y: number) =>
+      sample(classes, WORLDCOVER_WIDTH, WORLDCOVER_HEIGHT, x, y),
+    getBuiltFraction: (x: number, y: number) =>
+      sample(built, fractionSize, fractionSize, x, y) / 255
+  };
 }

@@ -10,6 +10,7 @@ import {
 } from '@luma-contributors/analysis/gpu-terrain';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {getCellWindow} from './support/pointer';
 import {
   createTerrainInput,
@@ -49,7 +50,7 @@ function getRuggednessOutput(
 export default defineOperationRun({
   parameters,
   caption: 'Elevation in; local ruggedness out: bright where the surface is broken up.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context => createTerrainInput(context.world, getDisplayRasterRows(context, 262144)),
   build(builder, terrain, values) {
     const {grid, band, elevation, cellCount} = uploadTerrain(builder, terrain);
     const result = builder.allocate('result', 'float32', cellCount);

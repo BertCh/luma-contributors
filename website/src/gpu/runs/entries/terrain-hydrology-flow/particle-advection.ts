@@ -26,8 +26,8 @@ const DEFAULT_RELEASE = [0.62, 0.42] as const;
 export default defineOperationRun({
   parameters,
   caption: 'Particles released in the box, advected along the wind; trails show where they went.',
-  createInputs: context => {
-    const field = createWindField(context);
+  createInputs: async context => {
+    const field = await createWindField(context);
     return {
       ...field,
       release: [...DEFAULT_RELEASE] as [number, number],

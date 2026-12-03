@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {tanstackStart} from '@tanstack/react-start/plugin/vite';
 import react from '@vitejs/plugin-react';
 import {defineConfig} from 'vite';
+import {displayRasterPlugin} from './build/display-raster-plugin';
 import {demoDataPlugin} from './build/demo-data-plugin';
 import {catalogPlugin} from './build/catalog-plugin';
 import {
@@ -38,12 +39,14 @@ const pages = [
 const basePath = process.env.SITE_BASE_PATH || '/';
 
 export default defineConfig({
+  root: websiteDirectory,
   base: basePath,
   server: {
     port: 3000,
     fs: {allow: [repositoryDirectory]}
   },
   plugins: [
+    displayRasterPlugin(),
     markdownPlugin({docsDirectory}),
     demoDataPlugin(path.join(websiteDirectory, 'src/gpu')),
     catalogPlugin({entriesDirectory: path.join(websiteDirectory, 'src/catalog/entries')}),

@@ -8,7 +8,7 @@
 
 import {GPURasterNDWI} from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createImageryBands} from '../../inputs';
+import {createImageryBands, getDisplayRasterRows} from '../../inputs';
 import {formatNumber} from '../../interaction';
 import {parameters} from './normalized-difference-water-index.parameters';
 import {drawRaster, uploadBand} from './support/bands';
@@ -19,7 +19,7 @@ export default defineOperationRun({
   rebuildOn: ['epsilon'],
   caption:
     'Land cover in; McFeeters NDWI (green, NIR) left, Gao NDWI (NIR, SWIR) right. No open water in this extract.',
-  createInputs: ({world}) => createImageryBands(world),
+  createInputs: context => createImageryBands(context.world, getDisplayRasterRows(context, 262144)),
   build(builder, imagery, values) {
     const cellCount = imagery.values.length;
     const green = uploadBand(builder, imagery, 'green', imagery.green);

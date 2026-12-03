@@ -15,7 +15,7 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createImageryBands, createSmoothField} from '../../inputs';
+import {createImageryBands, createSmoothField, getDisplayRasterRows} from '../../inputs';
 import {formatNumber} from '../../interaction';
 import {parameters} from './make-raster-band.parameters';
 import {drawRaster} from './support/bands';
@@ -29,8 +29,9 @@ export default defineOperationRun({
   rebuildOn: ['scale', 'offset', 'noDataValue'],
   caption:
     'Raw integers in; NDWI read raw (left) and on calibrated reflectance with the cloud as nodata (right).',
-  createInputs: ({random, world}) => {
-    const imagery = createImageryBands(world, 56);
+  createInputs: async context => {
+    const {random, world} = context;
+    const imagery = await createImageryBands(world, getDisplayRasterRows(context, 65536, 180));
     const cloud = createSmoothField(random, 3, 3);
     const toDigital = (reflectance: Float32Array) =>
       Float32Array.from(reflectance, (value, index) =>

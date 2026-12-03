@@ -16,7 +16,7 @@ export default defineOperationRun({
   build(builder, inputs) {
     const cost = addCostDistance(builder, inputs);
     return {
-      outputs: {friction: cost.friction, costs: cost.costs, sources: cost.sources},
+      outputs: {terrainContext: cost.context, costs: cost.costs, sources: cost.sources},
       update: values => cost.writeSettings(values)
     };
   },
@@ -46,13 +46,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs, values}) => [
-    {
-      layer: 'raster',
-      context: true,
-      values: outputs.friction,
-      columns: inputs.columns,
-      rows: inputs.rows
-    },
+    outputs.terrainContext,
     {
       layer: 'raster',
       values: outputs.costs,
@@ -61,7 +55,8 @@ export default defineOperationRun({
       ramp: 'sequential',
       range: [0, values.costLimit],
       bands: 14,
-      alpha: 0.9
+      alpha: 0.65,
+      smoothing: true
     },
     {
       layer: 'dots',

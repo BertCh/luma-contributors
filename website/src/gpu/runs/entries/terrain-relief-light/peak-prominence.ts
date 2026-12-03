@@ -10,19 +10,20 @@ import {defineOperationRun} from '../../define-run';
 import type {RunGlyph} from '../../interaction';
 import {
   addTerrainNoise,
-  createTerrainInput,
-  drawElevationContext,
+  createTerrainInputWithDetail,
   createCellCenters,
   getCellWorldPosition,
-  uploadTerrain
+  uploadTerrain,
+  uploadTerrainContext
 } from './support/terrain';
 import {parameters} from './peak-prominence.parameters';
 
 export default defineOperationRun({
   parameters,
   caption: 'Elevation in; prominence and key saddle height at every peak out.',
-  createInputs: ({random, world}) => {
-    const terrain = createTerrainInput(world, 28);
+  createInputs: async context => {
+    const {random} = context;
+    const terrain = await createTerrainInputWithDetail(context, 28);
     return {
       ...terrain,
       noise: Float32Array.from(terrain.elevation, () => random()),
@@ -47,7 +48,13 @@ export default defineOperationRun({
       })
     );
     return {
-      outputs: {elevation, prominence, keySaddle, parentPeak, centers},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        prominence,
+        keySaddle,
+        parentPeak,
+        centers
+      },
       update: current => {
         const surface = addTerrainNoise(terrain, terrain.noise, current.noise);
         for (let index = 0; index < surface.length; index++) surface[index] *= current.relief;
@@ -110,7 +117,7 @@ export default defineOperationRun({
     }
   },
   draw: ({outputs, inputs, values}) => [
-    drawElevationContext(inputs, outputs.elevation),
+    outputs.terrainContext,
     // Cells that are not peaks have zero prominence and fade out.
     {
       layer: 'dots',

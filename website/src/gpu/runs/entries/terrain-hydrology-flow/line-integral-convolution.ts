@@ -14,6 +14,7 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {findParameter, formatNumber, getFractionOf, getParameterAt} from '../../interaction';
 import {parameters} from './line-integral-convolution.parameters';
 import {createWindField} from './shared/vector-field';
@@ -24,7 +25,8 @@ export default defineOperationRun({
   parameters,
   caption: 'White noise smeared along the flow reveals eddies and saddles.',
   // The raster layer draws row zero at the top, matching the north-up output grid.
-  createInputs: context => createWindField(context, 'north-first'),
+  createInputs: context =>
+    createWindField(context, 'north-first', getDisplayRasterRows(context, 16384, 96)),
   build(builder, field, current) {
     const outputColumns = field.columns * OUTPUT_SCALE;
     const outputRows = field.rows * OUTPUT_SCALE;

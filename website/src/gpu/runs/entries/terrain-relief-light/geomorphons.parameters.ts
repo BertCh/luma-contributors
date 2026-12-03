@@ -9,10 +9,10 @@ export const parameters: GpuSceneParameter[] = [
   {
     id: 'searchRadius',
     label: 'searchRadius',
-    min: 4,
-    max: 24,
-    step: 1,
-    default: 12,
+    min: 12,
+    max: 64,
+    step: 2,
+    default: 32,
     unit: ' cells'
   },
   {

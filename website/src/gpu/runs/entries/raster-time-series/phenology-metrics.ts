@@ -48,13 +48,18 @@ export default defineOperationRun({
   parameters,
   caption:
     'Synthetic one-year cycle on measured Dixie NDVI levels, two seasons in the east; Whittaker-smoothed first.',
-  createInputs: ({aspect, random}) => {
-    const stack = createSeasonalStack(aspect, random, {
-      sliceCount: SLICE_COUNT,
-      yearCount: 1,
-      phaseDrift: 0.1,
-      doubleSeasonFrom: 0.62
-    });
+  createInputs: async ({aspect, random, reportInputProgress}) => {
+    const stack = await createSeasonalStack(
+      aspect,
+      random,
+      {
+        sliceCount: SLICE_COUNT,
+        yearCount: 1,
+        phaseDrift: 0.1,
+        doubleSeasonFrom: 0.62
+      },
+      reportInputProgress
+    );
     return {...stack, observed: stack.observe(0.1, 0.05)};
   },
   build(builder, stack) {

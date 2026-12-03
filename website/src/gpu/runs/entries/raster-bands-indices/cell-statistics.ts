@@ -11,7 +11,7 @@ import {
   GPURasterCellStatistics
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createImageryBands, createSmoothField} from '../../inputs';
+import {createImageryBands, createSmoothField, getDisplayRasterRows} from '../../inputs';
 import {parameters} from './cell-statistics.parameters';
 import {formatNumber} from '../../interaction';
 import {drawRaster} from './support/bands';
@@ -38,8 +38,9 @@ const RANGES = {
 export default defineOperationRun({
   parameters,
   caption: 'A stack of five layers in; per-cell statistics of the valid layers out.',
-  createInputs: ({random, world}) => {
-    const imagery = createImageryBands(world);
+  createInputs: async context => {
+    const {random, world} = context;
+    const imagery = await createImageryBands(world, getDisplayRasterRows(context, 65536, 180));
     const layers = [
       imagery.green,
       imagery.red,

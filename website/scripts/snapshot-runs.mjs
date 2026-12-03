@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
+import {prepareRunData} from './prepare-run-data.mjs';
 import {getEntrySeed} from '../src/catalog/entry-seed.ts';
 
 const websiteDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -200,6 +201,7 @@ async function main() {
     if (!seeds.has(id)) throw new Error(`Unknown catalog entry "${id}"`);
   }
   fs.mkdirSync(outputDirectory, {recursive: true});
+  await prepareRunData(ids, true);
   const server = await startServer(options.port);
   let browser;
   try {

@@ -5,7 +5,7 @@
 // observation in the dates used is dropped by the operations (complete cases), so the field is
 // repacked for the first `sliceCount` dates and the CPU reference below applies the same rule.
 
-import {sampleNdviSeries} from '../../../../data/ndvi';
+import {sampleNdviSeries, type SceneProgress} from '../../../../data/ndvi';
 import {ACQUISITION_DATES} from './acquisitions';
 
 export const SNAPSHOT_COUNT = ACQUISITION_DATES.length;
@@ -18,14 +18,18 @@ export type SnapshotField = {
   observations: Float32Array;
 };
 
-export function createSnapshotField(aspect: number, rows: number): SnapshotField {
+export async function createSnapshotField(
+  aspect: number,
+  rows: number,
+  reportInputProgress?: SceneProgress
+): Promise<SnapshotField> {
   const columns = Math.max(8, Math.round(rows * aspect));
   const dates = Array.from({length: SNAPSHOT_COUNT}, (_, index) => index);
   return {
     columns,
     rows,
     cellCount: columns * rows,
-    observations: sampleNdviSeries(columns, rows, dates)
+    observations: await sampleNdviSeries(columns, rows, dates, reportInputProgress)
   };
 }
 

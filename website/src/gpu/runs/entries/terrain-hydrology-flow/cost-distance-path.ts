@@ -24,8 +24,8 @@ function getTargetCell(
 export default defineOperationRun({
   parameters,
   caption: 'The route follows the cheapest valley and detours through a gap in the wall.',
-  createInputs: context => ({
-    ...createCostInputs(context),
+  createInputs: async context => ({
+    ...(await createCostInputs(context)),
     // The last target that was not inside the wall, in the parameters' percent.
     lastTarget: [parameters[0].default, parameters[1].default] as [number, number]
   }),
@@ -52,7 +52,14 @@ export default defineOperationRun({
     );
     const cellCenters = builder.upload('cell-centers', 'float32x2', inputs.cellCenters);
     return {
-      outputs: {costs: cost.costs, sources: cost.sources, cellCenters, pathIds, pathCount},
+      outputs: {
+        terrainContext: cost.context,
+        costs: cost.costs,
+        sources: cost.sources,
+        cellCenters,
+        pathIds,
+        pathCount
+      },
       update: values => {
         cost.writeSettings({...values, sourceCount: 1});
         target.write(
@@ -92,6 +99,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs}) => [
+    outputs.terrainContext,
     {
       layer: 'raster',
       context: true,
@@ -99,7 +107,9 @@ export default defineOperationRun({
       columns: inputs.columns,
       rows: inputs.rows,
       ramp: 'sequential',
-      bands: 14
+      bands: 14,
+      smoothing: true,
+      alpha: 0.6
     },
     {
       layer: 'dots',

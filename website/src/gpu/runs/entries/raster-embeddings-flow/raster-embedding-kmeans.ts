@@ -25,8 +25,8 @@ export default defineOperationRun({
   rebuildOn: ['clusterCount', 'maximumIterations'],
   caption:
     'Clusters found from the vectors alone, colored by mean NIR; point to lighten one. Six Sentinel-2 bands stand in for a learned embedding.',
-  createInputs: ({aspect}) => ({
-    ...createEmbeddingRaster(aspect),
+  createInputs: async ({aspect}) => ({
+    ...(await createEmbeddingRaster(aspect)),
     focus: {cluster: -1, build: -1},
     orderedBuild: -1
   }),

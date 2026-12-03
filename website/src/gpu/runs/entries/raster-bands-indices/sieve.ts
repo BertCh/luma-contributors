@@ -36,8 +36,8 @@ export default defineOperationRun({
   rebuildOn: ['mode', 'connectivity'],
   caption:
     'Patch labels in (graph-coloured so neighbours differ); small patches removed or merged into neighbors out.',
-  createInputs: ({random, world}) => {
-    const raster = createElevationRaster(world, 54);
+  createInputs: async ({random, world}) => {
+    const raster = await createElevationRaster(world, 54);
     const seeds = createPatchSeeds(random, raster.columns, raster.rows, PATCH_COUNT, raster.values);
     const labels = getPatchLabels(seeds, PATCH_COUNT);
     return {

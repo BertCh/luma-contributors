@@ -9,6 +9,7 @@
 
 import {GPUTerrainRGBDecode} from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {createTerrainInput, drawGrid, makeTerrainGrid} from './support/terrain';
 import {parameters} from './terrain-rgb-decode.parameters';
 
@@ -35,15 +36,25 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['alphaNoData', 'validMaximum'],
   caption: 'An RGBA elevation tile in; heights in meters, with missing data marked, out.',
-  createInputs: ({random, world}) => {
-    const terrain = createTerrainInput(world, 48);
+  createInputs: async context => {
+    const {random} = context;
+    const terrain = await createTerrainInput(
+      context.world,
+      getDisplayRasterRows(context, 65536, 180)
+    );
     // Transparent holes: pixels the service had no data for, left holding a wrong height of 0.
-    const holes = Array.from({length: 4}, () => ({
-      column: Math.floor(random() * (terrain.columns - 10)),
-      row: Math.floor(random() * (terrain.rows - 8)),
-      width: 4 + Math.floor(random() * 6),
-      height: 3 + Math.floor(random() * 5)
-    }));
+    // Hole sizes were authored for a 48-row tile; scale them so they stay visible on finer grids.
+    const holeScale = Math.max(1, terrain.rows / 48);
+    const holes = Array.from({length: 4}, () => {
+      const width = Math.round((4 + Math.floor(random() * 6)) * holeScale);
+      const height = Math.round((3 + Math.floor(random() * 5)) * holeScale);
+      return {
+        column: Math.floor(random() * (terrain.columns - width)),
+        row: Math.floor(random() * (terrain.rows - height)),
+        width,
+        height
+      };
+    });
     const isHole = (index: number) => {
       const column = index % terrain.columns;
       const row = Math.floor(index / terrain.columns);

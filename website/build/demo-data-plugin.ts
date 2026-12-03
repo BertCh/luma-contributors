@@ -5,9 +5,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import type {Plugin} from 'vite';
-import {DATA_FILES, DATA_SOURCES, MODEL_INPUTS, SCENARIOS} from './demo-data-sources.ts';
+import {
+  DATA_FILES,
+  DATA_SOURCES,
+  MODEL_INPUTS,
+  SCENARIOS,
+  SOURCE_INPUTS
+} from './demo-data-sources.ts';
 
-type EntryData = {sources: string[]; scenario?: string; caption?: string};
+import type {DisplayRasterSource} from '../src/gpu/data/display-raster-assets';
+
+type EntryData = {
+  displayRasters: DisplayRasterSource[];
+  sources: string[];
+  fetchesRaster: boolean;
+  scenario?: string;
+  caption?: string;
+};
 type BuildOptions = {watchFile?: (file: string) => void; onMissing?: (message: string) => void};
 
 const RENDER_FILES = new Set(['demos/kit.ts', 'runs/define-run.ts', 'runs/layers.ts']);
@@ -85,8 +99,10 @@ export function buildDemoData(gpuDirectory: string, options: BuildOptions = {}) 
 
   function findSources(root: ts.Expression, id: string): EntryData {
     const sources = new Set<string>();
+    const displayRasters = new Set<DisplayRasterSource>();
     const notes = new Set<string>();
     const visited = new Set<ts.Node>();
+    let fetchesRaster = false;
     function visit(node: ts.Node) {
       if (visited.has(node) || ts.isTypeNode(node)) return;
       visited.add(node);
@@ -117,7 +133,14 @@ export function buildDemoData(gpuDirectory: string, options: BuildOptions = {}) 
       if (!declaration || visited.has(declaration)) return;
       const file = relativeFiles.get(declaration.getSourceFile().fileName);
       if (!file || RENDER_FILES.has(file)) return;
-      const note = MODEL_INPUTS[`${file}#${target.name}`];
+      const input = `${file}#${target.name}`;
+      const producer = SOURCE_INPUTS[input];
+      if (producer) {
+        sources.add(producer.source);
+        for (const raster of producer.displayRasters ?? []) displayRasters.add(raster);
+        fetchesRaster = true;
+      }
+      const note = MODEL_INPUTS[input];
       if (note) notes.add(note);
       visit(declaration);
     }
@@ -137,7 +160,13 @@ export function buildDemoData(gpuDirectory: string, options: BuildOptions = {}) 
       property && ts.isPropertyAssignment(property)
         ? getStaticString(property.initializer)
         : undefined;
-    return {sources: [...sources].sort(), scenario, caption};
+    return {
+      displayRasters: [...displayRasters].sort(),
+      sources: [...sources].sort(),
+      fetchesRaster,
+      scenario,
+      caption
+    };
   }
 
   for (const [file, relative] of relativeFiles) {

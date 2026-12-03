@@ -12,7 +12,7 @@ import {
 } from '@luma-contributors/analysis/raster-analysis';
 import {bindAxes} from '../../interaction';
 import {defineOperationRun} from '../../define-run';
-import {createImageryBands} from '../../inputs';
+import {createImageryBands, getDisplayRasterRows} from '../../inputs';
 import {parameters} from './raster-arithmetic.parameters';
 
 const OPERATIONS: GPURasterBinaryOperation[] = [
@@ -33,7 +33,7 @@ const PAD = bindAxes(parameters, {
 export default defineOperationRun({
   parameters,
   caption: 'NIR and red bands in; the arithmetic result out, per cell.',
-  createInputs: ({world}) => createImageryBands(world),
+  createInputs: context => createImageryBands(context.world, getDisplayRasterRows(context, 262144)),
   build(builder, imagery, values) {
     const cellCount = imagery.values.length;
     const nearInfrared = builder.upload('nir', 'float32', imagery.nearInfrared);

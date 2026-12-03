@@ -9,7 +9,7 @@ import {
   GPUFocalStatistics
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun, type RunBuffer} from '../../define-run';
-import {createElevationRaster} from '../../inputs';
+import {createElevationRaster, getDisplayRasterRows} from '../../inputs';
 import {findParameter, getFractionOf, getParameterAt} from '../../interaction';
 import {getRasterCell, getRasterCellCenter} from '../../pick';
 import {parameters} from './focal-statistics.parameters';
@@ -36,9 +36,11 @@ function getStatistic(outputs: Statistics, index: number): RunBuffer<'float32'> 
 export default defineOperationRun({
   parameters,
   caption: 'Window statistic of a terrain-like raster; the muted raster is the input.',
-  createInputs: ({world}) => {
-    const grid = createRunGrid(world, 72);
-    const raster = createElevationRaster(world, 72);
+  createInputs: async context => {
+    const {world} = context;
+    const rows = getDisplayRasterRows(context, 65536, 180);
+    const grid = createRunGrid(world, rows);
+    const raster = await createElevationRaster(world, rows);
     return {
       grid,
       raster,

@@ -18,7 +18,8 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {sampleReflectance} from '../../../data/reflectance';
+import {getDisplayRasterRows} from '../../inputs';
+import {sampleFocusedNearInfrared} from '../../../data/reflectance';
 import {formatNumber} from '../../interaction';
 import type {RunLabel} from '../../text';
 import {parameters} from './glcm-texture.parameters';
@@ -40,25 +41,27 @@ const OFFSETS = [
   [1, 1],
   [-1, 1]
 ] as const;
-const COLUMNS = 48;
-const ROWS = 27;
 
 export default defineOperationRun({
   parameters,
   rebuildOn: ['levels', 'radius', 'direction'],
   caption: 'Feather River near-infrared reflectance in; seven texture features per cell out.',
-  createInputs: ({random}) => ({
-    nir: sampleReflectance(COLUMNS, ROWS).nearInfrared,
-    noise: Float32Array.from({length: COLUMNS * ROWS}, () => random())
-  }),
+  createInputs: async context => {
+    // Per-pixel histograms and seven feature planes keep this grid at poster density.
+    const rows = getDisplayRasterRows(context, 65536, 180);
+    const columns = Math.max(16, Math.round(rows * context.aspect));
+    const nir = await sampleFocusedNearInfrared(columns, rows);
+    return {columns, rows, nir, noise: Float32Array.from(nir, () => context.random())};
+  },
   build(builder, inputs, values) {
-    const cellCount = COLUMNS * ROWS;
+    const {columns, rows} = inputs;
+    const cellCount = columns * rows;
     const scene = builder.allocate('scene', 'float32', cellCount);
     const features = builder.allocate('features', 'float32', cellCount * FEATURE_COUNT);
     const pairCount = builder.allocate('pair-count', 'uint32', cellCount);
     builder.graph.add(
       new GPURasterTexture({
-        grid: makeGPURasterMetadata({width: COLUMNS, height: ROWS}),
+        grid: makeGPURasterMetadata({width: columns, height: rows}),
         values: scene.view,
         levels: values.levels,
         range: [0, 1],
@@ -69,12 +72,12 @@ export default defineOperationRun({
         pairCount: pairCount.view
       })
     );
-    // The feature raster is COLUMNS * 7 wide; feature m of cell (column, row) is pixel
+    // The feature raster is columns * 7 wide; feature m of cell (column, row) is pixel
     // (column * 7 + m, row), so one sampling pass per feature gathers it into a per-cell raster.
     const wideGrid = makeGPURasterMetadata({
-      width: COLUMNS * FEATURE_COUNT,
-      height: ROWS,
-      origin: [0, ROWS]
+      width: columns * FEATURE_COUNT,
+      height: rows,
+      origin: [0, rows]
     });
     const samplingParameters = builder.upload(
       'sampling-parameters',
@@ -84,8 +87,8 @@ export default defineOperationRun({
     const gathered = FEATURES.map((name, feature) => {
       const positions = new Float32Array(cellCount * 2);
       for (let cell = 0; cell < cellCount; cell++) {
-        positions[cell * 2] = (cell % COLUMNS) * FEATURE_COUNT + feature + 0.5;
-        positions[cell * 2 + 1] = ROWS - Math.floor(cell / COLUMNS) - 0.5;
+        positions[cell * 2] = (cell % columns) * FEATURE_COUNT + feature + 0.5;
+        positions[cell * 2 + 1] = rows - Math.floor(cell / columns) - 0.5;
       }
       const output = builder.allocate(name, 'float32', cellCount);
       builder.graph.add(
@@ -105,7 +108,7 @@ export default defineOperationRun({
       update: current =>
         scene.write(
           Float32Array.from(inputs.noise, (noise, index) => {
-            const rough = (index % COLUMNS) / (COLUMNS - 1);
+            const rough = (index % columns) / (columns - 1);
             return Math.max(
               0,
               Math.min(1, 2 * inputs.nir[index] + current.roughness * rough * (noise - 0.5))
@@ -116,11 +119,11 @@ export default defineOperationRun({
   },
   // The shown feature's 2nd to 98th percentile fits the ramp, so a few extreme cells cannot flatten
   // the rest. Sequential features start below the minimum: the smooth side stays visible.
-  async afterRun({outputs, values}) {
+  async afterRun({inputs: {columns, rows}, outputs, values}) {
     const feature = Math.round(values.feature);
     const bytes = await outputs.gathered[feature].buffer.readAsync();
     const sorted = Float32Array.from(
-      new Float32Array(bytes.buffer, bytes.byteOffset, COLUMNS * ROWS)
+      new Float32Array(bytes.buffer, bytes.byteOffset, columns * rows)
     )
       .filter(Number.isFinite)
       .sort();
@@ -133,8 +136,9 @@ export default defineOperationRun({
     kind: 'swipe',
     hint: 'swipe input and texture',
     rest: [0.4, 0.5],
-    resolve: (pointer, {outputs, values, world, peek}) => {
-      const grid = {columns: COLUMNS, rows: ROWS};
+    resolve: (pointer, {inputs, outputs, values, world, peek}) => {
+      const {columns, rows} = inputs;
+      const grid = {columns, rows};
       const {column, row, index} = getCellAt(grid, world, pointer);
       const features = peek(outputs.features);
       const at = (feature: number) =>
@@ -146,7 +150,7 @@ export default defineOperationRun({
       );
     }
   },
-  draw: ({outputs, values, extra, world, interaction}) => {
+  draw: ({inputs: {columns, rows}, outputs, values, extra, world, interaction}) => {
     const curtain = getCurtainX(interaction, world);
     const feature = Math.round(values.feature);
     const labels: RunLabel[] = [
@@ -173,8 +177,8 @@ export default defineOperationRun({
       {
         layer: 'raster',
         values: outputs.scene,
-        columns: COLUMNS,
-        rows: ROWS,
+        columns,
+        rows,
         ramp: 'grey',
         range: [0, 1],
         clip: {side: 'left', x: curtain}
@@ -182,8 +186,8 @@ export default defineOperationRun({
       {
         layer: 'raster',
         values: outputs.gathered[feature],
-        columns: COLUMNS,
-        rows: ROWS,
+        columns,
+        rows,
         ramp: feature === 5 ? 'diverging' : 'sequential',
         range: feature === 5 ? 'auto' : (extra?.range ?? 'auto'),
         smoothing: false,

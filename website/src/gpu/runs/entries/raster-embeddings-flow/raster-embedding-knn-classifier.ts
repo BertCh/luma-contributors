@@ -28,8 +28,8 @@ export default defineOperationRun({
   rebuildOn: ['neighborCount', 'perClass'],
   caption:
     'Each pixel votes among its nearest labelled pixels (dots); 24 labelled pixels by default (8 per class), labelled by spectral rules, not field data. Six Sentinel-2 bands stand in for a learned embedding.',
-  createInputs: ({aspect, random}) => {
-    const raster = createEmbeddingRaster(aspect);
+  createInputs: async ({aspect, random}) => {
+    const raster = await createEmbeddingRaster(aspect);
     const world = {width: raster.columns / raster.rows, height: 1};
     const trainingSets = PER_CLASS.map(perClass => {
       const training = createTrainingSet(raster, random, perClass);

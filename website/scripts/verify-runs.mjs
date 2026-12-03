@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
+import {prepareRunData} from './prepare-run-data.mjs';
 
 const websiteDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const entriesDirectory = path.join(websiteDirectory, 'src/gpu/runs/entries');
@@ -364,6 +365,7 @@ async function main() {
     process.exit(2);
   }
   fs.mkdirSync(options.out, {recursive: true});
+  await prepareRunData(selected.map(run => run.id));
   const server = await startServer(options.port);
   const browser = await chromium.launch({
     headless: !options.headed,

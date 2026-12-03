@@ -26,8 +26,8 @@ export default defineOperationRun({
   rebuildOn: ['stepCount'],
   caption:
     'Seeds carried through the Helene wind (steady: one snapshot); lines join start to end. Place a ring of seeds and see the patch it becomes. Time units are uncalibrated (1 m/s = 0.01 field heights per unit).',
-  createInputs: ({aspect}) => {
-    const field = createWind(aspect);
+  createInputs: async ({aspect}) => {
+    const field = await createWind(aspect);
     const width = field.columns * field.cellSize;
     const gridColumns = Math.round(GRID_ROWS * width);
     const gridSeeds = Float32Array.from({length: gridColumns * GRID_ROWS * 2}, (_, item) => {

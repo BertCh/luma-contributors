@@ -207,7 +207,7 @@ export async function captureWorkflowIntermediates(canvas: HTMLCanvasElement) {
   let compiled: Awaited<ReturnType<GPUCommandGraph['compileAsync']>> | undefined;
   try {
     const graph = new GPUCommandGraph<void>(device, {id: WORKFLOW_CAPTURE_ID});
-    const sampled = sampleElevation(WORKFLOW_CAPTURE_COLUMNS, WORKFLOW_CAPTURE_ROWS);
+    const sampled = await sampleElevation(WORKFLOW_CAPTURE_COLUMNS, WORKFLOW_CAPTURE_ROWS);
     const elevationBuffer = kit.createStorageBuffer(device, sampled.elevation);
     const parameterBuffer = kit.createEmptyStorageBuffer(device, 8);
     buffers.push(elevationBuffer, parameterBuffer);
@@ -315,7 +315,7 @@ export async function captureWorkflowIntermediates(canvas: HTMLCanvasElement) {
       submissionCount: 1,
       input: {
         source:
-          'USGS 3DEP Grand Canyon crop; website/src/gpu/data/elevation.ts (THIRD-PARTY-DATA.md)',
+          'Grand Canyon elevation fetched live from AWS Terrain Tiles (Mapzen / Tilezen); website/src/gpu/data/terrain-sources.md',
         columns: WORKFLOW_CAPTURE_COLUMNS,
         rows: WORKFLOW_CAPTURE_ROWS,
         cellSize: sampled.cellSize,

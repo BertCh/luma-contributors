@@ -11,7 +11,7 @@
 
 import {GPURasterFocalPairs} from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createElevationRaster, createSmoothField} from '../../inputs';
+import {createElevationRaster, createSmoothField, getDisplayRasterRows} from '../../inputs';
 import {formatNumber} from '../../interaction';
 import {parameters} from './focal-correlation-regression.parameters';
 import {getCellAt, getCellBox} from './support/gestures';
@@ -25,8 +25,9 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['radius', 'minimumCount'],
   caption: 'Predictor and response bands in; the local regression of one on the other out.',
-  createInputs: ({random, world}) => {
-    const predictor = createElevationRaster(world, 56);
+  createInputs: async context => {
+    const {random, world} = context;
+    const predictor = await createElevationRaster(world, getDisplayRasterRows(context, 65536, 180));
     const relation = createSmoothField(random, 2, 2);
     const noise = Float32Array.from(predictor.values, () => random() - 0.5);
     const slope = Float32Array.from(predictor.values, (_, index) => {

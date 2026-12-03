@@ -11,11 +11,12 @@ import {
   GPUChangeDetection
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {findParameter, getFractionOf, getParameterAt} from '../../interaction';
 import {createLegend, mergeText, type RunLabel} from '../../text';
 import {parameters} from './change-detection.parameters';
 import {getCellAt, getCellBox} from './support/gestures';
-import {createStackInput} from './support/stacks';
+import {createFocusedStackInput} from './support/stacks';
 
 const STATISTICS = [
   'difference',
@@ -38,7 +39,13 @@ const CLASS_NAMES = ['no significant change', 'significant increase', 'significa
 export default defineOperationRun({
   parameters,
   caption: 'A time series per cell in; change statistics and a significance class out.',
-  createInputs: ({random, aspect}) => createStackInput(random, aspect, 40),
+  createInputs: context =>
+    createFocusedStackInput(
+      context.random,
+      context.aspect,
+      getDisplayRasterRows(context, 65536, 180),
+      context.reportInputProgress
+    ),
   build(builder, inputs) {
     const {cellCount, sliceCount} = inputs;
     const slices = builder.allocate('slices', 'float32', cellCount * sliceCount);

@@ -14,7 +14,7 @@ import {
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
 import {createSmoothField} from '../../inputs';
-import {sampleElevation, normalizeElevation} from '../../../data/elevation';
+import {prepareElevation, normalizeElevation} from '../../../data/elevation';
 import {formatNumber} from '../../interaction';
 import {parameters} from './raster-sampling.parameters';
 import {drawRaster, makeWorldGrid} from './support/bands';
@@ -26,8 +26,9 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['gridWidth'],
   caption: 'A coarse raster in; its value interpolated at every point out.',
-  createInputs: ({random, world}) => ({
+  createInputs: async ({random, world}) => ({
     world,
+    sampleElevation: await prepareElevation(),
     holes: createSmoothField(random, 3, 4),
     query: [world.width / 2, world.height / 2] as [number, number],
     points: {
@@ -40,7 +41,7 @@ export default defineOperationRun({
   }),
   build(builder, inputs, values) {
     const {grid, columns, rows} = makeWorldGrid(inputs.world, values.gridWidth);
-    const raster = normalizeElevation(sampleElevation(columns, rows).elevation);
+    const raster = normalizeElevation(inputs.sampleElevation(columns, rows).elevation);
     const holes = sampleField({field: inputs.holes}, columns, rows);
     raster.forEach((_, index) => {
       if (holes[index] > 0.6) raster[index] = Number.NaN;

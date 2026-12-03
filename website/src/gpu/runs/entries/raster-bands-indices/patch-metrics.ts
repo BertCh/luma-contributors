@@ -23,8 +23,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['countRasterBorder'],
   caption: 'Patch labels in (graph-coloured); area and perimeter of every patch out.',
-  createInputs: ({random, world}) => {
-    const raster = createElevationRaster(world, 48);
+  createInputs: async ({random, world}) => {
+    const raster = await createElevationRaster(world, 48);
     return {
       ...raster,
       seeds: createPatchSeeds(random, raster.columns, raster.rows, 40, raster.values),

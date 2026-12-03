@@ -27,14 +27,14 @@ export type EmbeddingRaster = {
 
 type World = {width: number; height: number};
 
-export function createEmbeddingRaster(
+export async function createEmbeddingRaster(
   aspect: number,
   rows = 36,
   columnMultiple = 1
-): EmbeddingRaster {
+): Promise<EmbeddingRaster> {
   const columns = Math.max(24, Math.round((rows * aspect) / columnMultiple) * columnMultiple);
   const pixelCount = columns * rows;
-  const reflectance = sampleReflectance(columns, rows);
+  const reflectance = await sampleReflectance(columns, rows);
   const bands = [
     reflectance.blue,
     reflectance.green,

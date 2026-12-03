@@ -48,8 +48,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['window', 'suppressionRadius'],
   caption: 'Four east–west Grand Canyon transects in; their prominent peaks out.',
-  createInputs: ({random, world}) => {
-    const {elevation} = sampleElevation(SAMPLE_COUNT, 60);
+  createInputs: async ({random, world}) => {
+    const {elevation} = await sampleElevation(SAMPLE_COUNT, 60);
     const profiles = Float32Array.from({length: PROFILE_COUNT * SAMPLE_COUNT}, (_, index) => {
       const row = Math.floor(((Math.floor(index / SAMPLE_COUNT) + 0.5) * 60) / PROFILE_COUNT);
       return elevation[row * SAMPLE_COUNT + (index % SAMPLE_COUNT)];

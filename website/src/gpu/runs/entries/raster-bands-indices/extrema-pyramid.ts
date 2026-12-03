@@ -13,7 +13,7 @@ import {
   makeGPURasterBand
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createElevationRaster} from '../../inputs';
+import {createElevationRaster, getDisplayRasterRows} from '../../inputs';
 import type {RunLabel} from '../../text';
 import {parameters} from './extrema-pyramid.parameters';
 import {formatNumber} from '../../interaction';
@@ -24,7 +24,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['firstBlockSize', 'footprint'],
   caption: 'A raster in; the maximum and minimum of every block out (level 0).',
-  createInputs: ({world}) => createElevationRaster(world, 64),
+  createInputs: context =>
+    createElevationRaster(context.world, getDisplayRasterRows(context, 131072)),
   build(builder, inputs, values) {
     const grid = makeGridOfRaster(inputs);
     const firstBlockSize = 2 ** Math.round(values.firstBlockSize);

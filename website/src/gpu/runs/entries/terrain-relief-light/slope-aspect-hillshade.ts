@@ -11,6 +11,7 @@ import {
   GPUTerrainDerivatives
 } from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {aimAround} from '../../interaction';
 import {drawRelief} from './support/relief';
 import {createTerrainInput, drawGrid, uploadTerrain} from './support/terrain';
@@ -19,7 +20,7 @@ import {parameters} from './slope-aspect-hillshade.parameters';
 export default defineOperationRun({
   parameters,
   caption: 'Elevation in; slope, aspect and hillshade out, from the same Sobel gradients.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context => createTerrainInput(context.world, getDisplayRasterRows(context, 262144)),
   build(builder, terrain) {
     const {grid, band, cellCount} = uploadTerrain(builder, terrain);
     const parameterBuffer = builder.allocate('parameters', 'float32', 8);

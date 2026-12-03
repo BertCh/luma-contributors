@@ -20,7 +20,7 @@ export const parameters: GpuSceneParameter[] = [
     id: 'observerHeight',
     label: 'observerHeight',
     min: 0,
-    max: 120,
+    max: 240,
     step: 2,
     default: 10,
     unit: ' m'

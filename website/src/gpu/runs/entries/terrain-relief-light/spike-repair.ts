@@ -21,8 +21,8 @@ export default defineOperationRun({
   parameters,
   caption:
     'A damaged elevation tile in; the repaired tile out. Scenario: each damaged block is offset by one step plus up to 30 m, drawn at random; jump (200 m) and tolerance (40 m) are fixed.',
-  createInputs: ({random, world}) => {
-    const terrain = createTerrainInput(world, 48);
+  createInputs: async ({random, world}) => {
+    const terrain = await createTerrainInput(world, 48);
     const blocks = Array.from({length: 12}, () => ({
       column: Math.floor(random() * (terrain.columns - 10)),
       row: Math.floor(random() * (terrain.rows - 10)),

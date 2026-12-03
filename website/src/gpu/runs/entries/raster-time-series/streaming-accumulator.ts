@@ -17,7 +17,13 @@ import {
   getGPURasterStreamingAccumulatorParameterValues,
   GPURasterStreamingAccumulator
 } from '@luma-contributors/analysis/raster-analysis';
-import {defineOperationRun, type ParameterValues, type RunBuilder} from '../../define-run';
+import {
+  defineOperationRun,
+  type RunInputContext,
+  type ParameterValues,
+  type RunBuilder
+} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {bindAxes, formatNumber} from '../../interaction';
 import {formatDate} from './_lib/axis';
 import {
@@ -37,7 +43,7 @@ import {
 } from './_lib/charts';
 import {getCellOutline, type ProbeCell} from './_lib/probe';
 import {createBlankMap, readUint32} from './_lib/readback';
-import {createDixieStack, getSliceMap, type DixieStack} from './_lib/stacks';
+import {createFocusedDixieStack, getSliceMap, type DixieStack} from './_lib/stacks';
 import {parameters} from './streaming-accumulator.parameters';
 
 const CHUNK_SLICE_COUNT = 4;
@@ -90,12 +96,16 @@ function getBurnedCell(stack: DixieStack): ProbeCell {
   return best ?? {column, row: 10, index: 10 * grid.columns + column};
 }
 
-function createInputs(aspect: number) {
-  const stack = createDixieStack(aspect);
+async function createInputs(context: RunInputContext) {
+  const stack = await createFocusedDixieStack(
+    context.aspect,
+    getDisplayRasterRows(context, 65536, 180),
+    context.reportInputProgress
+  );
   return {...stack, burned: getBurnedCell(stack)};
 }
 
-type Inputs = ReturnType<typeof createInputs>;
+type Inputs = Awaited<ReturnType<typeof createInputs>>;
 
 function build(builder: RunBuilder, stack: Inputs) {
   const {grid} = stack;
@@ -165,7 +175,7 @@ type Outputs = ReturnType<typeof build>['outputs'];
 export default defineOperationRun({
   parameters,
   caption: 'Measured Dixie NDVI, 16 irregular Sentinel-2 scenes streamed as four chunks of four.',
-  createInputs: ({aspect}) => createInputs(aspect),
+  createInputs,
   build: (builder, stack) => build(builder, stack),
   async afterRun({outputs, inputs, values, upload}) {
     const [counts, sums] = await Promise.all([

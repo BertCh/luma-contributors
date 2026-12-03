@@ -14,6 +14,7 @@ import {
 } from '@luma-contributors/analysis/gpu-terrain';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {
   createTerrainInput,
   drawElevationContext,
@@ -51,7 +52,7 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['method', 'curvature'],
   caption: 'Elevation in; the surface curvature out: convex ridges against concave valleys.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context => createTerrainInput(context.world, getDisplayRasterRows(context, 262144)),
   build(builder, terrain, values) {
     const {grid, band, elevation, cellCount} = uploadTerrain(builder, terrain);
     const parameterBuffer = builder.allocate('parameters', 'float32', 12);

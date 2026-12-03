@@ -41,8 +41,8 @@ export default defineOperationRun({
   parameters,
   caption:
     'p-values of a Pettitt test per cell on Dixie fire NDVI (16 real scenes); left raw, right corrected.',
-  createInputs: ({world}) => ({
-    cube: createDixieCube(SLICE_COUNT),
+  createInputs: async ({world, reportInputProgress}) => ({
+    cube: await createDixieCube(SLICE_COUNT, reportInputProgress),
     curtain: world.width * MAP_SHARE * DEFAULT_CURTAIN,
     counts: {raw: 0, corrected: 0}
   }),

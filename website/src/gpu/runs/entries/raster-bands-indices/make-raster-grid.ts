@@ -14,7 +14,7 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {sampleElevation, normalizeElevation} from '../../../data/elevation';
+import {prepareElevation, normalizeElevation} from '../../../data/elevation';
 import {clamp, findParameter} from '../../interaction';
 import {parameters} from './make-raster-grid.parameters';
 
@@ -29,7 +29,7 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['width', 'height'],
   caption: 'Width, height, cell size, origin and row direction in; the placed raster out.',
-  createInputs: ({world}) => {
+  createInputs: async ({world}) => {
     const columns = 110;
     const rows = Math.round(columns / world.width);
     const probes = new Float32Array(columns * rows * 2);
@@ -37,12 +37,18 @@ export default defineOperationRun({
       probes[index * 2] = (((index % columns) + 0.5) / columns) * world.width;
       probes[index * 2 + 1] = 1 - (Math.floor(index / columns) + 0.5) / rows;
     }
-    return {probes, probeCount: columns * rows, columns, rows};
+    return {
+      probes,
+      probeCount: columns * rows,
+      columns,
+      rows,
+      sampleElevation: await prepareElevation()
+    };
   },
   build(builder, inputs, values) {
     const width = values.width;
     const height = values.height;
-    const raster = normalizeElevation(sampleElevation(width, height).elevation);
+    const raster = normalizeElevation(inputs.sampleElevation(width, height).elevation);
     const rasterBuffer = builder.upload('raster', 'float32', raster);
     const probes = builder.upload('probes', 'float32x2', inputs.probes);
     const parameterBuffer = builder.allocate('parameters', 'float32', 12);

@@ -31,6 +31,8 @@ export type GpuCanvasProps = {
   scene: GpuSceneLoader;
   /** Shown during prerendering, before the first frame, and when the GPU is unavailable. */
   fallback: ReactNode;
+  /** A measured overview displayed while the full analytical inputs load. */
+  inputPreview?: string;
   /** Deterministic seed shared with the fallback. */
   seed?: number;
   /** Accessible description. */
@@ -83,6 +85,7 @@ const FADE: CSSProperties = {transition: 'opacity 400ms ease'};
 export function GpuCanvas({
   scene,
   fallback,
+  inputPreview,
   seed = 1,
   label,
   aspectRatio = 16 / 10,
@@ -105,6 +108,11 @@ export function GpuCanvas({
   // Bumped when a canvas is released offscreen, so the next start gets a fresh element.
   const [generation, setGeneration] = useState(0);
   const [backend, setBackend] = useState<string | null>(null);
+  const [inputStatus, setInputStatus] = useState<'loading' | null>(null);
+  const [inputError, setInputError] = useState<string | null>(null);
+  const [inputProgress, setInputProgress] = useState<string | null>(null);
+  const [inputNote, setInputNote] = useState<string | null>(null);
+  const [loadedPreview, setLoadedPreview] = useState<string | null>(null);
   // Parameters declared by the loaded scene module; used when the page did not pass `parameters`.
   const [moduleParameters, setModuleParameters] = useState<GpuSceneParameters | null>(null);
   const activeParameters = parameters ?? moduleParameters ?? [];
@@ -128,6 +136,7 @@ export function GpuCanvas({
     let disposed = false;
     let starting = false;
     let attempted = false;
+    let isPreparingInputs = false;
     let frame = 0;
     let device: Device | null = null;
     let instance: GpuSceneInstance | null = null;
@@ -136,6 +145,10 @@ export function GpuCanvas({
     setBackend(null);
     setReadout(null);
     setGesture({});
+    setInputStatus(null);
+    setInputError(null);
+    setInputProgress(null);
+    setInputNote(null);
 
     function disposeResources() {
       instance?.destroy();
@@ -151,6 +164,10 @@ export function GpuCanvas({
         // biome-ignore lint/suspicious/noConsole: diagnostic output
         console.warn('GpuCanvas could not draw, keeping the static fallback', error);
         setIsReady(false);
+        if (isPreparingInputs) {
+          setInputStatus(null);
+          setInputError(error instanceof Error ? error.message : String(error));
+        }
       }
       cancelAnimationFrame(frame);
       pointer?.destroy();
@@ -240,6 +257,17 @@ export function GpuCanvas({
           reducedMotion: motionQuery.matches,
           seed,
           parameters: {...valuesRef.current},
+          reportStartupStage: stage => {
+            isPreparingInputs = stage === 'inputs';
+            if (!disposed) setInputStatus(isPreparingInputs ? 'loading' : null);
+          },
+          reportInputProgress: (completed, total) => {
+            if (!disposed)
+              setInputProgress(`Loading Sentinel-2 acquisitions… ${completed} of ${total}`);
+          },
+          reportInputNote: note => {
+            if (!disposed) setInputNote(note);
+          },
           reportReadout: text => {
             if (!disposed) setReadout(text);
           },
@@ -335,6 +363,7 @@ export function GpuCanvas({
   // Before the reader's first move the chip names the gesture; after it, the scene's readout.
   const chipText = gesture.hint && !gesture.hasMoved ? gesture.hint : readout;
 
+  const showInputPreview = Boolean(inputPreview && !isReady && inputStatus === 'loading');
   const canvasBlock = (
     <div
       ref={containerRef}
@@ -351,9 +380,37 @@ export function GpuCanvas({
         background: 'var(--preview-background, #070b14)'
       }}
     >
-      <div style={{position: 'absolute', inset: 0, opacity: isReady ? 0 : 1, ...FADE}}>
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          opacity: isReady || (showInputPreview && loadedPreview === inputPreview) ? 0 : 1,
+          ...FADE
+        }}
+      >
         {fallback}
       </div>
+      {showInputPreview && inputPreview ? (
+        <img
+          src={inputPreview}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          ref={image => {
+            if (image?.complete && image.naturalWidth) setLoadedPreview(inputPreview);
+          }}
+          onLoad={() => setLoadedPreview(inputPreview)}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'contain',
+            opacity: loadedPreview === inputPreview ? 1 : 0,
+            ...FADE
+          }}
+        />
+      ) : null}
       <div
         ref={canvasHostRef}
         aria-hidden="true"
@@ -366,6 +423,15 @@ export function GpuCanvas({
           ...FADE
         }}
       />
+      {inputError ? (
+        <div className="gpu-canvas-input-status" role="alert">
+          {inputError}
+        </div>
+      ) : inputStatus ? (
+        <div className="gpu-canvas-input-status" role="status">
+          {inputProgress ?? 'Loading raster data…'}
+        </div>
+      ) : null}
       {forwardsPointer && hint && isReady ? (
         <span
           className="gpu-canvas-hint"
@@ -392,6 +458,7 @@ export function GpuCanvas({
   return (
     <div className="gpu-canvas-frame">
       {canvasBlock}
+      {isReady && inputNote ? <p className="function-caption">{inputNote}</p> : null}
       <GpuControls
         parameters={activeParameters}
         values={values}

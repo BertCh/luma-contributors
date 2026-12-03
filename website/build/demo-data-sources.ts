@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {DisplayRasterSource} from '../src/gpu/data/display-raster-assets';
 import type {DemoDataSource} from '../src/gpu/data/provenance';
 
 /** Source credits used by the website. The preparation and sampling notes live beside the data. */
@@ -91,14 +92,16 @@ const sources = [
   source(
     'canyon',
     'Grand Canyon elevation',
-    'https://data.usgs.gov/datacatalog/data/USGS%3A35f9c4d4-b113-4c8d-8691-47c428c29a5b',
-    'U.S. Geological Survey, 3D Elevation Program'
+    'https://registry.opendata.aws/terrain-tiles/',
+    'Fetched live from AWS Terrain Tiles. Mapzen / Tilezen, with elevations from the U.S. Geological Survey.',
+    'Open terrain data with source-specific attribution',
+    'https://github.com/tilezen/joerd/blob/master/docs/attribution.md'
   ),
   source(
     'reflectance',
     'Dixie Fire spectral bands',
     'https://registry.opendata.aws/sentinel-2-l2a-cogs/',
-    'Contains modified Copernicus Sentinel data 2021',
+    'Prepared from Sentinel-2 L2A COGs on AWS via Element 84 Earth Search and downloaded when the run opens. Contains modified Copernicus Sentinel data 2021.',
     'Copernicus Sentinel Data Legal Notice',
     SENTINEL_NOTICE
   ),
@@ -106,7 +109,7 @@ const sources = [
     'ndvi',
     'Dixie Fire vegetation index',
     'https://registry.opendata.aws/sentinel-2-l2a-cogs/',
-    'Contains modified Copernicus Sentinel data 2017–2024',
+    'Prepared from Sentinel-2 L2A COGs on AWS via Element 84 Earth Search and downloaded when the run opens. Contains modified Copernicus Sentinel data 2017–2024.',
     'Copernicus Sentinel Data Legal Notice',
     SENTINEL_NOTICE
   ),
@@ -114,7 +117,7 @@ const sources = [
     'wind',
     'Hurricane Helene wind forecast',
     'https://registry.opendata.aws/noaa-gfs-bdp-pds/',
-    'NOAA National Centers for Environmental Prediction, Global Forecast System'
+    'NOAA National Centers for Environmental Prediction, Global Forecast System. The derived forecast crop is downloaded when the run opens.'
   ),
   source(
     'streets',
@@ -178,10 +181,6 @@ export const DATA_FILES: Record<string, readonly string[]> = {
   'kilauea-events.json': ['comcat-kilauea'],
   'chicago-workplace-jobs.json': ['lodes'],
   'illinois-births.json': ['births'],
-  'rasters/grand-canyon.bin': ['canyon'],
-  'rasters/dixie-spectral.bin': ['reflectance'],
-  'rasters/dixie-ndvi.bin': ['ndvi'],
-  'rasters/helene-wind.bin': ['wind'],
   'sf-market-streets.json': ['streets'],
   'sf-bay-ais.json': ['vessels'],
   'chicago-commutes.json': ['lodes'],
@@ -189,10 +188,31 @@ export const DATA_FILES: Record<string, readonly string[]> = {
   'midwest-flashes.b64': ['lightning'],
   'king-county.b64': ['lidar'],
   'atlantadepartures.json': ['flights'],
-  'recipes/hyde-park-cover.json': ['worldcover'],
   'recipes/hyde-park-tracts.json': ['chicago-tracts', 'chicago-acs'],
-  'recipes/dixie-ndvi.json': ['ndvi'],
   'recipes/turkiye-quakes.json': ['comcat-turkiye']
+};
+
+type SourceInput = {source: string; displayRasters?: readonly DisplayRasterSource[]};
+
+/** Credits and prepared assets for runtime producers, keyed by the referenced binding. */
+export const SOURCE_INPUTS: Partial<Record<string, SourceInput>> = {
+  'data/elevation.ts#prepareElevation': {source: 'canyon'},
+  'data/ndvi.ts#sampleFocusedNdviSeries': {source: 'ndvi', displayRasters: ['focusedNdvi']},
+  'data/reflectance.ts#sampleFocusedNearInfrared': {
+    source: 'reflectance',
+    displayRasters: ['focusedNir']
+  },
+  'data/ndvi.ts#sampleNdviSeries': {source: 'ndvi', displayRasters: ['ndvi']},
+  'data/reflectance.ts#sampleReflectance': {source: 'reflectance', displayRasters: ['reflectance']},
+  'data/reflectance.ts#sampleBurnRatioReflectance': {
+    source: 'reflectance',
+    displayRasters: ['reflectance', 'burnRatio']
+  },
+  'data/wind.ts#sampleHeleneWind': {source: 'wind'},
+  'runs/entries/recipes-trajectories/lib/land-cover.ts#prepareLandCover': {
+    source: 'worldcover',
+    displayRasters: ['worldcover']
+  }
 };
 
 /** A source can supply the geometry while the variable being analyzed is a scenario. */

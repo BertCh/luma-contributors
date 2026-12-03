@@ -12,7 +12,7 @@ import {
   type GPURasterSamplingMethod
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {sampleElevation, normalizeElevation} from '../../../data/elevation';
+import {prepareElevation, normalizeElevation} from '../../../data/elevation';
 import {formatNumber} from '../../interaction';
 import {parameters} from './raster-profile.parameters';
 import {drawRaster, makeWorldGrid} from './support/bands';
@@ -26,8 +26,9 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['gridWidth'],
   caption: 'A raster and three lines in; samples along each line and their profile out.',
-  createInputs: ({world}) => ({
+  createInputs: async ({world}) => ({
     world,
+    sampleElevation: await prepareElevation(),
     anchor: [0.04 * world.width, 0.5] as [number, number],
     end: [0.96 * world.width, 0.55] as [number, number]
   }),
@@ -36,7 +37,7 @@ export default defineOperationRun({
     const raster = builder.upload(
       'raster',
       'float32',
-      normalizeElevation(sampleElevation(columns, rows).elevation)
+      normalizeElevation(inputs.sampleElevation(columns, rows).elevation)
     );
     const positions = builder.allocate('line-positions', 'float32x2', 2);
     const lineOffsets = builder.upload('line-offsets', 'uint32', Uint32Array.of(0, 2));

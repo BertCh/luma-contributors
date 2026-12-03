@@ -19,7 +19,7 @@ import {
   NETWORK_ISOCHRONES_PARAMETERS,
   SHORTEST_PATH_PARAMETERS,
   TERRAIN_HYDROLOGY_PARAMETERS
-} from './parameters';
+} from './parameters.ts';
 
 export type DemoDescriptor = {
   /** Stable demo id, also the file name in this folder. */

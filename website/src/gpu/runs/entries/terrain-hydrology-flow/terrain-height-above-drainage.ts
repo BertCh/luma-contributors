@@ -8,10 +8,11 @@
 import {GPUTerrainHeightAboveDrainage} from '@luma-contributors/analysis/gpu-terrain';
 import {createWGSLKernelNode} from '@luma-contributors/analysis/analysis-core';
 import {makeGPURasterBand} from '@luma-contributors/analysis/raster-analysis';
+import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
 import {defineOperationRun} from '../../define-run';
 import {clamp} from '../../interaction';
 import {parameters} from './terrain-height-above-drainage.parameters';
-import {addTerrainFlow, createTerrainInputs, getTerrainContextLayer} from './shared/terrain';
+import {addTerrainFlow, createTerrainInputsWithDetail} from './shared/terrain';
 
 const MAXIMUM_STAGE = 0.06;
 const DEFAULT_STAGE = 0.012;
@@ -28,7 +29,10 @@ function getStage(unitY: number): number {
 export default defineOperationRun({
   parameters,
   caption: 'Height above the nearest stream: low cells near streams light up.',
-  createInputs: context => ({...createTerrainInputs(context), stage: DEFAULT_STAGE}),
+  createInputs: async context => ({
+    ...(await createTerrainInputsWithDetail(context)),
+    stage: DEFAULT_STAGE
+  }),
   build(builder, terrain) {
     const flow = addTerrainFlow(builder, terrain);
     const heightAboveDrainage = builder.allocate('hand', 'float32', terrain.cellCount);
@@ -60,7 +64,11 @@ export default defineOperationRun({
       ]
     });
     return {
-      outputs: {filledElevation: flow.filledElevation, heightAboveDrainage, water},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        heightAboveDrainage,
+        water
+      },
       update: values => {
         flow.writeStreamThreshold(values.streamThreshold);
         stage.write(Float32Array.of(terrain.stage));
@@ -90,7 +98,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs}) => [
-    getTerrainContextLayer(inputs, outputs.filledElevation),
+    outputs.terrainContext,
     {
       layer: 'raster',
       values: outputs.heightAboveDrainage,

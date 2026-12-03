@@ -49,8 +49,8 @@ function joinParts<Type extends Uint32Array | Float32Array>(
 export default defineOperationRun({
   parameters,
   caption: 'Streams stay continuous across tile seams.',
-  createInputs: context => ({
-    ...createTerrainInputs(context, ROWS, COLUMNS),
+  createInputs: async context => ({
+    ...(await createTerrainInputs(context, ROWS, COLUMNS)),
     focus: {reach: -1, key: '', source: null as Uint32Array | null}
   }),
   build(builder, terrain, values) {

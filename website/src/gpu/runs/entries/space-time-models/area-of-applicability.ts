@@ -11,8 +11,8 @@ import {
   GPUAreaOfApplicability,
   GPU_AREA_OF_APPLICABILITY_SUMMARY_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {defineOperationRun} from '../../define-run';
-import {createImageryBands} from '../../inputs';
+import {defineOperationRun, type RunInputContext} from '../../define-run';
+import {createImageryBands, getDisplayRasterRows} from '../../inputs';
 import {formatNumber, type RunGlyph} from '../../interaction';
 import {parameters} from './area-of-applicability.parameters';
 
@@ -22,8 +22,12 @@ const INDEX_RANGE: readonly [number, number] = [0, 3];
 const OUTSIDE_VALUE = 1;
 const INSIDE_VALUE = 0xffffffff;
 
-function createInputs({world}: {world: {width: number; height: number}}) {
-  const imagery = createImageryBands(world);
+async function createInputs(context: RunInputContext) {
+  const {world} = context;
+  const imagery = await createImageryBands(
+    context.world,
+    getDisplayRasterRows(context, 65536, 180)
+  );
   const trainingPixels: number[] = [];
   for (let row = 0; row < imagery.rows; row += TRAINING_STRIDE) {
     for (let column = 0; column < imagery.columns; column += TRAINING_STRIDE) {
@@ -39,7 +43,7 @@ function createInputs({world}: {world: {width: number; height: number}}) {
   };
 }
 
-type Inputs = ReturnType<typeof createInputs>;
+type Inputs = Awaited<ReturnType<typeof createInputs>>;
 
 /** Bands in the order the predictorCount slider adds them. */
 function getBands(imagery: Inputs) {

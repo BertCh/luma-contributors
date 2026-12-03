@@ -8,13 +8,12 @@
 import type {Device} from '@luma.gl/core';
 import {getDemo} from '../demos';
 import {createGpuDevice} from '../device';
-import type {GpuSceneInstance} from '../types';
+import type {GpuSceneInstance, RunStartupStage} from '../types';
 import {
   nextAnimationFrame,
   type RunDebug,
   type RunSceneContext,
   type RunSettlement,
-  type RunStartupStage,
   waitForRunSettlement
 } from './define-run';
 import {getRunParameters, getRunScene, listRunIds} from './registry';
@@ -153,7 +152,7 @@ async function mount(): Promise<void> {
   }));
   const values: Record<string, number> = {};
   for (const parameter of parameters) values[parameter.id] = parameter.default;
-  let startupStage: RunStartupStage = 'build';
+  const startup = {stage: 'build' as RunStartupStage, pending: true};
   const sceneContext: RunSceneContext = {
     device,
     canvas,
@@ -169,25 +168,27 @@ async function mount(): Promise<void> {
       reportedReadout = text;
     },
     reportStartupStage: stage => {
-      startupStage = stage;
+      startup.stage = stage;
     }
   };
-  const startup = Promise.resolve(module.default(sceneContext));
+  const scene = Promise.resolve(module.default(sceneContext));
   if (!demo) {
-    let isStarting = true;
     const finishStartup = () => {
-      isStarting = false;
+      startup.pending = false;
     };
-    void startup.then(finishStartup, finishStartup);
-    const settlement = await waitForRunSettlement(() => (isStarting ? [startupStage] : []));
+    void scene.then(finishStartup, finishStartup);
+    // The browser scripts have a wall-clock page timeout for network activity. Only measure
+    // the GPU startup frame budget after the inputs have arrived.
+    while (startup.pending && startup.stage === 'inputs') await nextAnimationFrame();
+    const settlement = await waitForRunSettlement(() => (startup.pending ? [startup.stage] : []));
     if (settlement.status === 'pending') {
       reportSettlement(settlement);
       state.status = 'error';
-      void startup.then(created => created.destroy()).catch(() => undefined);
+      void scene.then(created => created.destroy()).catch(() => undefined);
       return;
     }
   }
-  const created = await startup;
+  const created = await scene;
   instance = created as GpuSceneInstance & {debug?: RunDebug};
   if (poster) {
     // Use the scene's own reduced-motion frame at a fixed timestamp. Waiting for a

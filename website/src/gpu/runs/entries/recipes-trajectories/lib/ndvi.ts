@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import acquisition from '../../../../data/recipes/dixie-ndvi.json';
+import {sampleNdviSeries, type SceneProgress} from '../../../../data/ndvi';
 
-const scenes = acquisition.slices.map(slice =>
-  Uint8Array.from(atob(slice.values), value => value.charCodeAt(0))
-);
+const WIDTH = 96;
+const HEIGHT = 60;
+export const VEGETATION_DATE_INDICES = [7, 9, 12, 15];
 
-/** Valid block-mean NDVI, aligned to a normalized x-right/y-up world position. */
-export function getVegetationIndex(x: number, y: number, slice: number): number {
-  const column = Math.max(0, Math.min(acquisition.width - 1, Math.floor(x * acquisition.width)));
-  const row = Math.max(
-    0,
-    Math.min(acquisition.height - 1, Math.floor((1 - y) * acquisition.height))
+/** Four observed scenes aligned to a normalized x-right/y-up world position. */
+export async function prepareVegetationIndex(reportInputProgress?: SceneProgress) {
+  const scenes = await sampleNdviSeries(
+    WIDTH,
+    HEIGHT,
+    VEGETATION_DATE_INDICES,
+    reportInputProgress
   );
-  const code = scenes[slice][row * acquisition.width + column];
-  return code ? code / 127.5 - 1 : Number.NaN;
+  return (x: number, y: number, slice: number) => {
+    const column = Math.max(0, Math.min(WIDTH - 1, Math.floor(x * WIDTH)));
+    const row = Math.max(0, Math.min(HEIGHT - 1, Math.floor((1 - y) * HEIGHT)));
+    return scenes[(row * WIDTH + column) * VEGETATION_DATE_INDICES.length + slice];
+  };
 }

@@ -13,6 +13,17 @@
   box-shadow: inset 0 0 0 1px var(--color-accent);
 }
 
+.gpu-canvas-input-status {
+  position: absolute;
+  inset: auto 1rem 1rem;
+  padding: 0.5rem 0.75rem;
+  background: #172432;
+  color: #f1eee6;
+  border-radius: 0.25rem;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
 .gpu-canvas-hint {
   position: absolute;
   left: 10px;

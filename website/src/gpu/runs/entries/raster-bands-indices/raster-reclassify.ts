@@ -10,7 +10,7 @@ import {
 } from '@luma-contributors/analysis/raster-analysis';
 import {bindAxes} from '../../interaction';
 import {defineOperationRun} from '../../define-run';
-import {createElevationRaster} from '../../inputs';
+import {createElevationRaster, getDisplayRasterRows} from '../../inputs';
 import {parameters} from './raster-reclassify.parameters';
 import {drawRaster} from './support/bands';
 
@@ -26,7 +26,8 @@ const PAD = bindAxes(parameters, {
 export default defineOperationRun({
   parameters,
   caption: 'A continuous raster in; one class per cell out.',
-  createInputs: ({world}) => createElevationRaster(world),
+  createInputs: context =>
+    createElevationRaster(context.world, getDisplayRasterRows(context, 65536, 180)),
   build(builder, raster) {
     const cellCount = raster.values.length;
     const source = builder.upload('values', 'float32', raster.values);

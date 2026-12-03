@@ -24,7 +24,7 @@ const ROWS = 16;
 export default defineOperationRun({
   parameters,
   caption: 'Grand Canyon cells above the elevation cutoff, linked by rook or queen adjacency.',
-  createInputs: ({world}) => {
+  createInputs: async ({world}) => {
     const columns = Math.round(ROWS * world.width);
     const centers = new Float32Array(columns * ROWS * 2);
     for (let row = 0; row < ROWS; row++) {
@@ -35,7 +35,7 @@ export default defineOperationRun({
         centers[cell * 2 + 1] = 1 - (row + 0.5) / ROWS;
       }
     }
-    const {elevation} = sampleElevation(columns, ROWS);
+    const {elevation} = await sampleElevation(columns, ROWS);
     return {columns, centers, elevation};
   },
   build(builder, {columns, centers, elevation}, values) {

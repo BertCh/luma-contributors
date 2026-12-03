@@ -10,6 +10,7 @@ import {
   GPUGeomorphons,
   type GPUGeomorphonComparison
 } from '@luma-contributors/analysis/gpu-terrain';
+import {getDisplayRasterRows} from '../../inputs';
 import {defineOperationRun} from '../../define-run';
 import type {RunGlyph} from '../../interaction';
 import {createMaskState, drawClassDimmer, writeClassMask} from './support/class-highlight';
@@ -39,7 +40,10 @@ const FORM_COLORS = [
 ] as const;
 
 /** Box-blurs the elevation so landforms are large and coherent instead of single-cell noise. */
-function smoothElevation(terrain: ReturnType<typeof createTerrainInput>, passes: number): void {
+function smoothElevation(
+  terrain: Awaited<ReturnType<typeof createTerrainInput>>,
+  passes: number
+): void {
   const {columns, rows, elevation} = terrain;
   for (let pass = 0; pass < passes; pass++) {
     const source = elevation.slice();
@@ -87,9 +91,12 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['searchRadius', 'comparison'],
   caption: 'Elevation in; one of ten landform classes per cell out.',
-  createInputs: ({world}) => {
-    const terrain = createTerrainInput(world);
-    smoothElevation(terrain, 3);
+  createInputs: async context => {
+    const terrain = await createTerrainInput(
+      context.world,
+      getDisplayRasterRows(context, 65536, 180)
+    );
+    smoothElevation(terrain, 5);
     return {...terrain, maskState: createMaskState()};
   },
   build(builder, terrain, values) {

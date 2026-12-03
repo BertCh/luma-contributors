@@ -37,8 +37,8 @@ export default defineOperationRun({
   rebuildOn: ['sliceCount'],
   buildCache: 6,
   caption: 'Dixie NDVI and CPU Gram-matrix modes in; one spatial map per mode out.',
-  createInputs: ({aspect, world}) => ({
-    ...createSnapshotField(aspect, 24),
+  createInputs: async ({aspect, world, reportInputProgress}) => ({
+    ...(await createSnapshotField(aspect, 24, reportInputProgress)),
     panel: createPanelData(world, [getPanelRectangle(INSET), getPanelRectangle(SCREE)])
   }),
   build(builder, inputs, values) {

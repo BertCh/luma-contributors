@@ -7,7 +7,7 @@
 import {addRasterZonalDistributionRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
 import {findParameter, getFractionOf, getParameterAt} from '../../interaction';
-import {getBuiltFraction} from './lib/land-cover';
+import {prepareLandCover} from './lib/land-cover';
 import {createQuadZones, getQuadFill, uploadQuadZones} from './lib/quads';
 import {createWorldGrid, getCellCenter, rasterizeZones} from './lib/rasterize';
 import {findZoneAt, getZoneRing} from './lib/zone-lookup';
@@ -16,10 +16,12 @@ import {parameters} from './raster-zonal-distribution-recipe.parameters';
 export default defineOperationRun({
   parameters,
   caption: 'Quantiles of WorldCover built-up fraction with adjustable noise in each zone.',
-  createInputs: ({random, world}) => {
+  createInputs: async ({random, world}) => {
+    const {getBuiltFraction} = await prepareLandCover();
     const grid = createWorldGrid(world);
     const zones = createQuadZones(random, world, 7, 4);
     return {
+      getBuiltFraction,
       world,
       grid,
       zones,
@@ -27,7 +29,7 @@ export default defineOperationRun({
       noise: Float32Array.from({length: grid.width * grid.height}, random)
     };
   },
-  build(builder, {world, grid, zones, zoneRaster, noise}) {
+  build(builder, {getBuiltFraction, world, grid, zones, zoneRaster, noise}) {
     const cellCount = grid.width * grid.height;
     const mesh = uploadQuadZones(builder, zones);
     const band = builder.allocate('band', 'float32', cellCount);

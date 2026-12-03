@@ -26,8 +26,8 @@ export default defineOperationRun({
   parameters,
   caption:
     "Vectors projected on their first three principal components and stretched; bars are one pixel's three scores. Six Sentinel-2 bands stand in for a learned embedding.",
-  createInputs: ({aspect}) => {
-    const raster = createEmbeddingRaster(aspect);
+  createInputs: async ({aspect}) => {
+    const raster = await createEmbeddingRaster(aspect);
     const mean = new Float32Array(DIMENSIONS);
     for (let pixel = 0; pixel < raster.pixelCount; pixel++) {
       for (let band = 0; band < DIMENSIONS; band++) {

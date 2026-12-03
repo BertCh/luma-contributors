@@ -10,17 +10,17 @@ import {
   GPUTerrainBranchingFlow,
   GPUTerrainFlowFractions
 } from '@luma-contributors/analysis/gpu-terrain';
+import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
 import {defineOperationRun} from '../../define-run';
 import type {RunGlyph} from '../../interaction';
 import {parameters} from './terrain-flow-fractions.parameters';
 import {
   addTerrainFlow,
-  createTerrainInputs,
+  createTerrainInputsWithDetail,
   D8_NAMES,
   D8_OFFSETS,
   getTerrainCell,
-  getTerrainCellCenter,
-  getTerrainContextLayer
+  getTerrainCellCenter
 } from './shared/terrain';
 
 const ROUTINGS = ['d-infinity', 'mfd-freeman', 'mfd-quinn'] as const;
@@ -29,7 +29,7 @@ export default defineOperationRun({
   parameters,
   caption:
     'Unit rain routed through the fractions: flow splits across neighbors on divergent slopes.',
-  createInputs: context => createTerrainInputs(context),
+  createInputs: context => createTerrainInputsWithDetail(context),
   build(builder, terrain, values) {
     const flow = addTerrainFlow(builder, terrain);
     const fractions = builder.allocate('fractions', 'float32', terrain.cellCount * 8);
@@ -60,7 +60,11 @@ export default defineOperationRun({
       })
     );
     return {
-      outputs: {filledElevation: flow.filledElevation, transported, fractions},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        transported,
+        fractions
+      },
       update: current => flow.writeSettings({flowExponent: current.flowExponent})
     };
   },
@@ -107,7 +111,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs}) => [
-    getTerrainContextLayer(inputs, outputs.filledElevation),
+    outputs.terrainContext,
     {
       layer: 'raster',
       values: outputs.transported,

@@ -12,7 +12,7 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createElevationRaster} from '../../inputs';
+import {createElevationRaster, getDisplayRasterRows} from '../../inputs';
 import {findParameter, getFractionOf, getParameterAt, snapToParameter} from '../../interaction';
 import {parameters} from './contrast-stretch.parameters';
 import {drawRaster} from './support/bands';
@@ -29,10 +29,13 @@ export default defineOperationRun({
   parameters,
   caption:
     'A flat-looking raster in (left strip); the contrast-stretched raster and its curve against the identity line out.',
-  createInputs: ({random, world}) => {
-    const raster = createElevationRaster(world, 64);
+  createInputs: async context => {
+    const raster = await createElevationRaster(
+      context.world,
+      getDisplayRasterRows(context, 131072)
+    );
     const values = raster.values.map(value => 0.3 + 0.25 * value);
-    for (let hot = 0; hot < 12; hot++) values[Math.floor(random() * values.length)] = 1;
+    for (let hot = 0; hot < 12; hot++) values[Math.floor(context.random() * values.length)] = 1;
     return {...raster, dull: values};
   },
   build(builder, inputs) {

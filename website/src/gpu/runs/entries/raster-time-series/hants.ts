@@ -44,8 +44,16 @@ export default defineOperationRun({
   buildCache: 6,
   caption:
     'Synthetic seasonal cycle on measured Dixie NDVI levels with cloud dips and gaps; 64 irregular dates.',
-  createInputs: ({aspect, random}) => {
-    const stack = createSeasonalStack(aspect, random, {sliceCount: SLICE_COUNT, yearCount: 3});
+  createInputs: async ({aspect, random, reportInputProgress}) => {
+    const stack = await createSeasonalStack(
+      aspect,
+      random,
+      {
+        sliceCount: SLICE_COUNT,
+        yearCount: 3
+      },
+      reportInputProgress
+    );
     return {...stack, observed: stack.observe(0.12, GAP_FRACTION)};
   },
   build(builder, stack, values) {

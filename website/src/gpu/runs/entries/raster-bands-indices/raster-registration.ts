@@ -124,9 +124,9 @@ export default defineOperationRun({
   rebuildOn: ['upsampleFactor'],
   caption:
     'Moving image and reference minus moving in; the sub-pixel offset out (dot in the pixel ruler).',
-  createInputs: ({random, world}) => {
+  createInputs: async ({random, world}) => {
     const inset = getInset(world);
-    const image = sampleReflectance(SIZE, SIZE).nearInfrared;
+    const image = (await sampleReflectance(SIZE, SIZE)).nearInfrared;
     // Ranges from the data, so the scene fills the ramps: the image's own extent, and the
     // difference over a shift of about one pixel (a high percentile of the cell-to-cell steps).
     const steps = Array.from(image, (value, index) => Math.abs(value - image[index + 1])).filter(
@@ -138,7 +138,7 @@ export default defineOperationRun({
       imageRange: [Math.min(...image), Math.max(...image)] as const,
       differenceRange: Math.max(steps[Math.floor(steps.length * 0.99)], 0.005),
       image,
-      spectrum: createSpectrum(sampleReflectance(SIZE, SIZE).nearInfrared),
+      spectrum: createSpectrum(image),
       noise: Float32Array.from({length: SIZE * SIZE}, () => random() - 0.5),
       // Pixel ruler: lines every tenth of a pixel, drawn in the inset square.
       ruler: Float32Array.from(

@@ -8,7 +8,7 @@
 import {addResistanceConnectivityRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
 import {clamp} from '../../interaction';
-import {getBuiltFraction} from './lib/land-cover';
+import {prepareLandCover} from './lib/land-cover';
 import {addReadout} from './lib/readout';
 import {parameters} from './resistance-connectivity-recipe.parameters';
 
@@ -20,7 +20,8 @@ const GAP_ROWS = 4;
 export default defineOperationRun({
   parameters,
   caption: 'Current through a resistance grid with a barrier wall: it funnels through the gap.',
-  createInputs: ({world}) => {
+  createInputs: async ({world}) => {
+    const {getBuiltFraction} = await prepareLandCover();
     const positions = Float32Array.from({length: SIDE * SIDE * 2}, (_, index) => {
       const node = Math.floor(index / 2);
       const column = node % SIDE;
@@ -38,6 +39,7 @@ export default defineOperationRun({
       }
     }
     return {
+      getBuiltFraction,
       positions,
       edges: Uint32Array.from(edges),
       world,
@@ -45,7 +47,7 @@ export default defineOperationRun({
     };
   },
   build(builder, inputs, values) {
-    const {positions, edges} = inputs;
+    const {positions, edges, getBuiltFraction} = inputs;
     const edgeCount = edges.length / 2;
     const conductances = builder.allocate('conductances', 'float32', edgeCount);
     const recipe = addResistanceConnectivityRecipe(builder.graph, {

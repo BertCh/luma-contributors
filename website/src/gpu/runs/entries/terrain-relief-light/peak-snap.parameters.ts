@@ -6,8 +6,8 @@ import type {RunLegendItem} from '../../legend';
 
 // Bound to getGPUTerrainPeakSnapParameterValues({radius, maximumMove, maximumHeightChange}); the offset moves the candidates.
 export const parameters: GpuSceneParameter[] = [
-  {id: 'radius', label: 'radius', min: 60, max: 900, step: 30, default: 600, unit: ' m'},
-  {id: 'maximumMove', label: 'maximumMove', min: 60, max: 900, step: 30, default: 600, unit: ' m'},
+  {id: 'radius', label: 'radius', min: 120, max: 1200, step: 30, default: 660, unit: ' m'},
+  {id: 'maximumMove', label: 'maximumMove', min: 30, max: 900, step: 30, default: 450, unit: ' m'},
   {
     id: 'maximumHeightChange',
     label: 'maximumHeightChange',

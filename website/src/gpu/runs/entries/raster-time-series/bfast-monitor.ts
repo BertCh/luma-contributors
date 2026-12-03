@@ -49,7 +49,7 @@ export default defineOperationRun({
   buildCache: 4,
   caption:
     'Measured Dixie NDVI, 16 irregular Sentinel-2 scenes: break magnitude per pixel (grey: no break) from a history fit and a MOSUM test.',
-  createInputs: ({aspect}) => createDixieStack(aspect),
+  createInputs: ({aspect, reportInputProgress}) => createDixieStack(aspect, reportInputProgress),
   build(builder, stack, values) {
     const {grid, sliceCount} = stack;
     const history = Math.round(values.historySliceCount);

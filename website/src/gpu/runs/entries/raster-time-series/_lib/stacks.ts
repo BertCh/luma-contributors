@@ -11,7 +11,7 @@
 //    seasonal cycle, cloud dips and gaps from a seeded generator, so annual-cycle operations have a
 //    full year to fit. Captions of the runs that use it say so.
 
-import {sampleNdviSeries} from '../../../../data/ndvi';
+import {sampleFocusedNdviSeries, sampleNdviSeries, type SceneProgress} from '../../../../data/ndvi';
 import type {Random} from '../../../inputs';
 import {
   DIXIE_FIRST_POST_FIRE_SCENE,
@@ -83,11 +83,33 @@ export type DixieStack = {
 };
 
 /** The measured Dixie stack on the map grid. */
-export function createDixieStack(aspect: number): DixieStack {
-  const grid = createMapGrid(aspect);
+export async function createDixieStack(
+  aspect: number,
+  reportInputProgress?: SceneProgress
+): Promise<DixieStack> {
+  return createDixieStackOnGrid(createMapGrid(aspect), sampleNdviSeries, reportInputProgress);
+}
+
+export function createFocusedDixieStack(
+  aspect: number,
+  rows: number,
+  reportInputProgress?: SceneProgress
+) {
+  return createDixieStackOnGrid(
+    createMapGrid(aspect, rows),
+    sampleFocusedNdviSeries,
+    reportInputProgress
+  );
+}
+
+async function createDixieStackOnGrid(
+  grid: MapGrid,
+  sample: typeof sampleFocusedNdviSeries,
+  reportInputProgress?: SceneProgress
+): Promise<DixieStack> {
   const sliceCount = DIXIE_SCENE_DATES.length;
   const dates = Array.from({length: sliceCount}, (_, index) => index);
-  const measured = sampleNdviSeries(grid.mapColumns, grid.rows, dates);
+  const measured = await sample(grid.mapColumns, grid.rows, dates, reportInputProgress);
   const times = getSceneSeconds(DIXIE_SCENE_DATES);
   return {
     grid,
@@ -157,18 +179,51 @@ function getMean(
   return count > 0 ? total / count : Number.NaN;
 }
 
-export function createSeasonalStack(
+export async function createSeasonalStack(
   aspect: number,
   random: Random,
-  options: SeasonalOptions
-): SeasonalStack {
-  const grid = createMapGrid(aspect);
+  options: SeasonalOptions,
+  reportInputProgress?: SceneProgress
+): Promise<SeasonalStack> {
+  return createSeasonalStackOnGrid(
+    createMapGrid(aspect),
+    random,
+    options,
+    sampleNdviSeries,
+    reportInputProgress
+  );
+}
+
+export function createFocusedSeasonalStack(
+  aspect: number,
+  rows: number,
+  random: Random,
+  options: SeasonalOptions,
+  reportInputProgress?: SceneProgress
+) {
+  return createSeasonalStackOnGrid(
+    createMapGrid(aspect, rows),
+    random,
+    options,
+    sampleFocusedNdviSeries,
+    reportInputProgress
+  );
+}
+
+async function createSeasonalStackOnGrid(
+  grid: MapGrid,
+  random: Random,
+  options: SeasonalOptions,
+  sample: typeof sampleFocusedNdviSeries,
+  reportInputProgress?: SceneProgress
+): Promise<SeasonalStack> {
   const {sliceCount, yearCount} = options;
   const jitter = Math.min(options.jitter ?? 0.3, 0.35);
-  const measured = sampleNdviSeries(
+  const measured = await sample(
     grid.mapColumns,
     grid.rows,
-    Array.from({length: DIXIE_SCENE_DATES.length}, (_, index) => index)
+    Array.from({length: DIXIE_SCENE_DATES.length}, (_, index) => index),
+    reportInputProgress
   );
   const sceneCount = DIXIE_SCENE_DATES.length;
   const mapCells = grid.mapColumns * grid.rows;

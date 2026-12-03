@@ -4,7 +4,7 @@
 // A NOAA GFS wind field near Hurricane Helene for the flow-texture runs. Velocities use the
 // drawing world's axes; callers choose the row order of the velocity buffer.
 
-import {sampleHeleneWind} from '../../../../data/wind';
+import {getHeleneLongitudeScale, sampleHeleneWind} from '../../../../data/wind';
 import type {RunInputContext} from '../../../define-run';
 import {getRasterCell} from '../../../pick';
 
@@ -32,24 +32,25 @@ export function getFieldCellIndex(field: VectorFieldInputs, x: number, y: number
   ).index;
 }
 
-export function createWindField(
+export async function createWindField(
   context: RunInputContext,
-  rowOrder: 'south-first' | 'north-first' = 'south-first'
-): VectorFieldInputs {
-  const rows = 40;
+  rowOrder: 'south-first' | 'north-first' = 'south-first',
+  rows = 40
+): Promise<VectorFieldInputs> {
   const {world} = context;
   const columns = Math.max(24, Math.round(rows * world.width));
   const cellSize = world.height / rows;
-  const {east, north} = sampleHeleneWind(columns, rows);
+  const {east, north} = await sampleHeleneWind(columns, rows);
   const velocities = new Float32Array(columns * rows * 2);
   const speeds = new Float32Array(columns * rows);
   const operationSpeeds = new Float32Array(columns * rows);
-  // Scale the winds into interactive world units, correcting longitude spacing at 28N.
+  // Scale wind into drawing coordinates, accounting for the forecast window's longitude spacing.
   for (let row = 0; row < rows; row++) {
+    const longitudeScale = getHeleneLongitudeScale(row, rows) * world.width;
     for (let column = 0; column < columns; column++) {
       const source = row * columns + column;
       const destination = rowOrder === 'north-first' ? source : (rows - row - 1) * columns + column;
-      const u = east[source] / (100 * Math.cos((28 * Math.PI) / 180));
+      const u = (east[source] * longitudeScale) / 100;
       const v = north[source] / 100;
       velocities[2 * destination] = u;
       velocities[2 * destination + 1] = v;

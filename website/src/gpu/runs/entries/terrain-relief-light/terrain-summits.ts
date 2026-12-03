@@ -14,22 +14,25 @@ import type {RunGlyph} from '../../interaction';
 import {findParameter, getFractionOf, getParameterAt} from '../../interaction';
 import {
   addTerrainNoise,
-  createTerrainInput,
-  drawElevationContext,
-  drawGrid,
+  createCellCenters,
+  createTerrainInputWithDetail,
   getCellWorldPosition,
   getWorldPerMeter,
-  uploadTerrain
+  uploadTerrain,
+  uploadTerrainContext
 } from './support/terrain';
 
 import {parameters} from './terrain-summits.parameters';
 
+const RADIUS = findParameter(parameters, 'radius');
+
 export default defineOperationRun({
   parameters,
   rebuildOn: ['incompleteNeighborhood'],
-  caption: "Elevation in; the summit mask and each summit's drop out.",
-  createInputs: ({random, world}) => {
-    const terrain = createTerrainInput(world, 30);
+  caption: "Inner Grand Canyon elevation in; the summit mask and each summit's drop out.",
+  createInputs: async context => {
+    const {random} = context;
+    const terrain = await createTerrainInputWithDetail(context, 64, 'local');
     return {...terrain, noise: Float32Array.from(terrain.elevation, () => random())};
   },
   build(builder, terrain, values) {
@@ -37,18 +40,24 @@ export default defineOperationRun({
     const parameterBuffer = builder.allocate('parameters', 'float32', 8);
     const summitMask = builder.allocate('summit-mask', 'uint32', cellCount);
     const drop = builder.allocate('drop', 'float32', cellCount);
+    const centers = builder.upload('cell-centers', 'float32x2', createCellCenters(terrain));
     builder.graph.add(
       new GPUTerrainSummits({
         grid,
         elevation: band,
-        maximumRadiusPixels: 16,
+        maximumRadiusPixels: 24,
         incompleteNeighborhood: values.incompleteNeighborhood === 1 ? 'ignore' : 'reject',
         parameters: parameterBuffer.view,
         output: {summitMask: summitMask.view, drop: drop.view}
       })
     );
     return {
-      outputs: {elevation, drop, summitMask},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        drop,
+        summitMask,
+        centers
+      },
       update: current => {
         elevation.write(addTerrainNoise(terrain, terrain.noise, current.noise));
         parameterBuffer.write(
@@ -65,9 +74,9 @@ export default defineOperationRun({
   interaction: {
     kind: 'reach',
     hint: 'size the radius',
-    rest: [0.5, 1 - getFractionOf(findParameter(parameters, 'radius'), 350)],
+    rest: [0.5, 1 - getFractionOf(RADIUS, RADIUS.default)],
     resolve(pointer, {inputs, outputs, world, peek}) {
-      const radius = getParameterAt(findParameter(parameters, 'radius'), 1 - pointer.unitY);
+      const radius = getParameterAt(RADIUS, 1 - pointer.unitY);
       const worldRadius = radius * getWorldPerMeter(inputs, world);
       const mask = peek(outputs.summitMask);
       const glyphs: RunGlyph[] = [
@@ -101,14 +110,19 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({inputs, outputs}) => [
-    drawElevationContext(inputs, outputs.elevation),
-    drawGrid(inputs, outputs.summitMask, {
+  draw: ({outputs}) => [
+    outputs.terrainContext,
+    {
+      layer: 'dots',
+      positions: outputs.centers,
+      values: outputs.summitMask,
+      radius: 18,
       ramp: 'categorical',
+      fade: true,
       categories: [
         [0, 0, 0, 0],
         [0.95, 0.45, 0.1, 1]
       ]
-    })
+    }
   ]
 });

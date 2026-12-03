@@ -25,8 +25,8 @@ const SEGMENT_CAPACITY = 20000;
 export default defineOperationRun({
   parameters,
   caption: 'Contour lines at fixed levels over a surface.',
-  createInputs: context => ({
-    ...createIsoInputs(context),
+  createInputs: async context => ({
+    ...(await createIsoInputs(context)),
     /** The field value under the pointer: the level the contours are anchored on. */
     cursorValue: null as number | null
   }),

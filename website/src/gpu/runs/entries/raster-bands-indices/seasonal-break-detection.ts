@@ -22,10 +22,10 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['minimumBICGain'],
   caption: 'A seasonal series per cell in; the strength of its level shift out.',
-  createInputs: ({random, aspect}) => {
+  createInputs: async ({random, aspect, reportInputProgress}) => {
     const rows = 24;
     const columns = Math.round(rows * aspect);
-    const observed = sampleNdviSeries(columns, rows, [7, 9]);
+    const observed = await sampleNdviSeries(columns, rows, [7, 9], reportInputProgress);
     const cellCount = columns * rows;
     const noise = Float32Array.from({length: cellCount * SLICE_COUNT}, () => random() - 0.5);
     return {columns, rows, cellCount, sliceCount: SLICE_COUNT, observed, noise};

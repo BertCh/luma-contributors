@@ -8,6 +8,7 @@
 import {addLandscapeMetricsRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
 import {getRasterCell} from '../../pick';
+import {prepareLandCover} from './lib/land-cover';
 import {createLandscape} from './lib/landscape';
 import {addReadout} from './lib/readout';
 import {parameters} from './landscape-metrics-recipe.parameters';
@@ -18,9 +19,18 @@ const ROWS = 36;
 export default defineOperationRun({
   parameters,
   caption: 'Class adjacency and aggregation of the Hyde Park WorldCover landscape.',
-  createInputs: () => ({focus: {buffer: null as unknown, className: -1}}),
-  build(builder, _inputs, values) {
-    const landscape = createLandscape(COLUMNS, ROWS, values.grain, values.classCount);
+  createInputs: async () => ({
+    ...(await prepareLandCover()),
+    focus: {buffer: null as unknown, className: -1}
+  }),
+  build(builder, {getCoverClass}, values) {
+    const landscape = createLandscape(
+      getCoverClass,
+      COLUMNS,
+      ROWS,
+      values.grain,
+      values.classCount
+    );
     const recipe = addLandscapeMetricsRecipe(builder.graph, {
       patches: builder.upload('patches', 'uint32', landscape.patches).view,
       patchClasses: builder.upload('patch-classes', 'uint32', landscape.patchClasses).view,

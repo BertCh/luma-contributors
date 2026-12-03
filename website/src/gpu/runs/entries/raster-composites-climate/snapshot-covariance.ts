@@ -51,8 +51,8 @@ export default defineOperationRun({
   rebuildOn: ['sliceCount'],
   buildCache: 4,
   caption: 'Dixie NDVI snapshots in; the Gram matrix of every date pair out, decoded on the CPU.',
-  createInputs: ({aspect, world}) => ({
-    ...createSnapshotField(aspect, 24),
+  createInputs: async ({aspect, world, reportInputProgress}) => ({
+    ...(await createSnapshotField(aspect, 24, reportInputProgress)),
     panel: createPanelData(world, [getPanelRectangle(BARS)])
   }),
   build(builder, inputs, values) {

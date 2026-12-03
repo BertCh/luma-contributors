@@ -11,7 +11,7 @@ import {sampleVesselTracks} from '../data/vessel-tracks';
 import {createStreetNetwork, type StreetNetwork} from '../demos/street-network';
 import type {GPUNetworkTopology} from '@luma-contributors/analysis/gpu-network';
 import type {GPUSpatialWeights} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import type {RunBuilder} from './define-run';
+import type {RunBuilder, RunInputContext} from './define-run';
 import chicagoTracts from '../data/chicago-tracts.json';
 
 export type World = {width: number; height: number};
@@ -66,10 +66,27 @@ export type RasterInput = {
   values: Float32Array;
 };
 
+/** Match the canvas at two device pixels per cell within the run's sampling budget. */
+export function getDisplayRasterRows(
+  {aspect, pixelRows, reportInputNote}: RunInputContext,
+  maximumCells: number,
+  maximumRows = Infinity
+): number {
+  const requested = Math.max(16, Math.round((pixelRows ?? 144) / 2));
+  const limit = Math.max(1, Math.min(maximumRows, Math.floor(Math.sqrt(maximumCells / aspect))));
+  const limitedRows = Math.min(requested, limit);
+  const columns = Math.max(16, Math.round(limitedRows * aspect));
+  const rows = columns * limitedRows <= maximumCells ? limitedRows : Math.max(1, limitedRows - 1);
+  if (rows < requested) {
+    reportInputNote?.(`Interactive analysis uses a ${Math.round(rows * aspect)} × ${rows} grid.`);
+  }
+  return rows;
+}
+
 /** Grand Canyon topography in display coordinates, normalized for scalar raster operations. */
-export function createElevationRaster(world: World, rows = 72): RasterInput {
+export async function createElevationRaster(world: World, rows = 72): Promise<RasterInput> {
   const columns = Math.max(16, Math.round((rows * world.width) / world.height));
-  const {elevation} = sampleElevation(columns, rows);
+  const {elevation} = await sampleElevation(columns, rows);
   return {columns, rows, cellSize: world.height / rows, values: normalizeElevation(elevation)};
 }
 
@@ -85,9 +102,9 @@ export type ImageryBands = RasterInput & {
 };
 
 /** Sentinel-2 reflectance and a simple index-based cover classification for categorical runs. */
-export function createImageryBands(world: World, rows = 72): ImageryBands {
+export async function createImageryBands(world: World, rows = 72): Promise<ImageryBands> {
   const columns = Math.max(16, Math.round((rows * world.width) / world.height));
-  const bands = sampleReflectance(columns, rows);
+  const bands = await sampleReflectance(columns, rows);
   const {red, green, nearInfrared} = bands;
   const landCover = Uint32Array.from(nearInfrared, (nir, index) => {
     if (green[index] > nir) return 0;

@@ -9,7 +9,6 @@ import {
   type GPURasterBinaryOperation
 } from '@luma-contributors/analysis/raster-analysis';
 import type {RunBuilder, RunBuffer} from '../../../define-run';
-import {sampleNdviSeries} from '../../../../data/ndvi';
 
 /** (first - second) / (first + second) per cell, computed by GPURasterArithmetic. */
 export function addNormalizedDifference(
@@ -49,28 +48,4 @@ export function addArithmetic(
     })
   );
   return output;
-}
-
-/**
- * The same scene after the Dixie Fire, as a scenario: cells whose measured NDVI fell between the
- * July and September 2021 dates lose near-infrared and gain shortwave-infrared 2 in proportion.
- */
-export function createPostFireBands(
-  columns: number,
-  rows: number,
-  nearInfrared: Float32Array,
-  shortwaveInfrared2: Float32Array
-) {
-  const series = sampleNdviSeries(columns, rows, [7, 8]);
-  const burn = Float32Array.from(nearInfrared, (_, cell) => {
-    const drop = series[cell * 2] - series[cell * 2 + 1];
-    return Number.isFinite(drop) ? Math.min(1, Math.max(0, drop / 0.4)) : 0;
-  });
-  return {
-    burn,
-    nearInfrared: nearInfrared.map((value, cell) => value * (1 - 0.6 * burn[cell])),
-    shortwaveInfrared2: shortwaveInfrared2.map(
-      (value, cell) => value * (1 + 1.5 * burn[cell]) + 0.04 * burn[cell]
-    )
-  };
 }

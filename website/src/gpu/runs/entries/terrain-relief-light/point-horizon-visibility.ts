@@ -14,24 +14,25 @@ import {createLegend} from '../../text';
 import type {RunGlyph} from '../../interaction';
 import {getObserverRest, getObserverUnderPointer} from './support/pointer';
 import {
-  createTerrainInput,
-  drawElevationContext,
+  createTerrainInputWithDetail,
   findSpreadLocalMaxima,
   getCellOfPercentage,
   getCellWorldPosition,
   uploadTerrain,
+  uploadTerrainContext,
   VISIBILITY_COLORS
 } from './support/terrain';
 import {parameters} from './point-horizon-visibility.parameters';
 
 const TARGET_COUNT = 14;
-const MAXIMUM_DISTANCE = 20000;
+const MAXIMUM_DISTANCE = 12000;
 
 export default defineOperationRun({
   parameters,
-  caption: 'Elevation, an observer and summit targets in; visible or hidden per target out.',
-  createInputs: ({world}) => {
-    const terrain = createTerrainInput(world);
+  caption:
+    'See which summits and elevated landmarks are visible from a point in the inner Grand Canyon.',
+  createInputs: async context => {
+    const terrain = await createTerrainInputWithDetail(context, 64, 'local');
     const peaks = findSpreadLocalMaxima(terrain, TARGET_COUNT, 7).map(index => [
       index % terrain.columns,
       Math.floor(index / terrain.columns)
@@ -39,7 +40,7 @@ export default defineOperationRun({
     return {...terrain, peaks};
   },
   build(builder, terrain) {
-    const {grid, band, elevation} = uploadTerrain(builder, terrain);
+    const {grid, band} = uploadTerrain(builder, terrain);
     const count = terrain.peaks.length;
     const observers = builder.allocate('observers', 'float32x4', 1);
     const targets = builder.allocate('targets', 'float32x4', count);
@@ -69,7 +70,12 @@ export default defineOperationRun({
       })
     );
     return {
-      outputs: {elevation, visibility, peakPositions, observerDot},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        visibility,
+        peakPositions,
+        observerDot
+      },
       update: current => {
         const [column, row] = getCellOfPercentage(
           terrain,
@@ -123,8 +129,8 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({inputs, outputs}) => [
-    drawElevationContext(inputs, outputs.elevation),
+  draw: ({outputs}) => [
+    outputs.terrainContext,
     {
       layer: 'dots',
       positions: outputs.peakPositions,

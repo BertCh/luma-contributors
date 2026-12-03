@@ -20,12 +20,12 @@ export const parameters: GpuSceneParameter[] = [
     id: 'observerHeight',
     label: 'observers: height',
     min: 0,
-    max: 300,
+    max: 450,
     step: 5,
     default: 20,
     unit: ' m'
   },
-  {id: 'targetHeight', label: 'targets: height', min: 0, max: 150, step: 5, default: 5, unit: ' m'}
+  {id: 'targetHeight', label: 'targets: height', min: 0, max: 300, step: 5, default: 5, unit: ' m'}
 ];
 
 export const legend: RunLegendItem[] = [

@@ -10,6 +10,7 @@ import {
   GPUSolarShadowMask
 } from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun, type RunBuffer} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {aimAround} from '../../interaction';
 import {addTerrainHorizon, addTerrainSlopeAspect} from './support/horizon';
 import {drawRelief} from './support/relief';
@@ -29,7 +30,8 @@ export default defineOperationRun({
   parameters,
   caption:
     'Precomputed horizons and a sun in; sunlit and shadowed ground, with relief shading, out.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context =>
+    createTerrainInput(context.world, getDisplayRasterRows(context, 65536, 180)),
   build(builder, terrain) {
     const uploaded = uploadTerrain(builder, terrain);
     const {grid, elevation, cellCount} = uploaded;

@@ -28,8 +28,8 @@ export default defineOperationRun({
   parameters,
   caption:
     "A linear probe trained on the host on 24 pixels labelled by spectral rules, not field data, applied to every pixel; bars are one pixel's class probabilities. Six Sentinel-2 bands stand in for a learned embedding.",
-  createInputs: ({aspect, random}) => {
-    const raster = createEmbeddingRaster(aspect);
+  createInputs: async ({aspect, random}) => {
+    const raster = await createEmbeddingRaster(aspect);
     const training = createTrainingSet(raster, random);
     return {
       ...raster,

@@ -7,7 +7,7 @@
 import {addExposureByZoneRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {defineOperationRun} from '../../define-run';
 import {findParameter, snapToParameter} from '../../interaction';
-import {getBuiltFraction} from './lib/land-cover';
+import {prepareLandCover} from './lib/land-cover';
 import {addReadout} from './lib/readout';
 import {createQuadZones, getQuadFill, uploadQuadZones} from './lib/quads';
 import {createWorldGrid, getCellCenter, rasterizeZones} from './lib/rasterize';
@@ -28,10 +28,12 @@ function getHazardAt(
 export default defineOperationRun({
   parameters,
   caption: 'Modeled flood exposure weighted by the built-up fraction in Hyde Park.',
-  createInputs: ({random, world}) => {
+  createInputs: async ({random, world}) => {
+    const {getBuiltFraction} = await prepareLandCover();
     const grid = createWorldGrid(world);
     const zones = createQuadZones(random, world, 8, 5);
     return {
+      getBuiltFraction,
       world,
       grid,
       zones,
@@ -39,7 +41,7 @@ export default defineOperationRun({
       centerX: 0.3 + 0.4 * random()
     };
   },
-  build(builder, {world, grid, zones, zoneRaster, centerX}, values) {
+  build(builder, {getBuiltFraction, world, grid, zones, zoneRaster, centerX}, values) {
     const cellCount = grid.width * grid.height;
     const mesh = uploadQuadZones(builder, zones);
     const hazard = builder.allocate('hazard', 'float32', cellCount);

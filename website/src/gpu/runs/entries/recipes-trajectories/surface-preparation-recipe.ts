@@ -6,7 +6,7 @@
 // surface.
 
 import {addSurfacePreparationRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {getVegetationIndex} from './lib/ndvi';
+import {prepareVegetationIndex} from './lib/ndvi';
 import {defineOperationRun} from '../../define-run';
 import {createSmoothField} from '../../inputs';
 import {createWorldGrid, getCellCenter} from './lib/rasterize';
@@ -17,17 +17,18 @@ const NO_DATA = -9999;
 export default defineOperationRun({
   parameters,
   caption: 'Gap filling and rank filtering on a July 2021 Sentinel-2 NDVI scene.',
-  createInputs: ({random, world}) => {
+  createInputs: async ({random, world, reportInputProgress}) => {
     const grid = createWorldGrid(world);
     const cellCount = grid.width * grid.height;
     return {
       world,
       grid,
+      getVegetationIndex: await prepareVegetationIndex(reportInputProgress),
       gapField: createSmoothField(random, 4, 5),
       speckle: Float32Array.from({length: cellCount}, () => random() - 0.5)
     };
   },
-  build(builder, {world, grid, gapField, speckle}, values) {
+  build(builder, {world, grid, getVegetationIndex, gapField, speckle}, values) {
     const cellCount = grid.width * grid.height;
     const input = builder.allocate('input', 'float32', cellCount);
     const shown = builder.allocate('shown', 'float32', cellCount);

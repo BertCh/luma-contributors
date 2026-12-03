@@ -9,9 +9,9 @@ import {
   makeGPURasterBand,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
-import type {RasterRunLayer, RunBuffer, RunBuilder} from '../../../define-run';
-import type {RasterInput, World} from '../../../inputs';
-import {normalizeElevation, sampleElevation} from '../../../../data/elevation';
+import type {RasterRunLayer, RunBuffer, RunBuilder, RunInputContext} from '../../../define-run';
+import {getDisplayRasterRows, type RasterInput, type World} from '../../../inputs';
+import {normalizeElevation, prepareElevation, sampleElevation} from '../../../../data/elevation';
 
 export type TerrainInput = RasterInput & {
   /** Elevation in meters, row 0 at the top. */
@@ -20,11 +20,54 @@ export type TerrainInput = RasterInput & {
   world: World;
 };
 
-/** Measured elevation and projected ground spacing of the centered Grand Canyon crop. */
-export function createTerrainInput(world: World, rows = 64): TerrainInput {
+/** Measured elevation and projected ground spacing of a Grand Canyon window. */
+export async function createTerrainInput(
+  world: World,
+  rows = 64,
+  window: 'regional' | 'local' = 'regional'
+): Promise<TerrainInput> {
   const columns = Math.max(16, Math.round((rows * world.width) / world.height));
-  const {elevation, cellSize} = sampleElevation(columns, rows);
+  const {elevation, cellSize} = await sampleElevation(columns, rows, 'display', window);
   return {columns, rows, cellSize, elevation, values: normalizeElevation(elevation), world};
+}
+
+type TerrainDetail = {columns: number; rows: number; elevation: Float32Array};
+
+/** Keep the operation's local scale while drawing the same footprint at canvas density. */
+export async function createTerrainInputWithDetail(
+  context: RunInputContext,
+  rows = 64,
+  window: 'regional' | 'local' = 'regional'
+): Promise<TerrainInput & {detail: TerrainDetail}> {
+  const {world, aspect} = context;
+  const columns = Math.max(16, Math.round(rows * aspect));
+  const detailRows = Math.max(
+    rows,
+    getDisplayRasterRows({...context, reportInputNote: undefined}, 262144, 270)
+  );
+  const detailColumns = Math.max(16, Math.round(detailRows * aspect));
+  const sample = await prepareElevation('display', window);
+  const {elevation, cellSize} = sample(columns, rows);
+  return {
+    columns,
+    rows,
+    cellSize,
+    elevation,
+    values: normalizeElevation(elevation),
+    world,
+    detail: {
+      columns: detailColumns,
+      rows: detailRows,
+      elevation: sample(detailColumns, detailRows).elevation
+    }
+  };
+}
+
+export function uploadTerrainContext(builder: RunBuilder, detail: TerrainDetail): RasterRunLayer {
+  return drawElevationContext(
+    detail,
+    builder.upload('terrain-detail', 'float32', detail.elevation)
+  );
 }
 
 /**

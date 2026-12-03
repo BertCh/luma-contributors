@@ -10,9 +10,10 @@ import {
   GPUTerrainHydrologicIndices
 } from '@luma-contributors/analysis/gpu-terrain';
 import {makeGPURasterBand} from '@luma-contributors/analysis/raster-analysis';
+import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
 import {defineOperationRun} from '../../define-run';
 import {parameters} from './terrain-hydrologic-indices.parameters';
-import {addTerrainFlow, createTerrainInputs, getTerrainContextLayer} from './shared/terrain';
+import {addTerrainFlow, createTerrainInputsWithDetail} from './shared/terrain';
 
 /** Fixed value ranges, in the order of the `output` options. */
 const INDEX_RANGES = [
@@ -25,8 +26,8 @@ const INDEX_RANGES = [
 export default defineOperationRun({
   parameters,
   caption: 'Wetness peaks in flat, high-accumulation valleys; stream power on steep channels.',
-  createInputs: context => ({
-    ...createTerrainInputs(context),
+  createInputs: async context => ({
+    ...(await createTerrainInputsWithDetail(context)),
     /** The highlighted copy of the drawn index and what it was made from. */
     highlight: {
       source: null as Float32Array | null,
@@ -61,7 +62,7 @@ export default defineOperationRun({
     const highlighted = builder.allocate('highlighted', 'float32', terrain.cellCount);
     return {
       outputs: {
-        filledElevation: flow.filledElevation,
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
         indices: [wetnessIndex, streamPowerIndex, descentTangent, specificCatchmentArea],
         highlighted
       },
@@ -113,7 +114,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs, values}) => [
-    getTerrainContextLayer(inputs, outputs.filledElevation),
+    outputs.terrainContext,
     {
       layer: 'raster',
       values: outputs.indices[Math.round(values.output)],

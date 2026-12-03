@@ -7,7 +7,7 @@
 
 import {GPURasterEVI} from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createImageryBands} from '../../inputs';
+import {createImageryBands, getDisplayRasterRows} from '../../inputs';
 import {formatNumber} from '../../interaction';
 import {parameters} from './enhanced-vegetation-index.parameters';
 import {drawRaster, uploadBand} from './support/bands';
@@ -19,7 +19,7 @@ const RANGE = [-0.2, 1] as const;
 export default defineOperationRun({
   parameters,
   caption: 'NIR, red and blue in; NDVI on the left, the haze-corrected EVI on the right.',
-  createInputs: ({world}) => createImageryBands(world),
+  createInputs: context => createImageryBands(context.world, getDisplayRasterRows(context, 262144)),
   build(builder, imagery) {
     const cellCount = imagery.values.length;
     const nearInfrared = uploadBand(builder, imagery, 'nir', imagery.nearInfrared);

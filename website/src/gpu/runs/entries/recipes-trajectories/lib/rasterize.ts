@@ -12,12 +12,12 @@ import {
 export const GRID_HEIGHT = 40;
 
 /** A grid of square cells that covers the world; `cellSize` is in world units. */
-export function createWorldGrid(world: {width: number; height: number}) {
-  const cellSize = world.height / GRID_HEIGHT;
+export function createWorldGrid(world: {width: number; height: number}, height = GRID_HEIGHT) {
+  const cellSize = world.height / height;
   const width = Math.ceil(world.width / cellSize);
   const grid = makeGPURasterMetadata({
     width,
-    height: GRID_HEIGHT,
+    height,
     cellSize,
     origin: [0, world.height],
     rowDirection: 'south'
@@ -25,7 +25,7 @@ export function createWorldGrid(world: {width: number; height: number}) {
   return {
     grid,
     width,
-    height: GRID_HEIGHT,
+    height,
     cellSize,
     worldHeight: world.height,
     parameters: getGPUPolygonRasterizationParameterValues(grid)

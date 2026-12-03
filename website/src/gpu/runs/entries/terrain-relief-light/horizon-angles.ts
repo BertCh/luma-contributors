@@ -10,6 +10,7 @@ import {
   GPUTerrainHorizon
 } from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {
   createTerrainInput,
   drawElevationContext,
@@ -30,7 +31,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['directionCount', 'maximumRadius'],
   caption: 'Elevation in; how much sky each cell sees, from its horizon in every direction, out.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context =>
+    createTerrainInput(context.world, getDisplayRasterRows(context, 65536, 180)),
   build(builder, terrain, values) {
     const {grid, band, elevation, cellCount} = uploadTerrain(builder, terrain);
     const parameterBuffer = builder.allocate('parameters', 'float32', 8);

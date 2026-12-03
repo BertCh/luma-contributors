@@ -5,14 +5,14 @@
 // gets its Strahler order, headwaters 1. The threshold slider is a GPUTerrainFlow prop: it changes the stream mask the order is ranked on.
 
 import {GPUTerrainStreamOrder} from '@luma-contributors/analysis/gpu-terrain';
+import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
 import {defineOperationRun} from '../../define-run';
 import {parameters} from './terrain-stream-order.parameters';
 import {
   addTerrainFlow,
-  createTerrainInputs,
+  createTerrainInputsWithDetail,
   getTerrainCell,
-  getTerrainCellCenter,
-  getTerrainContextLayer
+  getTerrainCellCenter
 } from './shared/terrain';
 
 // Index is the Strahler order: 0 is no stream; orders 1 to 5 step from pale blue to deep magenta.
@@ -29,8 +29,8 @@ export default defineOperationRun({
   parameters,
   caption:
     'Strahler order of each stream cell: pale blue is a headwater (order 1), deep red the main stem.',
-  createInputs: context => ({
-    ...createTerrainInputs(context),
+  createInputs: async context => ({
+    ...(await createTerrainInputsWithDetail(context)),
     focus: {order: 0, source: null as Uint32Array | null}
   }),
   build(builder, terrain) {
@@ -47,7 +47,11 @@ export default defineOperationRun({
     // The cells of the hovered order, in that order's color; 0 elsewhere.
     const focusOrder = builder.allocate('focus-order', 'uint32', terrain.cellCount);
     return {
-      outputs: {filledElevation: flow.filledElevation, streamOrder, focusOrder},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        streamOrder,
+        focusOrder
+      },
       update: values => flow.writeStreamThreshold(values.streamThreshold)
     };
   },
@@ -98,7 +102,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs, interaction}) => [
-    getTerrainContextLayer(inputs, outputs.filledElevation),
+    outputs.terrainContext,
     {
       layer: 'raster',
       values: outputs.streamOrder,

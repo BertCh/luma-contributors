@@ -1,36 +1,31 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// GPURasterNBR on Sentinel-2 imagery: vegetation (high NIR, low SWIR2) is strongly positive, bare
-// soil sits near zero. The extract is pre-fire, so a post-fire scenario is derived from the
-// measured NDVI drop between July and September 2021 (burned cells lose NIR and gain SWIR2); the
-// pointer swipes pre-fire NBR against post-fire NBR. `epsilon` and `clamp` are construction props.
+// GPURasterNBR on two aligned Sentinel-2 scenes acquired on the day the Dixie Fire began
+// and during the fire in September. The curtain compares the two NBR grids.
 
 import {GPURasterNBR} from '@luma-contributors/analysis/raster-analysis';
+import {sampleBurnRatioReflectance} from '../../../data/reflectance';
 import {defineOperationRun} from '../../define-run';
-import {createImageryBands} from '../../inputs';
+import {getDisplayRasterRows} from '../../inputs';
 import {formatNumber} from '../../interaction';
 import {parameters} from './normalized-burn-ratio.parameters';
 import {drawRaster, uploadBand} from './support/bands';
 import {getSwipeResult, getCellAt, getCurtainX} from './support/gestures';
-import {createPostFireBands} from './support/indices';
 
 export default defineOperationRun({
   parameters,
   rebuildOn: ['epsilon', 'clampMaximum'],
-  caption:
-    'NIR and SWIR2 in; pre-fire NBR left, scenario post-fire NBR right (burned cells from the measured NDVI drop).',
-  createInputs: ({world}) => {
-    const imagery = createImageryBands(world);
-    return {
-      ...imagery,
-      post: createPostFireBands(
-        imagery.columns,
-        imagery.rows,
-        imagery.nearInfrared,
-        imagery.shortwaveInfrared2
-      )
-    };
+  caption: 'Sentinel-2 NBR, July 13 (left) and September 21 (right), 2021.',
+  createInputs: async context => {
+    const rows = getDisplayRasterRows(context, 131072);
+    const columns = Math.max(16, Math.round(rows * context.aspect));
+    context.reportInputProgress?.(0, 2);
+    const july = await sampleBurnRatioReflectance('before', columns, rows);
+    context.reportInputProgress?.(1, 2);
+    const september = await sampleBurnRatioReflectance('after', columns, rows);
+    context.reportInputProgress?.(2, 2);
+    return {columns, rows, cellSize: 1 / rows, values: july.nearInfrared, ...july, september};
   },
   build(builder, imagery, values) {
     const cellCount = imagery.values.length;
@@ -39,8 +34,8 @@ export default defineOperationRun({
       shortwave: uploadBand(builder, imagery, 'swir2', imagery.shortwaveInfrared2)
     };
     const after = {
-      nearInfrared: uploadBand(builder, imagery, 'nir-post', imagery.post.nearInfrared),
-      shortwave: uploadBand(builder, imagery, 'swir2-post', imagery.post.shortwaveInfrared2)
+      nearInfrared: uploadBand(builder, imagery, 'nir-post', imagery.september.nearInfrared),
+      shortwave: uploadBand(builder, imagery, 'swir2-post', imagery.september.shortwaveInfrared2)
     };
     const common = {
       width: imagery.columns,
@@ -73,14 +68,23 @@ export default defineOperationRun({
   },
   interaction: {
     kind: 'swipe',
-    hint: 'swipe pre and post fire',
+    hint: 'swipe July and September',
     rest: [0.5, 0.5],
     resolve: (pointer, {inputs, values, world}) => {
       const {index} = getCellAt(inputs, world, pointer);
-      const nbr = (nir: number, swir: number) => (nir - swir) / (nir + swir + values.epsilon);
-      const before = nbr(inputs.nearInfrared[index], inputs.shortwaveInfrared2[index]);
-      const after = nbr(inputs.post.nearInfrared[index], inputs.post.shortwaveInfrared2[index]);
-      const readout = `NBR ${formatNumber(before)} to ${formatNumber(after)}`;
+      const formatBurnRatio = (nearInfrared: number, shortwaveInfrared: number) => {
+        const denominator = nearInfrared + shortwaveInfrared;
+        if (!Number.isFinite(denominator) || Math.abs(denominator) <= values.epsilon)
+          return 'no data';
+        const ratio = (nearInfrared - shortwaveInfrared) / denominator;
+        return formatNumber(Math.max(-values.clampMaximum, Math.min(values.clampMaximum, ratio)));
+      };
+      const before = formatBurnRatio(inputs.nearInfrared[index], inputs.shortwaveInfrared2[index]);
+      const after = formatBurnRatio(
+        inputs.september.nearInfrared[index],
+        inputs.september.shortwaveInfrared2[index]
+      );
+      const readout = `NBR ${before} to ${after}`;
       return getSwipeResult(pointer, readout);
     }
   },

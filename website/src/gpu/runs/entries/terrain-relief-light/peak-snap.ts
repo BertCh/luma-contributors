@@ -15,12 +15,12 @@ import {defineOperationRun} from '../../define-run';
 import type {RunGlyph} from '../../interaction';
 import {addPixelToWorld} from './support/pixel-to-world';
 import {
-  createTerrainInput,
-  drawElevationContext,
+  createTerrainInputWithDetail,
   findSpreadLocalMaxima,
   getCellWorldPosition,
   getWorldPerMeter,
-  uploadTerrain
+  uploadTerrain,
+  uploadTerrainContext
 } from './support/terrain';
 
 import {parameters} from './peak-snap.parameters';
@@ -50,9 +50,10 @@ const STATUS_COLORS = [
 export default defineOperationRun({
   parameters,
   caption:
-    'Elevation and rough peak positions in; positions moved onto the actual summits (or rejected) out.',
-  createInputs: ({random, world}) => {
-    const terrain = createTerrainInput(world);
+    'Survey points on the inner Grand Canyon move to nearby summits or are rejected by the distance and height limits.',
+  createInputs: async context => {
+    const {random} = context;
+    const terrain = await createTerrainInputWithDetail(context, 64, 'local');
     const peaks = findSpreadLocalMaxima(terrain, CANDIDATE_COUNT, 8).map(index => ({
       column: index % terrain.columns,
       row: Math.floor(index / terrain.columns),
@@ -71,7 +72,7 @@ export default defineOperationRun({
     return {...terrain, peaks, carried};
   },
   build(builder, terrain) {
-    const {grid, band, elevation} = uploadTerrain(builder, terrain);
+    const {grid, band} = uploadTerrain(builder, terrain);
     const count = terrain.peaks.length + 1;
     const candidates = builder.allocate('candidates', 'float32x2', count);
     const candidateHeights = builder.allocate('candidate-heights', 'float32', count);
@@ -100,7 +101,14 @@ export default defineOperationRun({
       0.5
     );
     return {
-      outputs: {elevation, snapped, heights, snappedDrawn, snapStatus, candidatesDrawn},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        snapped,
+        heights,
+        snappedDrawn,
+        snapStatus,
+        candidatesDrawn
+      },
       update: current => {
         const moved = terrain.peaks.map(peak => [
           Math.min(
@@ -205,8 +213,8 @@ export default defineOperationRun({
       return {rerun: true, glyphs, readout};
     }
   },
-  draw: ({inputs, outputs}) => [
-    drawElevationContext(inputs, outputs.elevation),
+  draw: ({outputs}) => [
+    outputs.terrainContext,
     {layer: 'dots', context: true, positions: outputs.candidatesDrawn, radius: 5},
     {
       layer: 'dots',
@@ -214,7 +222,7 @@ export default defineOperationRun({
       values: outputs.snapStatus,
       ramp: 'categorical',
       categories: STATUS_COLORS,
-      radius: 13
+      radius: 19
     }
   ]
 });

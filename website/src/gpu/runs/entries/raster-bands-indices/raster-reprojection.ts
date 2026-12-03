@@ -13,7 +13,7 @@ import {
   makeGPURasterBand
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {createElevationRaster} from '../../inputs';
+import {createElevationRaster, getDisplayRasterRows} from '../../inputs';
 import {findParameter} from '../../interaction';
 import {parameters} from './raster-reprojection.parameters';
 import {drawRaster, makeGridOfRaster} from './support/bands';
@@ -27,8 +27,9 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['rotation', 'scale', 'method'],
   caption: 'A raster in; resampled into a rotated, rescaled grid out.',
-  createInputs: ({world}) => {
-    const raster = createElevationRaster(world, 48);
+  createInputs: async context => {
+    const {world} = context;
+    const raster = await createElevationRaster(world, getDisplayRasterRows(context, 65536, 180));
     return {...raster, painted: paintGridLines(raster)};
   },
   build(builder, inputs, values) {

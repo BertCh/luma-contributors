@@ -68,7 +68,10 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['smallScale', 'largeScale', 'standardization'],
   caption: 'Elevation in; ten Weiss landform classes out.',
-  createInputs: ({world}) => ({...createTerrainInput(world), maskState: createMaskState()}),
+  createInputs: async ({world}) => ({
+    ...(await createTerrainInput(world)),
+    maskState: createMaskState()
+  }),
   build(builder, terrain, values) {
     const {grid, band, elevation, cellCount} = uploadTerrain(builder, terrain);
     const parameterBuffer = builder.allocate('parameters', 'float32', 8);

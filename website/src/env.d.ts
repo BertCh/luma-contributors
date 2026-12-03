@@ -16,7 +16,10 @@ declare module 'virtual:demo-data' {
   import type {DemoDataSource} from './gpu/data/provenance';
   const inventory: {
     sources: Record<string, DemoDataSource>;
-    entries: Record<string, {sources: string[]; scenario?: string; caption?: string}>;
+    entries: Record<
+      string,
+      {sources: string[]; fetchesRaster: boolean; scenario?: string; caption?: string}
+    >;
   };
   export default inventory;
 }

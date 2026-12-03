@@ -41,8 +41,8 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['mergeThreshold', 'mergeMode', 'maximumIterations'],
   caption: 'A segmentation and a value raster in; region merges out.',
-  createInputs: ({random, world}) => {
-    const raster = createElevationRaster(world, 48);
+  createInputs: async ({random, world}) => {
+    const raster = await createElevationRaster(world, 48);
     const seeds = createPatchSeeds(
       random,
       raster.columns,

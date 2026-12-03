@@ -17,7 +17,10 @@ import {
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
-import {normalizeElevation, sampleElevation} from '../../../data/elevation';
+import {
+  createTerrainInputWithDetail,
+  uploadTerrainContext
+} from '../terrain-relief-light/support/terrain';
 import {clamp, findParameter} from '../../interaction';
 import {parameters} from './walking-cost.parameters';
 import {drawRaster} from './support/bands';
@@ -35,18 +38,13 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['model', 'maximumIterations'],
   caption: 'Terrain, friction and a source in; the walking time to every cell out.',
-  createInputs: ({world}) => {
-    const rows = 44;
-    const columns = Math.round((rows * world.width) / world.height);
-    const {elevation, cellSize} = sampleElevation(columns, rows);
+  createInputs: async context => {
+    const terrain = await createTerrainInputWithDetail(context, 44);
+    const {elevation, rows} = terrain;
     // A valley-floor travel penalty illustrates the additional friction near the Colorado River.
     const friction = elevation.map(height => (height < 790 ? 4 : 1));
     return {
-      columns,
-      rows,
-      cellSize,
-      elevation,
-      values: normalizeElevation(elevation),
+      ...terrain,
       friction,
       // The source row is a pointer-owned input; the column is the sourceX parameter.
       sourceRow: Math.floor(rows / 2)
@@ -82,9 +80,8 @@ export default defineOperationRun({
         output: {costs: costs.view, validity: validity.view, status: {converged: converged.view}}
       })
     );
-    const terrain = builder.upload('terrain', 'float32', inputs.values);
     return {
-      outputs: {terrain, costs},
+      outputs: {terrainContext: uploadTerrainContext(builder, inputs.detail), costs},
       update: current => {
         parameterBuffer.write(
           getGPURasterWalkingCostParameterValues(
@@ -125,12 +122,13 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs}) => [
-    drawRaster(inputs, outputs.terrain, {context: true, range: [0, 1]}),
+    outputs.terrainContext,
     drawRaster(inputs, outputs.costs, {
       ramp: 'sequential',
       range: [0, 28800],
       bands: 12,
-      alpha: 0.9
+      alpha: 0.65,
+      smoothing: true
     })
   ]
 });

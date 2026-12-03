@@ -10,14 +10,14 @@ import {
   GPUTerrainBranchingFlow,
   GPUTerrainFlowFractions
 } from '@luma-contributors/analysis/gpu-terrain';
+import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
 import {defineOperationRun} from '../../define-run';
 import {parameters} from './terrain-branching-flow.parameters';
 import {
   addTerrainFlow,
-  createTerrainInputs,
+  createTerrainInputsWithDetail,
   getTerrainCell,
-  getTerrainCellCenter,
-  getTerrainContextLayer
+  getTerrainCellCenter
 } from './shared/terrain';
 
 /** Mass released at the source: shares of it are what fans out. */
@@ -33,8 +33,8 @@ const MODES = [
 export default defineOperationRun({
   parameters,
   caption: 'Mass fans out and rejoins, or distance and outlet probability, through the fractions.',
-  createInputs: context => {
-    const terrain = createTerrainInputs(context);
+  createInputs: async context => {
+    const terrain = await createTerrainInputsWithDetail(context);
     // Outlet probability: 1 on the upper half of the border, 0 elsewhere.
     const outletProbability = new Float32Array(terrain.cellCount);
     for (let cell = 0; cell < terrain.cellCount; cell++) {
@@ -95,7 +95,7 @@ export default defineOperationRun({
       })
     );
     return {
-      outputs: {filledElevation: flow.filledElevation, result},
+      outputs: {terrainContext: uploadTerrainContext(builder, terrain.detail), result},
       update: current => {
         flow.writeSettings({flowExponent: current.flowExponent});
         if (mode === 'transport') {
@@ -144,7 +144,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs, values}) => [
-    getTerrainContextLayer(inputs, outputs.filledElevation),
+    outputs.terrainContext,
     {
       layer: 'raster',
       values: outputs.result,

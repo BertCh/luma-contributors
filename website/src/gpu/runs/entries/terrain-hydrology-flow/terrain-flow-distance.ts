@@ -5,15 +5,15 @@
 // downstream, either to the first stream cell or to the outlet.
 
 import {GPUTerrainFlowDistance} from '@luma-contributors/analysis/gpu-terrain';
+import {uploadTerrainContext} from '../terrain-relief-light/support/terrain';
 import {defineOperationRun} from '../../define-run';
 import {parameters} from './terrain-flow-distance.parameters';
 import {
   addTerrainFlow,
-  createTerrainInputs,
+  createTerrainInputsWithDetail,
   getCellPolyline,
   getTerrainCell,
   getTerrainCellCenter,
-  getTerrainContextLayer,
   traceDownstream
 } from './shared/terrain';
 
@@ -25,7 +25,7 @@ const STREAM_COLORS = Array.from({length: 16}, (_, index) =>
 export default defineOperationRun({
   parameters,
   caption: 'Downstream path length from every cell to the channel (or the outlet).',
-  createInputs: context => createTerrainInputs(context),
+  createInputs: context => createTerrainInputsWithDetail(context),
   build(builder, terrain, values) {
     const flow = addTerrainFlow(builder, terrain);
     const distance = builder.allocate('distance', 'float32', terrain.cellCount);
@@ -46,7 +46,7 @@ export default defineOperationRun({
     );
     return {
       outputs: {
-        filledElevation: flow.filledElevation,
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
         distance,
         flowDirections: flow.flowDirections,
         streams: flow.streams
@@ -85,7 +85,7 @@ export default defineOperationRun({
     }
   },
   draw: ({inputs, outputs, values}) => [
-    getTerrainContextLayer(inputs, outputs.filledElevation),
+    outputs.terrainContext,
     {
       layer: 'raster',
       values: outputs.distance,

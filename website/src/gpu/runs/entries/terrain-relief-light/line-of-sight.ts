@@ -13,12 +13,12 @@ import {defineOperationRun} from '../../define-run';
 import type {RunGlyph} from '../../interaction';
 import {getObserverRest, getObserverUnderPointer} from './support/pointer';
 import {
-  createTerrainInput,
-  drawElevationContext,
+  createTerrainInputWithDetail,
   findSpreadLocalMaxima,
   getCellOfPercentage,
   getCellWorldPosition,
-  uploadTerrain
+  uploadTerrain,
+  uploadTerrainContext
 } from './support/terrain';
 import {parameters} from './line-of-sight.parameters';
 
@@ -27,8 +27,8 @@ const TARGET_COUNT = 28;
 export default defineOperationRun({
   parameters,
   caption: 'Elevation and observer-target pairs in; the clearance of every sight line out.',
-  createInputs: ({world}) => {
-    const terrain = createTerrainInput(world);
+  createInputs: async context => {
+    const terrain = await createTerrainInputWithDetail(context);
     // Targets are summits spread over the frame, so blocked and clear sight lines both occur.
     const targets = findSpreadLocalMaxima(terrain, TARGET_COUNT, 5).map(index => [
       index % terrain.columns,
@@ -37,7 +37,7 @@ export default defineOperationRun({
     return {...terrain, targets};
   },
   build(builder, terrain) {
-    const {grid, band, elevation} = uploadTerrain(builder, terrain);
+    const {grid, band} = uploadTerrain(builder, terrain);
     const targetCount = terrain.targets.length;
     const pairs = builder.allocate('pairs', 'float32x4', targetCount);
     const parameterBuffer = builder.allocate('parameters', 'float32', 12);
@@ -63,7 +63,12 @@ export default defineOperationRun({
       })
     );
     return {
-      outputs: {elevation, clearance, targetPositions, observerDot},
+      outputs: {
+        terrainContext: uploadTerrainContext(builder, terrain.detail),
+        clearance,
+        targetPositions,
+        observerDot
+      },
       update: current => {
         const [column, row] = getCellOfPercentage(
           terrain,
@@ -119,8 +124,8 @@ export default defineOperationRun({
       };
     }
   },
-  draw: ({inputs, outputs}) => [
-    drawElevationContext(inputs, outputs.elevation),
+  draw: ({outputs}) => [
+    outputs.terrainContext,
     {
       layer: 'dots',
       positions: outputs.targetPositions,

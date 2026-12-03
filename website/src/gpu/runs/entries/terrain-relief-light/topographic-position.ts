@@ -6,6 +6,7 @@
 
 import {GPUTerrainTopographicPosition} from '@luma-contributors/analysis/gpu-terrain';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {
   createTerrainInput,
   drawElevationContext,
@@ -19,7 +20,7 @@ import {parameters} from './topographic-position.parameters';
 export default defineOperationRun({
   parameters,
   caption: 'Elevation in; the strongest position signal over three scales out.',
-  createInputs: ({world}) => createTerrainInput(world),
+  createInputs: context => createTerrainInput(context.world, getDisplayRasterRows(context, 262144)),
   build(builder, terrain, values) {
     const {grid, band, elevation, cellCount} = uploadTerrain(builder, terrain);
     const deviation = builder.allocate('deviation', 'float32', cellCount);

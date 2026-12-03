@@ -43,7 +43,10 @@ export default defineOperationRun({
   parameters,
   caption:
     'Dixie fire NDVI, 16 real Sentinel-2 scenes (2017-2024), segmented per cell by a penalized cost.',
-  createInputs: () => ({cube: createDixieCube(SLICE_COUNT), focus: {cell: 0}}),
+  createInputs: async ({reportInputProgress}) => ({
+    cube: await createDixieCube(SLICE_COUNT, reportInputProgress),
+    focus: {cell: 0}
+  }),
   build(builder, inputs, values) {
     const parameterBuffer = builder.allocate('parameters', 'float32', 2);
     const changePointCount = builder.allocate('change-point-count', 'uint32', CUBE_CELL_COUNT);

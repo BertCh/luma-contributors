@@ -8,9 +8,10 @@
 
 import {GPURasterTemporal} from '@luma-contributors/analysis/raster-analysis';
 import {defineOperationRun} from '../../define-run';
+import {getDisplayRasterRows} from '../../inputs';
 import {parameters} from './temporal-composite.parameters';
 import {getSwipeResult, getCellAt, getCurtainX} from './support/gestures';
-import {createStackInput} from './support/stacks';
+import {createFocusedStackInput} from './support/stacks';
 
 const OPERATIONS = ['mean', 'minimum', 'maximum', 'median'] as const;
 
@@ -18,7 +19,13 @@ export default defineOperationRun({
   parameters,
   rebuildOn: ['operation'],
   caption: 'Twelve cloudy dates in; one composite value per cell out.',
-  createInputs: ({random, aspect}) => createStackInput(random, aspect, 48),
+  createInputs: context =>
+    createFocusedStackInput(
+      context.random,
+      context.aspect,
+      getDisplayRasterRows(context, 65536, 180),
+      context.reportInputProgress
+    ),
   build(builder, inputs, values) {
     const {cellCount, sliceCount} = inputs;
     const stackValues = inputs.observations;
